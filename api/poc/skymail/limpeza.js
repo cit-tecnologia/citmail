@@ -58,23 +58,37 @@ export async function fotografar(cliente, idPoc, agora) {
   }
 }
 
-// Diferenças entre duas fotografias: contrato novo, sumido ou com outro
-// `amount`; total ou itens do período aberto a mais; período ilegível depois.
+// Diferenças entre duas fotografias, separadas: `licencas` (contrato novo, sumido
+// ou com outro `amount`) e `periodo` (total ou itens do período aberto a mais;
+// período ilegível depois). Só `licencas` dispara o cleanup automático.
 export function variacoes(antes, depois) {
-  const diferencas = []
+  const licencas = []
+  const periodo = []
   const mapa = (contratos) => new Map(contratos.map((contrato) => [String(contrato.productId), Number(contrato.amount)]))
   const [a, d] = [mapa(antes.contratos), mapa(depois.contratos)]
   for (const id of new Set([...a.keys(), ...d.keys()])) {
-    if (a.get(id) !== d.get(id)) diferencas.push(`contrato ${id}: amount ${a.get(id) ?? 'ausente'} → ${d.get(id) ?? 'ausente'}`)
+    if (a.get(id) !== d.get(id)) licencas.push(`contrato ${id}: amount ${a.get(id) ?? 'ausente'} → ${d.get(id) ?? 'ausente'}`)
   }
-  if (antes.periodo.total !== null && depois.periodo.total === null) diferencas.push('período aberto ilegível depois da escrita')
+  if (antes.periodo.total !== null && depois.periodo.total === null) periodo.push('período aberto ilegível depois da escrita')
   if (antes.periodo.total !== null && depois.periodo.total !== null && depois.periodo.total > antes.periodo.total + 0.005) {
-    diferencas.push(`total do período aberto ${antes.periodo.total} → ${depois.periodo.total}`)
+    periodo.push(`total do período aberto ${antes.periodo.total} → ${depois.periodo.total}`)
   }
   if (antes.periodo.itens !== null && depois.periodo.itens !== null && depois.periodo.itens > antes.periodo.itens) {
-    diferencas.push(`itens do período aberto ${antes.periodo.itens} → ${depois.periodo.itens}`)
+    periodo.push(`itens do período aberto ${antes.periodo.itens} → ${depois.periodo.itens}`)
   }
-  return diferencas
+  return { licencas, periodo }
+}
+
+// Antes de escrever em nome do `poc48` (compra, cleanup, bloqueio): revenda no
+// manifesto, id do poc48 ≠ revenda e GET /client/{poc48} com name = poc48.
+export async function confirmarPoc(cliente, manifesto) {
+  if (!manifesto?.revenda?.clientId) throw new ErroDeTrava('id da revenda ausente no manifesto')
+  const idPoc = exigirIdPoc(manifesto)
+  const resposta = await cliente.requisitar('GET', `/client/${idPoc}`)
+  if (resposta.status !== 200 || dadosDe(resposta)?.name !== 'poc48') {
+    throw new ErroDeTrava(`GET /client/{poc48} não confirma o cliente poc48 (HTTP ${resposta.status}); nada foi escrito`)
+  }
+  return idPoc
 }
 
 // PUT /client/{poc48}/block com reason=Outros motivos. A spec mostra o enum entre
@@ -111,7 +125,7 @@ function removido(resposta) {
 
 // `sessao`: { manifesto, cliente, salvar, agora, pasta, dizer }. Devolve o código de saída.
 export async function limpar({ manifesto, cliente, salvar, agora, pasta, dizer }) {
-  const idPoc = exigirIdPoc(manifesto)
+  const idPoc = await confirmarPoc(cliente, manifesto)
   const instante = () => new Date(agora()).toISOString()
   const allowlist = allowlistDeCompra(manifesto)
   const idsAllowlist = new Map(Object.entries(allowlist).map(([chave, produto]) => [String(produto.productId), chave]))
@@ -137,7 +151,12 @@ export async function limpar({ manifesto, cliente, salvar, agora, pasta, dizer }
 
   if (dominio !== 'alheio') {
     for (const endereco of caixas) {
-      if ((await cliente.requisitar('GET', `/mailbox/${endereco}`)).status !== 200) continue
+      const leitura = await cliente.requisitar('GET', `/mailbox/${endereco}`)
+      if (leitura.status === 404) continue
+      if (leitura.status !== 200) {
+        falhar(`caixa ${endereco} ilegível (HTTP ${leitura.status}): não tocada`)
+        continue
+      }
       const resposta = await cliente.requisitar('DELETE', `/mailbox/${endereco}`)
       if (removido(resposta)) {
         registro.acoes.push(`DELETE /mailbox/${endereco} ${resposta.status}`)
@@ -146,7 +165,11 @@ export async function limpar({ manifesto, cliente, salvar, agora, pasta, dizer }
     }
     for (const endereco of caixas) {
       const leitura = await cliente.requisitar('GET', `/mailbox/deleted/${endereco}`)
-      if (leitura.status !== 200) continue
+      if (leitura.status === 404) continue
+      if (leitura.status !== 200) {
+        falhar(`caixa deletada ${endereco} ilegível (HTTP ${leitura.status}): não tocada`)
+        continue
+      }
       const dono = dadosDe(leitura)?.clientId ?? dadosDe(leitura)?.client?.client_id
       if (dono !== undefined && dono !== null && String(dono) !== idPoc) {
         falhar(`caixa deletada ${endereco} com dono diferente do poc48: não tocada`)
@@ -203,8 +226,11 @@ export async function limpar({ manifesto, cliente, salvar, agora, pasta, dizer }
   }
   if (dominio !== 'alheio') {
     for (const endereco of caixas) {
-      if ((await cliente.requisitar('GET', `/mailbox/${endereco}`)).status === 200) registro.restos.push(`caixa ${endereco}`)
-      if ((await cliente.requisitar('GET', `/mailbox/deleted/${endereco}`)).status === 200) registro.restos.push(`caixa deletada ${endereco}`)
+      // Só 404 conta como ausente: qualquer outro status fica como resto.
+      const ativa = await cliente.requisitar('GET', `/mailbox/${endereco}`)
+      if (ativa.status !== 404) registro.restos.push(`caixa ${endereco} (HTTP ${ativa.status})`)
+      const deletada = await cliente.requisitar('GET', `/mailbox/deleted/${endereco}`)
+      if (deletada.status !== 404) registro.restos.push(`caixa deletada ${endereco} (HTTP ${deletada.status})`)
     }
     const final = await cliente.requisitar('GET', `/domain/${DOMINIO_TESTE}`)
     if (final.status !== 404) registro.restos.push(`domínio ${DOMINIO_TESTE} (HTTP ${final.status})`)

@@ -73,7 +73,8 @@ export function criarCliente({
     ultimoEnvio = agora()
 
     const cabecalhos = { Accept: 'application/json' }
-    const opcoes = { method: metodo, headers: cabecalhos, signal: AbortSignal.timeout(tempoLimiteMs) }
+    // redirect: 'error': nenhuma credencial segue para outro host.
+    const opcoes = { method: metodo, headers: cabecalhos, redirect: 'error', signal: AbortSignal.timeout(tempoLimiteMs) }
     if (autenticado) cabecalhos.Authorization = `bearer ${token}`
     if (corpo) {
       cabecalhos['Content-Type'] = 'application/x-www-form-urlencoded'

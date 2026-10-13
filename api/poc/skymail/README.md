@@ -54,10 +54,10 @@ Leitura e utilidades (sem `--confirm`):
 Escrita (com `--confirm=<hoje>`):
 
 - `poc create-client`: `POST /client` com `name=poc48` e `taxNumber` da variável `CITMAIL_POC_TAX_NUMBER`. Fotografa antes o estoque da revenda. Só grava o id como do `poc48` se, todos juntos: id ≠ revenda, `GET /client/{id}` com `name` = `poc48` e status ativo, e 0 contratos. Recusa (colisão do CNPJ) ou divergência: para sem cancelar nada, e o responsável pergunta ao suporte; o subcomando não se repete.
-- `poc purchase-license <5gb|25gb>`: a única compra possível (`POST /client/{poc48}/product`, `product` da allowlist, `amount=1`). Exige a marca `respostaSuporteContratacao: true` no manifesto (abaixo), 5gb antes de 25gb e, antes do 25gb, o `open-period-statement` do `poc48` até R$ 8,00 e não acima do preço do 5GB. Grava `pending` antes do POST; após tempo-limite, 5xx ou queda, **nunca repete o POST**: a próxima execução só reconcilia por GET (`done` ou `absent`). Depois, exige exatamente 1 contrato novo com `amount` 1; se vier mais, `PUT amount=1` (ou cancela) e bloqueia a segunda compra; contrato não previsto também bloqueia.
+- `poc purchase-license <5gb|25gb>`: a única compra possível (`POST /client/{poc48}/product`, `product` da allowlist, `amount=1`). Exige a marca `respostaSuporteContratacao: true` no manifesto (abaixo), 5gb antes de 25gb e, antes do 25gb, o `open-period-statement` do `poc48` até R$ 8,00 e não acima do preço do 5GB. Grava `pending` antes do POST; após tempo-limite, 5xx ou queda, **nunca repete o POST**: a próxima execução só reconcilia por GET (`done` ou `absent`; com o POST aceito em 2xx, fica `pending` até o contrato aparecer). `absent` só volta a comprar com a marca `compraLiberadaPeloResponsavel: "<5gb|25gb>"` no manifesto, consumida na tentativa. Depois, exige exatamente 1 contrato novo com `amount` 1; se vier mais, `PUT amount=1` (ou cancela) e bloqueia a segunda compra; contrato não previsto também bloqueia.
 - `poc create-domain`: `POST /domain` com o `clientId` do `poc48`; logo depois `GET /domain` confere o dono (divergente: aborta **sem limpar**). Imprime o TXT de verificação.
 - `poc verify-ownership`: uma leitura de `GET /domain/{d}/property` por execução; rodar de novo, espaçado, até "confirmada".
-- `poc create-mailbox <5gb|25gb>`: cria `poc48-<produto>-<n>@novo.citmail.com.br` com senha gerada (só no manifesto), se houver licença livre (`count < amount` em `GET /client/{poc48}/product/{productId}`; sem `count`, conta as caixas do produto). No máximo 2 caixas vivas.
+- `poc create-mailbox <5gb|25gb>`: cria `poc48-<produto>-<n>@novo.citmail.com.br` com senha gerada (só no manifesto), se houver licença livre: `max(count, caixas do produto no manifesto, deletadas incluídas) < amount` em `GET /client/{poc48}/product/{productId}`. No máximo 2 caixas vivas.
 - `poc change-password <mailbox>`: senha nova gerada; a nova só sai pelo `password`.
 - `poc suspend <mailbox|domain> [--status=noaccess]` e `poc reactivate <mailbox|domain>`: caixa com `accountstatus` (`disabled` por padrão), domínio com `status=blocked|active`.
 - `poc delete-mailbox <mailbox>`: exclusão lógica e definitiva (libera a licença para o `change-quota`; mostra `amount`/`count` depois).
@@ -65,7 +65,7 @@ Escrita (com `--confirm=<hoje>`):
 - `poc feature <on|off> <mailbox> <talk|deck>`: `skybox.enabletalk` ou `skybox.enabledeck` na caixa.
 - `poc block-client`: `PUT /client/{poc48}/block` com `reason=Outros motivos` (se recusado, tenta uma vez o formato entre crases da spec).
 
-Travas comuns: o id do `poc48` vem só do manifesto (nenhum subcomando lista clientes); domínio só `novo.citmail.com.br`; caixa só `^poc48-[a-z0-9-]+@novo\.citmail\.com\.br$`; dono sempre por `GET /domain`; lista branca de método, caminho e corpo por subcomando; `confirm_purchase` recusado em todos. Toda escrita em domínio ou caixa relê contratos e período aberto do `poc48` antes e depois; qualquer variação não prevista para e chama o `cleanup`.
+Travas comuns: uma execução por vez (`manifesto.lock` com o pid); manifesto gravado por `.tmp` + rename, com a versão anterior em `manifesto.json.bak`; `purchase-license`, `cleanup` e `block-client` só escrevem depois de `GET /client/{poc48}` devolver `name` = `poc48`; o id do `poc48` vem só do manifesto (nenhum subcomando lista clientes); domínio só `novo.citmail.com.br`; caixa só `^poc48-[a-z0-9-]+@novo\.citmail\.com\.br$`; dono sempre por `GET /domain`; lista branca de método, caminho e corpo por subcomando; `confirm_purchase` recusado em todos. Toda escrita em domínio ou caixa relê contratos e período aberto do `poc48` antes e depois: variação nas licenças para e chama o `cleanup`; variação só no período aberto para com saída 3, fica gravada no manifesto e não cancela nada (comportamento real ainda não observado).
 
 ### Ordem da janela única
 
@@ -78,6 +78,18 @@ Travas comuns: o id do `poc48` vem só do manifesto (nenhum subcomando lista cli
 7. `cleanup` (saída 0 = nada sobrou); o responsável remove os registros de teste do DNS e confere `dig` e o painel.
 
 Se a sessão cair no meio, o próximo passo começa por `cleanup` ou retoma do manifesto.
+
+### Se algo parar no meio
+
+Prazo para tudo abaixo: **antes do próximo ciclo de cobrança** da Skymail (a data de renovação vem do contrato ou do suporte e é registrada na #48).
+
+- **Ctrl+C (SIGINT) ou processo morto (SIGKILL)**: o manifesto é gravado a cada passo (nunca pela metade: `.tmp` + rename; a versão anterior fica em `.bak`). Se sobrar `manifesto.lock` de um processo que já não existe, a próxima execução o retoma sozinha. Rodar de novo o mesmo subcomando ou o `cleanup`.
+- **Compra `pending`**: rodar de novo `purchase-license <produto>`; ela só lê (`GET`) e decide `done` ou `absent`, sem repetir o POST. Se continuar `pending` com o POST aceito, esperar e repetir; se demorar, o responsável confere no painel.
+- **Compra `absent`**: nada foi contratado. Nova tentativa só se o responsável decidir e gravar `compraLiberadaPeloResponsavel` no manifesto (mesmo comando de `respostaSuporteContratacao`, com o nome do produto).
+- **`DELETE` de produto recusado no `cleanup`** (`FALHA: cancelamento ... recusado`): o responsável é avisado na hora, a mensagem fica em `cancelamentosRecusados`, e o cancelamento é feito à mão (painel ou suporte), com comentário na #48 trazendo a data de renovação.
+- **`RESTA: contrato <id>` fora da allowlist**: o script não cancela produto que não comprou. O responsável descobre no painel de onde veio e cancela à mão; registrar na #48.
+- **`RESTA`/`FALHA` de caixa ou domínio com HTTP diferente de 404**: o estado não foi confirmado; rodar o `cleanup` de novo e, se persistir, conferir no painel.
+- **Saída 3 por variação no período aberto**: nada foi cancelado; o responsável olha o item novo no painel e decide entre seguir e rodar o `cleanup`.
 
 ## Estado
 

@@ -37,8 +37,19 @@ export function registrarSegredo(valor) {
   segredos.add(JSON.stringify(valor).slice(1, -1))
 }
 
+// CPF/CNPJ como veio, só dígitos e formatado (000.000.000-00 ou 00.000.000/0000-00).
+export function formasDoDocumento(valor) {
+  if (typeof valor !== 'string' || valor === '') return []
+  const digitos = valor.replace(/\D/g, '')
+  const formas = [valor, digitos]
+  if (digitos.length === 14) formas.push(digitos.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, '$1.$2.$3/$4-$5'))
+  if (digitos.length === 11) formas.push(digitos.replace(/^(\d{3})(\d{3})(\d{3})(\d{2})$/, '$1.$2.$3-$4'))
+  return [...new Set(formas)].filter((forma) => forma.length >= TAMANHO_MINIMO)
+}
+
 export function registrarSegredosDoAmbiente(ambiente = process.env) {
-  for (const nome of [...VARIAVEIS_SECRETAS, ...VARIAVEIS_SECRETAS_OPCIONAIS]) registrarSegredo(ambiente[nome])
+  for (const nome of VARIAVEIS_SECRETAS) registrarSegredo(ambiente[nome])
+  for (const forma of formasDoDocumento(ambiente.CITMAIL_POC_TAX_NUMBER)) registrarSegredo(forma)
 }
 
 export function redigir(texto) {
@@ -52,12 +63,28 @@ export function redigir(texto) {
     .replace(CAMPO_SENSIVEL, (_trecho, nome, separador, bearer = '') => `${nome}${separador}${bearer}${MASCARA}`)
 }
 
-function embrulharEscrita(fluxo) {
+// Buffer de linha: só linhas completas são redigidas e escritas, para um segredo
+// partido entre duas escritas não escapar; o resto sai na saída do processo.
+function embrulharEscrita(fluxo, processo) {
   const escreverOriginal = fluxo.write.bind(fluxo)
+  let pendente = ''
   fluxo.write = (pedaco, ...resto) => {
-    const texto = Buffer.isBuffer(pedaco) || pedaco instanceof Uint8Array ? Buffer.from(pedaco).toString('utf8') : pedaco
-    return escreverOriginal(redigir(texto), ...resto)
+    const texto = Buffer.isBuffer(pedaco) || pedaco instanceof Uint8Array ? Buffer.from(pedaco).toString('utf8') : String(pedaco)
+    pendente += texto
+    const fim = pendente.lastIndexOf('\n')
+    if (fim === -1) {
+      const aoTerminar = resto.find((item) => typeof item === 'function')
+      if (aoTerminar) queueMicrotask(() => aoTerminar())
+      return true
+    }
+    const completo = pendente.slice(0, fim + 1)
+    pendente = pendente.slice(fim + 1)
+    return escreverOriginal(redigir(completo), ...resto)
   }
+  processo.on('exit', () => {
+    if (pendente) escreverOriginal(redigir(pendente))
+    pendente = ''
+  })
 }
 
 function descreverErro(erro) {
@@ -72,8 +99,8 @@ export function instalar({ ambiente = process.env, processo = process } = {}) {
   if (instalado) return
   instalado = true
 
-  embrulharEscrita(processo.stdout)
-  embrulharEscrita(processo.stderr)
+  embrulharEscrita(processo.stdout, processo)
+  embrulharEscrita(processo.stderr, processo)
 
   processo.on('uncaughtException', (erro) => {
     processo.stderr.write(`erro não tratado: ${descreverErro(erro)}\n`)

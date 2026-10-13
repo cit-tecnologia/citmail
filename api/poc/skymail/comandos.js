@@ -1,12 +1,13 @@
 import { execFileSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync, appendFileSync } from 'node:fs'
+import { appendFileSync, chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { join, resolve, sep } from 'node:path'
 import { BASE_PADRAO, criarCliente } from './cliente.js'
 import { gerarToken } from './jwt.js'
 import {
   bloquearPoc,
+  confirmarPoc,
   dadosDe,
   fotografar,
   lerContratos,
@@ -17,7 +18,7 @@ import {
   sucesso,
   variacoes
 } from './limpeza.js'
-import { redigir, registrarSegredo, VARIAVEIS_SECRETAS, VARIAVEIS_SECRETAS_OPCIONAIS } from './redacao.js'
+import { formasDoDocumento, redigir, registrarSegredo, VARIAVEIS_SECRETAS, VARIAVEIS_SECRETAS_OPCIONAIS } from './redacao.js'
 import {
   allowlistDeCompra,
   allowlistDoEstoque,
@@ -65,6 +66,45 @@ export function pastaEstado(ambiente = process.env) {
   return ambiente.CITMAIL_POC_ESTADO ?? join(homedir(), '.local', 'state', 'citmail', 'poc48')
 }
 
+// O estado (ids reais, senhas) nunca fica dentro do repositório.
+export function exigirPastaForaDoRepositorio(pasta, executarGit) {
+  let raiz
+  try {
+    raiz = resolve(executarGit(['rev-parse', '--show-toplevel']).trim())
+  } catch {
+    return
+  }
+  const alvo = resolve(pasta)
+  if (alvo === raiz || alvo.startsWith(`${raiz}${sep}`)) throw new ErroDeTrava('CITMAIL_POC_ESTADO dentro do repositório: use uma pasta fora dele')
+}
+
+// Uma execução por vez: arquivo de lock com o pid; outro vivo → recusa; lock de
+// processo morto é retomado.
+export function travarExecucao(pasta) {
+  const arquivo = join(pasta, 'manifesto.lock')
+  for (let tentativa = 0; tentativa < 2; tentativa++) {
+    try {
+      writeFileSync(arquivo, `${process.pid}\n`, { flag: 'wx', mode: 0o600 })
+      return () => rmSync(arquivo, { force: true })
+    } catch (erro) {
+      if (erro.code !== 'EEXIST') throw erro
+      const pid = Number(readFileSync(arquivo, 'utf8').trim())
+      if (Number.isInteger(pid) && pid > 0 && processoVivo(pid)) throw new ErroDeTrava(`outra execução da PoC em andamento (pid ${pid})`)
+      rmSync(arquivo, { force: true })
+    }
+  }
+  throw new ErroDeTrava('não foi possível obter o lock do manifesto')
+}
+
+function processoVivo(pid) {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (erro) {
+    return erro.code === 'EPERM'
+  }
+}
+
 // Pasta 700 e arquivos 600, com modo explícito também quando já existiam.
 export function prepararPasta(pasta) {
   mkdirSync(pasta, { recursive: true, mode: 0o700 })
@@ -82,8 +122,22 @@ export function lerManifesto(pasta) {
   return existsSync(arquivo) ? JSON.parse(readFileSync(arquivo, 'utf8')) : {}
 }
 
+// Gravação atômica: escreve em .tmp e renomeia; a versão anterior fica em .bak.
 export function gravarManifesto(pasta, manifesto) {
-  gravarPrivado(join(pasta, 'manifesto.json'), `${JSON.stringify(manifesto, null, 2)}\n`)
+  const arquivo = join(pasta, 'manifesto.json')
+  const temporario = `${arquivo}.tmp`
+  gravarPrivado(temporario, `${JSON.stringify(manifesto, null, 2)}\n`)
+  if (existsSync(arquivo)) {
+    copyFileSync(arquivo, `${arquivo}.bak`)
+    chmodSync(`${arquivo}.bak`, 0o600)
+  }
+  renameSync(temporario, arquivo)
+}
+
+function exigirBase(manifesto) {
+  const base = manifesto.base ?? BASE_PADRAO
+  if (base !== BASE_PADRAO && base !== BASE_SEM_V1) throw new ErroDeTrava('base do manifesto fora das duas da Skymail')
+  return base
 }
 
 // Data local de hoje (AAAA-MM-DD), a que `--confirm` precisa repetir.
@@ -145,6 +199,7 @@ function contextoDasTravas(manifesto) {
   return {
     idPoc: manifesto.poc48?.clientId,
     idRevenda: manifesto.revenda?.clientId,
+    idNovo: manifesto.criacaoCliente?.clientIdDevolvido,
     allowlist: Object.values(allowlistDeCompra(manifesto)).map((produto) => produto.productId)
   }
 }
@@ -163,7 +218,7 @@ function abrirSessao(subcomando, dependencias, manifesto = lerManifesto(dependen
   for (const [chave, produto] of Object.entries(allowlistDeCompra(manifesto))) log.marcador(produto.productId, `<productId-${chave}>`)
 
   const cliente = criarCliente({
-    base: manifesto.base ?? BASE_PADRAO,
+    base: exigirBase(manifesto),
     usuario: ambiente.CITMAIL_ADMIN_USERNAME,
     senha: ambiente.CITMAIL_ADMIN_PASSWORD,
     chavePrivada: ambiente.CITMAIL_PRIVATE_KEY,
@@ -210,7 +265,7 @@ function leitura(resposta) {
 export async function dryRun({ opcoes, ambiente, pasta, fetch, agora, dormir, escreverSaida }) {
   const manifesto = lerManifesto(pasta)
   // id da revenda: --revenda, ou ID_CLIENTE (no arquivo de credenciais ou no ambiente), ou o manifesto
-  const revenda = opcoes.revenda ?? process.env.ID_CLIENTE ?? manifesto.revenda?.clientId
+  const revenda = opcoes.revenda ?? ambiente.ID_CLIENTE ?? manifesto.revenda?.clientId
   if (!revenda || !/^[A-Za-z0-9-]+$/.test(String(revenda))) {
     throw new ErroDeTrava('informe o id do cliente da revenda (a própria CIT) com --revenda=<id> ou ID_CLIENTE; ele fica no manifesto')
   }
@@ -228,11 +283,11 @@ export async function dryRun({ opcoes, ambiente, pasta, fetch, agora, dormir, es
       fetch,
       agora,
       dormir,
-      autorizar: (metodo, caminho, corpo) => verificarRequisicao('dry-run', metodo, caminho, corpo),
+      autorizar: (metodo, caminho, corpo) => verificarRequisicao('dry-run', metodo, caminho, corpo, { idRevenda: revenda, idPoc }),
       registrar: ({ metodo, caminho, status, ms, resumo }) => log.escrever(`${metodo} ${caminho} ${status} ${ms}ms ${resumo}`)
     })
 
-  let base = manifesto.base ?? BASE_PADRAO
+  let base = exigirBase(manifesto)
   let cliente = montar(base)
   try {
     await cliente.login()
@@ -292,13 +347,20 @@ async function vigiada(sessao, escrita) {
   const antes = await fotografar(cliente, idPoc, agora)
   const codigo = await escrita()
   const depois = await fotografar(cliente, idPoc, agora)
-  const diferencas = variacoes(antes, depois)
-  manifesto.escritas = [...(manifesto.escritas ?? []), { subcomando: sessao.subcomando, antes, depois, diferencas }]
+  const { licencas, periodo } = variacoes(antes, depois)
+  manifesto.escritas = [...(manifesto.escritas ?? []), { subcomando: sessao.subcomando, antes, depois, licencas, periodo }]
   sessao.salvar()
-  if (diferencas.length === 0) return codigo
-  sessao.dizer(`variação não prevista em contratos/período aberto: ${diferencas.join('; ')}; chamando cleanup`)
-  await sessao.limparAgora()
-  return 3
+  if (licencas.length > 0) {
+    sessao.dizer(`variação não prevista nas licenças do poc48: ${licencas.join('; ')}; chamando cleanup`)
+    await sessao.limparAgora()
+    return 3
+  }
+  if (periodo.length > 0) {
+    // Comportamento real do período aberto ainda não observado: avisa e para, sem cancelar nada.
+    sessao.dizer(`variação no período aberto do poc48: ${periodo.join('; ')}; gravada no manifesto; avise o responsável (nada foi cancelado)`)
+    return 3
+  }
+  return codigo
 }
 
 function exigirConferido(manifesto) {
@@ -350,7 +412,7 @@ async function criarClientePoc(sessao, { ambiente }) {
   if (!/^(\d{11}|\d{14})$/.test(taxNumber)) {
     throw new ErroDeTrava('CITMAIL_POC_TAX_NUMBER ausente ou inválida (11 ou 14 dígitos) no arquivo de credenciais')
   }
-  registrarSegredo(taxNumber)
+  for (const forma of formasDoDocumento(taxNumber)) registrarSegredo(forma)
 
   const estoque = await cliente.requisitar('GET', `/client/${revenda}/product`)
   if (estoque.status !== 200 || !Array.isArray(dadosDe(estoque))) {
@@ -372,6 +434,8 @@ async function criarClientePoc(sessao, { ambiente }) {
     return 1
   }
   sessao.log.marcador(id, '<clientId-poc>')
+  manifesto.criacaoCliente.clientIdDevolvido = String(id)
+  sessao.salvar()
 
   const motivos = []
   if (String(id) === String(revenda)) motivos.push('id devolvido igual ao da revenda')
@@ -421,9 +485,16 @@ async function conferirCompra(sessao, chave) {
   const outros = depois.contratos.filter((item) => String(item.productId) !== productId && antes.get(String(item.productId)) !== Number(item.amount))
 
   if (!doProduto && outros.length === 0) {
+    // POST aceito (2xx) e contrato ainda não visível: continua pending (nunca absent).
+    if (compra.post && compra.post.status >= 200 && compra.post.status < 300) {
+      compra.estado = 'pending'
+      sessao.salvar()
+      sessao.dizer(`compra de ${chave} aceita (HTTP ${compra.post.status}) mas ainda ausente no GET; fica pending: rode de novo mais tarde (só GET)`)
+      return 1
+    }
     compra.estado = 'absent'
     sessao.salvar()
-    sessao.dizer(`compra de ${chave} ausente em GET /client/{poc48}/product; nova tentativa só com nova autorização do responsável`)
+    sessao.dizer(`compra de ${chave} ausente em GET /client/{poc48}/product; nova tentativa só com compraLiberadaPeloResponsavel: "${chave}" no manifesto`)
     return 1
   }
   compra.estado = doProduto ? 'done' : 'absent'
@@ -432,6 +503,13 @@ async function conferirCompra(sessao, chave) {
     manifesto.comprasBloqueadas = compra.anomalia
     sessao.salvar()
     sessao.dizer(`PARE: ${compra.anomalia}; avise o responsável; a segunda compra está bloqueada`)
+    return 1
+  }
+  if (doProduto.amount === undefined || doProduto.amount === null || !Number.isFinite(Number(doProduto.amount))) {
+    compra.anomalia = 'amount ausente na resposta'
+    manifesto.comprasBloqueadas = compra.anomalia
+    sessao.salvar()
+    sessao.dizer(`PARE: ${compra.anomalia}; nada foi ajustado; avise o responsável; a segunda compra está bloqueada`)
     return 1
   }
   if (Number(doProduto.amount) !== 1) {
@@ -460,7 +538,7 @@ async function comprarLicenca(sessao, { posicionais }) {
   const { manifesto, cliente } = sessao
   const chave = posicionais[0]
   if (!Object.hasOwn(PRODUTOS_DA_ALLOWLIST, chave)) throw new ErroDeTrava(`produto fora da allowlist de compra: ${chave} (use 5gb ou 25gb)`)
-  const idPoc = exigirIdPoc(manifesto)
+  const idPoc = await confirmarPoc(cliente, manifesto)
   if (manifesto.compras?.[chave]?.estado === 'pending') {
     sessao.dizer(`compra de ${chave} pendente: reconciliando só por GET (o POST não é repetido)`)
     return conferirCompra(sessao, chave)
@@ -476,6 +554,7 @@ async function comprarLicenca(sessao, { posicionais }) {
   if (chave === '25gb') exigirTeto(antes.periodo, allowlistDeCompra(manifesto)['5gb'])
 
   manifesto.compras = { ...manifesto.compras, [chave]: { estado: 'pending', productId: produto.productId, em: sessao.instante(), antes } }
+  if (manifesto.compraLiberadaPeloResponsavel === chave) delete manifesto.compraLiberadaPeloResponsavel
   sessao.salvar()
   let resposta
   try {
@@ -525,6 +604,11 @@ async function criarDominio(sessao) {
       throw new ErroDeTrava(`não foi possível ler o domínio (HTTP ${atual.status})`)
     }
     manifesto.dominio.estado = 'created'
+    const registrada = manifesto.dominio.verificacao
+    if (registrada?.value && registrada.status >= 200 && registrada.status < 300) {
+      sessao.dizer(`domínio ${DOMINIO_TESTE} do poc48; TXT já registrado: ${registrada.type ?? 'TXT'} ${registrada.key} = ${registrada.value}`)
+      return 0
+    }
     const propriedade = await cliente.requisitar('POST', `/domain/${DOMINIO_TESTE}/property?clientId=${idPoc}`, { corpo: { clientId: idPoc } })
     const { type, key, value } = dadosDe(propriedade) ?? {}
     manifesto.dominio.verificacao = { status: propriedade.status, type, key, value }
@@ -573,7 +657,10 @@ async function criarCaixa(sessao, { posicionais }) {
   if (manifesto.caixas.filter((caixa) => VIVAS.includes(caixa.estado)).length >= LIMITE_CAIXAS_VIVAS) {
     throw new ErroDeTrava(`limite de ${LIMITE_CAIXAS_VIVAS} caixas vivas atingido`)
   }
-  const sequencia = manifesto.caixas.filter((caixa) => caixa.produto === chave).length + 1
+  // Endereço nunca repetido: o primeiro número livre entre todos os já registrados.
+  const usados = new Set(manifesto.caixas.map((caixa) => caixa.endereco))
+  let sequencia = 1
+  while (usados.has(`${NOME_POC}-${chave}-${sequencia}@${DOMINIO_TESTE}`)) sequencia++
   const endereco = exigirCaixaTeste(`${NOME_POC}-${chave}-${sequencia}@${DOMINIO_TESTE}`)
 
   return vigiada(sessao, async () => {
@@ -749,7 +836,7 @@ async function excluirCaixa(sessao, { posicionais }) {
 
 async function bloquearCliente(sessao) {
   const { manifesto, cliente, agora } = sessao
-  exigirIdPoc(manifesto)
+  await confirmarPoc(cliente, manifesto)
   const resultado = await bloquearPoc(cliente, manifesto, agora)
   sessao.salvar()
   sessao.dizer(`block-client (reason=Outros motivos, formato ${manifesto.poc48.bloqueio.formato}): HTTP ${resultado.status} ${resultado.mensagem}`)
@@ -787,8 +874,7 @@ function contarOcorrencias(texto, valor) {
 // as senhas de caixa do manifesto (atuais, anteriores e pendentes).
 function valoresProcurados(ambiente, manifesto) {
   const valores = [...VARIAVEIS_SECRETAS, ...VARIAVEIS_SECRETAS_OPCIONAIS].map((nome) => ambiente[nome]).filter((valor) => valor && valor.length >= 3)
-  const cnpj = String(ambiente.CITMAIL_POC_TAX_NUMBER ?? '').replace(/\D/g, '')
-  if (cnpj.length >= 3) valores.push(cnpj)
+  valores.push(...formasDoDocumento(ambiente.CITMAIL_POC_TAX_NUMBER))
   for (const jti of manifesto.jtisEmitidos ?? []) {
     valores.push(jti)
     if (ambiente.CITMAIL_PRIVATE_KEY) valores.push(gerarToken(jti, ambiente.CITMAIL_PRIVATE_KEY))
@@ -860,14 +946,20 @@ export async function executar(argumentos, {
   if (ESCRITAS.includes(subcomando) && opcoes.confirm !== hojeLocal(agora())) {
     throw new ErroDeTrava(`${subcomando} escreve na conta real: exige --confirm=${hojeLocal(agora())} (data de hoje) e a autorização do responsável`)
   }
+  exigirPastaForaDoRepositorio(pastaEstado(ambiente), executarGit)
   const pasta = prepararPasta(pastaEstado(ambiente))
-  if (subcomando === 'dry-run') return dryRun({ opcoes, ambiente, pasta, fetch, agora, dormir, escreverSaida })
   if (subcomando === 'check-secrets') return verificarSegredos({ posicionais, ambiente, pasta, executarGit, escreverSaida })
   if (subcomando === 'password') return mostrarSenha({ posicionais, pasta, tty, escreverSaida })
-  const sessao = abrirSessao(subcomando, { pasta, ambiente, fetch, agora, dormir, escreverSaida })
+  const destravar = travarExecucao(pasta)
   try {
-    return await ACOES[subcomando](sessao, { posicionais, opcoes, ambiente })
+    if (subcomando === 'dry-run') return await dryRun({ opcoes, ambiente, pasta, fetch, agora, dormir, escreverSaida })
+    const sessao = abrirSessao(subcomando, { pasta, ambiente, fetch, agora, dormir, escreverSaida })
+    try {
+      return await ACOES[subcomando](sessao, { posicionais, opcoes, ambiente })
+    } finally {
+      sessao.salvar()
+    }
   } finally {
-    sessao.salvar()
+    destravar()
   }
 }

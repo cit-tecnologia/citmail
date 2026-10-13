@@ -8,7 +8,7 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, wr
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { MASCARA, redigir, registrarSegredo } from '../poc/skymail/redacao.js';
+import { formasDoDocumento, MASCARA, redigir, registrarSegredo } from '../poc/skymail/redacao.js';
 import { assinarHS256, gerarToken } from '../poc/skymail/jwt.js';
 import { BASE_PADRAO, criarCliente, esperaDoReset } from '../poc/skymail/cliente.js';
 import {
@@ -27,7 +27,7 @@ import {
   verificarRequisicao,
 } from '../poc/skymail/travas.js';
 import { variacoes } from '../poc/skymail/limpeza.js';
-import { executar, hojeLocal } from '../poc/skymail/comandos.js';
+import { executar, hojeLocal, SUBCOMANDOS } from '../poc/skymail/comandos.js';
 
 const PASTA_API = join(dirname(fileURLToPath(import.meta.url)), '..');
 const REDACAO = pathToFileURL(join(PASTA_API, 'poc', 'skymail', 'redacao.js')).href;
@@ -63,7 +63,7 @@ function relogioFalso() {
 function fetchFalso(responder) {
   const chamadas = [];
   const falso = async (url, opcoes = {}) => {
-    const chamada = { url, metodo: opcoes.method, cabecalhos: opcoes.headers ?? {}, corpo: opcoes.body };
+    const chamada = { url, metodo: opcoes.method, cabecalhos: opcoes.headers ?? {}, corpo: opcoes.body, redirect: opcoes.redirect };
     chamadas.push(chamada);
     return responder(chamada, chamadas.length);
   };
@@ -338,9 +338,12 @@ test('CA9: dono de caixa é lido do domínio (GET /domain/{d}.clientId) e dono a
 });
 
 test('CA9: lista branca do dry-run recusa GET /client, escrita, domínio alheio e confirm_purchase', () => {
-  verificarRequisicao('dry-run', 'GET', '/client/7/product');
-  verificarRequisicao('dry-run', 'GET', '/cloud/billing?client=7');
-  verificarRequisicao('dry-run', 'GET', '/domain/novo.citmail.com.br/mail-products');
+  const contextoDry = { idRevenda: '7' };
+  verificarRequisicao('dry-run', 'GET', '/client/7/product', null, contextoDry);
+  verificarRequisicao('dry-run', 'GET', '/cloud/billing?client=7', null, contextoDry);
+  verificarRequisicao('dry-run', 'GET', '/domain/novo.citmail.com.br/mail-products', null, contextoDry);
+  // id fora da revenda e do poc48 não é lido
+  assert.throws(() => verificarRequisicao('dry-run', 'GET', '/client/8/product', null, contextoDry), /fora da lista branca/);
   for (const [metodo, caminho] of [
     ['GET', '/client'],
     ['GET', '/client?page=2'],
@@ -349,7 +352,7 @@ test('CA9: lista branca do dry-run recusa GET /client, escrita, domínio alheio 
     ['GET', '/domain/citmail.com.br'],
     ['DELETE', '/mailbox/poc48-a@novo.citmail.com.br'],
   ]) {
-    assert.throws(() => verificarRequisicao('dry-run', metodo, caminho), /fora da lista branca/);
+    assert.throws(() => verificarRequisicao('dry-run', metodo, caminho, null, contextoDry), /fora da lista branca/);
   }
   assert.throws(() => verificarRequisicao('dry-run', 'POST', '/auth/login', { CONFIRM_PURCHASE: '1' }), /confirm_purchase/);
   assert.throws(() => verificarRequisicao('create-group', 'POST', '/group'), /sem lista branca/);
@@ -434,7 +437,7 @@ test('CA8: check-secrets conta 0 em texto limpo e > 0 com segredo fictício, sem
   const sujo = join(raiz, 'sujo.txt');
   writeFileSync(limpo, 'nada aqui\n');
   writeFileSync(sujo, `vazou ${encodeURIComponent(SENHA_FICTICIA)} e ${JTI_FICTICIO}\n`);
-  const pasta = join(raiz, 'estado');
+  const pasta = join(pastaTemporaria(t), 'estado');
   const opcoes = (saida) => ({
     ambiente: { ...AMBIENTE_FICTICIO, CITMAIL_POC_ESTADO: pasta },
     executarGit: (argumentos) => (argumentos[0] === 'rev-parse' ? `${raiz}\n` : 'limpo.txt\napagado.txt\n'),
@@ -500,7 +503,7 @@ function manifestoPronto(extras = {}) {
 // uma rota (falhas e anomalias).
 function skymailFalsa({ sobrescrever = () => null, semCount = false, multiplicador = 1, donoDoDominio } = {}) {
   const estado = {
-    clientes: new Map([[REVENDA, { name: 'CIT', client_status: 'ACTIVE' }]]),
+    clientes: new Map([[REVENDA, { name: 'CIT', client_status: 'ACTIVE' }], [POC, { name: 'poc48', client_status: 'ACTIVE' }]]),
     contratos: new Map([
       [REVENDA, new Map([[P5, { amount: 17, total: 51, name: 'SkyMail 5GB' }], [P25, { amount: 1, total: 5, name: 'SkyMail 25GB' }]])],
       [POC, new Map()],
@@ -694,7 +697,10 @@ test('CA9: trava de licença usa count < amount; sem count, conta as caixas poc4
   assert.equal(licencaLivre({ amount: 1 }, { caixasDoProduto: 0 }).livre, true);
   assert.equal(licencaLivre({ amount: 1 }, { caixasDoProduto: 1 }).livre, false);
   assert.equal(licencaLivre({ amount: 1 }).livre, false);
-  assert.throws(() => exigirLicencaLivre({ amount: 2, count: 2 }, '5gb'), /sem licença livre do produto 5gb \(count 2 >= amount 2\)/);
+  // caixa deletada no manifesto conta mesmo se `count` disser 0: max(count, caixas)
+  assert.equal(licencaLivre({ amount: 1, count: 0 }, { caixasDoProduto: 1 }).livre, false);
+  assert.equal(licencaLivre({ amount: 2, count: 1 }, { caixasDoProduto: 0 }).livre, true);
+  assert.throws(() => exigirLicencaLivre({ amount: 2, count: 2 }, '5gb'), /sem licença livre do produto 5gb \(max\(count 2, caixas poc48 -\) = 2 >= amount 2\)/);
 });
 
 test('compra: allowlist pelo nome exato e único no estoque; pré-condições e teto', () => {
@@ -726,11 +732,12 @@ test('compra: allowlist pelo nome exato e único no estoque; pré-condições e 
 
 test('fotografia: contrato novo, amount diferente e item novo no período aberto são variação', () => {
   const base = { contratos: [{ productId: 55, amount: 1 }], periodo: { total: 3, itens: 1 } };
-  assert.deepEqual(variacoes(base, base), []);
-  assert.equal(variacoes(base, { ...base, contratos: [...base.contratos, { productId: 9, amount: 1 }] }).length, 1);
-  assert.equal(variacoes(base, { ...base, contratos: [{ productId: 55, amount: 2 }] }).length, 1);
-  assert.equal(variacoes(base, { ...base, periodo: { total: 4, itens: 2 } }).length, 2);
-  assert.equal(variacoes(base, { ...base, periodo: { total: null, itens: null } }).length, 1);
+  assert.deepEqual(variacoes(base, base), { licencas: [], periodo: [] });
+  assert.equal(variacoes(base, { ...base, contratos: [...base.contratos, { productId: 9, amount: 1 }] }).licencas.length, 1);
+  assert.equal(variacoes(base, { ...base, contratos: [{ productId: 55, amount: 2 }] }).licencas.length, 1);
+  assert.deepEqual(variacoes(base, { ...base, periodo: { total: 4, itens: 2 } }).licencas, []);
+  assert.equal(variacoes(base, { ...base, periodo: { total: 4, itens: 2 } }).periodo.length, 2);
+  assert.equal(variacoes(base, { ...base, periodo: { total: null, itens: null } }).periodo.length, 1);
 });
 
 test('CA9: escrita sem --confirm de hoje é recusada antes de qualquer chamada', async (t) => {
@@ -860,7 +867,7 @@ test('purchase-license: pending sem contrato no GET vira absent, sem POST', asyn
   const c = cenario(t, { manifesto: manifestoPronto({ compras: { '5gb': { estado: 'pending', productId: 55, antes: { contratos: [] } } } }) });
   const { codigo, saida } = await c.rodar(['purchase-license', '5gb', c.confirmar]);
   assert.equal(codigo, 1);
-  assert.match(saida, /ausente.*nova autorização/);
+  assert.match(saida, /ausente.*compraLiberadaPeloResponsavel/);
   assert.equal(c.escritas().length, 0);
   assert.equal(c.lerManifestoAtual().compras['5gb'].estado, 'absent');
 });
@@ -963,13 +970,13 @@ test('create-mailbox: sem contrato do produto ou com count >= amount, recusa sem
   cheio.estado.contratos.get(POC).set(P5, { amount: 1 });
   cheio.estado.caixas.set(`poc48-x@${DOMINIO}`, { accounttype: P5 });
   const d = cenario(t, { manifesto: manifestoPronto(), servidor: cheio });
-  assert.match((await d.rodar(['create-mailbox', '5gb', d.confirmar])).erro.message, /count 1 >= amount 1/);
+  assert.match((await d.rodar(['create-mailbox', '5gb', d.confirmar])).erro.message, /= 1 >= amount 1/);
 
   const semCount = servidorComDominio({ semCount: true });
   semCount.estado.contratos.get(POC).set(P5, { amount: 1 });
   const caixaAntiga = { endereco: `poc48-5gb-1@${DOMINIO}`, produto: '5gb', estado: 'deleted' };
   const e = cenario(t, { manifesto: manifestoPronto({ caixas: [caixaAntiga] }), servidor: semCount });
-  assert.match((await e.rodar(['create-mailbox', '5gb', e.confirmar])).erro.message, /caixas poc48 1 >= amount 1/);
+  assert.match((await e.rodar(['create-mailbox', '5gb', e.confirmar])).erro.message, /count -, caixas poc48 1\) = 1 >= amount 1/);
   for (const cen of [c, d, e]) assert.equal(cen.escritas().length, 0);
 });
 
@@ -1000,10 +1007,10 @@ test('create-mailbox: cria poc48-5gb-1 com licença livre; senha só no manifest
   assert.equal(c.lerManifestoAtual().latencias.length, 1);
 });
 
-test('create-mailbox: variação não prevista nos contratos → para e chama o cleanup (saída 3)', async (t) => {
+test('create-mailbox: variação nas licenças do poc48 → para e chama o cleanup (saída 3)', async (t) => {
   const servidor = servidorComDominio({
     sobrescrever: ({ metodo, caminho, estado }) => {
-      if (metodo === 'POST' && caminho === '/mailbox') estado.periodo.items.push({ produto: 'cobrança silenciosa' });
+      if (metodo === 'POST' && caminho === '/mailbox') estado.contratos.get(POC).set('99', { amount: 1 });
       return null;
     },
   });
@@ -1011,9 +1018,25 @@ test('create-mailbox: variação não prevista nos contratos → para e chama o 
   const c = cenario(t, { manifesto: manifestoPronto(), servidor });
   const { codigo, saida } = await c.rodar(['create-mailbox', '5gb', c.confirmar]);
   assert.equal(codigo, 3);
-  assert.match(saida, /variação não prevista.*chamando cleanup/);
+  assert.match(saida, /variação não prevista nas licenças.*chamando cleanup/);
   assert.ok(c.escritas().map(rota).includes(`DELETE /mailbox/${CAIXA_5}`));
   assert.ok(c.escritas().map(rota).includes(`DELETE /client/${POC}/product/${P5}`));
+});
+
+test('create-mailbox: item novo só no período aberto → avisa, grava e sai 3, sem cleanup', async (t) => {
+  const servidor = servidorComDominio({
+    sobrescrever: ({ metodo, caminho, estado }) => {
+      if (metodo === 'POST' && caminho === '/mailbox') estado.periodo.items.push({ produto: 'uso' });
+      return null;
+    },
+  });
+  servidor.estado.contratos.get(POC).set(P5, { amount: 1 });
+  const c = cenario(t, { manifesto: manifestoPronto(), servidor });
+  const { codigo, saida } = await c.rodar(['create-mailbox', '5gb', c.confirmar]);
+  assert.equal(codigo, 3);
+  assert.match(saida, /variação no período aberto.*nada foi cancelado/);
+  assert.deepEqual(c.escritas().map(rota), ['POST /mailbox']);
+  assert.equal(c.lerManifestoAtual().escritas.at(-1).periodo.length, 1);
 });
 
 test('change-quota: sem licença livre do produto de destino, recusa sem PUT', async (t) => {
@@ -1150,7 +1173,7 @@ test('CA8: check-secrets procura também senhas de caixa e o CNPJ do poc48; reda
   const senhaDaCaixa = ['Zz', '9!', 'q'].join('');
   const sujo = join(raiz, 'sujo.txt');
   writeFileSync(sujo, `caixa ${senhaDaCaixa} e documento ${CNPJ_FICTICIO}\n`);
-  const pasta = join(raiz, 'estado');
+  const pasta = join(pastaTemporaria(t), 'estado');
   mkdirSync(pasta);
   writeFileSync(join(pasta, 'manifesto.json'), JSON.stringify({ caixas: [{ senhasAnteriores: [senhaDaCaixa] }] }));
   let saida = '';
@@ -1162,4 +1185,219 @@ test('CA8: check-secrets procura também senhas de caixa e o CNPJ do poc48; reda
   assert.equal(codigo, 1);
   assert.match(saida, /2 ocorrência\(s\)/);
   assert.ok(!redigir(`{"taxNumber":"${CNPJ_FICTICIO}"}`).includes(CNPJ_FICTICIO));
+});
+
+// --- Revisão do passo 1c ---
+
+test('revisão: todo subcomando que chama a API tem lista branca (delete-mailbox incluído)', () => {
+  for (const subcomando of SUBCOMANDOS.filter((nome) => !['check-secrets', 'password'].includes(nome))) {
+    assert.ok(CAMINHOS_PERMITIDOS[subcomando], `${subcomando} sem lista branca`);
+  }
+  verificarRequisicao('delete-mailbox', 'DELETE', `/mailbox/deleted/${CAIXA_5}`, null, CONTEXTO);
+  assert.throws(() => verificarRequisicao('delete-mailbox', 'DELETE', `/mailbox/joao@${DOMINIO}`, null, CONTEXTO), /fora da lista branca/);
+});
+
+test('revisão: purchase-license, cleanup e block-client confirmam GET /client/{poc48} com name poc48 antes de escrever', async (t) => {
+  const outro = () => skymailFalsa({
+    sobrescrever: ({ caminho }) => (caminho === `/client/${POC}` ? respostaJson(200, { success: true, data: { name: 'Cliente Real' } }) : null),
+  });
+  for (const argumentos of [['purchase-license', '5gb'], ['cleanup'], ['block-client']]) {
+    const c = cenario(t, { manifesto: manifestoPronto(), servidor: outro() });
+    const { erro } = await c.rodar([...argumentos, c.confirmar]);
+    assert.match(erro.message, /não confirma o cliente poc48/, argumentos[0]);
+    assert.equal(c.escritas().length, 0);
+  }
+  const semRevenda = cenario(t, { manifesto: manifestoPronto({ revenda: undefined }) });
+  assert.match((await semRevenda.rodar(['cleanup'])).erro.message, /revenda ausente/);
+  assert.equal(semRevenda.servidor.fetch.chamadas.length, 0);
+});
+
+test('revisão: POST da compra 2xx com contrato ainda invisível fica pending; absent só volta com a marca do responsável', async (t) => {
+  let posts = 0;
+  const servidor = skymailFalsa({
+    sobrescrever: ({ metodo, caminho }) => {
+      if (metodo !== 'POST' || caminho !== `/client/${POC}/product`) return null;
+      posts++;
+      return respostaJson(201, { success: true, data: {} });
+    },
+  });
+  const c = cenario(t, { manifesto: manifestoPronto(), servidor });
+  assert.equal((await c.rodar(['purchase-license', '5gb', c.confirmar])).codigo, 1);
+  assert.equal(c.lerManifestoAtual().compras['5gb'].estado, 'pending');
+  const segunda = await c.rodar(['purchase-license', '5gb', c.confirmar]);
+  assert.match(segunda.saida, /fica pending/);
+  assert.equal(posts, 1);
+
+  const ausente = manifestoPronto({ compras: { '5gb': { estado: 'absent', productId: 55 } } });
+  const d = cenario(t, { manifesto: ausente });
+  assert.match((await d.rodar(['purchase-license', '5gb', d.confirmar])).erro.message, /compraLiberadaPeloResponsavel/);
+  assert.equal(d.escritas().length, 0);
+  const liberado = cenario(t, { manifesto: { ...ausente, compraLiberadaPeloResponsavel: '5gb' } });
+  assert.equal((await liberado.rodar(['purchase-license', '5gb', liberado.confirmar])).codigo, 0);
+  assert.equal(liberado.lerManifestoAtual().compraLiberadaPeloResponsavel, undefined);
+});
+
+test('revisão: amount ausente na resposta da compra → para sem PUT e bloqueia a segunda', async (t) => {
+  const c = cenario(t, { manifesto: manifestoPronto(), servidor: skymailFalsa({ multiplicador: NaN }) });
+  const { codigo, saida } = await c.rodar(['purchase-license', '5gb', c.confirmar]);
+  assert.equal(codigo, 1);
+  assert.match(saida, /amount ausente/);
+  assert.deepEqual(c.escritas().map(rota), [`POST /client/${POC}/product`]);
+  assert.ok(c.lerManifestoAtual().comprasBloqueadas);
+});
+
+test('revisão: cleanup só trata 404 como ausente; outro status vira FALHA/RESTA e a checagem não diz 0', async (t) => {
+  const servidor = servidorSujo({
+    sobrescrever: ({ metodo, caminho }) => (metodo === 'GET' && caminho === `/mailbox/${CAIXA_5}` ? respostaJson(500, { success: false }) : null),
+  });
+  const c = cenario(t, { manifesto: MANIFESTO_SUJO(), servidor });
+  const { codigo, saida } = await c.rodar(['cleanup']);
+  assert.equal(codigo, 1);
+  assert.ok(!c.escritas().map(rota).includes(`DELETE /mailbox/${CAIXA_5}`));
+  assert.match(saida, /FALHA: caixa poc48-5gb-1@novo\.citmail\.com\.br ilegível \(HTTP 500\)/);
+  assert.match(saida, /RESTA: caixa poc48-5gb-1@novo\.citmail\.com\.br \(HTTP 500\)/);
+  assert.doesNotMatch(saida, /0 recursos de teste restantes/);
+});
+
+test('revisão: manifesto gravado por .tmp + rename com .bak 600; lock recusa outra execução viva', async (t) => {
+  const c = cenario(t, { manifesto: manifestoPronto() });
+  await c.rodar(['block-client', c.confirmar]);
+  const arquivos = readdirSync(c.pasta);
+  assert.ok(arquivos.includes('manifesto.json.bak'));
+  assert.ok(!arquivos.includes('manifesto.json.tmp'));
+  assert.ok(!arquivos.includes('manifesto.lock'));
+  assert.equal(statSync(join(c.pasta, 'manifesto.json.bak')).mode & 0o777, 0o600);
+
+  writeFileSync(join(c.pasta, 'manifesto.lock'), `${process.pid}\n`);
+  const antes = c.servidor.fetch.chamadas.length;
+  assert.match((await c.rodar(['cleanup'])).erro.message, /outra execução/);
+  assert.equal(c.servidor.fetch.chamadas.length, antes);
+
+  const morto = spawnSync(process.execPath, ['-e', '']).pid;
+  writeFileSync(join(c.pasta, 'manifesto.lock'), `${morto}\n`);
+  assert.equal((await c.rodar(['cleanup'])).codigo, 0);
+  assert.ok(!readdirSync(c.pasta).includes('manifesto.lock'));
+});
+
+test('revisão: base do manifesto fora das duas da Skymail é recusada; fetch sem seguir redirecionamento', async (t) => {
+  const c = cenario(t, { manifesto: manifestoPronto({ base: 'https://exemplo.invalid/v1' }) });
+  assert.match((await c.rodar(['cleanup'])).erro.message, /base do manifesto/);
+  assert.equal(c.servidor.fetch.chamadas.length, 0);
+
+  const d = cenario(t, { manifesto: manifestoPronto() });
+  await d.rodar(['block-client', d.confirmar]);
+  assert.ok(d.servidor.fetch.chamadas.every((chamada) => chamada.redirect === 'error'));
+});
+
+test('revisão: CNPJ formatado também é segredo; segredo partido entre duas escritas não escapa', () => {
+  const formatado = '11.222.333/0001-81';
+  assert.deepEqual(formasDoDocumento(formatado), [formatado, CNPJ_FICTICIO]);
+  assert.ok(formasDoDocumento(CNPJ_FICTICIO).includes(formatado));
+
+  const resultado = rodarFilho(
+    `import { instalar } from ${JSON.stringify(REDACAO)};
+     instalar();
+     const s = process.env.CITMAIL_ADMIN_PASSWORD;
+     process.stdout.write('a ' + s.slice(0, 4));
+     process.stdout.write(s.slice(4) + ' b\\n');
+     process.stdout.write('doc ' + ${JSON.stringify(formatado)} + ' sem fim de linha');`,
+    { ...AMBIENTE_FICTICIO, CITMAIL_POC_TAX_NUMBER: CNPJ_FICTICIO },
+  );
+  assert.equal(resultado.status, 0);
+  assert.ok(!resultado.stdout.includes(SENHA_FICTICIA));
+  assert.ok(!resultado.stdout.includes(formatado));
+  assert.match(resultado.stdout, /a \[redigido\] b\ndoc \[redigido\] sem fim de linha/);
+});
+
+test('revisão: CITMAIL_POC_ESTADO dentro do repositório é recusado', async () => {
+  const dentro = join(PASTA_API, 'estado-poc-teste');
+  await assert.rejects(
+    executar(['cleanup'], { ambiente: { ...AMBIENTE_FICTICIO, CITMAIL_POC_ESTADO: dentro }, fetch: fetchFalso(() => loginOk()) }),
+    /dentro do repositório/,
+  );
+  assert.throws(() => statSync(dentro), { code: 'ENOENT' });
+});
+
+test('revisão: endereço de caixa não se repete depois de change-quota', async (t) => {
+  const servidor = servidorComDominio();
+  servidor.estado.contratos.get(POC).set(P5, { amount: 2 });
+  const caixas = [{ endereco: CAIXA_5, produto: '25gb', productId: 66, estado: 'purged' }];
+  const c = cenario(t, { manifesto: manifestoPronto({ caixas }), servidor });
+  assert.equal((await c.rodar(['create-mailbox', '5gb', c.confirmar])).codigo, 0);
+  assert.equal(new URLSearchParams(c.escritas()[0].corpo).get('mail'), `poc48-5gb-2@${DOMINIO}`);
+});
+
+test('revisão: create-domain com domínio e TXT já registrados não refaz o POST da propriedade', async (t) => {
+  const servidor = servidorComDominio();
+  const dominio = { nome: DOMINIO, verificacao: { status: 200, type: 'TXT', key: 'sky-domain-verification', value: 'v3r1f' } };
+  const c = cenario(t, { manifesto: manifestoPronto({ dominio }), servidor });
+  const { codigo, saida } = await c.rodar(['create-domain', c.confirmar]);
+  assert.equal(codigo, 0);
+  assert.match(saida, /TXT já registrado/);
+  assert.equal(c.escritas().length, 0);
+});
+
+test('revisão: dry-run lê ID_CLIENTE do ambiente injetado; create-client só lê /client do id devolvido', async (t) => {
+  const c = cenario(t, { ambiente: { ID_CLIENTE: REVENDA } });
+  assert.equal((await c.rodar(['dry-run'])).codigo, 0);
+  assert.equal(c.lerManifestoAtual().revenda.clientId, REVENDA);
+
+  verificarRequisicao('create-client', 'GET', `/client/${POC}`, null, { idRevenda: REVENDA, idNovo: POC });
+  assert.throws(() => verificarRequisicao('create-client', 'GET', '/client/123', null, { idRevenda: REVENDA, idNovo: POC }), /fora da lista branca/);
+  assert.throws(() => verificarRequisicao('create-client', 'GET', `/client/${POC}`, null, { idRevenda: REVENDA }), /fora da lista branca/);
+});
+
+function cenarioComCaixa(t) {
+  const servidor = servidorComDominio();
+  servidor.estado.contratos.get(POC).set(P5, { amount: 1 });
+  servidor.estado.caixas.set(CAIXA_5, { accounttype: P5 });
+  const caixas = [{ endereco: CAIXA_5, produto: '5gb', productId: 55, estado: 'active', senha: ['Ol', 'd1#'].join(''), nomeExibicao: 'poc48 5gb' }];
+  return cenario(t, { manifesto: manifestoPronto({ caixas }), servidor });
+}
+
+test('change-password: troca a senha, guarda a anterior e não imprime nenhuma das duas', async (t) => {
+  const c = cenarioComCaixa(t);
+  const { codigo, saida } = await c.rodar(['change-password', CAIXA_5, c.confirmar]);
+  assert.equal(codigo, 0, saida);
+  const nova = new URLSearchParams(c.escritas()[0].corpo).get('password');
+  const [caixa] = c.lerManifestoAtual().caixas;
+  assert.equal(caixa.senha, nova);
+  assert.deepEqual(caixa.senhasAnteriores, ['Old1#']);
+  assert.ok(!saida.includes(nova) && !saida.includes('Old1#'));
+});
+
+test('suspend/reactivate: caixa com accountstatus e domínio com status', async (t) => {
+  const c = cenarioComCaixa(t);
+  assert.equal((await c.rodar(['suspend', CAIXA_5, c.confirmar])).codigo, 0);
+  assert.equal((await c.rodar(['reactivate', CAIXA_5, c.confirmar])).codigo, 0);
+  assert.equal((await c.rodar(['suspend', 'domain', c.confirmar])).codigo, 0);
+  assert.equal((await c.rodar(['reactivate', DOMINIO, c.confirmar])).codigo, 0);
+  const corpos = c.escritas().map((chamada) => `${rota(chamada)} ${new URLSearchParams(chamada.corpo).get('accountstatus') ?? new URLSearchParams(chamada.corpo).get('status')}`);
+  assert.deepEqual(corpos, [
+    `PUT /mailbox/${CAIXA_5} disabled`,
+    `PUT /mailbox/${CAIXA_5} active`,
+    `PUT /domain/${DOMINIO} blocked`,
+    `PUT /domain/${DOMINIO} active`,
+  ]);
+  assert.equal(c.lerManifestoAtual().caixas[0].estado, 'active');
+});
+
+test('feature on|off: liga e desliga talk na caixa; o manifesto acompanha', async (t) => {
+  const c = cenarioComCaixa(t);
+  assert.equal((await c.rodar(['feature', 'on', CAIXA_5, 'talk', c.confirmar])).codigo, 0);
+  assert.equal(c.lerManifestoAtual().features[0].ligada, true);
+  assert.equal((await c.rodar(['feature', 'off', CAIXA_5, 'talk', c.confirmar])).codigo, 0);
+  assert.equal(c.lerManifestoAtual().features[0].ligada, false);
+  assert.deepEqual(c.escritas().map(rota), [
+    `POST /mailbox/${CAIXA_5}/app-feature/skybox.enabletalk`,
+    `DELETE /mailbox/${CAIXA_5}/app-feature/skybox.enabletalk`,
+  ]);
+});
+
+test('delete-mailbox: exclusão lógica e definitiva; caixa fica purged', async (t) => {
+  const c = cenarioComCaixa(t);
+  const { codigo, saida } = await c.rodar(['delete-mailbox', CAIXA_5, c.confirmar]);
+  assert.equal(codigo, 0, saida);
+  assert.deepEqual(c.escritas().map(rota), [`DELETE /mailbox/${CAIXA_5}`, `DELETE /mailbox/deleted/${CAIXA_5}`]);
+  assert.equal(c.lerManifestoAtual().caixas[0].estado, 'purged');
 });

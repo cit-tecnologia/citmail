@@ -16,10 +16,12 @@ export class ErroDeTrava extends Error {
 
 const ID = '[A-Za-z0-9-]+'
 const DOMINIO = DOMINIO_TESTE.replaceAll('.', '\\.')
-// Marcadores trocados, na hora da checagem, pelo valor real: o id do `poc48` e o
-// da revenda (do manifesto). Sem o valor no manifesto, o caminho nunca casa.
+// Marcadores trocados, na hora da checagem, pelo valor real: o id do `poc48`, o
+// da revenda e o devolvido pelo POST /client do `create-client` em curso (do
+// manifesto). Sem o valor no manifesto, o caminho nunca casa.
 const POC = '{POC}'
 const REVENDA = '{REVENDA}'
+const NOVO = '{NOVO}'
 const CAIXA = PADRAO_CAIXA.source.slice(1, -1)
 const FEATURE = '(skybox\\.enabletalk|skybox\\.enabledeck)'
 
@@ -43,24 +45,26 @@ const ESCRITA_EM_CAIXA = [...VIGIA, ['GET', `/mailbox/${CAIXA}`], ['PUT', `/mail
 export const CAMINHOS_PERMITIDOS = {
   'dry-run': lista([
     ['POST', '/auth/login'],
-    ['GET', `/client/${ID}/product`],
-    ['GET', `/client/${ID}/app-feature`],
+    ['GET', `/client/${REVENDA}/product`],
+    ['GET', `/client/${REVENDA}/app-feature`],
+    ['GET', `/client/${POC}/product`],
     ['GET', `/domain/${DOMINIO}`],
     ['GET', `/domain/${DOMINIO}/mail-products`],
     ['GET', `/domain/${DOMINIO}/app-feature`],
     ['GET', '/cloud/billing'],
-    ['GET', `/cloud/usage/client/${ID}/open-period-statement`]
+    ['GET', `/cloud/usage/client/${REVENDA}/open-period-statement`]
   ]),
   'create-client': lista([
     ['POST', '/auth/login'],
     ['GET', `/client/${REVENDA}/product`],
     ['POST', '/client'],
-    ['GET', `/client/${ID}`],
-    ['GET', `/client/${ID}/product`],
-    ['GET', `/cloud/usage/client/${ID}/open-period-statement`]
+    ['GET', `/client/${NOVO}`],
+    ['GET', `/client/${NOVO}/product`],
+    ['GET', `/cloud/usage/client/${NOVO}/open-period-statement`]
   ]),
   'purchase-license': lista([
     ['POST', '/auth/login'],
+    ['GET', `/client/${POC}`],
     ['GET', `/client/${POC}/product`],
     ['GET', `/client/${POC}/product/${ID}`],
     ['POST', `/client/${POC}/product`],
@@ -81,9 +85,16 @@ export const CAMINHOS_PERMITIDOS = {
     ['POST', `/mailbox/${CAIXA}/app-feature/${FEATURE}`],
     ['DELETE', `/mailbox/${CAIXA}/app-feature/${FEATURE}`]
   ]),
-  'block-client': lista([['POST', '/auth/login'], ['PUT', `/client/${POC}/block`]]),
+  'delete-mailbox': lista([
+    ...ESCRITA_EM_CAIXA,
+    ['DELETE', `/mailbox/${CAIXA}`],
+    ['GET', `/mailbox/deleted/${CAIXA}`],
+    ['DELETE', `/mailbox/deleted/${CAIXA}`]
+  ]),
+  'block-client': lista([['POST', '/auth/login'], ['GET', `/client/${POC}`], ['PUT', `/client/${POC}/block`]]),
   cleanup: lista([
     ...VIGIA,
+    ['GET', `/client/${POC}`],
     ['GET', `/client/${REVENDA}/product`],
     ['GET', `/mailbox/${CAIXA}`],
     ['DELETE', `/mailbox/${CAIXA}`],
@@ -159,7 +170,7 @@ function escaparRegex(texto) {
 
 function casaCaminho(padrao, caminho, contexto) {
   let fonte = padrao
-  for (const [marcador, valor] of [[POC, contexto.idPoc], [REVENDA, contexto.idRevenda]]) {
+  for (const [marcador, valor] of [[POC, contexto.idPoc], [REVENDA, contexto.idRevenda], [NOVO, contexto.idNovo]]) {
     if (!fonte.includes(marcador)) continue
     if (valor === undefined || valor === null || String(valor) === '') return false
     fonte = fonte.replaceAll(marcador, escaparRegex(String(valor)))
@@ -182,7 +193,7 @@ function verificarCorpo(corpo, contexto) {
   if ('amount' in corpo && String(corpo.amount) !== '1') throw new ErroDeTrava(`quantidade ${corpo.amount} diferente de 1`)
 }
 
-// `contexto`: { idPoc, idRevenda, allowlist } lidos do manifesto.
+// `contexto`: { idPoc, idRevenda, idNovo, allowlist } lidos do manifesto.
 export function verificarRequisicao(subcomando, metodo, caminho, corpo, contexto = {}) {
   const permitidos = CAMINHOS_PERMITIDOS[subcomando]
   if (!permitidos) throw new ErroDeTrava(`subcomando sem lista branca: ${subcomando}`)
@@ -198,18 +209,20 @@ export function verificarRequisicao(subcomando, metodo, caminho, corpo, contexto
 }
 
 // Trava de licença: o `poc48` precisa ter contrato do produto e `count < amount`
-// em GET /client/{poc48}/product/{productId}, lido na mesma execução. Sem `count`
-// na resposta, conta as caixas poc48 do produto (ativas e deletadas, conservador).
+// em GET /client/{poc48}/product/{productId}, lido na mesma execução. Usa o maior
+// entre `count` e as caixas poc48 do produto no manifesto (ativas, deletadas e
+// pendentes): caixa deletada pode seguir ocupando licença (conservador).
 export function licencaLivre(detalhe, { caixasDoProduto } = {}) {
   if (!detalhe || typeof detalhe !== 'object') return { livre: false, motivo: 'sem contrato do produto no poc48' }
   const amount = Number(detalhe.amount)
   if (!Number.isFinite(amount) || amount < 1) return { livre: false, motivo: 'sem contrato do produto no poc48' }
-  const temCount = detalhe.count !== undefined && detalhe.count !== null && Number.isFinite(Number(detalhe.count))
-  const usadas = temCount ? Number(detalhe.count) : caixasDoProduto
-  if (!Number.isFinite(usadas)) return { livre: false, motivo: 'sem count e sem contagem de caixas' }
-  const origem = temCount ? 'count' : 'caixas poc48'
-  if (usadas < amount) return { livre: true, motivo: `${origem} ${usadas} < amount ${amount}` }
-  return { livre: false, motivo: `${origem} ${usadas} >= amount ${amount}` }
+  const count = detalhe.count !== undefined && detalhe.count !== null && Number.isFinite(Number(detalhe.count)) ? Number(detalhe.count) : null
+  const caixas = Number.isFinite(caixasDoProduto) ? caixasDoProduto : null
+  if (count === null && caixas === null) return { livre: false, motivo: 'sem count e sem contagem de caixas' }
+  const usadas = Math.max(count ?? 0, caixas ?? 0)
+  const origem = `max(count ${count ?? '-'}, caixas poc48 ${caixas ?? '-'}) = ${usadas}`
+  if (usadas < amount) return { livre: true, motivo: `${origem} < amount ${amount}` }
+  return { livre: false, motivo: `${origem} >= amount ${amount}` }
 }
 
 export function exigirLicencaLivre(detalhe, productId, opcoes) {
@@ -269,6 +282,9 @@ export function exigirCompraPermitida(manifesto, chave) {
   if (manifesto.comprasBloqueadas) throw new ErroDeTrava(`compras bloqueadas: ${manifesto.comprasBloqueadas}`)
   const estado = manifesto.compras?.[chave]?.estado
   if (estado === 'done' || estado === 'pending') throw new ErroDeTrava(`compra de ${chave} já registrada (${estado}); nunca compra duas vezes`)
+  if (estado === 'absent' && manifesto.compraLiberadaPeloResponsavel !== chave) {
+    throw new ErroDeTrava(`compra de ${chave} ficou absent; nova tentativa só com compraLiberadaPeloResponsavel: "${chave}" gravada pelo responsável`)
+  }
   if (chave === '25gb' && manifesto.compras?.['5gb']?.estado !== 'done') throw new ErroDeTrava('compre 5gb antes (ordem: 5gb, depois 25gb)')
   return produto
 }
