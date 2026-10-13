@@ -1,20 +1,23 @@
 // Redação de log da PoC Skymail (CIT-48, CA8). `poc.js` chama `instalar()` antes
 // de importar qualquer outro módulo: daí em diante, tudo o que sai por stdout,
 // stderr, `console`, `uncaughtException` e `unhandledRejection` passa por
-// `redigir`. Mascara Authorization, password, jti, token, senha e chave por nome,
-// todo JWT e cada valor registrado (os do arquivo de credenciais e os gerados).
+// `redigir`. Mascara Authorization, password, jti, token, senha, chave e
+// taxNumber por nome, todo JWT e cada valor registrado (os do arquivo de
+// credenciais, o CNPJ do `poc48` e os gerados, como as senhas das caixas).
 
 export const MASCARA = '[redigido]'
 
 // Variáveis do arquivo de credenciais (chmod 600) cujos valores nunca aparecem.
 export const VARIAVEIS_SECRETAS = ['CITMAIL_ADMIN_USERNAME', 'CITMAIL_ADMIN_PASSWORD', 'CITMAIL_PRIVATE_KEY']
+// Opcionais no mesmo arquivo: o CNPJ do `poc48`, usado só pelo `create-client`.
+export const VARIAVEIS_SECRETAS_OPCIONAIS = ['CITMAIL_POC_TAX_NUMBER']
 
 // Valores mais curtos que isso não entram: mascarar 1–2 caracteres apagaria o log inteiro.
 const TAMANHO_MINIMO = 3
 
 // Nome sensível seguido de `:` ou `=` (JSON, query string, cabeçalho, objeto inspecionado).
 const CAMPO_SENSIVEL =
-  /\b(authorization|password|passwd|jti|token|senha|private[_-]?key|chave)(\\?["']?\s*[:=]\s*\\?["']?)(bearer\s+)?([^\s"'\\&,;})\]]+)/gi
+  /\b(authorization|password|passwd|jti|token|senha|private[_-]?key|chave|tax_?number)(\\?["']?\s*[:=]\s*\\?["']?)(bearer\s+)?([^\s"'\\&,;})\]]+)/gi
 const JWT = /\beyJ[\w-]+\.[\w-]+\.[\w-]*/g
 
 const segredos = new Set()
@@ -35,7 +38,7 @@ export function registrarSegredo(valor) {
 }
 
 export function registrarSegredosDoAmbiente(ambiente = process.env) {
-  for (const nome of VARIAVEIS_SECRETAS) registrarSegredo(ambiente[nome])
+  for (const nome of [...VARIAVEIS_SECRETAS, ...VARIAVEIS_SECRETAS_OPCIONAIS]) registrarSegredo(ambiente[nome])
 }
 
 export function redigir(texto) {

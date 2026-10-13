@@ -1,7 +1,7 @@
 // Travas da PoC Skymail (CIT-48, "Modo de execução seguro"): funções puras que
 // recusam alvo fora do domínio de teste, dono diferente do cliente `poc48`,
-// caminho fora da lista branca do subcomando, `confirm_purchase` e criação sem
-// licença sobrando. Toda recusa é um ErroDeTrava (o subcomando para ali).
+// caminho ou corpo fora da lista branca do subcomando, `confirm_purchase` e
+// criação sem licença livre. Toda recusa é um ErroDeTrava (o subcomando para ali).
 
 export const DOMINIO_TESTE = 'novo.citmail.com.br'
 export const PADRAO_CAIXA = /^poc48-[a-z0-9-]+@novo\.citmail\.com\.br$/
@@ -16,11 +16,32 @@ export class ErroDeTrava extends Error {
 
 const ID = '[A-Za-z0-9-]+'
 const DOMINIO = DOMINIO_TESTE.replaceAll('.', '\\.')
+// Marcadores trocados, na hora da checagem, pelo valor real: o id do `poc48` e o
+// da revenda (do manifesto). Sem o valor no manifesto, o caminho nunca casa.
+const POC = '{POC}'
+const REVENDA = '{REVENDA}'
+const CAIXA = PADRAO_CAIXA.source.slice(1, -1)
+const FEATURE = '(skybox\\.enabletalk|skybox\\.enabledeck)'
+
+function lista(itens) {
+  return itens.map(([metodo, caminho]) => ({ metodo, caminho }))
+}
+
+// Leituras que toda escrita em domínio ou caixa faz antes e depois (dono e fotografia).
+const VIGIA = [
+  ['POST', '/auth/login'],
+  ['GET', `/domain/${DOMINIO}`],
+  ['GET', `/client/${POC}/product`],
+  ['GET', `/client/${POC}/product/${ID}`],
+  ['GET', `/cloud/usage/client/${POC}/open-period-statement`]
+]
+const ESCRITA_EM_CAIXA = [...VIGIA, ['GET', `/mailbox/${CAIXA}`], ['PUT', `/mailbox/${CAIXA}`]]
 
 // Lista branca de método + caminho (sem query) por subcomando. `GET /client`
-// (listagem da revenda inteira) não está em nenhuma: o id do `poc48` vem só do manifesto.
+// (listagem da revenda inteira) não está em nenhuma: o id do `poc48` vem só do
+// manifesto. `POST /client/{id}/product` (compra) só no `purchase-license`.
 export const CAMINHOS_PERMITIDOS = {
-  'dry-run': [
+  'dry-run': lista([
     ['POST', '/auth/login'],
     ['GET', `/client/${ID}/product`],
     ['GET', `/client/${ID}/app-feature`],
@@ -29,7 +50,50 @@ export const CAMINHOS_PERMITIDOS = {
     ['GET', `/domain/${DOMINIO}/app-feature`],
     ['GET', '/cloud/billing'],
     ['GET', `/cloud/usage/client/${ID}/open-period-statement`]
-  ].map(([metodo, caminho]) => ({ metodo, caminho: new RegExp(`^${caminho}$`) }))
+  ]),
+  'create-client': lista([
+    ['POST', '/auth/login'],
+    ['GET', `/client/${REVENDA}/product`],
+    ['POST', '/client'],
+    ['GET', `/client/${ID}`],
+    ['GET', `/client/${ID}/product`],
+    ['GET', `/cloud/usage/client/${ID}/open-period-statement`]
+  ]),
+  'purchase-license': lista([
+    ['POST', '/auth/login'],
+    ['GET', `/client/${POC}/product`],
+    ['GET', `/client/${POC}/product/${ID}`],
+    ['POST', `/client/${POC}/product`],
+    ['PUT', `/client/${POC}/product/${ID}`],
+    ['DELETE', `/client/${POC}/product/${ID}`],
+    ['GET', `/cloud/usage/client/${POC}/open-period-statement`]
+  ]),
+  'create-domain': lista([...VIGIA, ['POST', '/domain'], ['POST', `/domain/${DOMINIO}/property`]]),
+  'verify-ownership': lista([...VIGIA, ['GET', `/domain/${DOMINIO}/property`]]),
+  'create-mailbox': lista([...VIGIA, ['POST', '/mailbox'], ['GET', `/mailbox/${CAIXA}`]]),
+  'change-password': lista(ESCRITA_EM_CAIXA),
+  'change-quota': lista(ESCRITA_EM_CAIXA),
+  suspend: lista([...ESCRITA_EM_CAIXA, ['PUT', `/domain/${DOMINIO}`]]),
+  reactivate: lista([...ESCRITA_EM_CAIXA, ['PUT', `/domain/${DOMINIO}`]]),
+  feature: lista([
+    ...VIGIA,
+    ['GET', `/mailbox/${CAIXA}/app-feature`],
+    ['POST', `/mailbox/${CAIXA}/app-feature/${FEATURE}`],
+    ['DELETE', `/mailbox/${CAIXA}/app-feature/${FEATURE}`]
+  ]),
+  'block-client': lista([['POST', '/auth/login'], ['PUT', `/client/${POC}/block`]]),
+  cleanup: lista([
+    ...VIGIA,
+    ['GET', `/client/${REVENDA}/product`],
+    ['GET', `/mailbox/${CAIXA}`],
+    ['DELETE', `/mailbox/${CAIXA}`],
+    ['GET', `/mailbox/deleted/${CAIXA}`],
+    ['DELETE', `/mailbox/deleted/${CAIXA}`],
+    ['DELETE', `/mailbox/${CAIXA}/app-feature/${FEATURE}`],
+    ['DELETE', `/client/${POC}/product/${ID}`],
+    ['DELETE', `/domain/${DOMINIO}`],
+    ['PUT', `/client/${POC}/block`]
+  ])
 }
 
 export function exigirDominioTeste(dominio) {
@@ -59,6 +123,7 @@ export function exigirIdPoc(manifesto) {
   if (id === undefined || id === null || id === '') {
     throw new ErroDeTrava('id do cliente poc48 ausente no manifesto; nenhum subcomando lista clientes para achá-lo')
   }
+  if (String(id) === String(manifesto?.revenda?.clientId)) throw new ErroDeTrava('id do poc48 igual ao da revenda')
   return String(id)
 }
 
@@ -88,35 +153,68 @@ export function recusarConfirmPurchase(corpo) {
   }
 }
 
-export function verificarRequisicao(subcomando, metodo, caminho, corpo) {
+function escaparRegex(texto) {
+  return texto.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+function casaCaminho(padrao, caminho, contexto) {
+  let fonte = padrao
+  for (const [marcador, valor] of [[POC, contexto.idPoc], [REVENDA, contexto.idRevenda]]) {
+    if (!fonte.includes(marcador)) continue
+    if (valor === undefined || valor === null || String(valor) === '') return false
+    fonte = fonte.replaceAll(marcador, escaparRegex(String(valor)))
+  }
+  return new RegExp(`^${fonte}$`).test(caminho)
+}
+
+// Trava sobre o corpo: `clientId` só o do `poc48`, domínio só o constante,
+// caixa só no padrão, produto só da allowlist e sempre com quantidade 1.
+function verificarCorpo(corpo, contexto) {
+  if (!corpo) return
+  if ('clientId' in corpo && String(corpo.clientId) !== String(contexto.idPoc ?? '')) {
+    throw new ErroDeTrava('clientId do corpo diferente do poc48')
+  }
+  if ('domain' in corpo) exigirDominioTeste(corpo.domain)
+  if ('mail' in corpo) exigirCaixaTeste(corpo.mail)
+  if ('product' in corpo && !(contexto.allowlist ?? []).map(String).includes(String(corpo.product))) {
+    throw new ErroDeTrava(`produto ${corpo.product} fora da allowlist de compra`)
+  }
+  if ('amount' in corpo && String(corpo.amount) !== '1') throw new ErroDeTrava(`quantidade ${corpo.amount} diferente de 1`)
+}
+
+// `contexto`: { idPoc, idRevenda, allowlist } lidos do manifesto.
+export function verificarRequisicao(subcomando, metodo, caminho, corpo, contexto = {}) {
   const permitidos = CAMINHOS_PERMITIDOS[subcomando]
   if (!permitidos) throw new ErroDeTrava(`subcomando sem lista branca: ${subcomando}`)
   const semQuery = caminho.split('?')[0]
-  if (!permitidos.some((item) => item.metodo === metodo && item.caminho.test(semQuery))) {
+  if (!permitidos.some((item) => item.metodo === metodo && casaCaminho(item.caminho, semQuery, contexto))) {
     throw new ErroDeTrava(`${metodo} ${semQuery} fora da lista branca de "${subcomando}"`)
   }
   recusarConfirmPurchase(corpo)
+  // Sem clientId, POST /domain cria no cliente do usuário administrativo (a CIT).
+  if (metodo === 'POST' && semQuery === '/domain' && !corpo?.clientId) throw new ErroDeTrava('POST /domain sem clientId do poc48')
+  const consulta = new URLSearchParams(caminho.split('?')[1] ?? '')
+  verificarCorpo(consulta.has('clientId') ? { ...corpo, clientId: consulta.get('clientId') } : corpo, contexto)
 }
 
-// "Licença sobrando" = `amount > total` para o produto, lido na mesma execução.
-// Enquanto a semântica de amount/total não for confirmada (suporte + painel;
-// flag gravada no manifesto só pelo responsável), a resposta é sempre "sem licença".
-export function licencaSobrando(produtos, productId, { semanticaConfirmada = false } = {}) {
-  if (semanticaConfirmada !== true) return { sobrando: false, motivo: 'semântica de amount/total não confirmada' }
-  const produto = (produtos ?? []).find((item) => String(item.productId) === String(productId))
-  if (!produto) return { sobrando: false, motivo: `produto ${productId} ausente` }
-  const amount = Number(produto.amount)
-  const total = Number(produto.total)
-  if (!Number.isFinite(amount) || !Number.isFinite(total)) return { sobrando: false, motivo: 'amount/total não numéricos' }
-  if (amount > total) return { sobrando: true, motivo: `amount ${amount} > total ${total}` }
-  return { sobrando: false, motivo: `amount ${amount} <= total ${total}` }
+// Trava de licença: o `poc48` precisa ter contrato do produto e `count < amount`
+// em GET /client/{poc48}/product/{productId}, lido na mesma execução. Sem `count`
+// na resposta, conta as caixas poc48 do produto (ativas e deletadas, conservador).
+export function licencaLivre(detalhe, { caixasDoProduto } = {}) {
+  if (!detalhe || typeof detalhe !== 'object') return { livre: false, motivo: 'sem contrato do produto no poc48' }
+  const amount = Number(detalhe.amount)
+  if (!Number.isFinite(amount) || amount < 1) return { livre: false, motivo: 'sem contrato do produto no poc48' }
+  const temCount = detalhe.count !== undefined && detalhe.count !== null && Number.isFinite(Number(detalhe.count))
+  const usadas = temCount ? Number(detalhe.count) : caixasDoProduto
+  if (!Number.isFinite(usadas)) return { livre: false, motivo: 'sem count e sem contagem de caixas' }
+  const origem = temCount ? 'count' : 'caixas poc48'
+  if (usadas < amount) return { livre: true, motivo: `${origem} ${usadas} < amount ${amount}` }
+  return { livre: false, motivo: `${origem} ${usadas} >= amount ${amount}` }
 }
 
-export function exigirLicencaSobrando(produtos, productId, manifesto) {
-  const resultado = licencaSobrando(produtos, productId, {
-    semanticaConfirmada: manifesto?.semanticaLicencaConfirmada === true
-  })
-  if (!resultado.sobrando) throw new ErroDeTrava(`sem licença sobrando do produto ${productId} (${resultado.motivo})`)
+export function exigirLicencaLivre(detalhe, productId, opcoes) {
+  const resultado = licencaLivre(detalhe, opcoes)
+  if (!resultado.livre) throw new ErroDeTrava(`sem licença livre do produto ${productId} (${resultado.motivo})`)
   return resultado
 }
 
@@ -126,4 +224,62 @@ const ARGUMENTOS_PROIBIDOS = /^--?(senha|chave|token|password|passwd|jti|jwt|key
 export function recusarSegredoEmArgumento(argumentos) {
   const proibido = argumentos.find((argumento) => ARGUMENTOS_PROIBIDOS.test(argumento))
   if (proibido) throw new ErroDeTrava(`segredo não entra por argumento (${proibido.split('=')[0]}); use o arquivo de credenciais`)
+}
+
+// Compra controlada (plano, "Compra só por purchase-license"): allowlist fechada
+// com os dois produtos abaixo, ids lidos do estoque da revenda no `dry-run`.
+export const PRODUTOS_DA_ALLOWLIST = { '5gb': 'SkyMail 5GB', '25gb': 'SkyMail 25GB' }
+export const TETO_REAIS = 8
+
+// Nome exato e único no estoque; preço unitário = total (R$) / amount (quantidade).
+export function allowlistDoEstoque(produtos) {
+  const allowlist = {}
+  for (const [chave, nome] of Object.entries(PRODUTOS_DA_ALLOWLIST)) {
+    const achados = (produtos ?? []).filter((produto) => produto.name === nome)
+    if (achados.length !== 1) continue
+    const amount = Number(achados[0].amount)
+    const total = Number(achados[0].total)
+    allowlist[chave] = {
+      productId: achados[0].productId,
+      nome,
+      precoUnitario: amount > 0 && Number.isFinite(total) ? total / amount : null
+    }
+  }
+  return allowlist
+}
+
+export function allowlistDeCompra(manifesto) {
+  if (manifesto?.produtosPermitidos) return manifesto.produtosPermitidos
+  const fotografia = (manifesto?.fotografias ?? []).findLast((item) => Array.isArray(item.licencasRevenda))
+  return allowlistDoEstoque(fotografia?.licencasRevenda)
+}
+
+// Pré-condições da compra, todas no manifesto: produto da allowlist, `poc48`
+// criado e conferido, marca da resposta do suporte (gravada pelo responsável),
+// nenhuma compra anterior do produto, ordem 5gb → 25gb, sem anomalia na primeira.
+export function exigirCompraPermitida(manifesto, chave) {
+  if (!Object.hasOwn(PRODUTOS_DA_ALLOWLIST, chave)) throw new ErroDeTrava(`produto fora da allowlist de compra: ${chave} (use 5gb ou 25gb)`)
+  exigirIdPoc(manifesto)
+  if (manifesto.poc48.conferido !== true) throw new ErroDeTrava('poc48 sem a conferência do create-client')
+  if (manifesto.respostaSuporteContratacao !== true) {
+    throw new ErroDeTrava('sem a marca da resposta do suporte sobre contratação mínima e ciclo (respostaSuporteContratacao: true, gravada pelo responsável)')
+  }
+  const produto = allowlistDeCompra(manifesto)[chave]
+  if (!produto) throw new ErroDeTrava(`id do produto ${chave} ausente no manifesto; rode o dry-run`)
+  if (manifesto.comprasBloqueadas) throw new ErroDeTrava(`compras bloqueadas: ${manifesto.comprasBloqueadas}`)
+  const estado = manifesto.compras?.[chave]?.estado
+  if (estado === 'done' || estado === 'pending') throw new ErroDeTrava(`compra de ${chave} já registrada (${estado}); nunca compra duas vezes`)
+  if (chave === '25gb' && manifesto.compras?.['5gb']?.estado !== 'done') throw new ErroDeTrava('compre 5gb antes (ordem: 5gb, depois 25gb)')
+  return produto
+}
+
+// Teto entre a primeira e a segunda compra: período aberto do `poc48` legível,
+// até R$ 8,00 e não acima do preço esperado do primeiro produto.
+export function exigirTeto(periodo, produtoAnterior) {
+  if (periodo?.total === null || periodo?.total === undefined) throw new ErroDeTrava('open-period-statement do poc48 ilegível; a segunda compra não é feita')
+  if (periodo.total > TETO_REAIS) throw new ErroDeTrava(`período aberto R$ ${periodo.total} acima do teto R$ ${TETO_REAIS}; a segunda compra não é feita`)
+  const esperado = produtoAnterior?.precoUnitario
+  if (Number.isFinite(esperado) && periodo.total > esperado + 0.005) {
+    throw new ErroDeTrava(`período aberto R$ ${periodo.total} acima do esperado para o primeiro produto (R$ ${esperado}); a segunda compra não é feita`)
+  }
 }

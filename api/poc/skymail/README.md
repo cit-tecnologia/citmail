@@ -8,11 +8,12 @@ Sem dependência nova: `fetch` nativo e `node:crypto`. Nunca roda no CI nem na V
 
 ```
 poc.js        ponto de entrada: instala a redação e só então carrega o resto (import dinâmico)
-redacao.js    mascara Authorization, password, jti, token, senha, JWT e os valores das credenciais em stdout, stderr, console e erros não tratados
+redacao.js    mascara Authorization, password, jti, token, senha, taxNumber, JWT, os valores das credenciais e as senhas geradas em stdout, stderr, console e erros não tratados
 jwt.js        JWT HS256 (payload com o jti de POST /auth/login), só node:crypto
-cliente.js    fetch com corpo x-www-form-urlencoded, fila de no máximo 1 req/s, 429 com X-RateLimit-Reset (até 3 tentativas), relogin uma vez
-travas.js     domínio constante novo.citmail.com.br, caixas ^poc48-[a-z0-9-]+@novo\.citmail\.com\.br$, dono lido de GET /domain/{d}, lista branca por subcomando, recusa de confirm_purchase, trava de licença
-comandos.js   subcomandos dry-run e check-secrets
+cliente.js    fetch com corpo x-www-form-urlencoded, fila de no máximo 1 req/s, tempo-limite de 30 s, 429 com X-RateLimit-Reset (até 3 tentativas), relogin uma vez; na compra, nada se repete
+travas.js     domínio constante novo.citmail.com.br, caixas ^poc48-[a-z0-9-]+@novo\.citmail\.com\.br$, dono lido de GET /domain/{d}, lista branca de método + caminho + corpo por subcomando, recusa de confirm_purchase, trava de licença (count < amount), allowlist e teto da compra
+limpeza.js    cleanup idempotente e as leituras de vigia (contratos e período aberto do poc48)
+comandos.js   subcomandos
 ```
 
 ## Credenciais
@@ -26,26 +27,64 @@ install -m 600 /dev/null ~/.config/citmail/skymail-poc.env
 #   CITMAIL_ADMIN_USERNAME=<usuário do painel>
 #   CITMAIL_ADMIN_PASSWORD=<senha do painel>
 #   CITMAIL_PRIVATE_KEY=<chave privada da API>
+#   CITMAIL_POC_TAX_NUMBER=<CNPJ do poc48, só dígitos>
 ```
 
 Não usar `echo` nem `printf` com o valor (fica no histórico do shell).
 
+`CITMAIL_POC_TAX_NUMBER` (o CNPJ da CIT) é usada só pelo `create-client`: acrescentar a linha ao arquivo existente com um editor (`nano ~/.config/citmail/skymail-poc.env`), sem mudar o modo 600 (conferir com `stat -c %a ~/.config/citmail/skymail-poc.env`). O valor nunca entra por argumento nem vai para o manifesto; a redação o mascara e o `check-secrets` o procura.
+
 ## Uso
 
-A partir da raiz do repositório:
+A partir da raiz do repositório (abreviado abaixo como `poc`):
 
 ```sh
-node --env-file=$HOME/.config/citmail/skymail-poc.env api/poc/skymail/poc.js dry-run --revenda=<clientId da CIT>
-node --env-file=$HOME/.config/citmail/skymail-poc.env api/poc/skymail/poc.js check-secrets [arquivo...]
+alias poc='node --env-file=$HOME/.config/citmail/skymail-poc.env api/poc/skymail/poc.js'
 ```
 
-- `dry-run`: só leituras. Login (descobre se a base responde com `/v1` ou sem), produtos e licenças da revenda (`GET /client/{id}/product`; `amount` e `total` para conferir com o painel), features da revenda, licenças do `poc48` e leituras do domínio de teste só se já estiverem no manifesto, extratos auxiliares (`/cloud/billing`, `/cloud/usage/client/{id}/open-period-statement`). Nunca lista clientes (`GET /client`). O id da revenda não tem endpoint próprio na spec: entra por `--revenda` ou pela variável `ID_CLIENTE` (no arquivo de credenciais) na primeira vez e fica no manifesto.
-- `check-secrets`: procura os valores das três variáveis, os `jti` emitidos (e os JWT derivados) e as senhas de caixa do manifesto nos arquivos de `git diff --name-only origin/develop...HEAD` e nos arquivos passados; imprime só contagens e sai com código 1 se houver ocorrência.
+Cada subcomando lê o manifesto, faz um passo, grava o resultado e sai: nenhum espera humano (sem stdin, sem "aguardando DNS"). Os de **escrita** exigem `--confirm=<AAAA-MM-DD de hoje>` e a autorização do responsável naquela execução; sem a data de hoje, nada é chamado. Código de saída: 0 ok, 1 recusa ou pendência da API, 2 trava, 3 variação não prevista (o `cleanup` já foi chamado).
 
-Os subcomandos de escrita, `cleanup` e `password` são do passo 1c; até lá, qualquer outro subcomando é recusado.
+Leitura e utilidades (sem `--confirm`):
+
+- `poc dry-run --revenda=<clientId da CIT>`: só leituras. Login (descobre se a base responde com `/v1` ou sem), estoque da revenda (`GET /client/{id}/product`: `amount` = quantidade, `total` = R$), a **allowlist de compra** (ids do "SkyMail 5GB" e do "SkyMail 25GB", nome exato e único, gravados no manifesto), features, licenças do `poc48` e leituras do domínio de teste se já estiverem no manifesto, extratos auxiliares. Nunca lista clientes (`GET /client`). O id da revenda entra por `--revenda` ou `ID_CLIENTE` na primeira vez e fica no manifesto.
+- `poc check-secrets [arquivo...]`: procura os valores do arquivo de credenciais (inclusive o CNPJ), os `jti` emitidos (e os JWT derivados) e as senhas de caixa do manifesto (atuais, anteriores e pendentes) nos arquivos do diff contra `origin/develop` e nos passados; imprime só contagens e sai com 1 se houver ocorrência.
+- `poc cleanup`: idempotente, sem `--confirm`. Ordem: caixas → caixas deletadas → app-features → **todo produto da allowlist presente no `poc48`** (segundo `GET /client/{poc48}/product`, registrado no manifesto ou não) → domínio → bloqueio do `poc48`. Só mexe em caixa e domínio se `GET /domain/novo.citmail.com.br` disser que o dono é o `poc48`; 404 = já removido. Um `DELETE` de produto recusado não é repetido: a mensagem vai para o manifesto (`cancelamentosRecusados`), a saída é ≠ 0 e o cancelamento vira manual (avisar o responsável e registrar na #48 com a data de renovação). Termina com a checagem de zero (contratos, caixas, caixas deletadas, domínio, features, estoque da revenda igual ao de antes do `create-client`, `poc48` bloqueado) e apaga os arquivos `password-*.txt`.
+- `poc password <mailbox>`: **só o responsável, no próprio terminal** (recusa sem TTY). Grava a senha atual da caixa em `~/.local/state/citmail/poc48/password-<mailbox>.txt` (600) e imprime só o caminho.
+
+Escrita (com `--confirm=<hoje>`):
+
+- `poc create-client`: `POST /client` com `name=poc48` e `taxNumber` da variável `CITMAIL_POC_TAX_NUMBER`. Fotografa antes o estoque da revenda. Só grava o id como do `poc48` se, todos juntos: id ≠ revenda, `GET /client/{id}` com `name` = `poc48` e status ativo, e 0 contratos. Recusa (colisão do CNPJ) ou divergência: para sem cancelar nada, e o responsável pergunta ao suporte; o subcomando não se repete.
+- `poc purchase-license <5gb|25gb>`: a única compra possível (`POST /client/{poc48}/product`, `product` da allowlist, `amount=1`). Exige a marca `respostaSuporteContratacao: true` no manifesto (abaixo), 5gb antes de 25gb e, antes do 25gb, o `open-period-statement` do `poc48` até R$ 8,00 e não acima do preço do 5GB. Grava `pending` antes do POST; após tempo-limite, 5xx ou queda, **nunca repete o POST**: a próxima execução só reconcilia por GET (`done` ou `absent`). Depois, exige exatamente 1 contrato novo com `amount` 1; se vier mais, `PUT amount=1` (ou cancela) e bloqueia a segunda compra; contrato não previsto também bloqueia.
+- `poc create-domain`: `POST /domain` com o `clientId` do `poc48`; logo depois `GET /domain` confere o dono (divergente: aborta **sem limpar**). Imprime o TXT de verificação.
+- `poc verify-ownership`: uma leitura de `GET /domain/{d}/property` por execução; rodar de novo, espaçado, até "confirmada".
+- `poc create-mailbox <5gb|25gb>`: cria `poc48-<produto>-<n>@novo.citmail.com.br` com senha gerada (só no manifesto), se houver licença livre (`count < amount` em `GET /client/{poc48}/product/{productId}`; sem `count`, conta as caixas do produto). No máximo 2 caixas vivas.
+- `poc change-password <mailbox>`: senha nova gerada; a nova só sai pelo `password`.
+- `poc suspend <mailbox|domain> [--status=noaccess]` e `poc reactivate <mailbox|domain>`: caixa com `accountstatus` (`disabled` por padrão), domínio com `status=blocked|active`.
+- `poc delete-mailbox <mailbox>`: exclusão lógica e definitiva (libera a licença para o `change-quota`; mostra `amount`/`count` depois).
+- `poc change-quota <mailbox> <5gb|25gb>`: `PUT /mailbox` com `accounttype` do destino, sem `confirm_purchase`, só com licença livre do destino; mostra `mailBoxQuotaSize` e `skyBoxQuotaSize` antes e depois.
+- `poc feature <on|off> <mailbox> <talk|deck>`: `skybox.enabletalk` ou `skybox.enabledeck` na caixa.
+- `poc block-client`: `PUT /client/{poc48}/block` com `reason=Outros motivos` (se recusado, tenta uma vez o formato entre crases da spec).
+
+Travas comuns: o id do `poc48` vem só do manifesto (nenhum subcomando lista clientes); domínio só `novo.citmail.com.br`; caixa só `^poc48-[a-z0-9-]+@novo\.citmail\.com\.br$`; dono sempre por `GET /domain`; lista branca de método, caminho e corpo por subcomando; `confirm_purchase` recusado em todos. Toda escrita em domínio ou caixa relê contratos e período aberto do `poc48` antes e depois; qualquer variação não prevista para e chama o `cleanup`.
+
+### Ordem da janela única
+
+1. `dry-run` → `create-client` → (resposta do suporte e marca no manifesto) → `purchase-license 5gb` → `purchase-license 25gb` → `create-domain` (o responsável publica o TXT) → `verify-ownership` até confirmar.
+2. O responsável publica MX, SPF e DKIM (sem tocar A/AAAA).
+3. `create-mailbox 5gb` e `create-mailbox 25gb`; login no webmail e mensagem de teste (responsável).
+4. `change-password <caixa>`; o responsável roda `password <caixa>` e testa a nova e a antiga.
+5. `suspend`/`reactivate` da caixa e do domínio; logins (responsável).
+6. `delete-mailbox <caixa 25gb>`; `change-quota <caixa 5gb> 25gb` e de volta `5gb`; `feature on|off <caixa> talk|deck`.
+7. `cleanup` (saída 0 = nada sobrou); o responsável remove os registros de teste do DNS e confere `dig` e o painel.
+
+Se a sessão cair no meio, o próximo passo começa por `cleanup` ou retoma do manifesto.
 
 ## Estado
 
-`~/.local/state/citmail/poc48/` (pasta 700, arquivos 600; `CITMAIL_POC_ESTADO` troca a pasta, usado nos testes): `manifesto.json` (ids reais, fotografias de licenças e extratos, `jti` emitidos) e `execucao-<instante>.log` (uma linha por chamada, já redigida, com ids trocados por marcadores como `<clientId-revenda>`). Nunca anexar a PR ou Taiga.
+`~/.local/state/citmail/poc48/` (pasta 700, arquivos 600; `CITMAIL_POC_ESTADO` troca a pasta, usado nos testes): `manifesto.json` (ids reais, allowlist de compra, compras, fotografias de contratos e extratos, senhas das caixas de teste, `jti` emitidos) e `execucao-<instante>.log` (uma linha por chamada, já redigida, com ids trocados por marcadores como `<clientId-poc>` e `<productId-5gb>`). Nunca anexar a PR ou Taiga.
 
-A flag `semanticaLicencaConfirmada: true` no manifesto é gravada **só pelo responsável**, depois da resposta escrita do suporte sobre `amount`/`total` e da conferência do `dry-run` contra o painel. Sem ela, toda licença conta como "sem licença".
+A marca `respostaSuporteContratacao: true` é gravada **só pelo responsável**, depois da resposta escrita do suporte sobre contratação mínima e ciclo de cobrança do SkyMail 5GB e 25GB; sem ela, `purchase-license` recusa. Para gravar sem abrir o arquivo:
+
+```sh
+node -e 'const f=process.argv[1],fs=require("fs"),m=JSON.parse(fs.readFileSync(f,"utf8"));m.respostaSuporteContratacao=true;fs.writeFileSync(f,JSON.stringify(m,null,2)+"\n",{mode:0o600})' ~/.local/state/citmail/poc48/manifesto.json
+```

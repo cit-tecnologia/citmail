@@ -5,11 +5,13 @@ import { recusarConfirmPurchase } from './travas.js'
 // Cliente HTTP da PoC Skymail (CIT-48): fetch nativo, corpo
 // x-www-form-urlencoded, fila serial com no máximo 1 requisição por segundo,
 // 429 com espera por X-RateLimit-Reset (ou 2/4/8 s) e no máximo 3 tentativas,
-// relogin uma única vez quando o token é recusado (401).
+// relogin uma única vez quando o token é recusado (401), tempo-limite por
+// chamada. Com `repetir: false` (a compra), nem 429 nem 401 repetem o envio.
 
 export const BASE_PADRAO = 'https://api.skymail.net.br/v1'
 export const INTERVALO_MINIMO_MS = 1000
 export const MAX_TENTATIVAS = 3
+export const TEMPO_LIMITE_MS = 30_000
 const ESPERAS_429_MS = [2000, 4000, 8000]
 const LIMITE_RESUMO = 160
 
@@ -56,7 +58,8 @@ export function criarCliente({
   dormir = dormirReal,
   autorizar = () => {},
   registrar = () => {},
-  intervaloMs = INTERVALO_MINIMO_MS
+  intervaloMs = INTERVALO_MINIMO_MS,
+  tempoLimiteMs = TEMPO_LIMITE_MS
 } = {}) {
   let fila = Promise.resolve()
   let ultimoEnvio = -Infinity
@@ -70,7 +73,7 @@ export function criarCliente({
     ultimoEnvio = agora()
 
     const cabecalhos = { Accept: 'application/json' }
-    const opcoes = { method: metodo, headers: cabecalhos }
+    const opcoes = { method: metodo, headers: cabecalhos, signal: AbortSignal.timeout(tempoLimiteMs) }
     if (autenticado) cabecalhos.Authorization = `bearer ${token}`
     if (corpo) {
       cabecalhos['Content-Type'] = 'application/x-www-form-urlencoded'
@@ -94,7 +97,7 @@ export function criarCliente({
   async function enviarComRitmo(metodo, caminho, opcoes) {
     for (let tentativa = 0; ; tentativa++) {
       const resposta = await enviar(metodo, caminho, opcoes)
-      if (resposta.status !== 429) return resposta
+      if (resposta.status !== 429 || opcoes.repetir === false) return resposta
       if (tentativa + 1 >= MAX_TENTATIVAS) {
         throw new ErroDeApi(`429 em ${metodo} ${caminho.split('?')[0]} após ${MAX_TENTATIVAS} tentativas`, 429)
       }
@@ -132,13 +135,13 @@ export function criarCliente({
   }
 
   // `jti` expirado (401) → relogin uma vez e repete; segunda recusa → aborta.
-  function requisitar(metodo, caminho, { corpo } = {}) {
+  function requisitar(metodo, caminho, { corpo, repetir = true } = {}) {
     recusarConfirmPurchase(corpo)
     autorizar(metodo, caminho, corpo ?? null)
     return executar(async () => {
       if (!token) await login()
-      let resposta = await enviarComRitmo(metodo, caminho, { corpo, autenticado: true })
-      if (resposta.status === 401) {
+      let resposta = await enviarComRitmo(metodo, caminho, { corpo, autenticado: true, repetir })
+      if (resposta.status === 401 && repetir) {
         await login()
         resposta = await enviarComRitmo(metodo, caminho, { corpo, autenticado: true })
         if (resposta.status === 401) {
