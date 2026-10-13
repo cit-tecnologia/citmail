@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { MASCARA, redigir, registrarSegredo } from '../poc/skymail/redacao.js';
-import { assinarHS256 } from '../poc/skymail/jwt.js';
+import { assinarHS256, gerarToken } from '../poc/skymail/jwt.js';
 import { BASE_PADRAO, criarCliente, esperaDoReset } from '../poc/skymail/cliente.js';
 import {
   confirmarDono,
@@ -179,6 +179,18 @@ test('JWT: assinarHS256 reproduz o vetor HS256 da RFC 7515, apêndice A.1', () =
   ].join('.');
 
   assert.equal(assinarHS256(cabecalho, payload, Buffer.from(k, 'base64url')), esperado);
+});
+
+test('JWT: gerarToken assina com os bytes da chave decodificada de base64, não com o texto', () => {
+  const bytes = Buffer.from([1, 2, 3, 250, 251, 252, 9, 8]);
+  const chaveBase64 = bytes.toString('base64');
+  const token = gerarToken('j1', chaveBase64);
+
+  const cabecalho = JSON.stringify({ alg: 'HS256', typ: 'JWT' });
+  const payload = JSON.stringify({ jti: 'j1' });
+  assert.equal(token, assinarHS256(cabecalho, payload, bytes));
+  assert.notEqual(token, assinarHS256(cabecalho, payload, chaveBase64));
+  assert.throws(() => gerarToken('j1', '!!!'), /base64/);
 });
 
 // --- Cliente HTTP (CA1) ---

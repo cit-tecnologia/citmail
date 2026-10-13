@@ -15,7 +15,11 @@ export function assinarHS256(cabecalhoJson, payloadJson, chave) {
   return `${entrada}.${assinatura}`
 }
 
+// A chave do painel vem em base64: a Skymail assina com os bytes decodificados
+// (resposta 403 "É necessário decodificar do formato base64 sua chave privada").
 export function gerarToken(jti, chavePrivada) {
   if (!jti || !chavePrivada) throw new Error('jwt: jti e chave privada são obrigatórios')
-  return assinarHS256(JSON.stringify({ alg: 'HS256', typ: 'JWT' }), JSON.stringify({ jti }), chavePrivada)
+  const segredo = Buffer.from(chavePrivada, 'base64')
+  if (segredo.length === 0) throw new Error('jwt: chave privada não está em base64')
+  return assinarHS256(JSON.stringify({ alg: 'HS256', typ: 'JWT' }), JSON.stringify({ jti }), segredo)
 }
