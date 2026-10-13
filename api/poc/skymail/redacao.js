@@ -1,0 +1,83 @@
+// Redação de log da PoC Skymail (CIT-48, CA8). `poc.js` chama `instalar()` antes
+// de importar qualquer outro módulo: daí em diante, tudo o que sai por stdout,
+// stderr, `console`, `uncaughtException` e `unhandledRejection` passa por
+// `redigir`. Mascara Authorization, password, jti, token, senha e chave por nome,
+// todo JWT e cada valor registrado (os do arquivo de credenciais e os gerados).
+
+export const MASCARA = '[redigido]'
+
+// Variáveis do arquivo de credenciais (chmod 600) cujos valores nunca aparecem.
+export const VARIAVEIS_SECRETAS = ['SKYMAIL_USUARIO', 'SKYMAIL_SENHA', 'SKYMAIL_PRIVATE_KEY']
+
+// Valores mais curtos que isso não entram: mascarar 1–2 caracteres apagaria o log inteiro.
+const TAMANHO_MINIMO = 3
+
+// Nome sensível seguido de `:` ou `=` (JSON, query string, cabeçalho, objeto inspecionado).
+const CAMPO_SENSIVEL =
+  /\b(authorization|password|passwd|jti|token|senha|private[_-]?key|chave)(\\?["']?\s*[:=]\s*\\?["']?)(bearer\s+)?([^\s"'\\&,;})\]]+)/gi
+const JWT = /\beyJ[\w-]+\.[\w-]+\.[\w-]*/g
+
+const segredos = new Set()
+let instalado = false
+
+function escaparRegex(texto) {
+  return texto.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+// Registra um valor para mascarar em toda saída, também nas formas codificadas
+// em URL e escapadas em JSON (stack traces e corpos repetem o valor assim).
+export function registrarSegredo(valor) {
+  if (typeof valor !== 'string' || valor.length < TAMANHO_MINIMO) return
+  segredos.add(valor)
+  segredos.add(encodeURIComponent(valor))
+  segredos.add(new URLSearchParams({ v: valor }).toString().slice(2))
+  segredos.add(JSON.stringify(valor).slice(1, -1))
+}
+
+export function registrarSegredosDoAmbiente(ambiente = process.env) {
+  for (const nome of VARIAVEIS_SECRETAS) registrarSegredo(ambiente[nome])
+}
+
+export function redigir(texto) {
+  let saida = String(texto)
+  // Valores mais longos primeiro, para um segredo que contém outro sair inteiro.
+  for (const valor of [...segredos].sort((a, b) => b.length - a.length)) {
+    saida = saida.replace(new RegExp(escaparRegex(valor), 'g'), MASCARA)
+  }
+  return saida
+    .replace(JWT, MASCARA)
+    .replace(CAMPO_SENSIVEL, (_trecho, nome, separador, bearer = '') => `${nome}${separador}${bearer}${MASCARA}`)
+}
+
+function embrulharEscrita(fluxo) {
+  const escreverOriginal = fluxo.write.bind(fluxo)
+  fluxo.write = (pedaco, ...resto) => {
+    const texto = Buffer.isBuffer(pedaco) || pedaco instanceof Uint8Array ? Buffer.from(pedaco).toString('utf8') : pedaco
+    return escreverOriginal(redigir(texto), ...resto)
+  }
+}
+
+function descreverErro(erro) {
+  return erro instanceof Error ? (erro.stack ?? `${erro.name}: ${erro.message}`) : String(erro)
+}
+
+// Instala a redação no processo atual (idempotente). Erro não tratado sai
+// redigido em stderr e encerra com código 1, sem passar pelo handler padrão do
+// Node, que imprimiria a stack crua.
+export function instalar({ ambiente = process.env, processo = process } = {}) {
+  registrarSegredosDoAmbiente(ambiente)
+  if (instalado) return
+  instalado = true
+
+  embrulharEscrita(processo.stdout)
+  embrulharEscrita(processo.stderr)
+
+  processo.on('uncaughtException', (erro) => {
+    processo.stderr.write(`erro não tratado: ${descreverErro(erro)}\n`)
+    processo.exit(1)
+  })
+  processo.on('unhandledRejection', (motivo) => {
+    processo.stderr.write(`promessa rejeitada sem tratamento: ${descreverErro(motivo)}\n`)
+    processo.exit(1)
+  })
+}
