@@ -86,9 +86,10 @@ function leitura(resposta) {
 // auxiliares. Grava a fotografia no manifesto. Nunca chama GET /client.
 export async function seco({ opcoes, ambiente, pasta, fetch, agora, dormir, escreverSaida }) {
   const manifesto = lerManifesto(pasta)
-  const revenda = opcoes.revenda ?? manifesto.revenda?.clientId
+  // id da revenda: --revenda, ou ID_CLIENTE (no arquivo de credenciais ou no ambiente), ou o manifesto
+  const revenda = opcoes.revenda ?? process.env.ID_CLIENTE ?? manifesto.revenda?.clientId
   if (!revenda || !/^[A-Za-z0-9-]+$/.test(String(revenda))) {
-    throw new ErroDeTrava('informe o id do cliente da revenda (a própria CIT) com --revenda=<id>; ele fica no manifesto')
+    throw new ErroDeTrava('informe o id do cliente da revenda (a própria CIT) com --revenda=<id> ou ID_CLIENTE; ele fica no manifesto')
   }
   const idPoc = manifesto.poc48?.clientId
   const log = abrirLog(pasta, agora)

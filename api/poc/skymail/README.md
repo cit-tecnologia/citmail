@@ -39,7 +39,7 @@ node --env-file=$HOME/.config/citmail/skymail-poc.env api/poc/skymail/poc.js sec
 node --env-file=$HOME/.config/citmail/skymail-poc.env api/poc/skymail/poc.js verificar-segredos [arquivo...]
 ```
 
-- `seco`: só leituras. Login (descobre se a base responde com `/v1` ou sem), produtos e licenças da revenda (`GET /client/{id}/product`; `amount` e `total` para conferir com o painel), features da revenda, licenças do `poc48` e leituras do domínio de teste só se já estiverem no manifesto, extratos auxiliares (`/cloud/billing`, `/cloud/usage/client/{id}/open-period-statement`). Nunca lista clientes (`GET /client`). O id da revenda não tem endpoint próprio na spec: entra por `--revenda` na primeira vez e fica no manifesto.
+- `seco`: só leituras. Login (descobre se a base responde com `/v1` ou sem), produtos e licenças da revenda (`GET /client/{id}/product`; `amount` e `total` para conferir com o painel), features da revenda, licenças do `poc48` e leituras do domínio de teste só se já estiverem no manifesto, extratos auxiliares (`/cloud/billing`, `/cloud/usage/client/{id}/open-period-statement`). Nunca lista clientes (`GET /client`). O id da revenda não tem endpoint próprio na spec: entra por `--revenda` ou pela variável `ID_CLIENTE` (no arquivo de credenciais) na primeira vez e fica no manifesto.
 - `verificar-segredos`: procura os valores das três variáveis, os `jti` emitidos (e os JWT derivados) e as senhas de caixa do manifesto nos arquivos de `git diff --name-only origin/develop...HEAD` e nos arquivos passados; imprime só contagens e sai com código 1 se houver ocorrência.
 
 Os subcomandos de escrita, `limpar` e `senha` são do passo 1c; até lá, qualquer outro subcomando é recusado.
