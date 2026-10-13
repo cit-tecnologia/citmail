@@ -304,15 +304,15 @@ test('CA9: cliente recusa corpo com confirm_purchase antes de qualquer chamada',
 // --- Travas (CA9) ---
 
 test('CA9: trava de alvo aceita só o domínio constante exato e caixas poc48 dele', () => {
-  assert.equal(exigirDominioTeste('novo.citmail.com.br'), 'novo.citmail.com.br');
-  for (const dominio of ['citmail.com.br', 'NOVO.citmail.com.br', 'novo.citmail.com.br.exemplo.com', 'x.novo.citmail.com.br']) {
+  assert.equal(exigirDominioTeste('poc48.citmail.com.br'), 'poc48.citmail.com.br');
+  for (const dominio of ['citmail.com.br', 'POC48.citmail.com.br', 'poc48.citmail.com.br.exemplo.com', 'x.poc48.citmail.com.br']) {
     assert.throws(() => exigirDominioTeste(dominio), { name: 'ErroDeTrava' });
   }
-  assert.equal(exigirCaixaTeste('poc48-cx1@novo.citmail.com.br'), 'poc48-cx1@novo.citmail.com.br');
-  for (const caixa of ['joao@novo.citmail.com.br', 'poc48-a@citmail.com.br', 'poc48-A@novo.citmail.com.br', 'poc48-@novo.citmail.com.br']) {
+  assert.equal(exigirCaixaTeste('poc48-cx1@poc48.citmail.com.br'), 'poc48-cx1@poc48.citmail.com.br');
+  for (const caixa of ['joao@poc48.citmail.com.br', 'poc48-a@citmail.com.br', 'poc48-A@poc48.citmail.com.br', 'poc48-@poc48.citmail.com.br']) {
     assert.throws(() => exigirCaixaTeste(caixa), { name: 'ErroDeTrava' });
   }
-  assert.equal(dominioDoAlvo('poc48-cx1@novo.citmail.com.br'), 'novo.citmail.com.br');
+  assert.equal(dominioDoAlvo('poc48-cx1@poc48.citmail.com.br'), 'poc48.citmail.com.br');
 });
 
 test('CA9: sem id do poc48 no manifesto, aborta (não lista clientes)', () => {
@@ -330,18 +330,18 @@ test('CA9: dono de caixa é lido do domínio (GET /domain/{d}.clientId) e dono a
   });
   const manifesto = { poc48: { clientId: '77' } };
 
-  assert.equal(await confirmarDono(clienteFalso(77), 'poc48-cx1@novo.citmail.com.br', manifesto), '77');
-  assert.deepEqual(pedidos, ['GET /domain/novo.citmail.com.br']);
-  await assert.rejects(confirmarDono(clienteFalso(1), 'novo.citmail.com.br', manifesto), /dono do domínio diferente/);
-  await assert.rejects(confirmarDono(clienteFalso(77), 'joao@novo.citmail.com.br', manifesto), { name: 'ErroDeTrava' });
-  await assert.rejects(confirmarDono(clienteFalso(77), 'novo.citmail.com.br', {}), /ausente no manifesto/);
+  assert.equal(await confirmarDono(clienteFalso(77), 'poc48-cx1@poc48.citmail.com.br', manifesto), '77');
+  assert.deepEqual(pedidos, ['GET /domain/poc48.citmail.com.br']);
+  await assert.rejects(confirmarDono(clienteFalso(1), 'poc48.citmail.com.br', manifesto), /dono do domínio diferente/);
+  await assert.rejects(confirmarDono(clienteFalso(77), 'joao@poc48.citmail.com.br', manifesto), { name: 'ErroDeTrava' });
+  await assert.rejects(confirmarDono(clienteFalso(77), 'poc48.citmail.com.br', {}), /ausente no manifesto/);
 });
 
 test('CA9: lista branca do dry-run recusa GET /client, escrita, domínio alheio e confirm_purchase', () => {
   const contextoDry = { idRevenda: '7' };
   verificarRequisicao('dry-run', 'GET', '/client/7/product', null, contextoDry);
   verificarRequisicao('dry-run', 'GET', '/cloud/billing?client=7', null, contextoDry);
-  verificarRequisicao('dry-run', 'GET', '/domain/novo.citmail.com.br/mail-products', null, contextoDry);
+  verificarRequisicao('dry-run', 'GET', '/domain/poc48.citmail.com.br/mail-products', null, contextoDry);
   // id fora da revenda e do poc48 não é lido
   assert.throws(() => verificarRequisicao('dry-run', 'GET', '/client/8/product', null, contextoDry), /fora da lista branca/);
   for (const [metodo, caminho] of [
@@ -350,7 +350,7 @@ test('CA9: lista branca do dry-run recusa GET /client, escrita, domínio alheio 
     ['POST', '/domain'],
     ['POST', '/client/7/product'],
     ['GET', '/domain/citmail.com.br'],
-    ['DELETE', '/mailbox/poc48-a@novo.citmail.com.br'],
+    ['DELETE', '/mailbox/poc48-a@poc48.citmail.com.br'],
   ]) {
     assert.throws(() => verificarRequisicao('dry-run', metodo, caminho, null, contextoDry), /fora da lista branca/);
   }
@@ -478,7 +478,7 @@ const POC = '9876';
 const REVENDA = '4321';
 const P5 = '55';
 const P25 = '66';
-const DOMINIO = 'novo.citmail.com.br';
+const DOMINIO = 'poc48.citmail.com.br';
 const CAIXA_5 = `poc48-5gb-1@${DOMINIO}`;
 const CNPJ_FICTICIO = ['11', '222', '333', '0001', '81'].join('');
 const CONTEXTO = { idPoc: POC, idRevenda: REVENDA, allowlist: [55, 66] };
@@ -1255,8 +1255,8 @@ test('revisão: cleanup só trata 404 como ausente; outro status vira FALHA/REST
   const { codigo, saida } = await c.rodar(['cleanup']);
   assert.equal(codigo, 1);
   assert.ok(!c.escritas().map(rota).includes(`DELETE /mailbox/${CAIXA_5}`));
-  assert.match(saida, /FALHA: caixa poc48-5gb-1@novo\.citmail\.com\.br ilegível \(HTTP 500\)/);
-  assert.match(saida, /RESTA: caixa poc48-5gb-1@novo\.citmail\.com\.br \(HTTP 500\)/);
+  assert.match(saida, /FALHA: caixa poc48-5gb-1@poc48\.citmail\.com\.br ilegível \(HTTP 500\)/);
+  assert.match(saida, /RESTA: caixa poc48-5gb-1@poc48\.citmail\.com\.br \(HTTP 500\)/);
   assert.doesNotMatch(saida, /0 recursos de teste restantes/);
 });
 
@@ -1502,7 +1502,7 @@ test('revisão 2: cleanup com 500 em /mailbox/deleted vira FALHA e RESTA, sem DE
   const { codigo, saida } = await c.rodar(['cleanup']);
   assert.equal(codigo, 1);
   assert.ok(!c.escritas().map(rota).includes(`DELETE /mailbox/deleted/${CAIXA_5}`));
-  assert.match(saida, /FALHA: caixa deletada poc48-5gb-1@novo\.citmail\.com\.br ilegível \(HTTP 500\)/);
-  assert.match(saida, /RESTA: caixa deletada poc48-5gb-1@novo\.citmail\.com\.br \(HTTP 500\)/);
+  assert.match(saida, /FALHA: caixa deletada poc48-5gb-1@poc48\.citmail\.com\.br ilegível \(HTTP 500\)/);
+  assert.match(saida, /RESTA: caixa deletada poc48-5gb-1@poc48\.citmail\.com\.br \(HTTP 500\)/);
   assert.doesNotMatch(saida, /0 recursos de teste restantes/);
 });

@@ -3,8 +3,8 @@
 // caminho ou corpo fora da lista branca do subcomando, `confirm_purchase` e
 // criação sem licença livre. Toda recusa é um ErroDeTrava (o subcomando para ali).
 
-export const DOMINIO_TESTE = 'novo.citmail.com.br'
-export const PADRAO_CAIXA = /^poc48-[a-z0-9-]+@novo\.citmail\.com\.br$/
+export const DOMINIO_TESTE = 'poc48.citmail.com.br'
+export const PADRAO_CAIXA = /^poc48-[a-z0-9-]+@poc48\.citmail\.com\.br$/
 export const PADRAO_GRUPO = PADRAO_CAIXA
 
 export class ErroDeTrava extends Error {
