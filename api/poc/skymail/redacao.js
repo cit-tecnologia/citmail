@@ -106,6 +106,9 @@ export function instalar({ ambiente = process.env, processo = process } = {}) {
     processo.stderr.write(`erro não tratado: ${descreverErro(erro)}\n`)
     processo.exit(1)
   })
+  // Ctrl+C e SIGTERM: o handler de 'exit' esvazia o buffer de linha antes de sair.
+  processo.on('SIGINT', () => processo.exit(130))
+  processo.on('SIGTERM', () => processo.exit(143))
   processo.on('unhandledRejection', (motivo) => {
     processo.stderr.write(`promessa rejeitada sem tratamento: ${descreverErro(motivo)}\n`)
     processo.exit(1)

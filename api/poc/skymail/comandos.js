@@ -1,8 +1,23 @@
 import { execFileSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { appendFileSync, chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import {
+  appendFileSync,
+  chmodSync,
+  closeSync,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+  writeSync
+} from 'node:fs'
 import { homedir } from 'node:os'
-import { join, resolve, sep } from 'node:path'
+import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 import { BASE_PADRAO, criarCliente } from './cliente.js'
 import { gerarToken } from './jwt.js'
 import {
@@ -66,43 +81,66 @@ export function pastaEstado(ambiente = process.env) {
   return ambiente.CITMAIL_POC_ESTADO ?? join(homedir(), '.local', 'state', 'citmail', 'poc48')
 }
 
-// O estado (ids reais, senhas) nunca fica dentro do repositório.
+// O estado (ids reais, senhas) nunca fica dentro do repositório. Resolve
+// symlinks pelo ancestral existente mais próximo e pergunta ao git a partir dele
+// (`git -C`), então vale também com o cwd fora do repositório.
 export function exigirPastaForaDoRepositorio(pasta, executarGit) {
+  let existente = resolve(pasta)
+  while (!existsSync(existente) && dirname(existente) !== existente) existente = dirname(existente)
+  const real = existsSync(existente) ? realpathSync(existente) : existente
+  const alvo = join(real, relative(existente, resolve(pasta)))
   let raiz
   try {
-    raiz = resolve(executarGit(['rev-parse', '--show-toplevel']).trim())
+    raiz = realpathSync(executarGit(['-C', real, 'rev-parse', '--show-toplevel']).trim())
   } catch {
     return
   }
-  const alvo = resolve(pasta)
   if (alvo === raiz || alvo.startsWith(`${raiz}${sep}`)) throw new ErroDeTrava('CITMAIL_POC_ESTADO dentro do repositório: use uma pasta fora dele')
 }
 
-// Uma execução por vez: arquivo de lock com o pid; outro vivo → recusa; lock de
-// processo morto é retomado.
-export function travarExecucao(pasta) {
-  const arquivo = join(pasta, 'manifesto.lock')
-  for (let tentativa = 0; tentativa < 2; tentativa++) {
-    try {
-      writeFileSync(arquivo, `${process.pid}\n`, { flag: 'wx', mode: 0o600 })
-      return () => rmSync(arquivo, { force: true })
-    } catch (erro) {
-      if (erro.code !== 'EEXIST') throw erro
-      const pid = Number(readFileSync(arquivo, 'utf8').trim())
-      if (Number.isInteger(pid) && pid > 0 && processoVivo(pid)) throw new ErroDeTrava(`outra execução da PoC em andamento (pid ${pid})`)
-      rmSync(arquivo, { force: true })
-    }
+// O lock só vale se o pid dele for de fato um processo da PoC (`poc.js` na linha
+// de comando). Processo sumido ou sem permissão de leitura (EPERM) = lock velho.
+export function processoDaPoc(pid) {
+  try {
+    return readFileSync(`/proc/${pid}/cmdline`, 'utf8').split('\0').some((argumento) => basename(argumento) === 'poc.js')
+  } catch {
+    return false
   }
-  throw new ErroDeTrava('não foi possível obter o lock do manifesto')
 }
 
-function processoVivo(pid) {
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch (erro) {
-    return erro.code === 'EPERM'
+// Uma execução por vez: `manifesto.lock` com o pid, criado com 'wx'. Lock velho é
+// renomeado para um nome único (sem janela entre apagar e recriar) e a criação
+// é tentada de novo.
+export function travarExecucao(pasta, { ehDaPoc = processoDaPoc } = {}) {
+  const arquivo = join(pasta, 'manifesto.lock')
+  for (let tentativa = 0; tentativa < 3; tentativa++) {
+    let descritor
+    try {
+      descritor = openSync(arquivo, 'wx', 0o600)
+    } catch (erro) {
+      if (erro.code !== 'EEXIST') throw erro
+      let pid
+      try {
+        pid = Number(readFileSync(arquivo, 'utf8').trim())
+      } catch (leitura) {
+        if (leitura.code === 'ENOENT') continue
+        throw leitura
+      }
+      if (Number.isInteger(pid) && pid > 0 && ehDaPoc(pid)) {
+        throw new ErroDeTrava(`outra execução da PoC em andamento (pid ${pid}, lock ${arquivo}); se esse processo não for da PoC, remova o lock: rm ${arquivo}`)
+      }
+      try {
+        renameSync(arquivo, `${arquivo}.velho-${process.pid}-${randomBytes(4).toString('hex')}`)
+      } catch (renomear) {
+        if (renomear.code !== 'ENOENT') throw renomear
+      }
+      continue
+    }
+    writeSync(descritor, `${process.pid}\n`)
+    closeSync(descritor)
+    return () => rmSync(arquivo, { force: true })
   }
+  throw new ErroDeTrava(`não foi possível obter o lock ${arquivo}`)
 }
 
 // Pasta 700 e arquivos 600, com modo explícito também quando já existiam.
@@ -486,10 +524,17 @@ async function conferirCompra(sessao, chave) {
 
   if (!doProduto && outros.length === 0) {
     // POST aceito (2xx) e contrato ainda não visível: continua pending (nunca absent).
-    if (compra.post && compra.post.status >= 200 && compra.post.status < 300) {
+    if (compra.post?.sucesso) {
       compra.estado = 'pending'
       sessao.salvar()
       sessao.dizer(`compra de ${chave} aceita (HTTP ${compra.post.status}) mas ainda ausente no GET; fica pending: rode de novo mais tarde (só GET)`)
+      return 1
+    }
+    if (!compra.post) {
+      // O POST não teve resposta (tempo-limite, queda, redirect): pode ter sido processado.
+      compra.estado = 'absent-sem-resposta'
+      sessao.salvar()
+      sessao.dizer(`compra de ${chave} sem resposta e ausente no GET; confira no painel e grave compraConferidaNoPainel: "${chave}" antes de nova tentativa`)
       return 1
     }
     compra.estado = 'absent'
@@ -553,8 +598,13 @@ async function comprarLicenca(sessao, { posicionais }) {
   if (!mesmosContratos(antes.contratos, esperados)) throw new ErroDeTrava('contratos do poc48 diferentes do esperado antes da compra')
   if (chave === '25gb') exigirTeto(antes.periodo, allowlistDeCompra(manifesto)['5gb'])
 
-  manifesto.compras = { ...manifesto.compras, [chave]: { estado: 'pending', productId: produto.productId, em: sessao.instante(), antes } }
-  if (manifesto.compraLiberadaPeloResponsavel === chave) delete manifesto.compraLiberadaPeloResponsavel
+  // Nova tentativa liberada: o registro anterior vai para `anteriores` (histórico).
+  const anterior = manifesto.compras?.[chave]
+  const anteriores = anterior ? [...(anterior.anteriores ?? []), { ...anterior, anteriores: undefined }] : undefined
+  manifesto.compras = { ...manifesto.compras, [chave]: { estado: 'pending', productId: produto.productId, em: sessao.instante(), antes, anteriores } }
+  for (const marca of ['compraLiberadaPeloResponsavel', 'compraConferidaNoPainel']) {
+    if (manifesto[marca] === chave) delete manifesto[marca]
+  }
   sessao.salvar()
   let resposta
   try {
@@ -563,11 +613,20 @@ async function comprarLicenca(sessao, { posicionais }) {
       repetir: false
     })
   } catch (erro) {
+    manifesto.compras[chave].semResposta = { em: sessao.instante(), erro: erro.name }
+    sessao.salvar()
     sessao.dizer(`compra de ${chave} sem resposta (${erro.name}); fica pending: a próxima execução só reconcilia por GET`)
     throw erro
   }
-  manifesto.compras[chave].post = { status: resposta.status, ms: resposta.ms, mensagem: mensagemDe(resposta) }
+  manifesto.compras[chave].post = { status: resposta.status, sucesso: sucesso(resposta), ms: resposta.ms, mensagem: mensagemDe(resposta) }
   sessao.salvar()
+  if (resposta.status < 500 && !sucesso(resposta)) {
+    // Recusa explícita da Skymail (4xx ou 200 com success:false): nada a reconciliar.
+    manifesto.compras[chave].estado = 'refused'
+    sessao.salvar()
+    sessao.dizer(`compra de ${chave} recusada (HTTP ${resposta.status}) ${mensagemDe(resposta)}; nova tentativa só com compraLiberadaPeloResponsavel: "${chave}"`)
+    return 1
+  }
   if (resposta.status >= 500) {
     sessao.dizer(`compra de ${chave} com HTTP ${resposta.status}; fica pending: a próxima execução só reconcilia por GET`)
     return 1
@@ -935,6 +994,7 @@ export async function executar(argumentos, {
   dormir,
   executarGit = executarGitReal,
   tty = process.stdout.isTTY === true,
+  processoDaPoc: processoDaPocInjetado = processoDaPoc,
   escreverSaida = (texto) => process.stdout.write(texto)
 } = {}) {
   recusarSegredoEmArgumento(argumentos)
@@ -950,7 +1010,7 @@ export async function executar(argumentos, {
   const pasta = prepararPasta(pastaEstado(ambiente))
   if (subcomando === 'check-secrets') return verificarSegredos({ posicionais, ambiente, pasta, executarGit, escreverSaida })
   if (subcomando === 'password') return mostrarSenha({ posicionais, pasta, tty, escreverSaida })
-  const destravar = travarExecucao(pasta)
+  const destravar = travarExecucao(pasta, { ehDaPoc: processoDaPocInjetado })
   try {
     if (subcomando === 'dry-run') return await dryRun({ opcoes, ambiente, pasta, fetch, agora, dormir, escreverSaida })
     const sessao = abrirSessao(subcomando, { pasta, ambiente, fetch, agora, dormir, escreverSaida })

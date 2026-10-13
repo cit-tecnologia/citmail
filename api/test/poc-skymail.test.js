@@ -3,8 +3,8 @@
 // não casar as regras do .gitleaks.toml.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { spawn, spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -27,7 +27,7 @@ import {
   verificarRequisicao,
 } from '../poc/skymail/travas.js';
 import { variacoes } from '../poc/skymail/limpeza.js';
-import { executar, hojeLocal, SUBCOMANDOS } from '../poc/skymail/comandos.js';
+import { executar, hojeLocal, processoDaPoc, SUBCOMANDOS } from '../poc/skymail/comandos.js';
 
 const PASTA_API = join(dirname(fileURLToPath(import.meta.url)), '..');
 const REDACAO = pathToFileURL(join(PASTA_API, 'poc', 'skymail', 'redacao.js')).href;
@@ -863,8 +863,9 @@ test('purchase-license: após timeout ou 5xx não repete o POST; a próxima exec
   }
 });
 
-test('purchase-license: pending sem contrato no GET vira absent, sem POST', async (t) => {
-  const c = cenario(t, { manifesto: manifestoPronto({ compras: { '5gb': { estado: 'pending', productId: 55, antes: { contratos: [] } } } }) });
+test('purchase-license: pending com resposta (5xx) e sem contrato no GET vira absent, sem POST', async (t) => {
+  const pendente = { estado: 'pending', productId: 55, antes: { contratos: [] }, post: { status: 502, sucesso: false } };
+  const c = cenario(t, { manifesto: manifestoPronto({ compras: { '5gb': pendente } }) });
   const { codigo, saida } = await c.rodar(['purchase-license', '5gb', c.confirmar]);
   assert.equal(codigo, 1);
   assert.match(saida, /ausente.*compraLiberadaPeloResponsavel/);
@@ -1259,7 +1260,9 @@ test('revisão: cleanup só trata 404 como ausente; outro status vira FALHA/REST
   assert.doesNotMatch(saida, /0 recursos de teste restantes/);
 });
 
-test('revisão: manifesto gravado por .tmp + rename com .bak 600; lock recusa outra execução viva', async (t) => {
+const PID_INEXISTENTE = () => Number(readFileSync('/proc/sys/kernel/pid_max', 'utf8').trim()) + 1;
+
+test('revisão: manifesto gravado por .tmp + rename com .bak 600; lock de processo da PoC recusa com caminho e comando', async (t) => {
   const c = cenario(t, { manifesto: manifestoPronto() });
   await c.rodar(['block-client', c.confirmar]);
   const arquivos = readdirSync(c.pasta);
@@ -1268,15 +1271,36 @@ test('revisão: manifesto gravado por .tmp + rename com .bak 600; lock recusa ou
   assert.ok(!arquivos.includes('manifesto.lock'));
   assert.equal(statSync(join(c.pasta, 'manifesto.json.bak')).mode & 0o777, 0o600);
 
-  writeFileSync(join(c.pasta, 'manifesto.lock'), `${process.pid}\n`);
+  const lock = join(c.pasta, 'manifesto.lock');
+  writeFileSync(lock, '4242\n');
   const antes = c.servidor.fetch.chamadas.length;
-  assert.match((await c.rodar(['cleanup'])).erro.message, /outra execução/);
+  const { erro } = await c.rodar(['cleanup'], { processoDaPoc: (pid) => pid === 4242 });
+  assert.match(erro.message, /outra execução da PoC em andamento \(pid 4242/);
+  assert.ok(erro.message.includes(lock));
+  assert.ok(erro.message.includes(`rm ${lock}`));
   assert.equal(c.servidor.fetch.chamadas.length, antes);
+});
 
-  const morto = spawnSync(process.execPath, ['-e', '']).pid;
-  writeFileSync(join(c.pasta, 'manifesto.lock'), `${morto}\n`);
-  assert.equal((await c.rodar(['cleanup'])).codigo, 0);
-  assert.ok(!readdirSync(c.pasta).includes('manifesto.lock'));
+test('revisão: lock velho (pid inexistente ou que não é da PoC) é renomeado e retomado', async (t) => {
+  for (const pid of [PID_INEXISTENTE(), process.pid]) {
+    const c = cenario(t, { manifesto: manifestoPronto() });
+    writeFileSync(join(c.pasta, 'manifesto.lock'), `${pid}\n`);
+    assert.equal((await c.rodar(['cleanup'])).codigo, 0);
+    const arquivos = readdirSync(c.pasta);
+    assert.ok(!arquivos.includes('manifesto.lock'));
+    assert.equal(arquivos.filter((nome) => nome.startsWith('manifesto.lock.velho-')).length, 1);
+  }
+});
+
+test('revisão: processoDaPoc confere poc.js em /proc/<pid>/cmdline', async (t) => {
+  assert.equal(processoDaPoc(PID_INEXISTENTE()), false);
+  assert.equal(processoDaPoc(process.pid), false);
+  const pasta = pastaTemporaria(t);
+  writeFileSync(join(pasta, 'poc.js'), 'setTimeout(() => {}, 20000)\n');
+  const filho = spawn(process.execPath, [join(pasta, 'poc.js')], { stdio: 'ignore' });
+  t.after(() => filho.kill('SIGKILL'));
+  await new Promise((resolve) => filho.once('spawn', resolve));
+  assert.equal(processoDaPoc(filho.pid), true);
 });
 
 test('revisão: base do manifesto fora das duas da Skymail é recusada; fetch sem seguir redirecionamento', async (t) => {
@@ -1400,4 +1424,85 @@ test('delete-mailbox: exclusão lógica e definitiva; caixa fica purged', async 
   assert.equal(codigo, 0, saida);
   assert.deepEqual(c.escritas().map(rota), [`DELETE /mailbox/${CAIXA_5}`, `DELETE /mailbox/deleted/${CAIXA_5}`]);
   assert.equal(c.lerManifestoAtual().caixas[0].estado, 'purged');
+});
+
+// --- Revisão do passo 1c, ciclo 2 ---
+
+test('revisão 2: POST 200 com success:false vira refused (sem pending) e só volta com a marca, guardando o histórico', async (t) => {
+  const servidor = skymailFalsa({
+    sobrescrever: ({ metodo, caminho }) =>
+      metodo === 'POST' && caminho === `/client/${POC}/product` ? respostaJson(200, { success: false, message: 'sem saldo' }) : null,
+  });
+  const c = cenario(t, { manifesto: manifestoPronto(), servidor });
+  const { codigo, saida } = await c.rodar(['purchase-license', '5gb', c.confirmar]);
+  assert.equal(codigo, 1);
+  assert.match(saida, /recusada \(HTTP 200\) sem saldo/);
+  assert.equal(c.lerManifestoAtual().compras['5gb'].estado, 'refused');
+  assert.match((await c.rodar(['purchase-license', '5gb', c.confirmar])).erro.message, /ficou refused.*compraLiberadaPeloResponsavel/);
+  assert.equal(c.escritas().length, 1);
+
+  const liberado = cenario(t, { manifesto: { ...c.lerManifestoAtual(), compraLiberadaPeloResponsavel: '5gb' } });
+  assert.equal((await liberado.rodar(['purchase-license', '5gb', liberado.confirmar])).codigo, 0);
+  const compra = liberado.lerManifestoAtual().compras['5gb'];
+  assert.equal(compra.estado, 'done');
+  assert.deepEqual(compra.anteriores.map((item) => item.estado), ['refused']);
+});
+
+test('revisão 2: POST sem resposta e contrato ausente vira absent-sem-resposta; só volta com compraConferidaNoPainel', async (t) => {
+  const pendente = { estado: 'pending', productId: 55, antes: { contratos: [] }, semResposta: { erro: 'TimeoutError' } };
+  const c = cenario(t, { manifesto: manifestoPronto({ compras: { '5gb': pendente } }) });
+  const { codigo, saida } = await c.rodar(['purchase-license', '5gb', c.confirmar]);
+  assert.equal(codigo, 1);
+  assert.match(saida, /confira no painel/);
+  assert.equal(c.lerManifestoAtual().compras['5gb'].estado, 'absent-sem-resposta');
+
+  const soLiberado = cenario(t, { manifesto: { ...c.lerManifestoAtual(), compraLiberadaPeloResponsavel: '5gb' } });
+  assert.match((await soLiberado.rodar(['purchase-license', '5gb', soLiberado.confirmar])).erro.message, /compraConferidaNoPainel/);
+  assert.equal(soLiberado.escritas().length, 0);
+
+  const conferido = cenario(t, { manifesto: { ...c.lerManifestoAtual(), compraConferidaNoPainel: '5gb' } });
+  assert.equal((await conferido.rodar(['purchase-license', '5gb', conferido.confirmar])).codigo, 0);
+  assert.equal(conferido.lerManifestoAtual().compraConferidaNoPainel, undefined);
+});
+
+test('revisão 2: pasta de estado via symlink para dentro do repositório é recusada (git -C + realpath)', async (t) => {
+  const link = join(pastaTemporaria(t), 'atalho');
+  symlinkSync(PASTA_API, link);
+  const pasta = join(link, 'estado-poc-teste');
+  await assert.rejects(
+    executar(['cleanup'], { ambiente: { ...AMBIENTE_FICTICIO, CITMAIL_POC_ESTADO: pasta }, fetch: fetchFalso(() => loginOk()) }),
+    /dentro do repositório/,
+  );
+  assert.throws(() => statSync(join(PASTA_API, 'estado-poc-teste')), { code: 'ENOENT' });
+});
+
+test('revisão 2: SIGTERM esvazia o buffer de redação e sai com 143', () => {
+  const resultado = rodarFilho(
+    `import { instalar } from ${JSON.stringify(REDACAO)};
+     instalar();
+     process.stdout.write('parcial ' + process.env.CITMAIL_ADMIN_PASSWORD);
+     setTimeout(() => {}, 5000);
+     process.kill(process.pid, 'SIGTERM');`,
+    AMBIENTE_FICTICIO,
+  );
+  assert.equal(resultado.status, 143);
+  assert.equal(resultado.stdout, 'parcial [redigido]');
+});
+
+test('revisão 2: delete-mailbox não tem PUT /mailbox na lista branca', () => {
+  assert.throws(() => verificarRequisicao('delete-mailbox', 'PUT', `/mailbox/${CAIXA_5}`, {}, CONTEXTO), /fora da lista branca/);
+});
+
+test('revisão 2: cleanup com 500 em /mailbox/deleted vira FALHA e RESTA, sem DELETE dessa caixa e sem dizer 0', async (t) => {
+  const servidor = servidorSujo({
+    sobrescrever: ({ metodo, caminho }) =>
+      metodo === 'GET' && caminho === `/mailbox/deleted/${CAIXA_5}` ? respostaJson(500, { success: false }) : null,
+  });
+  const c = cenario(t, { manifesto: MANIFESTO_SUJO(), servidor });
+  const { codigo, saida } = await c.rodar(['cleanup']);
+  assert.equal(codigo, 1);
+  assert.ok(!c.escritas().map(rota).includes(`DELETE /mailbox/deleted/${CAIXA_5}`));
+  assert.match(saida, /FALHA: caixa deletada poc48-5gb-1@novo\.citmail\.com\.br ilegível \(HTTP 500\)/);
+  assert.match(saida, /RESTA: caixa deletada poc48-5gb-1@novo\.citmail\.com\.br \(HTTP 500\)/);
+  assert.doesNotMatch(saida, /0 recursos de teste restantes/);
 });

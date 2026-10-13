@@ -85,12 +85,7 @@ export const CAMINHOS_PERMITIDOS = {
     ['POST', `/mailbox/${CAIXA}/app-feature/${FEATURE}`],
     ['DELETE', `/mailbox/${CAIXA}/app-feature/${FEATURE}`]
   ]),
-  'delete-mailbox': lista([
-    ...ESCRITA_EM_CAIXA,
-    ['DELETE', `/mailbox/${CAIXA}`],
-    ['GET', `/mailbox/deleted/${CAIXA}`],
-    ['DELETE', `/mailbox/deleted/${CAIXA}`]
-  ]),
+  'delete-mailbox': lista([...VIGIA, ['DELETE', `/mailbox/${CAIXA}`], ['DELETE', `/mailbox/deleted/${CAIXA}`]]),
   'block-client': lista([['POST', '/auth/login'], ['GET', `/client/${POC}`], ['PUT', `/client/${POC}/block`]]),
   cleanup: lista([
     ...VIGIA,
@@ -282,8 +277,13 @@ export function exigirCompraPermitida(manifesto, chave) {
   if (manifesto.comprasBloqueadas) throw new ErroDeTrava(`compras bloqueadas: ${manifesto.comprasBloqueadas}`)
   const estado = manifesto.compras?.[chave]?.estado
   if (estado === 'done' || estado === 'pending') throw new ErroDeTrava(`compra de ${chave} já registrada (${estado}); nunca compra duas vezes`)
-  if (estado === 'absent' && manifesto.compraLiberadaPeloResponsavel !== chave) {
-    throw new ErroDeTrava(`compra de ${chave} ficou absent; nova tentativa só com compraLiberadaPeloResponsavel: "${chave}" gravada pelo responsável`)
+  // absent/refused: a Skymail respondeu e nada foi contratado → marca de liberação.
+  // absent-sem-resposta: o POST ficou sem resposta → só depois de conferir no painel.
+  if ((estado === 'absent' || estado === 'refused') && manifesto.compraLiberadaPeloResponsavel !== chave) {
+    throw new ErroDeTrava(`compra de ${chave} ficou ${estado}; nova tentativa só com compraLiberadaPeloResponsavel: "${chave}" gravada pelo responsável`)
+  }
+  if (estado === 'absent-sem-resposta' && manifesto.compraConferidaNoPainel !== chave) {
+    throw new ErroDeTrava(`compra de ${chave} ficou sem resposta; confira no painel e grave compraConferidaNoPainel: "${chave}" antes de nova tentativa`)
   }
   if (chave === '25gb' && manifesto.compras?.['5gb']?.estado !== 'done') throw new ErroDeTrava('compre 5gb antes (ordem: 5gb, depois 25gb)')
   return produto
