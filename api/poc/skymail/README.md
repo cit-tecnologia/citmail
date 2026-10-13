@@ -12,7 +12,7 @@ redacao.js    mascara Authorization, password, jti, token, senha, JWT e os valor
 jwt.js        JWT HS256 (payload com o jti de POST /auth/login), só node:crypto
 cliente.js    fetch com corpo x-www-form-urlencoded, fila de no máximo 1 req/s, 429 com X-RateLimit-Reset (até 3 tentativas), relogin uma vez
 travas.js     domínio constante novo.citmail.com.br, caixas ^poc48-[a-z0-9-]+@novo\.citmail\.com\.br$, dono lido de GET /domain/{d}, lista branca por subcomando, recusa de confirm_purchase, trava de licença
-comandos.js   subcomandos seco e verificar-segredos
+comandos.js   subcomandos dry-run e check-secrets
 ```
 
 ## Credenciais
@@ -35,17 +35,17 @@ Não usar `echo` nem `printf` com o valor (fica no histórico do shell).
 A partir da raiz do repositório:
 
 ```sh
-node --env-file=$HOME/.config/citmail/skymail-poc.env api/poc/skymail/poc.js seco --revenda=<clientId da CIT>
-node --env-file=$HOME/.config/citmail/skymail-poc.env api/poc/skymail/poc.js verificar-segredos [arquivo...]
+node --env-file=$HOME/.config/citmail/skymail-poc.env api/poc/skymail/poc.js dry-run --revenda=<clientId da CIT>
+node --env-file=$HOME/.config/citmail/skymail-poc.env api/poc/skymail/poc.js check-secrets [arquivo...]
 ```
 
-- `seco`: só leituras. Login (descobre se a base responde com `/v1` ou sem), produtos e licenças da revenda (`GET /client/{id}/product`; `amount` e `total` para conferir com o painel), features da revenda, licenças do `poc48` e leituras do domínio de teste só se já estiverem no manifesto, extratos auxiliares (`/cloud/billing`, `/cloud/usage/client/{id}/open-period-statement`). Nunca lista clientes (`GET /client`). O id da revenda não tem endpoint próprio na spec: entra por `--revenda` ou pela variável `ID_CLIENTE` (no arquivo de credenciais) na primeira vez e fica no manifesto.
-- `verificar-segredos`: procura os valores das três variáveis, os `jti` emitidos (e os JWT derivados) e as senhas de caixa do manifesto nos arquivos de `git diff --name-only origin/develop...HEAD` e nos arquivos passados; imprime só contagens e sai com código 1 se houver ocorrência.
+- `dry-run`: só leituras. Login (descobre se a base responde com `/v1` ou sem), produtos e licenças da revenda (`GET /client/{id}/product`; `amount` e `total` para conferir com o painel), features da revenda, licenças do `poc48` e leituras do domínio de teste só se já estiverem no manifesto, extratos auxiliares (`/cloud/billing`, `/cloud/usage/client/{id}/open-period-statement`). Nunca lista clientes (`GET /client`). O id da revenda não tem endpoint próprio na spec: entra por `--revenda` ou pela variável `ID_CLIENTE` (no arquivo de credenciais) na primeira vez e fica no manifesto.
+- `check-secrets`: procura os valores das três variáveis, os `jti` emitidos (e os JWT derivados) e as senhas de caixa do manifesto nos arquivos de `git diff --name-only origin/develop...HEAD` e nos arquivos passados; imprime só contagens e sai com código 1 se houver ocorrência.
 
-Os subcomandos de escrita, `limpar` e `senha` são do passo 1c; até lá, qualquer outro subcomando é recusado.
+Os subcomandos de escrita, `cleanup` e `password` são do passo 1c; até lá, qualquer outro subcomando é recusado.
 
 ## Estado
 
 `~/.local/state/citmail/poc48/` (pasta 700, arquivos 600; `CITMAIL_POC_ESTADO` troca a pasta, usado nos testes): `manifesto.json` (ids reais, fotografias de licenças e extratos, `jti` emitidos) e `execucao-<instante>.log` (uma linha por chamada, já redigida, com ids trocados por marcadores como `<clientId-revenda>`). Nunca anexar a PR ou Taiga.
 
-A flag `semanticaLicencaConfirmada: true` no manifesto é gravada **só pelo responsável**, depois da resposta escrita do suporte sobre `amount`/`total` e da conferência do `seco` contra o painel. Sem ela, toda licença conta como "sem licença".
+A flag `semanticaLicencaConfirmada: true` no manifesto é gravada **só pelo responsável**, depois da resposta escrita do suporte sobre `amount`/`total` e da conferência do `dry-run` contra o painel. Sem ela, toda licença conta como "sem licença".

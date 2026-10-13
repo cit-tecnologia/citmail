@@ -20,7 +20,7 @@ const DOMINIO = DOMINIO_TESTE.replaceAll('.', '\\.')
 // Lista branca de método + caminho (sem query) por subcomando. `GET /client`
 // (listagem da revenda inteira) não está em nenhuma: o id do `poc48` vem só do manifesto.
 export const CAMINHOS_PERMITIDOS = {
-  seco: [
+  'dry-run': [
     ['POST', '/auth/login'],
     ['GET', `/client/${ID}/product`],
     ['GET', `/client/${ID}/app-feature`],
@@ -53,7 +53,7 @@ export function dominioDoAlvo(alvo) {
   return exigirDominioTeste(alvo)
 }
 
-// O id do `poc48` existe só no manifesto (gravado pelo `criar-cliente`); sem ele, aborta.
+// O id do `poc48` existe só no manifesto (gravado pelo `create-client`); sem ele, aborta.
 export function exigirIdPoc(manifesto) {
   const id = manifesto?.poc48?.clientId
   if (id === undefined || id === null || id === '') {

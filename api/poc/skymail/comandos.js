@@ -7,10 +7,10 @@ import { gerarToken } from './jwt.js'
 import { redigir, VARIAVEIS_SECRETAS } from './redacao.js'
 import { DOMINIO_TESTE, ErroDeTrava, licencaSobrando, recusarSegredoEmArgumento, verificarRequisicao } from './travas.js'
 
-// Subcomandos da PoC Skymail (CIT-48, passo 1a): `seco` (só leituras) e
-// `verificar-segredos`. Os de escrita, `limpar` e `senha` são do passo 1c.
+// Subcomandos da PoC Skymail (CIT-48, passo 1a): `dry-run` (só leituras) e
+// `check-secrets`. Os de escrita, `cleanup` e `password` são do passo 1c.
 
-export const SUBCOMANDOS = ['seco', 'verificar-segredos']
+export const SUBCOMANDOS = ['dry-run', 'check-secrets']
 const BASE_SEM_V1 = BASE_PADRAO.replace(/\/v1$/, '')
 
 export function pastaEstado(ambiente = process.env) {
@@ -80,11 +80,11 @@ function leitura(resposta) {
   return { status: resposta.status, corpo: resposta.status === 200 ? resposta.corpo : null }
 }
 
-// `seco`: login (descobre se a base responde com ou sem /v1), estoque de licenças
+// `dry-run`: login (descobre se a base responde com ou sem /v1), estoque de licenças
 // da revenda, licenças do `poc48` (só se o id já estiver no manifesto), features,
 // leituras do domínio de teste (só se o manifesto registra o domínio) e extratos
 // auxiliares. Grava a fotografia no manifesto. Nunca chama GET /client.
-export async function seco({ opcoes, ambiente, pasta, fetch, agora, dormir, escreverSaida }) {
+export async function dryRun({ opcoes, ambiente, pasta, fetch, agora, dormir, escreverSaida }) {
   const manifesto = lerManifesto(pasta)
   // id da revenda: --revenda, ou ID_CLIENTE (no arquivo de credenciais ou no ambiente), ou o manifesto
   const revenda = opcoes.revenda ?? process.env.ID_CLIENTE ?? manifesto.revenda?.clientId
@@ -105,7 +105,7 @@ export async function seco({ opcoes, ambiente, pasta, fetch, agora, dormir, escr
       fetch,
       agora,
       dormir,
-      autorizar: (metodo, caminho, corpo) => verificarRequisicao('seco', metodo, caminho, corpo),
+      autorizar: (metodo, caminho, corpo) => verificarRequisicao('dry-run', metodo, caminho, corpo),
       registrar: ({ metodo, caminho, status, ms, resumo }) => log.escrever(`${metodo} ${caminho} ${status} ${ms}ms ${resumo}`)
     })
 
@@ -185,7 +185,7 @@ function valoresProcurados(ambiente, manifesto) {
   return [...new Set(valores.flatMap((valor) => [valor, encodeURIComponent(valor), JSON.stringify(valor).slice(1, -1)]))]
 }
 
-// `verificar-segredos [arquivo...]`: procura os valores secretos nos arquivos do
+// `check-secrets [arquivo...]`: procura os valores secretos nos arquivos do
 // diff contra origin/develop e nos passados; imprime só contagens.
 export function verificarSegredos({ posicionais, ambiente, pasta, executarGit, escreverSaida }) {
   const faltando = VARIAVEIS_SECRETAS.filter((nome) => !ambiente[nome])
@@ -227,6 +227,6 @@ export async function executar(argumentos, {
   }
   const { opcoes, posicionais } = lerOpcoes(resto)
   const pasta = prepararPasta(pastaEstado(ambiente))
-  if (subcomando === 'seco') return seco({ opcoes, ambiente, pasta, fetch, agora, dormir, escreverSaida })
+  if (subcomando === 'dry-run') return dryRun({ opcoes, ambiente, pasta, fetch, agora, dormir, escreverSaida })
   return verificarSegredos({ posicionais, ambiente, pasta, executarGit, escreverSaida })
 }

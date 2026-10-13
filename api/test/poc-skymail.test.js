@@ -309,10 +309,10 @@ test('CA9: dono de caixa é lido do domínio (GET /domain/{d}.clientId) e dono a
   await assert.rejects(confirmarDono(clienteFalso(77), 'novo.citmail.com.br', {}), /ausente no manifesto/);
 });
 
-test('CA9: lista branca do seco recusa GET /client, escrita, domínio alheio e confirm_purchase', () => {
-  verificarRequisicao('seco', 'GET', '/client/7/product');
-  verificarRequisicao('seco', 'GET', '/cloud/billing?client=7');
-  verificarRequisicao('seco', 'GET', '/domain/novo.citmail.com.br/mail-products');
+test('CA9: lista branca do dry-run recusa GET /client, escrita, domínio alheio e confirm_purchase', () => {
+  verificarRequisicao('dry-run', 'GET', '/client/7/product');
+  verificarRequisicao('dry-run', 'GET', '/cloud/billing?client=7');
+  verificarRequisicao('dry-run', 'GET', '/domain/novo.citmail.com.br/mail-products');
   for (const [metodo, caminho] of [
     ['GET', '/client'],
     ['GET', '/client?page=2'],
@@ -321,10 +321,10 @@ test('CA9: lista branca do seco recusa GET /client, escrita, domínio alheio e c
     ['GET', '/domain/citmail.com.br'],
     ['DELETE', '/mailbox/poc48-a@novo.citmail.com.br'],
   ]) {
-    assert.throws(() => verificarRequisicao('seco', metodo, caminho), /fora da lista branca/);
+    assert.throws(() => verificarRequisicao('dry-run', metodo, caminho), /fora da lista branca/);
   }
-  assert.throws(() => verificarRequisicao('seco', 'POST', '/auth/login', { CONFIRM_PURCHASE: '1' }), /confirm_purchase/);
-  assert.throws(() => verificarRequisicao('criar-caixa', 'POST', '/mailbox'), /sem lista branca/);
+  assert.throws(() => verificarRequisicao('dry-run', 'POST', '/auth/login', { CONFIRM_PURCHASE: '1' }), /confirm_purchase/);
+  assert.throws(() => verificarRequisicao('create-mailbox', 'POST', '/mailbox'), /sem lista branca/);
 });
 
 test('CA9: licença só sobra com semântica confirmada e amount > total', () => {
@@ -345,9 +345,9 @@ test('CA9: licença só sobra com semântica confirmada e amount > total', () =>
 
 test('CA8: segredo em argumento de linha de comando é recusado', () => {
   for (const argumento of ['--senha=x', '--chave', '--token=y', '--password=z', '--jti=w']) {
-    assert.throws(() => recusarSegredoEmArgumento(['seco', argumento]), { name: 'ErroDeTrava' });
+    assert.throws(() => recusarSegredoEmArgumento(['dry-run', argumento]), { name: 'ErroDeTrava' });
   }
-  recusarSegredoEmArgumento(['seco', '--revenda=7']);
+  recusarSegredoEmArgumento(['dry-run', '--revenda=7']);
 });
 
 // --- Subcomandos ---
@@ -358,7 +358,7 @@ function pastaTemporaria(t) {
   return pasta;
 }
 
-test('seco: só leituras, nunca GET /client; grava manifesto 600 em pasta 700 e log com marcadores', async (t) => {
+test('dry-run: só leituras, nunca GET /client; grava manifesto 600 em pasta 700 e log com marcadores', async (t) => {
   const pasta = join(pastaTemporaria(t), 'estado');
   const relogio = relogioFalso();
   const fetch = fetchFalso((chamada) => {
@@ -370,7 +370,7 @@ test('seco: só leituras, nunca GET /client; grava manifesto 600 em pasta 700 e 
   });
   let saida = '';
 
-  const codigo = await executar(['seco', '--revenda=4321'], {
+  const codigo = await executar(['dry-run', '--revenda=4321'], {
     ambiente: { ...AMBIENTE_FICTICIO, CITMAIL_POC_ESTADO: pasta },
     fetch,
     agora: relogio.ler,
@@ -399,10 +399,10 @@ test('seco: só leituras, nunca GET /client; grava manifesto 600 em pasta 700 e 
   assert.match(saida, /7 \| SkyMail 25GB \| 3 \| 1 \| não \(semântica de amount\/total não confirmada\)/);
 });
 
-test('seco: sem id da revenda, aborta antes de qualquer chamada', async (t) => {
+test('dry-run: sem id da revenda, aborta antes de qualquer chamada', async (t) => {
   const fetch = fetchFalso(() => loginOk());
   await assert.rejects(
-    executar(['seco'], { ambiente: { ...AMBIENTE_FICTICIO, CITMAIL_POC_ESTADO: pastaTemporaria(t) }, fetch }),
+    executar(['dry-run'], { ambiente: { ...AMBIENTE_FICTICIO, CITMAIL_POC_ESTADO: pastaTemporaria(t) }, fetch }),
     /--revenda/,
   );
   assert.equal(fetch.chamadas.length, 0);
@@ -410,12 +410,12 @@ test('seco: sem id da revenda, aborta antes de qualquer chamada', async (t) => {
 
 test('poc: subcomando desconhecido (escritas e limpar ainda não existem) é recusado', async (t) => {
   const ambiente = { ...AMBIENTE_FICTICIO, CITMAIL_POC_ESTADO: pastaTemporaria(t) };
-  for (const subcomando of ['criar-caixa', 'limpar', undefined]) {
+  for (const subcomando of ['create-mailbox', 'cleanup', undefined]) {
     await assert.rejects(executar(subcomando ? [subcomando] : [], { ambiente }), /subcomando desconhecido/);
   }
 });
 
-test('CA8: verificar-segredos conta 0 em texto limpo e > 0 com segredo fictício, sem imprimir o valor', async (t) => {
+test('CA8: check-secrets conta 0 em texto limpo e > 0 com segredo fictício, sem imprimir o valor', async (t) => {
   const raiz = pastaTemporaria(t);
   const limpo = join(raiz, 'limpo.txt');
   const sujo = join(raiz, 'sujo.txt');
@@ -429,20 +429,20 @@ test('CA8: verificar-segredos conta 0 em texto limpo e > 0 com segredo fictício
   });
 
   const saidaLimpa = { texto: '' };
-  assert.equal(await executar(['verificar-segredos'], opcoes(saidaLimpa)), 0);
+  assert.equal(await executar(['check-secrets'], opcoes(saidaLimpa)), 0);
   assert.match(saidaLimpa.texto, /^1 arquivo\(s\) verificado\(s\), 0 ocorrência\(s\)/);
 
   // jti emitido em execução anterior fica no manifesto e também é procurado.
   writeFileSync(join(pasta, 'manifesto.json'), JSON.stringify({ jtisEmitidos: [JTI_FICTICIO] }));
   const saidaSuja = { texto: '' };
-  assert.equal(await executar(['verificar-segredos', sujo], opcoes(saidaSuja)), 1);
+  assert.equal(await executar(['check-secrets', sujo], opcoes(saidaSuja)), 1);
   assert.match(saidaSuja.texto, /^2 arquivo\(s\) verificado\(s\), 2 ocorrência\(s\) em 1 arquivo\(s\)/);
   assert.ok(!saidaSuja.texto.includes(SENHA_FICTICIA));
 });
 
-test('verificar-segredos: sem as variáveis do arquivo de credenciais, aborta em vez de dizer 0', async (t) => {
+test('check-secrets: sem as variáveis do arquivo de credenciais, aborta em vez de dizer 0', async (t) => {
   await assert.rejects(
-    executar(['verificar-segredos'], { ambiente: { CITMAIL_POC_ESTADO: pastaTemporaria(t) }, executarGit: () => '' }),
+    executar(['check-secrets'], { ambiente: { CITMAIL_POC_ESTADO: pastaTemporaria(t) }, executarGit: () => '' }),
     /variáveis ausentes/,
   );
 });
