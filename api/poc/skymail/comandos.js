@@ -98,9 +98,9 @@ export async function seco({ opcoes, ambiente, pasta, fetch, agora, dormir, escr
   const montar = (base) =>
     criarCliente({
       base,
-      usuario: ambiente.SKYMAIL_USUARIO,
-      senha: ambiente.SKYMAIL_SENHA,
-      chavePrivada: ambiente.SKYMAIL_PRIVATE_KEY,
+      usuario: ambiente.CITMAIL_ADMIN_USERNAME,
+      senha: ambiente.CITMAIL_ADMIN_PASSWORD,
+      chavePrivada: ambiente.CITMAIL_PRIVATE_KEY,
       fetch,
       agora,
       dormir,
@@ -178,7 +178,7 @@ function valoresProcurados(ambiente, manifesto) {
   const valores = VARIAVEIS_SECRETAS.map((nome) => ambiente[nome]).filter((valor) => valor && valor.length >= 3)
   for (const jti of manifesto.jtisEmitidos ?? []) {
     valores.push(jti)
-    if (ambiente.SKYMAIL_PRIVATE_KEY) valores.push(gerarToken(jti, ambiente.SKYMAIL_PRIVATE_KEY))
+    if (ambiente.CITMAIL_PRIVATE_KEY) valores.push(gerarToken(jti, ambiente.CITMAIL_PRIVATE_KEY))
   }
   for (const caixa of manifesto.caixas ?? []) if (caixa.senha) valores.push(caixa.senha)
   return [...new Set(valores.flatMap((valor) => [valor, encodeURIComponent(valor), JSON.stringify(valor).slice(1, -1)]))]

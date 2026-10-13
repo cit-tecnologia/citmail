@@ -16,10 +16,16 @@ regex = '''SKYMAIL_PRIVATE_KEY\s*[:=]\s*(?:['"][^'"\s]{8,}['"]|[^\s'"$<{(,;]{8,}
 keywords = ["SKYMAIL_PRIVATE_KEY"]
 
 [[rules]]
-id = "citmail-skymail-senha"
-description = "Senha do painel da Skymail (SKYMAIL_SENHA) atribuída em texto (CIT-48)"
-regex = '''SKYMAIL_SENHA\s*[:=]\s*(?:['"][^'"\s]{8,}['"]|[^\s'"$<{(,;]{8,})'''
-keywords = ["SKYMAIL_SENHA"]
+id = "citmail-skymail-admin-password"
+description = "Senha do painel da Skymail (CITMAIL_ADMIN_PASSWORD) atribuída em texto (CIT-48)"
+regex = '''CITMAIL_ADMIN_PASSWORD\s*[:=]\s*(?:['"][^'"\s]{8,}['"]|[^\s'"$<{(,;]{8,})'''
+keywords = ["CITMAIL_ADMIN_PASSWORD"]
+
+[[rules]]
+id = "citmail-skymail-private-key-poc"
+description = "Chave privada da Skymail no arquivo da PoC (CITMAIL_PRIVATE_KEY) atribuída em texto (CIT-48)"
+regex = '''CITMAIL_PRIVATE_KEY\s*[:=]\s*(?:['"][^'"\s]{8,}['"]|[^\s'"$<{(,;]{8,})'''
+keywords = ["CITMAIL_PRIVATE_KEY"]
 
 [[rules]]
 id = "citmail-user-password"

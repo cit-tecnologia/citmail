@@ -34,9 +34,9 @@ const CHAVE_FICTICIA = ficticio('ch', 'av3', 'fic');
 const USUARIO_FICTICIO = ficticio('us', 'r', 'fic');
 const JTI_FICTICIO = ficticio('jt', 'i0', 'fic');
 const AMBIENTE_FICTICIO = Object.fromEntries([
-  ['SKYMAIL_USUARIO', USUARIO_FICTICIO],
-  ['SKYMAIL_SENHA', SENHA_FICTICIA],
-  ['SKYMAIL_PRIVATE_KEY', CHAVE_FICTICIA],
+  ['CITMAIL_ADMIN_USERNAME', USUARIO_FICTICIO],
+  ['CITMAIL_ADMIN_PASSWORD', SENHA_FICTICIA],
+  ['CITMAIL_PRIVATE_KEY', CHAVE_FICTICIA],
 ]);
 
 function respostaJson(status, corpo, cabecalhos = {}) {
@@ -138,10 +138,10 @@ test('CA8: instalada, a redação cobre console, stdout, stderr e erro não trat
   const resultado = rodarFilho(
     `import { instalar } from ${JSON.stringify(REDACAO)};
      instalar();
-     console.log('log', process.env.SKYMAIL_SENHA);
-     process.stdout.write('out ' + process.env.SKYMAIL_PRIVATE_KEY + '\\n');
-     console.error('err', process.env.SKYMAIL_USUARIO);
-     throw new Error('quebrou com ' + process.env.SKYMAIL_SENHA);`,
+     console.log('log', process.env.CITMAIL_ADMIN_PASSWORD);
+     process.stdout.write('out ' + process.env.CITMAIL_PRIVATE_KEY + '\\n');
+     console.error('err', process.env.CITMAIL_ADMIN_USERNAME);
+     throw new Error('quebrou com ' + process.env.CITMAIL_ADMIN_PASSWORD);`,
     AMBIENTE_FICTICIO,
   );
   const saida = resultado.stdout + resultado.stderr;
@@ -156,7 +156,7 @@ test('CA8: instalada, a redação cobre promessa rejeitada sem tratamento (unhan
   const resultado = rodarFilho(
     `import { instalar } from ${JSON.stringify(REDACAO)};
      instalar();
-     Promise.reject(new Error('rejeitou com ' + process.env.SKYMAIL_PRIVATE_KEY));`,
+     Promise.reject(new Error('rejeitou com ' + process.env.CITMAIL_PRIVATE_KEY));`,
     AMBIENTE_FICTICIO,
   );
 

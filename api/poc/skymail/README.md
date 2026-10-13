@@ -23,9 +23,9 @@ Três variáveis num arquivo **fora do repositório**, criado pelo responsável 
 mkdir -p ~/.config/citmail && chmod 700 ~/.config/citmail
 install -m 600 /dev/null ~/.config/citmail/skymail-poc.env
 # editar o arquivo num editor e preencher, uma por linha, sem aspas:
-#   SKYMAIL_USUARIO=<usuário do painel>
-#   SKYMAIL_SENHA=<senha do painel>
-#   SKYMAIL_PRIVATE_KEY=<chave privada da API>
+#   CITMAIL_ADMIN_USERNAME=<usuário do painel>
+#   CITMAIL_ADMIN_PASSWORD=<senha do painel>
+#   CITMAIL_PRIVATE_KEY=<chave privada da API>
 ```
 
 Não usar `echo` nem `printf` com o valor (fica no histórico do shell).

@@ -7,7 +7,7 @@
 export const MASCARA = '[redigido]'
 
 // Variáveis do arquivo de credenciais (chmod 600) cujos valores nunca aparecem.
-export const VARIAVEIS_SECRETAS = ['SKYMAIL_USUARIO', 'SKYMAIL_SENHA', 'SKYMAIL_PRIVATE_KEY']
+export const VARIAVEIS_SECRETAS = ['CITMAIL_ADMIN_USERNAME', 'CITMAIL_ADMIN_PASSWORD', 'CITMAIL_PRIVATE_KEY']
 
 // Valores mais curtos que isso não entram: mascarar 1–2 caracteres apagaria o log inteiro.
 const TAMANHO_MINIMO = 3
