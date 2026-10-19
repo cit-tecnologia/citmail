@@ -1,6 +1,6 @@
 import { readdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
-import { allowlistDeCompra, DOMINIO_TESTE, ErroDeTrava, exigirIdPoc, PADRAO_CAIXA } from './travas.js'
+import { allowlistDeCompra, DOMINIO_TESTE, ErroDeTrava, exigirIdPoc, idsDoDominio, PADRAO_CAIXA } from './travas.js'
 
 // Limpeza da PoC Skymail (CIT-48, CA9) e as leituras que as escritas usam para
 // vigiar contratos e período aberto. `cleanup` é idempotente: só escreve no que
@@ -59,15 +59,22 @@ export async function fotografar(cliente, idPoc, agora) {
 }
 
 // Diferenças entre duas fotografias, separadas: `licencas` (contrato novo, sumido
-// ou com outro `amount`) e `periodo` (total ou itens do período aberto a mais;
-// período ilegível depois). Só `licencas` dispara o cleanup automático.
-export function variacoes(antes, depois) {
+// ou com outro `amount`), `esperadas` (variação em contrato de `esperados`, os
+// produtos que acompanham o domínio no `create-domain`) e `periodo` (total ou
+// itens do período aberto a mais; período ilegível depois). Só `licencas`
+// dispara o cleanup automático. Contrato sem `amount` nas duas leituras não varia.
+export function variacoes(antes, depois, { esperados = new Set() } = {}) {
   const licencas = []
+  const esperadas = []
   const periodo = []
-  const mapa = (contratos) => new Map(contratos.map((contrato) => [String(contrato.productId), Number(contrato.amount)]))
+  const quantidade = (valor) => (numero(valor) === null ? 'sem amount' : numero(valor))
+  const mapa = (contratos) => new Map(contratos.map((contrato) => [String(contrato.productId), quantidade(contrato.amount)]))
   const [a, d] = [mapa(antes.contratos), mapa(depois.contratos)]
   for (const id of new Set([...a.keys(), ...d.keys()])) {
-    if (a.get(id) !== d.get(id)) licencas.push(`contrato ${id}: amount ${a.get(id) ?? 'ausente'} → ${d.get(id) ?? 'ausente'}`)
+    if (a.get(id) === d.get(id)) continue
+    const texto = `contrato ${id}: amount ${a.get(id) ?? 'ausente'} → ${d.get(id) ?? 'ausente'}`
+    if (esperados.has(id) && d.has(id)) esperadas.push({ productId: id, variacao: texto })
+    else licencas.push(texto)
   }
   if (antes.periodo.total !== null && depois.periodo.total === null) periodo.push('período aberto ilegível depois da escrita')
   if (antes.periodo.total !== null && depois.periodo.total !== null && depois.periodo.total > antes.periodo.total + 0.005) {
@@ -76,19 +83,25 @@ export function variacoes(antes, depois) {
   if (antes.periodo.itens !== null && depois.periodo.itens !== null && depois.periodo.itens > antes.periodo.itens) {
     periodo.push(`itens do período aberto ${antes.periodo.itens} → ${depois.periodo.itens}`)
   }
-  return { licencas, periodo }
+  return { licencas, esperadas, periodo }
 }
 
 // Antes de escrever em nome do `poc48` (compra, cleanup, bloqueio): revenda no
-// manifesto, id do poc48 ≠ revenda e GET /client/{poc48} com name = poc48.
-export async function confirmarPoc(cliente, manifesto) {
+// manifesto, id do poc48 ≠ revenda e GET /client/{poc48} com name = poc48. Não
+// exige status ativo (o `cleanup` roda com o `poc48` bloqueado); devolve o status.
+export async function confirmarPocComStatus(cliente, manifesto) {
   if (!manifesto?.revenda?.clientId) throw new ErroDeTrava('id da revenda ausente no manifesto')
   const idPoc = exigirIdPoc(manifesto)
   const resposta = await cliente.requisitar('GET', `/client/${idPoc}`)
-  if (resposta.status !== 200 || dadosDe(resposta)?.name !== 'poc48') {
+  const dados = dadosDe(resposta)
+  if (resposta.status !== 200 || dados?.name !== 'poc48') {
     throw new ErroDeTrava(`GET /client/{poc48} não confirma o cliente poc48 (HTTP ${resposta.status}); nada foi escrito`)
   }
-  return idPoc
+  return { idPoc, status: String(dados.client_status ?? dados.status ?? '').toLowerCase() }
+}
+
+export async function confirmarPoc(cliente, manifesto) {
+  return (await confirmarPocComStatus(cliente, manifesto)).idPoc
 }
 
 // PUT /client/{poc48}/block com reason=Outros motivos. A spec mostra o enum entre
@@ -129,7 +142,8 @@ export async function limpar({ manifesto, cliente, salvar, agora, pasta, dizer }
   const instante = () => new Date(agora()).toISOString()
   const allowlist = allowlistDeCompra(manifesto)
   const idsAllowlist = new Map(Object.entries(allowlist).map(([chave, produto]) => [String(produto.productId), chave]))
-  const registro = { em: instante(), acoes: [], falhas: [], restos: [] }
+  const doDominio = idsDoDominio(manifesto)
+  const registro = { em: instante(), acoes: [], falhas: [], restos: [], acompanhamDominio: [] }
   const falhar = (texto) => registro.falhas.push(texto)
 
   // Dono pelo domínio exato: só mexe em caixa e domínio se forem do poc48.
@@ -191,14 +205,25 @@ export async function limpar({ manifesto, cliente, salvar, agora, pasta, dizer }
   }
 
   // Todo produto da allowlist presente no poc48, registrado no manifesto ou não.
+  // 404 no DELETE não decide nada: reconcilia por GET (em 2026-10-13 veio 404
+  // "WebHookClient not found" e o contrato sumiu mesmo assim).
   for (const contrato of await lerContratos(cliente, idPoc)) {
     const chave = idsAllowlist.get(String(contrato.productId))
     if (!chave) continue
     const resposta = await cancelarProduto(cliente, idPoc, contrato.productId)
-    if (removido(resposta)) {
-      registro.acoes.push(`DELETE produto ${chave} ${resposta.status}`)
+    let resultado = sucesso(resposta) ? 'cancelado' : null
+    if (resposta.status === 404) {
+      const presente = (await lerContratos(cliente, idPoc)).some((item) => String(item.productId) === String(contrato.productId))
+      if (!presente) {
+        resultado = 'cancelado-com-404'
+        const cancelamento = { chave, productId: contrato.productId, em: instante(), status: 404, resultado, mensagem: mensagemDe(resposta) }
+        manifesto.cancelamentos = [...(manifesto.cancelamentos ?? []), cancelamento]
+      }
+    }
+    if (resultado) {
+      registro.acoes.push(`DELETE produto ${chave} ${resposta.status}${resultado === 'cancelado-com-404' ? ` → cancelado-com-404 (sumiu do GET; ${mensagemDe(resposta)})` : ''}`)
       manifesto.compras ??= {}
-      manifesto.compras[chave] = { ...manifesto.compras[chave], cancelamento: { em: instante(), status: resposta.status } }
+      manifesto.compras[chave] = { ...manifesto.compras[chave], cancelamento: { em: instante(), status: resposta.status, resultado } }
     } else {
       const recusa = { chave, productId: contrato.productId, em: instante(), status: resposta.status, mensagem: mensagemDe(resposta) }
       manifesto.cancelamentosRecusados = [...(manifesto.cancelamentosRecusados ?? []), recusa]
@@ -222,6 +247,10 @@ export async function limpar({ manifesto, cliente, salvar, agora, pasta, dizer }
 
   // Checagem de zero (CA9).
   for (const contrato of await lerContratos(cliente, idPoc)) {
+    if (doDominio.has(String(contrato.productId))) {
+      registro.acompanhamDominio.push(`contrato ${contrato.productId}${contrato.name ? ` ${contrato.name}` : ''} (amount ${contrato.amount})`)
+      continue
+    }
     registro.restos.push(`contrato ${idsAllowlist.get(String(contrato.productId)) ?? contrato.productId} (amount ${contrato.amount})`)
   }
   if (dominio !== 'alheio') {
@@ -260,6 +289,8 @@ export async function limpar({ manifesto, cliente, salvar, agora, pasta, dizer }
   for (const acao of registro.acoes) linhas.push(`  ${acao}`)
   for (const falha of registro.falhas) linhas.push(`  FALHA: ${falha}`)
   for (const resto of registro.restos) linhas.push(`  RESTA: ${resto}`)
+  // Fora da allowlist e do script: não contam como pendência (ver README).
+  for (const resto of registro.acompanhamDominio) linhas.push(`  RESTA (acompanha o domínio): ${resto}`)
   const pendencias = registro.falhas.length + registro.restos.length
   linhas.push(pendencias === 0 ? '0 recursos de teste restantes (poc48 bloqueado; sem DELETE /client)' : `${pendencias} pendência(s)`)
   dizer(linhas.join('\n'))

@@ -23,7 +23,9 @@ import {
   exigirLicencaLivre,
   exigirTeto,
   licencaLivre,
+  produtosDoDominioDoEstoque,
   recusarSegredoEmArgumento,
+  TETO_REAIS,
   verificarRequisicao,
 } from '../poc/skymail/travas.js';
 import { variacoes } from '../poc/skymail/limpeza.js';
@@ -31,6 +33,7 @@ import { executar, hojeLocal, processoDaPoc, SUBCOMANDOS } from '../poc/skymail/
 
 const PASTA_API = join(dirname(fileURLToPath(import.meta.url)), '..');
 const REDACAO = pathToFileURL(join(PASTA_API, 'poc', 'skymail', 'redacao.js')).href;
+const COMANDOS = pathToFileURL(join(PASTA_API, 'poc', 'skymail', 'comandos.js')).href;
 
 // Valores fictícios montados em tempo de execução.
 const ficticio = (...partes) => partes.join('-');
@@ -724,15 +727,17 @@ test('compra: allowlist pelo nome exato e único no estoque; pré-condições e 
   assert.throws(() => exigirCompraPermitida(manifestoPronto(), '25gb'), /compre 5gb antes/);
   assert.throws(() => exigirCompraPermitida(manifestoPronto({ comprasBloqueadas: 'amount 3', compras: { '5gb': { estado: 'done' } } }), '25gb'), /bloqueadas/);
 
-  exigirTeto({ total: 3 }, { precoUnitario: 3 });
-  assert.throws(() => exigirTeto({ total: 9 }, { precoUnitario: 3 }), /acima do teto/);
-  assert.throws(() => exigirTeto({ total: 4 }, { precoUnitario: 3 }), /acima do esperado/);
+  // Teto único de R$ 16 (duas compras + recompra, um mês cada): período aberto + preço da compra.
+  assert.equal(TETO_REAIS, 16);
+  exigirTeto({ total: 11 }, { nome: 'SkyMail 25GB', precoUnitario: 5 });
+  assert.throws(() => exigirTeto({ total: 11.5 }, { nome: 'SkyMail 25GB', precoUnitario: 5 }), /acima do teto R\$ 16/);
+  assert.throws(() => exigirTeto({ total: 0 }, { nome: 'SkyMail 5GB', precoUnitario: null }), /preço unitário/);
   assert.throws(() => exigirTeto({ total: null }, { precoUnitario: 3 }), /ilegível/);
 });
 
 test('fotografia: contrato novo, amount diferente e item novo no período aberto são variação', () => {
   const base = { contratos: [{ productId: 55, amount: 1 }], periodo: { total: 3, itens: 1 } };
-  assert.deepEqual(variacoes(base, base), { licencas: [], periodo: [] });
+  assert.deepEqual(variacoes(base, base), { licencas: [], esperadas: [], periodo: [] });
   assert.equal(variacoes(base, { ...base, contratos: [...base.contratos, { productId: 9, amount: 1 }] }).licencas.length, 1);
   assert.equal(variacoes(base, { ...base, contratos: [{ productId: 55, amount: 2 }] }).licencas.length, 1);
   assert.deepEqual(variacoes(base, { ...base, periodo: { total: 4, itens: 2 } }).licencas, []);
@@ -905,15 +910,16 @@ test('purchase-license: contrato novo não previsto → para e bloqueia a segund
   assert.ok(c.lerManifestoAtual().comprasBloqueadas);
 });
 
-test('purchase-license: 25gb só depois do 5gb e com o período aberto dentro do teto', async (t) => {
+test('purchase-license: 25gb só depois do 5gb; teto de R$ 16 conferido antes de cada compra', async (t) => {
   const depoisDoPrimeiro = () =>
     manifestoPronto({ compras: { '5gb': { estado: 'done', productId: 55 } } });
-  for (const [total, esperado] of [[9, /acima do teto/], [4, /acima do esperado/]]) {
+  // 12 + 5 (25gb) e 14 + 3 (5gb) passam de R$ 16.
+  for (const [chave, total] of [['25gb', 12], ['5gb', 14]]) {
     const servidor = skymailFalsa();
-    servidor.estado.contratos.get(POC).set(P5, { amount: 1 });
+    if (chave === '25gb') servidor.estado.contratos.get(POC).set(P5, { amount: 1 });
     servidor.estado.periodo.total = total;
-    const c = cenario(t, { manifesto: depoisDoPrimeiro(), servidor });
-    assert.match((await c.rodar(['purchase-license', '25gb', c.confirmar])).erro.message, esperado);
+    const c = cenario(t, { manifesto: chave === '25gb' ? depoisDoPrimeiro() : manifestoPronto(), servidor });
+    assert.match((await c.rodar(['purchase-license', chave, c.confirmar])).erro.message, /acima do teto R\$ 16/);
     assert.equal(c.escritas().length, 0);
   }
   const servidor = skymailFalsa();
@@ -1505,4 +1511,204 @@ test('revisão 2: cleanup com 500 em /mailbox/deleted vira FALHA e RESTA, sem DE
   assert.match(saida, /FALHA: caixa deletada poc48-5gb-1@poc48\.citmail\.com\.br ilegível \(HTTP 500\)/);
   assert.match(saida, /RESTA: caixa deletada poc48-5gb-1@poc48\.citmail\.com\.br \(HTTP 500\)/);
   assert.doesNotMatch(saida, /0 recursos de teste restantes/);
+});
+
+// --- Retomada da janela (decisão de 2026-10-19) ---
+
+const P_DOMINIO = '1';
+const P_QUARENTENA = '12';
+const PRODUTOS_DOMINIO = { dominio: { productId: 1, nome: 'Domínio' }, quarentena: { productId: 12, nome: 'E-mail Quarentena' } };
+
+function comContratosDoDominio(servidor) {
+  servidor.estado.contratos.get(POC).set(P_DOMINIO, { amount: 1, name: 'Domínio' });
+  servidor.estado.contratos.get(POC).set(P_QUARENTENA, { amount: 1, name: 'E-mail Quarentena' });
+  return servidor;
+}
+
+test('retomada: dry-run grava produtosDoDominio pelo nome exato e único do estoque da revenda', async (t) => {
+  assert.deepEqual(
+    produtosDoDominioDoEstoque([
+      { productId: 1, name: 'Domínio' },
+      { productId: 12, name: 'E-mail Quarentena' },
+      { productId: 13, name: 'E-mail Quarentena Plus' },
+      { productId: 252, name: 'Registro de domínio nacional' },
+    ]),
+    PRODUTOS_DOMINIO,
+  );
+  assert.deepEqual(produtosDoDominioDoEstoque([{ productId: 1, name: 'Domínio' }, { productId: 2, name: 'Domínio' }]), {});
+
+  const servidor = skymailFalsa();
+  servidor.estado.contratos.get(REVENDA).set(P_DOMINIO, { amount: 3, total: 0, name: 'Domínio' });
+  servidor.estado.contratos.get(REVENDA).set(P_QUARENTENA, { amount: 3, total: 0, name: 'E-mail Quarentena' });
+  const c = cenario(t, { manifesto: { revenda: { clientId: REVENDA } }, servidor });
+  const { codigo, saida } = await c.rodar(['dry-run']);
+  assert.equal(codigo, 0, saida);
+  assert.deepEqual(c.lerManifestoAtual().produtosDoDominio, PRODUTOS_DOMINIO);
+  assert.match(saida, /acompanha o domínio: 1 \| Domínio/);
+});
+
+test('retomada: create-domain com Domínio e E-mail Quarentena novos é esperado (contratosDoDominio, sem cleanup); outro contrato novo dispara', async (t) => {
+  const aoCriar = (extras) => ({ metodo, caminho, estado }) => {
+    if (metodo === 'POST' && caminho === '/domain') {
+      for (const id of [P_DOMINIO, P_QUARENTENA, ...extras]) estado.contratos.get(POC).set(id, { amount: 1, name: `produto ${id}` });
+    }
+    return null;
+  };
+  const c = cenario(t, { manifesto: manifestoPronto({ produtosDoDominio: PRODUTOS_DOMINIO }), servidor: skymailFalsa({ sobrescrever: aoCriar([]) }) });
+  const { codigo, saida } = await c.rodar(['create-domain', c.confirmar]);
+  assert.equal(codigo, 0, saida);
+  assert.match(saida, /acompanham o domínio \(esperados/);
+  assert.deepEqual(c.escritas().map(rota), ['POST /domain', `POST /domain/${DOMINIO}/property`]);
+  const manifesto = c.lerManifestoAtual();
+  assert.deepEqual(manifesto.contratosDoDominio.map((item) => item.productId).sort(), [P_DOMINIO, P_QUARENTENA]);
+  assert.deepEqual(manifesto.escritas.at(-1).licencas, []);
+
+  const d = cenario(t, { manifesto: manifestoPronto({ produtosDoDominio: PRODUTOS_DOMINIO }), servidor: skymailFalsa({ sobrescrever: aoCriar(['99']) }) });
+  const outro = await d.rodar(['create-domain', d.confirmar]);
+  assert.equal(outro.codigo, 3);
+  assert.match(outro.saida, /variação não prevista nas licenças do poc48: contrato 99/);
+  assert.ok(d.escritas().map(rota).includes(`DELETE /domain/${DOMINIO}`));
+  assert.ok(!d.escritas().map(rota).some((item) => /product\/(1|12)$/.test(item)));
+});
+
+test('retomada: contrato sem amount nas duas leituras não é variação', () => {
+  const base = { contratos: [{ productId: 1 }], periodo: { total: 0, itens: 0 } };
+  assert.deepEqual(variacoes(base, base).licencas, []);
+  assert.equal(variacoes({ ...base, contratos: [] }, base, { esperados: new Set(['1']) }).esperadas.length, 1);
+});
+
+test('retomada: cleanup lista os contratos do domínio como RESTA (acompanha o domínio), não os cancela e não conta como pendência', async (t) => {
+  const c = cenario(t, { manifesto: { ...MANIFESTO_SUJO(), produtosDoDominio: PRODUTOS_DOMINIO }, servidor: comContratosDoDominio(servidorSujo()) });
+  const { codigo, saida } = await c.rodar(['cleanup']);
+  assert.equal(codigo, 0, saida);
+  assert.match(saida, /RESTA \(acompanha o domínio\): contrato 1 Domínio \(amount 1\)/);
+  assert.match(saida, /RESTA \(acompanha o domínio\): contrato 12 E-mail Quarentena \(amount 1\)/);
+  assert.doesNotMatch(saida, /RESTA: contrato/);
+  assert.ok(!c.escritas().map(rota).some((item) => /product\/(1|12)$/.test(item)));
+  assert.equal(c.lerManifestoAtual().limpezas.at(-1).acompanhamDominio.length, 2);
+});
+
+test('retomada: 404 no DELETE de produto reconcilia por GET: some → cancelado-com-404; continua → FALHA', async (t) => {
+  const com404 = (remover) => servidorSujo({
+    sobrescrever: ({ metodo, caminho, estado }) => {
+      if (metodo !== 'DELETE' || caminho !== `/client/${POC}/product/${P5}`) return null;
+      if (remover) estado.contratos.get(POC).delete(P5);
+      return respostaJson(404, { success: false, message: 'WebHookClient not found' });
+    },
+  });
+  const c = cenario(t, { manifesto: MANIFESTO_SUJO(), servidor: com404(true) });
+  const sumiu = await c.rodar(['cleanup']);
+  assert.equal(sumiu.codigo, 0, sumiu.saida);
+  assert.match(sumiu.saida, /DELETE produto 5gb 404 → cancelado-com-404 \(sumiu do GET; WebHookClient not found\)/);
+  const manifesto = c.lerManifestoAtual();
+  assert.deepEqual(
+    [manifesto.cancelamentos[0].chave, manifesto.cancelamentos[0].resultado, manifesto.cancelamentos[0].mensagem],
+    ['5gb', 'cancelado-com-404', 'WebHookClient not found'],
+  );
+  assert.equal(manifesto.compras['5gb'].cancelamento.resultado, 'cancelado-com-404');
+
+  const d = cenario(t, { manifesto: MANIFESTO_SUJO(), servidor: com404(false) });
+  const ficou = await d.rodar(['cleanup']);
+  assert.equal(ficou.codigo, 1);
+  assert.match(ficou.saida, /FALHA: cancelamento do produto 5gb recusado \(HTTP 404\) WebHookClient not found/);
+  assert.equal(d.lerManifestoAtual().cancelamentos, undefined);
+  assert.equal(d.lerManifestoAtual().cancelamentosRecusados[0].status, 404);
+});
+
+test('retomada: unblock-client desbloqueia só o poc48 bloqueado, com --confirm, e é idempotente', async (t) => {
+  const servidor = skymailFalsa({
+    sobrescrever: ({ metodo, caminho, estado }) => {
+      if (metodo !== 'PUT' || caminho !== `/client/${POC}/unblock`) return null;
+      estado.clientes.get(POC).client_status = 'ACTIVE';
+      return respostaJson(200, { success: true });
+    },
+  });
+  servidor.estado.clientes.get(POC).client_status = 'BLOCKED';
+  const bloqueado = { clientId: POC, nome: 'poc48', conferido: true, bloqueadoEm: '2026-10-13T19:07:14.583Z' };
+  const c = cenario(t, { manifesto: manifestoPronto({ poc48: bloqueado }), servidor });
+  assert.match((await c.rodar(['unblock-client'])).erro.message, /exige --confirm=/);
+
+  const { codigo, saida } = await c.rodar(['unblock-client', c.confirmar]);
+  assert.equal(codigo, 0, saida);
+  assert.deepEqual(c.escritas().map(rota), [`PUT /client/${POC}/unblock`]);
+  assert.equal(c.escritas()[0].corpo, undefined);
+  const poc48 = c.lerManifestoAtual().poc48;
+  assert.equal(poc48.bloqueadoEm, undefined);
+  assert.equal(poc48.desbloqueios[0].statusAntes, 'blocked');
+
+  const segunda = await c.rodar(['unblock-client', c.confirmar]);
+  assert.match(segunda.saida, /já ativo; nada a fazer/);
+  assert.equal(c.escritas().length, 1);
+
+  assert.throws(() => verificarRequisicao('unblock-client', 'PUT', `/client/${REVENDA}/unblock`, null, CONTEXTO), /fora da lista branca/);
+  assert.throws(() => verificarRequisicao('unblock-client', 'PUT', `/client/${POC}/block`, null, CONTEXTO), /fora da lista branca/);
+});
+
+test('retomada: recompra só com recompraLiberadaPeloResponsavel e o contrato ausente; registro anterior em anteriores; marca consumida', async (t) => {
+  const feitas = { '5gb': { estado: 'done', productId: 55 }, '25gb': { estado: 'done', productId: 66 } };
+  const manifesto = manifestoPronto({ compras: feitas, produtosDoDominio: PRODUTOS_DOMINIO });
+  // Sem a marca: recusa, mesmo com o contrato ausente.
+  const semMarca = cenario(t, { manifesto, servidor: comContratosDoDominio(skymailFalsa()) });
+  assert.match((await semMarca.rodar(['purchase-license', '5gb', semMarca.confirmar])).erro.message, /nunca compra duas vezes sem recompraLiberadaPeloResponsavel/);
+  assert.equal(semMarca.escritas().length, 0);
+
+  // Com a marca e o contrato presente: recusa sempre, sem POST.
+  const presente = comContratosDoDominio(skymailFalsa());
+  presente.estado.contratos.get(POC).set(P5, { amount: 1 });
+  const comContrato = cenario(t, { manifesto: { ...manifesto, recompraLiberadaPeloResponsavel: '5gb' }, servidor: presente });
+  assert.match((await comContrato.rodar(['purchase-license', '5gb', comContrato.confirmar])).erro.message, /já tem contrato/);
+  assert.equal(comContrato.escritas().length, 0);
+
+  // Com a marca (lista) e o contrato ausente: recompra 5gb e depois 25gb; período 8 + 3 + 5 = 16 (teto).
+  const servidor = comContratosDoDominio(skymailFalsa());
+  servidor.estado.periodo.total = 8;
+  const c = cenario(t, { manifesto: { ...manifesto, recompraLiberadaPeloResponsavel: ['5gb', '25gb'] }, servidor });
+  const cinco = await c.rodar(['purchase-license', '5gb', c.confirmar]);
+  assert.equal(cinco.codigo, 0, cinco.saida);
+  let atual = c.lerManifestoAtual();
+  assert.deepEqual(atual.recompraLiberadaPeloResponsavel, ['25gb']);
+  assert.deepEqual([atual.compras['5gb'].estado, atual.compras['5gb'].anteriores.map((item) => item.estado)], ['done', ['done']]);
+  const vinteECinco = await c.rodar(['purchase-license', '25gb', c.confirmar]);
+  assert.equal(vinteECinco.codigo, 0, vinteECinco.saida);
+  atual = c.lerManifestoAtual();
+  assert.equal(atual.recompraLiberadaPeloResponsavel, undefined);
+  assert.deepEqual(atual.compras['25gb'].anteriores.map((item) => item.estado), ['done']);
+  assert.deepEqual(c.escritas().map((chamada) => new URLSearchParams(chamada.corpo).get('product')), [P5, P25]);
+  assert.match((await c.rodar(['purchase-license', '5gb', c.confirmar])).erro.message, /nunca compra duas vezes/);
+  assert.equal(c.escritas().length, 2);
+});
+
+test('retomada: status só lê (sem --confirm), imprime cliente, contratos, domínio, caixas e período e não grava o manifesto', async (t) => {
+  const servidor = comContratosDoDominio(servidorComDominio());
+  servidor.estado.contratos.get(POC).set(P5, { amount: 1, name: 'Mail 5GB' });
+  servidor.estado.periodo.total = 8;
+  const caixas = [{ endereco: CAIXA_5, produto: '5gb', estado: 'active' }];
+  const c = cenario(t, { manifesto: manifestoPronto({ caixas, produtosDoDominio: PRODUTOS_DOMINIO }), servidor });
+  const antes = readFileSync(join(c.pasta, 'manifesto.json'), 'utf8');
+  const { codigo, saida } = await c.rodar(['status']);
+  assert.equal(codigo, 0, saida);
+  assert.match(saida, /poc48: HTTP 200, name poc48, status ACTIVE/);
+  assert.match(saida, /<productId-5gb> \| Mail 5GB \| 1 \(allowlist 5gb\)/);
+  assert.match(saida, /1 \| Domínio \| 1 \(acompanha o domínio\)/);
+  assert.match(saida, /domínio poc48\.citmail\.com\.br: existe \(dono poc48/);
+  assert.match(saida, new RegExp(`${CAIXA_5} \\| 5gb \\| active`));
+  assert.match(saida, /período aberto: HTTP 200, total R\$ 8/);
+  assert.ok(!saida.includes(POC));
+  assert.equal(readFileSync(join(c.pasta, 'manifesto.json'), 'utf8'), antes);
+  assert.ok(!readdirSync(c.pasta).includes('manifesto.json.bak'));
+  assert.ok(c.servidor.fetch.chamadas.every((chamada) => chamada.metodo === 'GET' || chamada.url.endsWith('/auth/login')));
+  assert.ok(c.logs().length > 0);
+});
+
+test('retomada: a checagem da pasta de estado fora de repositório não deixa "fatal: not a git repository" no stderr', (t) => {
+  const fora = pastaTemporaria(t);
+  const resultado = rodarFilho(
+    `const { executarGitReal, exigirPastaForaDoRepositorio } = await import(${JSON.stringify(COMANDOS)});
+     exigirPastaForaDoRepositorio(${JSON.stringify(join(fora, 'estado'))}, executarGitReal);
+     process.stdout.write('ok');`,
+    { GIT_CEILING_DIRECTORIES: dirname(fora) },
+  );
+  assert.equal(resultado.status, 0, resultado.stderr);
+  assert.equal(resultado.stdout, 'ok');
+  assert.equal(resultado.stderr, '');
 });

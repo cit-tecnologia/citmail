@@ -87,6 +87,8 @@ export const CAMINHOS_PERMITIDOS = {
   ]),
   'delete-mailbox': lista([...VIGIA, ['DELETE', `/mailbox/${CAIXA}`], ['DELETE', `/mailbox/deleted/${CAIXA}`]]),
   'block-client': lista([['POST', '/auth/login'], ['GET', `/client/${POC}`], ['PUT', `/client/${POC}/block`]]),
+  'unblock-client': lista([['POST', '/auth/login'], ['GET', `/client/${POC}`], ['PUT', `/client/${POC}/unblock`]]),
+  status: lista([...VIGIA, ['GET', `/client/${POC}`]]),
   cleanup: lista([
     ...VIGIA,
     ['GET', `/client/${POC}`],
@@ -237,18 +239,28 @@ export function recusarSegredoEmArgumento(argumentos) {
 // Compra controlada (plano, "Compra só por purchase-license"): allowlist fechada
 // com os dois produtos abaixo, ids lidos do estoque da revenda no `dry-run`.
 export const PRODUTOS_DA_ALLOWLIST = { '5gb': 'SkyMail 5GB', '25gb': 'SkyMail 25GB' }
-export const TETO_REAIS = 8
+// Contratos que a Skymail acrescenta sozinha ao `poc48` no POST /domain (execução
+// de 2026-10-13). Esperados no `create-domain`; o script nunca os cancela.
+export const PRODUTOS_DO_DOMINIO = { dominio: 'Domínio', quarentena: 'E-mail Quarentena' }
+// As duas compras e a recompra das duas, um mês cada, sem pró-rata (resposta do
+// suporte): 3 + 5 + 3 + 5. Vale para o período aberto do `poc48` com a compra somada.
+export const TETO_REAIS = 16
+
+function unicoNoEstoque(produtos, nome) {
+  const achados = (produtos ?? []).filter((produto) => produto.name === nome)
+  return achados.length === 1 ? achados[0] : null
+}
 
 // Nome exato e único no estoque; preço unitário = total (R$) / amount (quantidade).
 export function allowlistDoEstoque(produtos) {
   const allowlist = {}
   for (const [chave, nome] of Object.entries(PRODUTOS_DA_ALLOWLIST)) {
-    const achados = (produtos ?? []).filter((produto) => produto.name === nome)
-    if (achados.length !== 1) continue
-    const amount = Number(achados[0].amount)
-    const total = Number(achados[0].total)
+    const achado = unicoNoEstoque(produtos, nome)
+    if (!achado) continue
+    const amount = Number(achado.amount)
+    const total = Number(achado.total)
     allowlist[chave] = {
-      productId: achados[0].productId,
+      productId: achado.productId,
       nome,
       precoUnitario: amount > 0 && Number.isFinite(total) ? total / amount : null
     }
@@ -256,15 +268,49 @@ export function allowlistDoEstoque(produtos) {
   return allowlist
 }
 
+export function produtosDoDominioDoEstoque(produtos) {
+  const encontrados = {}
+  for (const [chave, nome] of Object.entries(PRODUTOS_DO_DOMINIO)) {
+    const achado = unicoNoEstoque(produtos, nome)
+    if (achado) encontrados[chave] = { productId: achado.productId, nome }
+  }
+  return encontrados
+}
+
+function ultimoEstoque(manifesto) {
+  return (manifesto?.fotografias ?? []).findLast((item) => Array.isArray(item.licencasRevenda))?.licencasRevenda
+}
+
 export function allowlistDeCompra(manifesto) {
   if (manifesto?.produtosPermitidos) return manifesto.produtosPermitidos
-  const fotografia = (manifesto?.fotografias ?? []).findLast((item) => Array.isArray(item.licencasRevenda))
-  return allowlistDoEstoque(fotografia?.licencasRevenda)
+  return allowlistDoEstoque(ultimoEstoque(manifesto))
+}
+
+// Ids (texto) dos produtos que acompanham o domínio, do manifesto ou do último estoque gravado.
+export function idsDoDominio(manifesto) {
+  const produtos = manifesto?.produtosDoDominio ?? produtosDoDominioDoEstoque(ultimoEstoque(manifesto))
+  return new Set(Object.values(produtos).map((produto) => String(produto.productId)))
+}
+
+// Marca gravada pelo responsável: o nome do produto ou uma lista deles.
+export function marcaLibera(valor, chave) {
+  return Array.isArray(valor) ? valor.includes(chave) : valor === chave
+}
+
+// Consome a marca para o produto (só ele, se for lista).
+export function consumirMarca(manifesto, marca, chave) {
+  const valor = manifesto[marca]
+  if (!marcaLibera(valor, chave)) return
+  const resto = Array.isArray(valor) ? valor.filter((item) => item !== chave) : []
+  if (resto.length > 0) manifesto[marca] = resto
+  else delete manifesto[marca]
 }
 
 // Pré-condições da compra, todas no manifesto: produto da allowlist, `poc48`
 // criado e conferido, marca da resposta do suporte (gravada pelo responsável),
-// nenhuma compra anterior do produto, ordem 5gb → 25gb, sem anomalia na primeira.
+// nenhuma compra anterior do produto (salvo recompra liberada), ordem 5gb → 25gb,
+// sem anomalia na primeira. A recompra também exige o contrato ausente no
+// `poc48`, conferido por GET em `purchase-license`.
 export function exigirCompraPermitida(manifesto, chave) {
   if (!Object.hasOwn(PRODUTOS_DA_ALLOWLIST, chave)) throw new ErroDeTrava(`produto fora da allowlist de compra: ${chave} (use 5gb ou 25gb)`)
   exigirIdPoc(manifesto)
@@ -276,7 +322,10 @@ export function exigirCompraPermitida(manifesto, chave) {
   if (!produto) throw new ErroDeTrava(`id do produto ${chave} ausente no manifesto; rode o dry-run`)
   if (manifesto.comprasBloqueadas) throw new ErroDeTrava(`compras bloqueadas: ${manifesto.comprasBloqueadas}`)
   const estado = manifesto.compras?.[chave]?.estado
-  if (estado === 'done' || estado === 'pending') throw new ErroDeTrava(`compra de ${chave} já registrada (${estado}); nunca compra duas vezes`)
+  if (estado === 'pending') throw new ErroDeTrava(`compra de ${chave} já registrada (pending); nunca compra duas vezes`)
+  if (estado === 'done' && !marcaLibera(manifesto.recompraLiberadaPeloResponsavel, chave)) {
+    throw new ErroDeTrava(`compra de ${chave} já registrada (done); nunca compra duas vezes sem recompraLiberadaPeloResponsavel: "${chave}" gravada pelo responsável`)
+  }
   // absent/refused: a Skymail respondeu e nada foi contratado → marca de liberação.
   // absent-sem-resposta: o POST ficou sem resposta → só depois de conferir no painel.
   if ((estado === 'absent' || estado === 'refused') && manifesto.compraLiberadaPeloResponsavel !== chave) {
@@ -289,13 +338,13 @@ export function exigirCompraPermitida(manifesto, chave) {
   return produto
 }
 
-// Teto entre a primeira e a segunda compra: período aberto do `poc48` legível,
-// até R$ 8,00 e não acima do preço esperado do primeiro produto.
-export function exigirTeto(periodo, produtoAnterior) {
-  if (periodo?.total === null || periodo?.total === undefined) throw new ErroDeTrava('open-period-statement do poc48 ilegível; a segunda compra não é feita')
-  if (periodo.total > TETO_REAIS) throw new ErroDeTrava(`período aberto R$ ${periodo.total} acima do teto R$ ${TETO_REAIS}; a segunda compra não é feita`)
-  const esperado = produtoAnterior?.precoUnitario
-  if (Number.isFinite(esperado) && periodo.total > esperado + 0.005) {
-    throw new ErroDeTrava(`período aberto R$ ${periodo.total} acima do esperado para o primeiro produto (R$ ${esperado}); a segunda compra não é feita`)
+// Teto antes de cada compra: período aberto do `poc48` legível e, somado ao preço
+// unitário do produto a comprar, até TETO_REAIS.
+export function exigirTeto(periodo, produto) {
+  if (periodo?.total === null || periodo?.total === undefined) throw new ErroDeTrava('open-period-statement do poc48 ilegível; a compra não é feita')
+  const preco = produto?.precoUnitario
+  if (!Number.isFinite(preco)) throw new ErroDeTrava(`preço unitário de ${produto?.nome ?? 'produto'} desconhecido; rode o dry-run; a compra não é feita`)
+  if (periodo.total + preco > TETO_REAIS + 0.005) {
+    throw new ErroDeTrava(`período aberto R$ ${periodo.total} + R$ ${preco} (${produto.nome}) acima do teto R$ ${TETO_REAIS}; a compra não é feita`)
   }
 }

@@ -23,6 +23,7 @@ import { gerarToken } from './jwt.js'
 import {
   bloquearPoc,
   confirmarPoc,
+  confirmarPocComStatus,
   dadosDe,
   fotografar,
   lerContratos,
@@ -39,6 +40,7 @@ import {
   allowlistDoEstoque,
   conferirDono,
   confirmarDono,
+  consumirMarca,
   DOMINIO_TESTE,
   ErroDeTrava,
   exigirCaixaTeste,
@@ -46,14 +48,17 @@ import {
   exigirIdPoc,
   exigirLicencaLivre,
   exigirTeto,
+  idsDoDominio,
   PRODUTOS_DA_ALLOWLIST,
+  PRODUTOS_DO_DOMINIO,
+  produtosDoDominioDoEstoque,
   recusarSegredoEmArgumento,
   verificarRequisicao
 } from './travas.js'
 
 // Subcomandos da PoC Skymail (CIT-48). Cada um lê o manifesto, faz um passo,
 // grava o resultado e sai; nenhum espera humano. Os de escrita exigem
-// `--confirm=<AAAA-MM-DD de hoje>`; `cleanup`, `password`, `dry-run` e
+// `--confirm=<AAAA-MM-DD de hoje>`; `cleanup`, `password`, `dry-run`, `status` e
 // `check-secrets` não.
 
 export const ESCRITAS = [
@@ -68,9 +73,10 @@ export const ESCRITAS = [
   'change-quota',
   'feature',
   'delete-mailbox',
-  'block-client'
+  'block-client',
+  'unblock-client'
 ]
-export const SUBCOMANDOS = ['dry-run', 'check-secrets', 'cleanup', 'password', ...ESCRITAS]
+export const SUBCOMANDOS = ['dry-run', 'status', 'check-secrets', 'cleanup', 'password', ...ESCRITAS]
 export const NOME_POC = 'poc48'
 const BASE_SEM_V1 = BASE_PADRAO.replace(/\/v1$/, '')
 const LIMITE_CAIXAS_VIVAS = 2
@@ -357,7 +363,10 @@ export async function dryRun({ opcoes, ambiente, pasta, fetch, agora, dormir, es
   manifesto.revenda = { clientId: String(revenda) }
   manifesto.jtisEmitidos = [...(manifesto.jtisEmitidos ?? []), ...cliente.jtisEmitidos]
   manifesto.fotografias = [...(manifesto.fotografias ?? []), fotografia]
-  if (fotografia.licencasRevenda) manifesto.produtosPermitidos = allowlistDoEstoque(fotografia.licencasRevenda)
+  if (fotografia.licencasRevenda) {
+    manifesto.produtosPermitidos = allowlistDoEstoque(fotografia.licencasRevenda)
+    manifesto.produtosDoDominio = produtosDoDominioDoEstoque(fotografia.licencasRevenda)
+  }
   gravarManifesto(pasta, manifesto)
 
   const permitidos = new Map(Object.entries(manifesto.produtosPermitidos ?? {}).map(([chave, produto]) => [String(produto.productId), chave]))
@@ -370,6 +379,10 @@ export async function dryRun({ opcoes, ambiente, pasta, fetch, agora, dormir, es
   for (const [chave, nome] of Object.entries(PRODUTOS_DA_ALLOWLIST)) {
     if (!manifesto.produtosPermitidos?.[chave]) linhas.push(`allowlist: "${nome}" não achado (ou repetido) no estoque; purchase-license ${chave} fica recusado`)
   }
+  for (const [chave, nome] of Object.entries(PRODUTOS_DO_DOMINIO)) {
+    const produto = manifesto.produtosDoDominio?.[chave]
+    linhas.push(produto ? `acompanha o domínio: ${produto.productId} | ${nome}` : `acompanha o domínio: "${nome}" não achado (ou repetido) no estoque`)
+  }
   linhas.push(`features da revenda: HTTP ${fotografia.featuresRevenda.status}`)
   linhas.push(`extratos: billing HTTP ${fotografia.extratos.cobrancasCloud.status}, período aberto HTTP ${fotografia.extratos.periodoAberto.status}`)
   linhas.push(`manifesto e log em ${pasta}`)
@@ -378,15 +391,23 @@ export async function dryRun({ opcoes, ambiente, pasta, fetch, agora, dormir, es
 }
 
 // Antes e depois da escrita, relê contratos e período aberto do `poc48`; variação
-// não prevista → registra, chama o `cleanup` e sai com 3.
+// não prevista → registra, chama o `cleanup` e sai com 3. No `create-domain`, a
+// variação nos produtos que acompanham o domínio é esperada: vai para
+// `contratosDoDominio` e não dispara o cleanup.
 async function vigiada(sessao, escrita) {
   const { manifesto, cliente, agora } = sessao
   const idPoc = exigirIdPoc(manifesto)
   const antes = await fotografar(cliente, idPoc, agora)
   const codigo = await escrita()
   const depois = await fotografar(cliente, idPoc, agora)
-  const { licencas, periodo } = variacoes(antes, depois)
-  manifesto.escritas = [...(manifesto.escritas ?? []), { subcomando: sessao.subcomando, antes, depois, licencas, periodo }]
+  const esperados = sessao.subcomando === 'create-domain' ? idsDoDominio(manifesto) : new Set()
+  const { licencas, esperadas, periodo } = variacoes(antes, depois, { esperados })
+  manifesto.escritas = [...(manifesto.escritas ?? []), { subcomando: sessao.subcomando, antes, depois, licencas, esperadas, periodo }]
+  for (const { productId, variacao } of esperadas) {
+    const contrato = depois.contratos.find((item) => String(item.productId) === productId)
+    manifesto.contratosDoDominio = [...(manifesto.contratosDoDominio ?? []), { productId, nome: contrato?.name, amount: contrato?.amount, variacao, em: depois.em }]
+  }
+  if (esperadas.length > 0) sessao.dizer(`contratos que acompanham o domínio (esperados, não cancelados pelo script): ${esperadas.map((item) => item.variacao).join('; ')}`)
   sessao.salvar()
   if (licencas.length > 0) {
     sessao.dizer(`variação não prevista nas licenças do poc48: ${licencas.join('; ')}; chamando cleanup`)
@@ -594,17 +615,18 @@ async function comprarLicenca(sessao, { posicionais }) {
   if (antes.contratos.some((item) => String(item.productId) === String(produto.productId))) {
     throw new ErroDeTrava(`poc48 já tem contrato do produto ${chave}; nunca compra duas vezes`)
   }
+  // Os contratos que acompanham o domínio ficam de fora da comparação.
+  const doDominio = idsDoDominio(manifesto)
+  const atuais = antes.contratos.filter((item) => !doDominio.has(String(item.productId)))
   const esperados = chave === '25gb' ? [{ productId: allowlistDeCompra(manifesto)['5gb'].productId, amount: 1 }] : []
-  if (!mesmosContratos(antes.contratos, esperados)) throw new ErroDeTrava('contratos do poc48 diferentes do esperado antes da compra')
-  if (chave === '25gb') exigirTeto(antes.periodo, allowlistDeCompra(manifesto)['5gb'])
+  if (!mesmosContratos(atuais, esperados)) throw new ErroDeTrava('contratos do poc48 diferentes do esperado antes da compra')
+  exigirTeto(antes.periodo, produto)
 
-  // Nova tentativa liberada: o registro anterior vai para `anteriores` (histórico).
+  // Nova tentativa ou recompra liberada: o registro anterior vai para `anteriores` (histórico).
   const anterior = manifesto.compras?.[chave]
   const anteriores = anterior ? [...(anterior.anteriores ?? []), { ...anterior, anteriores: undefined }] : undefined
   manifesto.compras = { ...manifesto.compras, [chave]: { estado: 'pending', productId: produto.productId, em: sessao.instante(), antes, anteriores } }
-  for (const marca of ['compraLiberadaPeloResponsavel', 'compraConferidaNoPainel']) {
-    if (manifesto[marca] === chave) delete manifesto[marca]
-  }
+  for (const marca of ['compraLiberadaPeloResponsavel', 'compraConferidaNoPainel', 'recompraLiberadaPeloResponsavel']) consumirMarca(manifesto, marca, chave)
   sessao.salvar()
   let resposta
   try {
@@ -902,6 +924,67 @@ async function bloquearCliente(sessao) {
   return resultado.ok ? 0 : 1
 }
 
+// `unblock-client`: PUT /client/{poc48}/unblock (sem corpo). Idempotente: com o
+// `poc48` já ativo, nada é escrito. Desbloqueado, o `cleanup` volta a bloquear.
+async function desbloquearCliente(sessao) {
+  const { manifesto, cliente } = sessao
+  const { idPoc, status } = await confirmarPocComStatus(cliente, manifesto)
+  if (status === 'active') {
+    delete manifesto.poc48.bloqueadoEm
+    sessao.dizer('unblock-client: poc48 já ativo; nada a fazer')
+    return 0
+  }
+  const resposta = await cliente.requisitar('PUT', `/client/${idPoc}/unblock`)
+  const ok = sucesso(resposta)
+  manifesto.poc48.desbloqueios = [
+    ...(manifesto.poc48.desbloqueios ?? []),
+    { em: sessao.instante(), statusAntes: status, status: resposta.status, mensagem: mensagemDe(resposta) }
+  ]
+  if (ok) delete manifesto.poc48.bloqueadoEm
+  sessao.dizer(`unblock-client (status antes: ${status || '?'}): HTTP ${resposta.status} ${mensagemDe(resposta)}`)
+  return ok ? 0 : 1
+}
+
+// `status`: só leituras do `poc48` (cliente, contratos, domínio, período aberto)
+// e as caixas do manifesto. Não grava o manifesto; só o log da execução.
+async function mostrarStatus(sessao) {
+  const { manifesto, cliente } = sessao
+  const idPoc = exigirIdPoc(manifesto)
+  const linhas = []
+  const info = await cliente.requisitar('GET', `/client/${idPoc}`)
+  const dados = dadosDe(info) ?? {}
+  linhas.push(`poc48: HTTP ${info.status}, name ${dados.name ?? '?'}, status ${dados.client_status ?? dados.status ?? '?'}`)
+  const allowlist = new Map(Object.entries(allowlistDeCompra(manifesto)).map(([chave, produto]) => [String(produto.productId), chave]))
+  const doDominio = idsDoDominio(manifesto)
+  linhas.push('contratos (productId | nome | amount):')
+  try {
+    const contratos = await lerContratos(cliente, idPoc)
+    for (const contrato of contratos) {
+      const id = String(contrato.productId)
+      const marca = allowlist.has(id) ? ` (allowlist ${allowlist.get(id)})` : doDominio.has(id) ? ' (acompanha o domínio)' : ''
+      linhas.push(`  ${contrato.productId} | ${contrato.name ?? '?'} | ${contrato.amount ?? '?'}${marca}`)
+    }
+    if (contratos.length === 0) linhas.push('  (nenhum)')
+  } catch (erro) {
+    linhas.push(`  ${erro.message}`)
+  }
+  const dominio = await cliente.requisitar('GET', `/domain/${DOMINIO_TESTE}`)
+  if (dominio.status === 404) linhas.push(`domínio ${DOMINIO_TESTE}: não existe`)
+  else if (dominio.status === 200) {
+    const dono = String(dadosDe(dominio)?.clientId) === idPoc ? 'poc48' : 'outro cliente'
+    linhas.push(`domínio ${DOMINIO_TESTE}: existe (dono ${dono}, status ${dadosDe(dominio)?.status ?? '?'})`)
+  } else linhas.push(`domínio ${DOMINIO_TESTE}: ilegível (HTTP ${dominio.status})`)
+  const caixas = manifesto.caixas ?? []
+  linhas.push(`caixas no manifesto: ${caixas.length === 0 ? '(nenhuma)' : ''}`.trimEnd())
+  for (const caixa of caixas) linhas.push(`  ${caixa.endereco} | ${caixa.produto} | ${caixa.estado}`)
+  const compras = Object.entries(manifesto.compras ?? {}).map(([chave, compra]) => `${chave} ${compra.estado}`)
+  linhas.push(`compras no manifesto: ${compras.length > 0 ? compras.join(', ') : '(nenhuma)'}`)
+  const periodo = await lerPeriodo(cliente, idPoc)
+  linhas.push(`período aberto: HTTP ${periodo.status}, total R$ ${periodo.total ?? '?'}, itens ${periodo.itens ?? '?'}`)
+  sessao.dizer(linhas.join('\n'))
+  return 0
+}
+
 // `password <mailbox>`: só num terminal (o orquestrador nunca o roda); grava a
 // senha atual num arquivo 600 da pasta de estado e imprime só o caminho.
 function mostrarSenha({ posicionais, pasta, tty, escreverSaida }) {
@@ -967,8 +1050,10 @@ export function verificarSegredos({ posicionais, ambiente, pasta, executarGit, e
   return ocorrencias === 0 ? 0 : 1
 }
 
-function executarGitReal(argumentos) {
-  return execFileSync('git', argumentos, { encoding: 'utf8' })
+// stderr capturado (vai na mensagem do erro), nunca no terminal: fora de
+// repositório, `git -C` reclama "fatal: not a git repository" e isso é o caso OK.
+export function executarGitReal(argumentos) {
+  return execFileSync('git', argumentos, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
 }
 
 const ACOES = {
@@ -984,6 +1069,8 @@ const ACOES = {
   feature: mudarFeature,
   'delete-mailbox': excluirCaixa,
   'block-client': bloquearCliente,
+  'unblock-client': desbloquearCliente,
+  status: mostrarStatus,
   cleanup: (sessao) => limpar(sessao)
 }
 
@@ -1017,7 +1104,8 @@ export async function executar(argumentos, {
     try {
       return await ACOES[subcomando](sessao, { posicionais, opcoes, ambiente })
     } finally {
-      sessao.salvar()
+      // `status` só lê: o manifesto fica como estava.
+      if (subcomando !== 'status') sessao.salvar()
     }
   } finally {
     destravar()
