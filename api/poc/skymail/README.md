@@ -11,8 +11,8 @@ poc.js        ponto de entrada: instala a redação e só então carrega o resto
 redacao.js    mascara Authorization, password, jti, token, senha, taxNumber, JWT, os valores das credenciais e as senhas geradas em stdout, stderr, console e erros não tratados
 jwt.js        JWT HS256 (payload com o jti de POST /auth/login), só node:crypto
 cliente.js    fetch com corpo x-www-form-urlencoded, fila de no máximo 1 req/s, tempo-limite de 30 s, 429 com X-RateLimit-Reset (até 3 tentativas), relogin uma vez; na compra, nada se repete
-travas.js     domínio constante poc48.citmail.com.br, caixas ^poc48-[a-z0-9-]+@poc48\.citmail\.com\.br$, dono lido de GET /domain/{d}, lista branca de método + caminho + corpo por subcomando, recusa de confirm_purchase, trava de licença (count < amount), allowlist, teto da compra (`TETO_REAIS`) e produtos que acompanham o domínio
-limpeza.js    cleanup idempotente e as leituras de vigia (contratos e período aberto do poc48)
+travas.js     domínio constante poc48.citmail.com.br, caixas ^poc48-[a-z0-9-]+@poc48\.citmail\.com\.br$, dono lido de GET /domain/{d}, lista branca de método + caminho + corpo por subcomando, recusa de confirm_purchase, trava de licença (count < amount), allowlist, teto da compra (`TETO_REAIS`) e produtos que acompanham o domínio; modo domínio existente (citmail.com.br, caixas ^poc48-[0-9]+@citmail\.com\.br$, dono = revenda, só o SkyMail Premium 50GB)
+limpeza.js    cleanup idempotente, as leituras de vigia (contratos e período aberto do poc48) e o cleanup do modo domínio existente
 comandos.js   subcomandos
 ```
 
@@ -50,7 +50,7 @@ Leitura e utilidades (sem `--confirm`):
 - `poc status`: só leituras do `poc48` (sem `--confirm`): status do cliente, contratos (productId, nome, `amount`, marcados como allowlist ou "acompanha o domínio"), se o domínio de teste existe e de quem é, caixas e compras do manifesto e o período aberto. Não grava o manifesto; só o log da execução.
 - `poc inspect-domain <domínio>`: só leituras (sem `--confirm`), de qualquer domínio: hostname estrito (minúsculas, rótulos `[a-z0-9-]`, com ponto). Lista branca própria: login, `GET /domain/{d}`, `GET /domain/{d}/mail-products` e, com o `clientId` devolvido (só `[A-Za-z0-9-]+`), `GET /client/{dono}`, `GET /client/{dono}/product` e `GET /client/{dono}/product/{productId}` (só para os produtos SkyMail, pelo `count`). Imprime se existe, status, o dono por papel (`revenda`, `poc48` ou `<outro cliente>`; nunca id, nome ou CNPJ; o id vai só para o log, como `<clientId-dono>`), os produtos de caixa do domínio (nome) e os contratos do dono (productId, nome, `amount`, `count`). Não lista caixas nem endereços. Não grava o manifesto; só o log.
 - `poc check-secrets [arquivo...]`: procura os valores do arquivo de credenciais (inclusive o CNPJ), os `jti` emitidos (e os JWT derivados) e as senhas de caixa do manifesto (atuais, anteriores e pendentes) nos arquivos do diff contra `origin/develop` e nos passados; imprime só contagens e sai com 1 se houver ocorrência.
-- `poc cleanup`: idempotente, sem `--confirm`. Ordem: caixas → caixas deletadas → app-features → **todo produto da allowlist presente no `poc48`** (segundo `GET /client/{poc48}/product`, registrado no manifesto ou não) → domínio → bloqueio do `poc48`. Só mexe em caixa e domínio se `GET /domain/poc48.citmail.com.br` disser que o dono é o `poc48`; 404 = já removido. No `DELETE` de produto, 404 não decide sozinho (em 2026-10-13 veio 404 "WebHookClient not found" e o contrato sumiu mesmo assim): o `cleanup` relê `GET /client/{poc48}/product`; se o contrato sumiu, registra `cancelado-com-404` (com a mensagem) em `cancelamentos` e segue; se continua lá, é FALHA como a recusa abaixo. Os contratos que acompanham o domínio não são cancelados (estão fora da allowlist) e aparecem como `RESTA (acompanha o domínio)`, sem contar como pendência. Um `DELETE` de produto recusado não é repetido: a mensagem vai para o manifesto (`cancelamentosRecusados`), a saída é ≠ 0 e o cancelamento vira manual (avisar o responsável e registrar na #48 com a data de renovação). Termina com a checagem de zero (contratos, caixas, caixas deletadas, domínio, features, estoque da revenda igual ao de antes do `create-client`, `poc48` bloqueado) e apaga os arquivos `password-*.txt`.
+- `poc cleanup`: idempotente, sem `--confirm`. Começa pelo `existing-domain cleanup` (seção abaixo; sem caixa do modo no manifesto, nenhuma chamada) e segue com o `poc48`. Ordem: caixas → caixas deletadas → app-features → **todo produto da allowlist presente no `poc48`** (segundo `GET /client/{poc48}/product`, registrado no manifesto ou não) → domínio → bloqueio do `poc48`. Só mexe em caixa e domínio se `GET /domain/poc48.citmail.com.br` disser que o dono é o `poc48`; 404 = já removido. No `DELETE` de produto, 404 não decide sozinho (em 2026-10-13 veio 404 "WebHookClient not found" e o contrato sumiu mesmo assim): o `cleanup` relê `GET /client/{poc48}/product`; se o contrato sumiu, registra `cancelado-com-404` (com a mensagem) em `cancelamentos` e segue; se continua lá, é FALHA como a recusa abaixo. Os contratos que acompanham o domínio não são cancelados (estão fora da allowlist) e aparecem como `RESTA (acompanha o domínio)`, sem contar como pendência. Um `DELETE` de produto recusado não é repetido: a mensagem vai para o manifesto (`cancelamentosRecusados`), a saída é ≠ 0 e o cancelamento vira manual (avisar o responsável e registrar na #48 com a data de renovação). Termina com a checagem de zero (contratos, caixas, caixas deletadas, domínio, features, estoque da revenda igual ao de antes do `create-client`, `poc48` bloqueado) e apaga os arquivos `password-*.txt`.
 - `poc password <mailbox>`: **só o responsável, no próprio terminal** (recusa sem TTY). Grava a senha atual da caixa em `~/.local/state/citmail/poc48/password-<mailbox>.txt` (600) e imprime só o caminho.
 
 Escrita (com `--confirm=<hoje>`):
@@ -107,9 +107,42 @@ Prazo para tudo abaixo: **antes do próximo ciclo de cobrança** da Skymail (a d
 - **`RESTA`/`FALHA` de caixa ou domínio com HTTP diferente de 404**: o estado não foi confirmado; rodar o `cleanup` de novo e, se persistir, conferir no painel.
 - **Saída 3 por variação no período aberto**: nada foi cancelado; o responsável olha o item novo no painel e decide entre seguir e rodar o `cleanup`.
 
+## Domínio existente (citmail.com.br)
+
+Decisão do responsável (2026-11-18): testar a criação de caixa no domínio **de produção** `citmail.com.br`, cujo dono é a própria revenda (conferido pelo `inspect-domain`), com a licença **SkyMail Premium 50GB** que a revenda já tem contratada e livre, **sem compra**, e excluir a caixa ao fim. Separado do fluxo `poc48.citmail.com.br`: lista branca, travas e registro próprios (`dominioExistente` e `produtoDominioExistente` no manifesto).
+
+Travas (cada uma com teste em `api/test/poc-skymail.test.js`):
+
+- Alvo fixo: domínio exato `citmail.com.br`; caixa só `^poc48-[0-9]+@citmail\.com\.br$` (o script gera `poc48-<n>@citmail.com.br`, sem repetir número); no máximo **1** caixa viva do modo no manifesto (ativa, suspensa, pendente ou deletada sem remoção definitiva).
+- Dono: `GET /domain/citmail.com.br` a cada execução; `clientId` tem de ser igual a `revenda.clientId` do manifesto, senão para sem escrever.
+- Produto: só o **SkyMail Premium 50GB**, id pelo nome exato e único no estoque da revenda (`GET /client/{revenda}/product`), gravado em `produtoDominioExistente` (se o id mudar, para). Logo antes do `POST /mailbox`, `GET /client/{revenda}/product/{id}` com `count` obrigatório e `max(count, caixas do modo no manifesto) < amount`; depois, `amount` igual e `count` exatamente + 1 (senão `PARE`, saída 3). `accounttype` só esse id; nunca `confirm_purchase`.
+- Nenhuma escrita em `/domain/citmail.com.br` (nem property, nem status, nem DELETE), em `/client/*` (inclusive `/client/{id}/product`), `/dns`, `/smtp-out`, `/group` ou app-feature de domínio, cliente ou caixa. As únicas escritas possíveis: `POST /mailbox`, `PUT /mailbox/{caixa}` (só `displayname`, `password`, `accountstatus`), `DELETE /mailbox/{caixa}` e `DELETE /mailbox/deleted/{caixa}`; sem query string.
+
+Subcomandos (`poc existing-domain <ação>`; os de escrita com `--confirm=<hoje>`):
+
+- `create-mailbox`: cria `poc48-<n>@citmail.com.br` (displayname `poc48 premium50`, `accountstatus=active`) com senha gerada (só no manifesto; sai pelo `password`, só com TTY, em arquivo 600). Registra a latência do `POST /mailbox` em `latencias` e o `count` antes/depois; o `count` antes da primeira criação fica em `dominioExistente.linhaDeBase`. Caixa `pending` (POST sem resposta) só é reconciliada por GET, sem repetir o POST.
+- `change-password <caixa>`, `suspend <caixa> [--status=noaccess]`, `reactivate <caixa>`: só a senha ou o `accountstatus` da caixa.
+- `delete-mailbox <caixa>`: exclusão lógica e definitiva; confere que o `count` do Premium 50GB voltou ao de antes da criação (senão sai 1).
+- `status` (sem `--confirm`, só leitura, não grava o manifesto): dono por papel, `amount`/`count` do Premium 50GB, as caixas do modo no manifesto e o estado de cada uma na Skymail.
+- `cleanup` (sem `--confirm`, idempotente; também chamado no começo do `poc cleanup`): remove só as caixas do modo registradas no manifesto, conferindo o dono e o padrão do endereço; checagem de zero: cada caixa com 404 ativa e deletada, 0 caixas `poc48-*` de `citmail.com.br` vivas no manifesto e `amount`/`count` do Premium 50GB iguais aos da `linhaDeBase`. Apaga o `password-<caixa>.txt`.
+
+Ordem:
+
+1. `existing-domain status` (dono `revenda`, Premium 50GB com `count < amount`, nenhuma caixa do modo).
+2. `existing-domain create-mailbox --confirm=<hoje>`; o responsável roda `password <caixa>` e testa login no webmail e envio/recebimento.
+3. `existing-domain change-password <caixa>`; `password <caixa>` e login com a nova e a antiga.
+4. `existing-domain suspend <caixa>` e `existing-domain reactivate <caixa>`; logins (responsável).
+5. `existing-domain delete-mailbox <caixa>` (saída 0 = `count` de volta) e `existing-domain cleanup` (saída 0 = nada sobrou). Conferir no painel.
+
+Riscos:
+
+- **Domínio de produção**: `citmail.com.br` é o domínio real da CIT. A caixa nova aparece no painel e no catálogo de endereços do domínio para os usuários reais enquanto existir; um erro de trava atingiria caixas reais (por isso o padrão `poc48-<n>`, a lista branca sem escrita no domínio e o dono conferido a cada execução).
+- **E-mail entregue de verdade**: enquanto a caixa existir, `poc48-<n>@citmail.com.br` recebe mensagens reais (o domínio recebe e-mail em produção), inclusive de terceiros que adivinhem o endereço. Excluir no mesmo dia; não usar o endereço em cadastro nenhum.
+- **Licença**: a caixa ocupa a única licença Premium 50GB livre da revenda. Se a criação vier com `count` diferente de + 1 ou `amount` diferente (sinal de compra), `PARE` com saída 3: avisar o responsável, rodar `existing-domain cleanup` e conferir no painel e na cobrança.
+
 ## Estado
 
-`~/.local/state/citmail/poc48/` (pasta 700, arquivos 600; `CITMAIL_POC_ESTADO` troca a pasta, usado nos testes): `manifesto.json` (ids reais, allowlist de compra, compras, fotografias de contratos e extratos, senhas das caixas de teste, `jti` emitidos) e `execucao-<instante>.log` (uma linha por chamada, já redigida, com ids trocados por marcadores como `<clientId-poc>` e `<productId-5gb>`). Nunca anexar a PR ou Taiga.
+`~/.local/state/citmail/poc48/` (pasta 700, arquivos 600; `CITMAIL_POC_ESTADO` troca a pasta, usado nos testes): `manifesto.json` (ids reais, allowlist de compra, compras, fotografias de contratos e extratos, senhas das caixas de teste, `jti` emitidos) e `execucao-<instante>.log` (uma linha por chamada, já redigida, com ids trocados por marcadores como `<clientId-poc>` e `<productId-5gb>`). Os marcadores de produto só entram no caminho (`/product/<id>`), no campo `productId` e na coluna productId das tabelas de contratos; um `amount` ou `count` de mesmo valor fica como está. Nunca anexar a PR ou Taiga.
 
 A marca `respostaSuporteContratacao: true` é gravada **só pelo responsável**, depois da resposta escrita do suporte sobre contratação mínima e ciclo de cobrança do SkyMail 5GB e 25GB; sem ela, `purchase-license` recusa. Para gravar sem abrir o arquivo:
 

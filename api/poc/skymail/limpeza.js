@@ -1,6 +1,18 @@
 import { readdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
-import { allowlistDeCompra, DOMINIO_TESTE, ErroDeTrava, exigirIdPoc, idsDoDominio, PADRAO_CAIXA } from './travas.js'
+import {
+  allowlistDeCompra,
+  confirmarDonoExistente,
+  DOMINIO_EXISTENTE,
+  DOMINIO_TESTE,
+  ErroDeTrava,
+  exigirIdPoc,
+  idsDoDominio,
+  PADRAO_CAIXA,
+  PADRAO_CAIXA_EXISTENTE,
+  PRODUTO_DOMINIO_EXISTENTE,
+  produtoPremiumDoEstoque
+} from './travas.js'
 
 // Limpeza da PoC Skymail (CIT-48, CA9) e as leituras que as escritas usam para
 // vigiar contratos e período aberto. `cleanup` é idempotente: só escreve no que
@@ -41,6 +53,28 @@ export async function lerDetalheProduto(cliente, idPoc, productId) {
   const resposta = await cliente.requisitar('GET', `/client/${idPoc}/product/${productId}`)
   const dados = dadosDe(resposta)
   return resposta.status === 200 && dados && typeof dados === 'object' && !Array.isArray(dados) ? dados : null
+}
+
+// Modo domínio existente: id do SkyMail Premium 50GB pelo nome exato e único no
+// estoque da revenda (gravado em `produtoDominioExistente`; se mudar, para) e o
+// detalhe dele na revenda: { productId, amount, count } (null se ilegível).
+export async function lerLicencaPremium(cliente, manifesto) {
+  const idRevenda = manifesto?.revenda?.clientId
+  if (!idRevenda) throw new ErroDeTrava('id da revenda ausente no manifesto; rode o dry-run')
+  const estoque = await cliente.requisitar('GET', `/client/${idRevenda}/product`)
+  if (estoque.status !== 200 || !Array.isArray(dadosDe(estoque))) {
+    throw new ErroDeTrava(`não foi possível ler o estoque da revenda (HTTP ${estoque.status})`)
+  }
+  const achado = produtoPremiumDoEstoque(dadosDe(estoque))
+  if (!achado) throw new ErroDeTrava(`"${PRODUTO_DOMINIO_EXISTENTE}" não achado (ou repetido) no estoque da revenda`)
+  const gravado = manifesto.produtoDominioExistente
+  if (gravado && String(gravado.productId) !== String(achado.productId)) {
+    throw new ErroDeTrava(`id do ${PRODUTO_DOMINIO_EXISTENTE} no estoque difere do gravado no manifesto; conferir com o responsável`)
+  }
+  manifesto.produtoDominioExistente = achado
+  const detalhe = await lerDetalheProduto(cliente, String(idRevenda), achado.productId)
+  if (!detalhe) throw new ErroDeTrava(`detalhe do ${PRODUTO_DOMINIO_EXISTENTE} ilegível na revenda`)
+  return { productId: achado.productId, amount: numero(detalhe.amount), count: numero(detalhe.count) }
 }
 
 export async function lerPeriodo(cliente, idPoc) {
@@ -293,6 +327,89 @@ export async function limpar({ manifesto, cliente, salvar, agora, pasta, dizer }
   for (const resto of registro.acompanhamDominio) linhas.push(`  RESTA (acompanha o domínio): ${resto}`)
   const pendencias = registro.falhas.length + registro.restos.length
   linhas.push(pendencias === 0 ? '0 recursos de teste restantes (poc48 bloqueado; sem DELETE /client)' : `${pendencias} pendência(s)`)
+  dizer(linhas.join('\n'))
+  return pendencias === 0 ? 0 : 1
+}
+
+// Estados em que uma caixa do modo domínio existente pode ocupar a licença.
+export const OCUPAM_LICENCA = ['active', 'suspended', 'deleted', 'pending']
+
+// `existing-domain cleanup` (e o começo do `cleanup`): remove só as caixas
+// poc48-<n>@citmail.com.br registradas no manifesto, com o dono de citmail.com.br
+// conferido (= revenda). Nunca escreve no domínio, no cliente nem em produto.
+// Checagem de zero: cada caixa 404 ativa e deletada, 0 caixas do modo vivas no
+// manifesto e `count`/`amount` do Premium 50GB iguais aos de antes da primeira criação.
+export async function limparDominioExistente({ manifesto, cliente, salvar, agora, pasta, dizer, log }) {
+  const registro = manifesto.dominioExistente
+  const caixas = (registro?.caixas ?? []).filter((caixa) => PADRAO_CAIXA_EXISTENTE.test(caixa.endereco))
+  if (caixas.length === 0) {
+    dizer(`cleanup ${DOMINIO_EXISTENTE}: nenhuma caixa registrada no manifesto`)
+    return 0
+  }
+  const limpeza = { em: new Date(agora()).toISOString(), acoes: [], falhas: [], restos: [] }
+  let donoConfirmado = true
+  try {
+    await confirmarDonoExistente(cliente, manifesto)
+  } catch (erro) {
+    if (!(erro instanceof ErroDeTrava)) throw erro
+    donoConfirmado = false
+    limpeza.falhas.push(`${erro.message}: caixas não tocadas`)
+  }
+
+  if (donoConfirmado) {
+    for (const caixa of caixas) {
+      const ativa = await cliente.requisitar('GET', `/mailbox/${caixa.endereco}`)
+      if (ativa.status === 200) {
+        const resposta = await cliente.requisitar('DELETE', `/mailbox/${caixa.endereco}`)
+        if (removido(resposta)) {
+          limpeza.acoes.push(`DELETE /mailbox/${caixa.endereco} ${resposta.status}`)
+          caixa.estado = 'deleted'
+        } else limpeza.falhas.push(`caixa ${caixa.endereco} não excluída (HTTP ${resposta.status}) ${mensagemDe(resposta)}`)
+      } else if (ativa.status !== 404) limpeza.falhas.push(`caixa ${caixa.endereco} ilegível (HTTP ${ativa.status}): não tocada`)
+      const deletada = await cliente.requisitar('GET', `/mailbox/deleted/${caixa.endereco}`)
+      if (deletada.status === 200) {
+        const resposta = await cliente.requisitar('DELETE', `/mailbox/deleted/${caixa.endereco}`)
+        if (removido(resposta)) limpeza.acoes.push(`DELETE /mailbox/deleted/${caixa.endereco} ${resposta.status}`)
+        else limpeza.falhas.push(`caixa deletada ${caixa.endereco} não removida em definitivo (HTTP ${resposta.status}) ${mensagemDe(resposta)}`)
+      } else if (deletada.status !== 404) limpeza.falhas.push(`caixa deletada ${caixa.endereco} ilegível (HTTP ${deletada.status}): não tocada`)
+    }
+    // Checagem de zero: só 404 conta como ausente.
+    for (const caixa of caixas) {
+      const ativa = await cliente.requisitar('GET', `/mailbox/${caixa.endereco}`)
+      const deletada = await cliente.requisitar('GET', `/mailbox/deleted/${caixa.endereco}`)
+      if (ativa.status !== 404) limpeza.restos.push(`caixa ${caixa.endereco} (HTTP ${ativa.status})`)
+      if (deletada.status !== 404) limpeza.restos.push(`caixa deletada ${caixa.endereco} (HTTP ${deletada.status})`)
+      if (ativa.status === 404 && deletada.status === 404 && OCUPAM_LICENCA.includes(caixa.estado)) caixa.estado = 'purged'
+    }
+    try {
+      const licenca = await lerLicencaPremium(cliente, manifesto)
+      log?.marcadorDeProduto(licenca.productId, '<productId-premium50>')
+      const base = registro.linhaDeBase
+      if (base && (licenca.count !== base.count || licenca.amount !== base.amount)) {
+        limpeza.restos.push(`${PRODUTO_DOMINIO_EXISTENTE}: amount ${licenca.amount} count ${licenca.count}, antes amount ${base.amount} count ${base.count}`)
+      }
+    } catch (erro) {
+      if (!(erro instanceof ErroDeTrava)) throw erro
+      limpeza.restos.push(erro.message)
+    }
+  } else limpeza.restos.push(`caixas de ${DOMINIO_EXISTENTE} não conferidas`)
+  const vivas = caixas.filter((caixa) => OCUPAM_LICENCA.includes(caixa.estado))
+  if (vivas.length > 0) limpeza.restos.push(`${vivas.length} caixa(s) poc48-* em ${DOMINIO_EXISTENTE} viva(s) no manifesto`)
+
+  for (const caixa of caixas) rmSync(join(pasta, `password-${caixa.endereco}.txt`), { force: true })
+  registro.limpezas = [...(registro.limpezas ?? []), limpeza]
+  salvar()
+
+  const linhas = [`cleanup ${DOMINIO_EXISTENTE}: ${limpeza.acoes.length} remoção(ões)`]
+  for (const acao of limpeza.acoes) linhas.push(`  ${acao}`)
+  for (const falha of limpeza.falhas) linhas.push(`  FALHA: ${falha}`)
+  for (const resto of limpeza.restos) linhas.push(`  RESTA: ${resto}`)
+  const pendencias = limpeza.falhas.length + limpeza.restos.length
+  linhas.push(
+    pendencias === 0
+      ? `0 caixas poc48-* em ${DOMINIO_EXISTENTE}; ${PRODUTO_DOMINIO_EXISTENTE} com o count de antes (domínio e revenda não tocados)`
+      : `${pendencias} pendência(s) em ${DOMINIO_EXISTENTE}`
+  )
   dizer(linhas.join('\n'))
   return pendencias === 0 ? 0 : 1
 }

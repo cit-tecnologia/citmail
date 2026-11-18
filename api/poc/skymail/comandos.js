@@ -28,9 +28,12 @@ import {
   fotografar,
   lerContratos,
   lerDetalheProduto,
+  lerLicencaPremium,
   lerPeriodo,
   limpar,
+  limparDominioExistente,
   mensagemDe,
+  OCUPAM_LICENCA,
   sucesso,
   variacoes
 } from './limpeza.js'
@@ -40,17 +43,24 @@ import {
   allowlistDoEstoque,
   conferirDono,
   confirmarDono,
+  confirmarDonoExistente,
   consumirMarca,
+  DOMINIO_EXISTENTE,
   DOMINIO_TESTE,
   ErroDeTrava,
+  exigirCaixaExistente,
   exigirCaixaTeste,
   exigirCompraPermitida,
   exigirDominioValido,
   exigirIdCliente,
   exigirIdPoc,
   exigirLicencaLivre,
+  exigirLicencaPremium,
   exigirTeto,
   idsDoDominio,
+  LIMITE_CAIXAS_DOMINIO_EXISTENTE,
+  PADRAO_CAIXA_EXISTENTE,
+  PRODUTO_DOMINIO_EXISTENTE,
   PRODUTOS_DA_ALLOWLIST,
   PRODUTOS_DO_DOMINIO,
   produtosDoDominioDoEstoque,
@@ -61,8 +71,19 @@ import {
 // Subcomandos da PoC Skymail (CIT-48). Cada um lê o manifesto, faz um passo,
 // grava o resultado e sai; nenhum espera humano. Os de escrita exigem
 // `--confirm=<AAAA-MM-DD de hoje>`; `cleanup`, `password`, `dry-run`, `status`,
-// `inspect-domain` e `check-secrets` não.
+// `inspect-domain`, `check-secrets`, `existing-domain status` e
+// `existing-domain cleanup` não.
 
+// Modo domínio existente (citmail.com.br, decisão de 2026-11-18): `existing-domain <ação>`.
+export const SUBCOMANDOS_DOMINIO_EXISTENTE = [
+  'existing-domain create-mailbox',
+  'existing-domain change-password',
+  'existing-domain suspend',
+  'existing-domain reactivate',
+  'existing-domain delete-mailbox',
+  'existing-domain status',
+  'existing-domain cleanup'
+]
 export const ESCRITAS = [
   'create-client',
   'purchase-license',
@@ -76,16 +97,26 @@ export const ESCRITAS = [
   'feature',
   'delete-mailbox',
   'block-client',
-  'unblock-client'
+  'unblock-client',
+  ...SUBCOMANDOS_DOMINIO_EXISTENTE.filter((nome) => !/ (status|cleanup)$/.test(nome))
 ]
-export const SUBCOMANDOS = ['dry-run', 'status', 'inspect-domain', 'check-secrets', 'cleanup', 'password', ...ESCRITAS]
+export const SUBCOMANDOS = [
+  'dry-run',
+  'status',
+  'inspect-domain',
+  'check-secrets',
+  'cleanup',
+  'password',
+  'existing-domain',
+  ...ESCRITAS.filter((nome) => !nome.startsWith('existing-domain '))
+]
 export const NOME_POC = 'poc48'
 const BASE_SEM_V1 = BASE_PADRAO.replace(/\/v1$/, '')
 const LIMITE_CAIXAS_VIVAS = 2
 const VIVAS = ['active', 'suspended']
 const FEATURES = { talk: 'skybox.enabletalk', deck: 'skybox.enabledeck' }
 // Subcomandos que só leem: o manifesto fica como estava (só o log é gravado).
-const SO_LEITURA = ['status', 'inspect-domain']
+const SO_LEITURA = ['status', 'inspect-domain', 'existing-domain status']
 
 export function pastaEstado(ambiente = process.env) {
   return ambiente.CITMAIL_POC_ESTADO ?? join(homedir(), '.local', 'state', 'citmail', 'poc48')
@@ -208,24 +239,38 @@ function escaparRegex(texto) {
 }
 
 // Log de execução: uma linha por chamada, já redigida, com ids reais trocados
-// por marcadores (só o valor inteiro, não pedaço de outro número).
+// por marcadores (só o valor inteiro, não pedaço de outro número). Os ids de
+// produto são números pequenos: o marcador só entra no caminho (`/product/<id>`),
+// no campo `productId` e na coluna productId das tabelas de contratos (início da
+// linha, antes de ` | `), nunca num `amount` ou `count` de mesmo valor.
+// Duas sessões no mesmo instante (o `cleanup` abre outra) escrevem no mesmo arquivo.
 function abrirLog(pasta, agora) {
   const arquivo = join(pasta, `execucao-${new Date(agora()).toISOString().replace(/[:.]/g, '-')}.log`)
-  gravarPrivado(arquivo, '')
+  if (!existsSync(arquivo)) gravarPrivado(arquivo, '')
   const marcadores = new Map()
+  const deProduto = new Map()
   const marcar = (texto) => {
     let saida = texto
     for (const [valor, marcador] of marcadores) {
       saida = saida.replace(new RegExp(`(?<![A-Za-z0-9])${escaparRegex(valor)}(?![A-Za-z0-9])`, 'g'), marcador)
     }
+    for (const [valor, marcador] of deProduto) {
+      const id = `${escaparRegex(valor)}(?![A-Za-z0-9])`
+      saida = saida
+        .replace(new RegExp(`(/product/)${id}`, 'g'), `$1${marcador}`)
+        .replace(new RegExp(`(\\bproductId\\\\?["']?\\s*[:=]\\s*\\\\?["']?)${id}`, 'g'), `$1${marcador}`)
+        .replace(new RegExp(`^(\\s*)${escaparRegex(valor)}(?= \\| )`, 'gm'), `$1${marcador}`)
+    }
     return saida
+  }
+  const definir = (mapa, valor, nome) => {
+    if (valor !== undefined && valor !== null && String(valor) !== '') mapa.set(String(valor), nome)
   }
   return {
     arquivo,
     marcar,
-    marcador(valor, nome) {
-      if (valor !== undefined && valor !== null && String(valor) !== '') marcadores.set(String(valor), nome)
-    },
+    marcador: (valor, nome) => definir(marcadores, valor, nome),
+    marcadorDeProduto: (valor, nome) => definir(deProduto, valor, nome),
     escrever(linha) {
       appendFileSync(arquivo, `${redigir(marcar(linha))}\n`)
     }
@@ -248,8 +293,18 @@ function contextoDasTravas(manifesto) {
     idPoc: manifesto.poc48?.clientId,
     idRevenda: manifesto.revenda?.clientId,
     idNovo: manifesto.criacaoCliente?.clientIdDevolvido,
-    allowlist: Object.values(allowlistDeCompra(manifesto)).map((produto) => produto.productId)
+    allowlist: Object.values(allowlistDeCompra(manifesto)).map((produto) => produto.productId),
+    idPremium: manifesto.produtoDominioExistente?.productId
   }
+}
+
+// Caixas do modo domínio existente (separadas das do poc48 em `manifesto.caixas`).
+function caixasDoDominioExistente(manifesto) {
+  return manifesto.dominioExistente?.caixas ?? []
+}
+
+function todasAsCaixas(manifesto) {
+  return [...(manifesto.caixas ?? []), ...caixasDoDominioExistente(manifesto)]
 }
 
 // Sessão de um subcomando: manifesto, log com marcadores, cliente com a lista
@@ -259,13 +314,14 @@ function abrirSessao(subcomando, dependencias, manifesto = lerManifesto(dependen
   const { pasta, ambiente, fetch, agora, dormir, escreverSaida } = dependencias
   // Valores conferidos pelo próprio subcomando (o domínio e o dono do `inspect-domain`).
   const travasExtras = {}
-  for (const caixa of manifesto.caixas ?? []) {
+  for (const caixa of todasAsCaixas(manifesto)) {
     for (const senha of [caixa.senha, caixa.senhaPendente, ...(caixa.senhasAnteriores ?? [])]) registrarSegredo(senha)
   }
   const log = abrirLog(pasta, agora)
   log.marcador(manifesto.revenda?.clientId, '<clientId-revenda>')
   log.marcador(manifesto.poc48?.clientId, '<clientId-poc>')
-  for (const [chave, produto] of Object.entries(allowlistDeCompra(manifesto))) log.marcador(produto.productId, `<productId-${chave}>`)
+  for (const [chave, produto] of Object.entries(allowlistDeCompra(manifesto))) log.marcadorDeProduto(produto.productId, `<productId-${chave}>`)
+  log.marcadorDeProduto(manifesto.produtoDominioExistente?.productId, '<productId-premium50>')
 
   const cliente = criarCliente({
     base: exigirBase(manifesto),
@@ -296,6 +352,11 @@ function abrirSessao(subcomando, dependencias, manifesto = lerManifesto(dependen
     async limparAgora() {
       this.salvar()
       return limpar(abrirSessao('cleanup', dependencias, manifesto))
+    },
+    // Outra sessão (outra lista branca) sobre o mesmo manifesto.
+    abrirOutra(nome) {
+      this.salvar()
+      return abrirSessao(nome, dependencias, manifesto)
     }
   }
 }
@@ -783,26 +844,32 @@ function corpoDaCaixa(caixa, extras) {
   return { displayname: caixa.nomeExibicao, password: senha, ...extras }
 }
 
+// Troca a senha de uma caixa já conferida (dono) pelo chamador.
+async function trocarSenhaDaCaixa(sessao, caixa) {
+  const { cliente } = sessao
+  const nova = gerarSenha()
+  caixa.senhaPendente = nova
+  sessao.salvar()
+  const resposta = await cliente.requisitar('PUT', `/mailbox/${caixa.endereco}`, { corpo: corpoDaCaixa(caixa, { password: nova }) })
+  delete caixa.senhaPendente
+  if (!sucesso(resposta)) {
+    sessao.dizer(`change-password recusado (HTTP ${resposta.status}) ${mensagemDe(resposta)}`)
+    return 1
+  }
+  caixa.senhasAnteriores = [...(caixa.senhasAnteriores ?? []), caixa.senha]
+  caixa.senha = nova
+  caixa.senhaTrocadaEm = sessao.instante()
+  sessao.dizer(`senha de ${caixa.endereco} trocada em ${caixa.senhaTrocadaEm} (HTTP ${resposta.status}); a nova sai só pelo subcomando password`)
+  return 0
+}
+
 async function trocarSenha(sessao, { posicionais }) {
   const { manifesto, cliente } = sessao
   exigirConferido(manifesto)
   const caixa = caixaDoManifesto(manifesto, posicionais[0])
   return vigiada(sessao, async () => {
     await confirmarDono(cliente, caixa.endereco, manifesto)
-    const nova = gerarSenha()
-    caixa.senhaPendente = nova
-    sessao.salvar()
-    const resposta = await cliente.requisitar('PUT', `/mailbox/${caixa.endereco}`, { corpo: corpoDaCaixa(caixa, { password: nova }) })
-    delete caixa.senhaPendente
-    if (!sucesso(resposta)) {
-      sessao.dizer(`change-password recusado (HTTP ${resposta.status}) ${mensagemDe(resposta)}`)
-      return 1
-    }
-    caixa.senhasAnteriores = [...(caixa.senhasAnteriores ?? []), caixa.senha]
-    caixa.senha = nova
-    caixa.senhaTrocadaEm = sessao.instante()
-    sessao.dizer(`senha de ${caixa.endereco} trocada em ${caixa.senhaTrocadaEm} (HTTP ${resposta.status}); a nova sai só pelo subcomando password`)
-    return 0
+    return trocarSenhaDaCaixa(sessao, caixa)
   })
 }
 
@@ -824,16 +891,26 @@ async function mudarStatus(sessao, { posicionais, opcoes }) {
     })
   }
   const caixa = caixaDoManifesto(manifesto, alvo)
-  const accountstatus = suspender ? (opcoes.status ?? 'disabled') : 'active'
-  if (suspender && !['disabled', 'noaccess'].includes(accountstatus)) throw new ErroDeTrava('--status aceita disabled ou noaccess')
+  const accountstatus = statusPedido(suspender, opcoes)
   return vigiada(sessao, async () => {
     await confirmarDono(cliente, caixa.endereco, manifesto)
-    const resposta = await cliente.requisitar('PUT', `/mailbox/${caixa.endereco}`, { corpo: corpoDaCaixa(caixa, { accountstatus }) })
-    if (sucesso(resposta)) caixa.estado = suspender ? 'suspended' : 'active'
-    caixa.statusConta = { accountstatus, em: sessao.instante(), status: resposta.status }
-    sessao.dizer(`${caixa.endereco} ${accountstatus} em ${caixa.statusConta.em} (HTTP ${resposta.status}) ${mensagemDe(resposta)}`)
-    return sucesso(resposta) ? 0 : 1
+    return mudarStatusDaCaixa(sessao, caixa, accountstatus)
   })
+}
+
+function statusPedido(suspender, opcoes) {
+  const accountstatus = suspender ? (opcoes.status ?? 'disabled') : 'active'
+  if (suspender && !['disabled', 'noaccess'].includes(accountstatus)) throw new ErroDeTrava('--status aceita disabled ou noaccess')
+  return accountstatus
+}
+
+// Só o `accountstatus` da caixa (com displayname e senha atuais, que o PUT exige).
+async function mudarStatusDaCaixa(sessao, caixa, accountstatus) {
+  const resposta = await sessao.cliente.requisitar('PUT', `/mailbox/${caixa.endereco}`, { corpo: corpoDaCaixa(caixa, { accountstatus }) })
+  if (sucesso(resposta)) caixa.estado = accountstatus === 'active' ? 'active' : 'suspended'
+  caixa.statusConta = { accountstatus, em: sessao.instante(), status: resposta.status }
+  sessao.dizer(`${caixa.endereco} ${accountstatus} em ${caixa.statusConta.em} (HTTP ${resposta.status}) ${mensagemDe(resposta)}`)
+  return sucesso(resposta) ? 0 : 1
 }
 
 function cota(resposta) {
@@ -909,11 +986,7 @@ async function excluirCaixa(sessao, { posicionais }) {
   const caixa = caixaDoManifesto(manifesto, posicionais[0])
   return vigiada(sessao, async () => {
     await confirmarDono(cliente, caixa.endereco, manifesto)
-    const logica = await cliente.requisitar('DELETE', `/mailbox/${caixa.endereco}`)
-    if (sucesso(logica) || logica.status === 404) caixa.estado = 'deleted'
-    const definitiva = await cliente.requisitar('DELETE', `/mailbox/deleted/${caixa.endereco}`)
-    if (sucesso(definitiva) || definitiva.status === 404) caixa.estado = 'purged'
-    caixa.exclusao = { em: sessao.instante(), logica: logica.status, definitiva: definitiva.status }
+    const { logica, definitiva } = await excluirDuasVezes(sessao, caixa)
     const detalhe = await lerDetalheProduto(cliente, manifesto.poc48.clientId, caixa.productId)
     caixa.licencaDepoisDaExclusao = { amount: detalhe?.amount, count: detalhe?.count }
     sessao.dizer(
@@ -921,6 +994,17 @@ async function excluirCaixa(sessao, { posicionais }) {
     )
     return caixa.estado === 'purged' ? 0 : 1
   })
+}
+
+// Exclusão lógica e definitiva (404 = já feita); o chamador conferiu o dono.
+async function excluirDuasVezes(sessao, caixa) {
+  const { cliente } = sessao
+  const logica = await cliente.requisitar('DELETE', `/mailbox/${caixa.endereco}`)
+  if (sucesso(logica) || logica.status === 404) caixa.estado = 'deleted'
+  const definitiva = await cliente.requisitar('DELETE', `/mailbox/deleted/${caixa.endereco}`)
+  if (sucesso(definitiva) || definitiva.status === 404) caixa.estado = 'purged'
+  caixa.exclusao = { em: sessao.instante(), logica: logica.status, definitiva: definitiva.status }
+  return { logica, definitiva }
 }
 
 async function bloquearCliente(sessao) {
@@ -1048,11 +1132,168 @@ async function inspecionarDominio(sessao, { posicionais }) {
   return 0
 }
 
+// --- Modo domínio existente (citmail.com.br, decisão de 2026-11-18) ---
+// Dono conferido a cada execução (= revenda), licença SkyMail Premium 50GB que a
+// revenda já tem (nunca compra), no máximo 1 caixa viva, endereço
+// poc48-<n>@citmail.com.br. Nenhuma escrita no domínio, no cliente nem em produto.
+
+function caixaDoDominioExistente(manifesto, endereco) {
+  exigirCaixaExistente(endereco)
+  const caixa = caixasDoDominioExistente(manifesto).find((item) => item.endereco === endereco)
+  if (!caixa) throw new ErroDeTrava(`caixa ${endereco} não registrada no manifesto (modo domínio existente)`)
+  return caixa
+}
+
+async function lerPremium(sessao) {
+  const licenca = await lerLicencaPremium(sessao.cliente, sessao.manifesto)
+  sessao.log.marcadorDeProduto(licenca.productId, '<productId-premium50>')
+  return licenca
+}
+
+// `existing-domain create-mailbox`: `count < amount` (com o max das caixas do modo
+// no manifesto) lido logo antes do POST; depois, `amount` igual e `count` + 1.
+async function criarCaixaExistente(sessao) {
+  const { manifesto, cliente } = sessao
+  manifesto.dominioExistente ??= { nome: DOMINIO_EXISTENTE, caixas: [] }
+  const registro = manifesto.dominioExistente
+  const pendente = registro.caixas.find((caixa) => caixa.estado === 'pending')
+  if (pendente) {
+    await confirmarDonoExistente(cliente, manifesto)
+    const leituraCaixa = await cliente.requisitar('GET', `/mailbox/${pendente.endereco}`)
+    pendente.estado = leituraCaixa.status === 200 ? 'active' : 'absent'
+    sessao.salvar()
+    sessao.dizer(`caixa pendente ${pendente.endereco} reconciliada por GET: ${pendente.estado} (o POST não é repetido)`)
+    return pendente.estado === 'active' ? 0 : 1
+  }
+  const ocupadas = registro.caixas.filter((caixa) => OCUPAM_LICENCA.includes(caixa.estado)).length
+  if (ocupadas >= LIMITE_CAIXAS_DOMINIO_EXISTENTE) {
+    throw new ErroDeTrava(`limite de ${LIMITE_CAIXAS_DOMINIO_EXISTENTE} caixa viva em ${DOMINIO_EXISTENTE} atingido (rode existing-domain delete-mailbox ou cleanup)`)
+  }
+  const usados = new Set(registro.caixas.map((caixa) => caixa.endereco))
+  let sequencia = 1
+  while (usados.has(`${NOME_POC}-${sequencia}@${DOMINIO_EXISTENTE}`)) sequencia++
+  const endereco = exigirCaixaExistente(`${NOME_POC}-${sequencia}@${DOMINIO_EXISTENTE}`)
+
+  await confirmarDonoExistente(cliente, manifesto)
+  const antes = await lerPremium(sessao)
+  exigirLicencaPremium(antes, ocupadas)
+  registro.linhaDeBase ??= { amount: antes.amount, count: antes.count, em: sessao.instante() }
+  const senha = gerarSenha()
+  const caixa = {
+    endereco,
+    productId: antes.productId,
+    nomeExibicao: `${NOME_POC} premium50`,
+    senha,
+    estado: 'pending',
+    em: sessao.instante(),
+    licencaAntes: { amount: antes.amount, count: antes.count }
+  }
+  registro.caixas.push(caixa)
+  sessao.salvar()
+  const resposta = await cliente.requisitar('POST', '/mailbox', {
+    corpo: { mail: endereco, displayname: caixa.nomeExibicao, password: senha, accounttype: String(antes.productId), accountstatus: 'active' }
+  })
+  caixa.criacao = { em: sessao.instante(), status: resposta.status, ms: resposta.ms, mensagem: mensagemDe(resposta) }
+  if (!sucesso(resposta)) {
+    if (resposta.status < 500) caixa.estado = 'absent'
+    sessao.dizer(`existing-domain create-mailbox recusado (HTTP ${resposta.status}) ${mensagemDe(resposta)}`)
+    return 1
+  }
+  caixa.estado = 'active'
+  manifesto.latencias = [...(manifesto.latencias ?? []), { acao: `POST /mailbox premium50 ${DOMINIO_EXISTENTE}`, ms: resposta.ms, em: caixa.criacao.em }]
+  sessao.salvar()
+  const depois = await lerPremium(sessao)
+  caixa.licencaDepois = { amount: depois.amount, count: depois.count }
+  const licenca = `${PRODUTO_DOMINIO_EXISTENTE}: amount ${antes.amount} → ${depois.amount}, count ${antes.count} → ${depois.count}`
+  if (depois.amount !== antes.amount || depois.count !== antes.count + 1) {
+    caixa.anomalia = licenca
+    sessao.dizer(`PARE: caixa ${endereco} criada, mas ${licenca} (esperado count + 1 e amount igual); avise o responsável, rode existing-domain cleanup e confira no painel`)
+    return 3
+  }
+  sessao.dizer(`caixa ${endereco} criada (HTTP ${resposta.status}, ${resposta.ms} ms); ${licenca}; senha só pelo subcomando password, no terminal do responsável`)
+  return 0
+}
+
+async function trocarSenhaExistente(sessao, { posicionais }) {
+  const caixa = caixaDoDominioExistente(sessao.manifesto, posicionais[0])
+  await confirmarDonoExistente(sessao.cliente, sessao.manifesto)
+  return trocarSenhaDaCaixa(sessao, caixa)
+}
+
+// `existing-domain suspend|reactivate <mailbox>`: só o `accountstatus` da caixa.
+async function mudarStatusExistente(sessao, { posicionais, opcoes }) {
+  const caixa = caixaDoDominioExistente(sessao.manifesto, posicionais[0])
+  const accountstatus = statusPedido(sessao.subcomando === 'existing-domain suspend', opcoes)
+  await confirmarDonoExistente(sessao.cliente, sessao.manifesto)
+  return mudarStatusDaCaixa(sessao, caixa, accountstatus)
+}
+
+// `existing-domain delete-mailbox <mailbox>`: lógica e definitiva; depois, o
+// `count` do Premium 50GB tem de voltar ao de antes da criação.
+async function excluirCaixaExistente(sessao, { posicionais }) {
+  const caixa = caixaDoDominioExistente(sessao.manifesto, posicionais[0])
+  await confirmarDonoExistente(sessao.cliente, sessao.manifesto)
+  await lerPremium(sessao)
+  const { logica, definitiva } = await excluirDuasVezes(sessao, caixa)
+  sessao.salvar()
+  const depois = await lerPremium(sessao)
+  caixa.licencaDepoisDaExclusao = { amount: depois.amount, count: depois.count }
+  const anterior = caixa.licencaAntes?.count
+  const voltou = Number.isFinite(anterior) && depois.count === anterior
+  sessao.dizer(
+    `existing-domain delete-mailbox ${caixa.endereco}: lógica HTTP ${logica.status}, definitiva HTTP ${definitiva.status}; ` +
+      `${PRODUTO_DOMINIO_EXISTENTE}: count ${depois.count ?? '?'} (antes da criação ${anterior ?? '?'}): ${voltou ? 'voltou' : 'NÃO voltou; conferir no painel'}`
+  )
+  return caixa.estado === 'purged' && voltou ? 0 : 1
+}
+
+// `existing-domain status`: só leituras (dono, Premium 50GB, caixas do modo).
+async function mostrarStatusExistente(sessao) {
+  const { manifesto, cliente } = sessao
+  if (!manifesto.revenda?.clientId) throw new ErroDeTrava('id da revenda ausente no manifesto; rode o dry-run')
+  const linhas = []
+  const dominio = await cliente.requisitar('GET', `/domain/${DOMINIO_EXISTENTE}`)
+  if (dominio.status === 200) {
+    const dono = String(dadosDe(dominio)?.clientId) === String(manifesto.revenda.clientId) ? 'revenda' : '<outro cliente>'
+    linhas.push(`domínio ${DOMINIO_EXISTENTE}: existe, status ${dadosDe(dominio)?.status ?? '?'}, dono ${dono}`)
+  } else linhas.push(`domínio ${DOMINIO_EXISTENTE}: ${dominio.status === 404 ? 'não existe' : `ilegível (HTTP ${dominio.status})`}`)
+  try {
+    const licenca = await lerPremium(sessao)
+    linhas.push(`${PRODUTO_DOMINIO_EXISTENTE} na revenda: amount ${licenca.amount ?? '?'}, count ${licenca.count ?? '?'}`)
+  } catch (erro) {
+    if (!(erro instanceof ErroDeTrava)) throw erro
+    linhas.push(erro.message)
+  }
+  const caixas = caixasDoDominioExistente(manifesto)
+  linhas.push(`caixas do modo no manifesto: ${caixas.length === 0 ? '(nenhuma)' : ''}`.trimEnd())
+  for (const caixa of caixas) {
+    const ativa = await cliente.requisitar('GET', `/mailbox/${caixa.endereco}`)
+    let naSkymail = `ativa, accountstatus ${dadosDe(ativa)?.accountstatus ?? '?'}`
+    if (ativa.status === 404) {
+      const deletada = await cliente.requisitar('GET', `/mailbox/deleted/${caixa.endereco}`)
+      naSkymail = deletada.status === 200 ? 'deletada (lógica)' : deletada.status === 404 ? 'ausente' : `ilegível (HTTP ${deletada.status})`
+    } else if (ativa.status !== 200) naSkymail = `ilegível (HTTP ${ativa.status})`
+    linhas.push(`  ${caixa.endereco}: manifesto ${caixa.estado}; Skymail ${naSkymail}`)
+  }
+  sessao.dizer(linhas.join('\n'))
+  return 0
+}
+
+// `cleanup`: primeiro a caixa do modo domínio existente (sessão e lista branca
+// próprias), depois o poc48. Sai ≠ 0 se qualquer uma deixar pendência.
+async function limparTudo(sessao) {
+  const existente = await limparDominioExistente(sessao.abrirOutra('existing-domain cleanup'))
+  const poc = await limpar(sessao)
+  return Math.max(existente, poc)
+}
+
 // `password <mailbox>`: só num terminal (o orquestrador nunca o roda); grava a
 // senha atual num arquivo 600 da pasta de estado e imprime só o caminho.
 function mostrarSenha({ posicionais, pasta, tty, escreverSaida }) {
   if (!tty) throw new ErroDeTrava('password só roda num terminal (TTY), pelo responsável')
-  const caixa = caixaDoManifesto(lerManifesto(pasta), posicionais[0])
+  const manifesto = lerManifesto(pasta)
+  const endereco = posicionais[0]
+  const caixa = PADRAO_CAIXA_EXISTENTE.test(endereco ?? '') ? caixaDoDominioExistente(manifesto, endereco) : caixaDoManifesto(manifesto, endereco)
   if (!caixa.senha) throw new ErroDeTrava(`caixa ${caixa.endereco} sem senha no manifesto`)
   const arquivo = join(pasta, `password-${caixa.endereco}.txt`)
   gravarPrivado(arquivo, `${caixa.senha}\n`)
@@ -1084,7 +1325,7 @@ function valoresProcurados(ambiente, manifesto) {
     valores.push(jti)
     if (ambiente.CITMAIL_PRIVATE_KEY) valores.push(gerarToken(jti, ambiente.CITMAIL_PRIVATE_KEY))
   }
-  for (const caixa of manifesto.caixas ?? []) {
+  for (const caixa of todasAsCaixas(manifesto)) {
     for (const senha of [caixa.senha, caixa.senhaPendente, ...(caixa.senhasAnteriores ?? [])]) if (senha) valores.push(senha)
   }
   return [...new Set(valores.flatMap((valor) => [valor, encodeURIComponent(valor), JSON.stringify(valor).slice(1, -1)]))]
@@ -1135,7 +1376,14 @@ const ACOES = {
   'unblock-client': desbloquearCliente,
   status: mostrarStatus,
   'inspect-domain': inspecionarDominio,
-  cleanup: (sessao) => limpar(sessao)
+  cleanup: limparTudo,
+  'existing-domain create-mailbox': criarCaixaExistente,
+  'existing-domain change-password': trocarSenhaExistente,
+  'existing-domain suspend': mudarStatusExistente,
+  'existing-domain reactivate': mudarStatusExistente,
+  'existing-domain delete-mailbox': excluirCaixaExistente,
+  'existing-domain status': mostrarStatusExistente,
+  'existing-domain cleanup': (sessao) => limparDominioExistente(sessao)
 }
 
 export async function executar(argumentos, {
@@ -1153,9 +1401,20 @@ export async function executar(argumentos, {
   if (!SUBCOMANDOS.includes(subcomando)) {
     throw new ErroDeTrava(`subcomando desconhecido: ${subcomando ?? '(nenhum)'}; disponíveis: ${SUBCOMANDOS.join(', ')}`)
   }
-  const { opcoes, posicionais } = lerOpcoes(resto)
-  if (ESCRITAS.includes(subcomando) && opcoes.confirm !== hojeLocal(agora())) {
-    throw new ErroDeTrava(`${subcomando} escreve na conta real: exige --confirm=${hojeLocal(agora())} (data de hoje) e a autorização do responsável`)
+  const lidos = lerOpcoes(resto)
+  const { opcoes } = lidos
+  let { posicionais } = lidos
+  // `existing-domain <ação> ...`: o subcomando efetivo é "existing-domain <ação>".
+  let efetivo = subcomando
+  if (subcomando === 'existing-domain') {
+    efetivo = `existing-domain ${posicionais[0] ?? ''}`
+    if (!SUBCOMANDOS_DOMINIO_EXISTENTE.includes(efetivo)) {
+      throw new ErroDeTrava(`existing-domain: ação desconhecida: ${posicionais[0] ?? '(nenhuma)'}; disponíveis: ${SUBCOMANDOS_DOMINIO_EXISTENTE.map((nome) => nome.split(' ')[1]).join(', ')}`)
+    }
+    posicionais = posicionais.slice(1)
+  }
+  if (ESCRITAS.includes(efetivo) && opcoes.confirm !== hojeLocal(agora())) {
+    throw new ErroDeTrava(`${efetivo} escreve na conta real: exige --confirm=${hojeLocal(agora())} (data de hoje) e a autorização do responsável`)
   }
   exigirPastaForaDoRepositorio(pastaEstado(ambiente), executarGit)
   const pasta = prepararPasta(pastaEstado(ambiente))
@@ -1164,11 +1423,11 @@ export async function executar(argumentos, {
   const destravar = travarExecucao(pasta, { ehDaPoc: processoDaPocInjetado })
   try {
     if (subcomando === 'dry-run') return await dryRun({ opcoes, ambiente, pasta, fetch, agora, dormir, escreverSaida })
-    const sessao = abrirSessao(subcomando, { pasta, ambiente, fetch, agora, dormir, escreverSaida })
+    const sessao = abrirSessao(efetivo, { pasta, ambiente, fetch, agora, dormir, escreverSaida })
     try {
-      return await ACOES[subcomando](sessao, { posicionais, opcoes, ambiente })
+      return await ACOES[efetivo](sessao, { posicionais, opcoes, ambiente })
     } finally {
-      if (!SO_LEITURA.includes(subcomando)) sessao.salvar()
+      if (!SO_LEITURA.includes(efetivo)) sessao.salvar()
     }
   } finally {
     destravar()

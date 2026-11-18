@@ -10,6 +10,14 @@ export const PADRAO_GRUPO = PADRAO_CAIXA
 // pontas, ao menos um ponto); nada de `/ ? # %` nem maiúsculas.
 export const PADRAO_DOMINIO = /^(?=.{4,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/
 export const PADRAO_ID_CLIENTE = /^[A-Za-z0-9-]+$/
+// Modo "domínio existente" (decisão do responsável, 2026-11-18): uma caixa de
+// teste no domínio de produção citmail.com.br, cujo dono é a própria revenda, com
+// a licença SkyMail Premium 50GB que a revenda já tem livre. Sem compra, sem
+// escrita no domínio, no cliente nem em produto; no máximo 1 caixa viva.
+export const DOMINIO_EXISTENTE = 'citmail.com.br'
+export const PADRAO_CAIXA_EXISTENTE = /^poc48-[0-9]+@citmail\.com\.br$/
+export const PRODUTO_DOMINIO_EXISTENTE = 'SkyMail Premium 50GB'
+export const LIMITE_CAIXAS_DOMINIO_EXISTENTE = 1
 
 export class ErroDeTrava extends Error {
   constructor(mensagem) {
@@ -29,7 +37,11 @@ const NOVO = '{NOVO}'
 // `inspect-domain`: o domínio do argumento e o `clientId` devolvido por GET /domain/{d}.
 const ALVO = '{ALVO}'
 const DONO = '{DONO}'
+// Modo domínio existente: id do SkyMail Premium 50GB gravado no manifesto.
+const PREMIUM = '{PREMIUM}'
 const CAIXA = PADRAO_CAIXA.source.slice(1, -1)
+const DOMINIO_EX = DOMINIO_EXISTENTE.replaceAll('.', '\\.')
+const CAIXA_EX = PADRAO_CAIXA_EXISTENTE.source.slice(1, -1)
 const FEATURE = '(skybox\\.enabletalk|skybox\\.enabledeck)'
 
 function lista(itens) {
@@ -45,6 +57,16 @@ const VIGIA = [
   ['GET', `/cloud/usage/client/${POC}/open-period-statement`]
 ]
 const ESCRITA_EM_CAIXA = [...VIGIA, ['GET', `/mailbox/${CAIXA}`], ['PUT', `/mailbox/${CAIXA}`]]
+// Modo domínio existente: dono de citmail.com.br e estoque/detalhe do Premium 50GB
+// na revenda, só leitura. Nenhuma escrita em /domain, /client ou produto.
+const BASE_EXISTENTE = [
+  ['POST', '/auth/login'],
+  ['GET', `/domain/${DOMINIO_EX}`],
+  ['GET', `/client/${REVENDA}/product`],
+  ['GET', `/client/${REVENDA}/product/${PREMIUM}`]
+]
+const CAIXA_EXISTENTE_LEITURA = [['GET', `/mailbox/${CAIXA_EX}`], ['GET', `/mailbox/deleted/${CAIXA_EX}`]]
+const CAIXA_EXISTENTE_EXCLUSAO = [['DELETE', `/mailbox/${CAIXA_EX}`], ['DELETE', `/mailbox/deleted/${CAIXA_EX}`]]
 
 // Lista branca de método + caminho (sem query) por subcomando. `GET /client`
 // (listagem da revenda inteira) não está em nenhuma: o id do `poc48` vem só do
@@ -117,7 +139,14 @@ export const CAMINHOS_PERMITIDOS = {
     ['DELETE', `/client/${POC}/product/${ID}`],
     ['DELETE', `/domain/${DOMINIO}`],
     ['PUT', `/client/${POC}/block`]
-  ])
+  ]),
+  'existing-domain create-mailbox': lista([...BASE_EXISTENTE, ['POST', '/mailbox'], ['GET', `/mailbox/${CAIXA_EX}`]]),
+  'existing-domain change-password': lista([...BASE_EXISTENTE, ['PUT', `/mailbox/${CAIXA_EX}`]]),
+  'existing-domain suspend': lista([...BASE_EXISTENTE, ['PUT', `/mailbox/${CAIXA_EX}`]]),
+  'existing-domain reactivate': lista([...BASE_EXISTENTE, ['PUT', `/mailbox/${CAIXA_EX}`]]),
+  'existing-domain delete-mailbox': lista([...BASE_EXISTENTE, ...CAIXA_EXISTENTE_EXCLUSAO]),
+  'existing-domain status': lista([...BASE_EXISTENTE, ...CAIXA_EXISTENTE_LEITURA]),
+  'existing-domain cleanup': lista([...BASE_EXISTENTE, ...CAIXA_EXISTENTE_LEITURA, ...CAIXA_EXISTENTE_EXCLUSAO])
 }
 
 export function exigirDominioTeste(dominio) {
@@ -137,6 +166,11 @@ export function exigirIdCliente(id) {
 
 export function exigirCaixaTeste(caixa) {
   if (typeof caixa !== 'string' || !PADRAO_CAIXA.test(caixa)) throw new ErroDeTrava(`caixa fora do padrão poc48: ${caixa}`)
+  return caixa
+}
+
+export function exigirCaixaExistente(caixa) {
+  if (typeof caixa !== 'string' || !PADRAO_CAIXA_EXISTENTE.test(caixa)) throw new ErroDeTrava(`caixa fora do padrão poc48-<n>@${DOMINIO_EXISTENTE}: ${caixa}`)
   return caixa
 }
 
@@ -181,6 +215,25 @@ export async function confirmarDono(cliente, alvo, manifesto) {
   return conferirDono(resposta.corpo, manifesto)
 }
 
+// Modo domínio existente: GET /domain/citmail.com.br a cada execução; o dono tem
+// de ser a revenda do manifesto, senão para antes de qualquer escrita.
+export function conferirDonoExistente(respostaDominio, manifesto) {
+  const idRevenda = manifesto?.revenda?.clientId
+  if (idRevenda === undefined || idRevenda === null || String(idRevenda) === '') throw new ErroDeTrava('id da revenda ausente no manifesto; rode o dry-run')
+  const dono = respostaDominio?.data?.clientId ?? respostaDominio?.clientId
+  if (dono === undefined || dono === null || String(dono) !== String(idRevenda)) {
+    throw new ErroDeTrava(`dono de ${DOMINIO_EXISTENTE} diferente da revenda; nada foi escrito`)
+  }
+  return String(idRevenda)
+}
+
+export async function confirmarDonoExistente(cliente, manifesto) {
+  conferirDonoExistente({ clientId: manifesto?.revenda?.clientId }, manifesto)
+  const resposta = await cliente.requisitar('GET', `/domain/${DOMINIO_EXISTENTE}`)
+  if (resposta.status !== 200) throw new ErroDeTrava(`não foi possível ler o dono de ${DOMINIO_EXISTENTE} (HTTP ${resposta.status}); nada foi escrito`)
+  return conferirDonoExistente(resposta.corpo, manifesto)
+}
+
 export function recusarConfirmPurchase(corpo) {
   if (corpo && Object.keys(corpo).some((campo) => campo.toLowerCase() === 'confirm_purchase')) {
     throw new ErroDeTrava('corpo com confirm_purchase recusado')
@@ -193,7 +246,14 @@ function escaparRegex(texto) {
 
 function casaCaminho(padrao, caminho, contexto) {
   let fonte = padrao
-  const marcadores = [[POC, contexto.idPoc], [REVENDA, contexto.idRevenda], [NOVO, contexto.idNovo], [ALVO, contexto.dominioAlvo], [DONO, contexto.idDono]]
+  const marcadores = [
+    [POC, contexto.idPoc],
+    [REVENDA, contexto.idRevenda],
+    [NOVO, contexto.idNovo],
+    [ALVO, contexto.dominioAlvo],
+    [DONO, contexto.idDono],
+    [PREMIUM, contexto.idPremium]
+  ]
   for (const [marcador, valor] of marcadores) {
     if (!fonte.includes(marcador)) continue
     if (valor === undefined || valor === null || String(valor) === '') return false
@@ -217,8 +277,30 @@ function verificarCorpo(corpo, contexto) {
   if ('amount' in corpo && String(corpo.amount) !== '1') throw new ErroDeTrava(`quantidade ${corpo.amount} diferente de 1`)
 }
 
-// `contexto`: { idPoc, idRevenda, idNovo, allowlist } lidos do manifesto e, no
-// `inspect-domain`, { dominioAlvo, idDono } conferidos pelo subcomando.
+// Modo domínio existente: campos de corpo por rota (nenhum fora delas), caixa só
+// no padrão poc48-<n>@citmail.com.br, accounttype só o do Premium 50GB e nada de
+// query string (nem clientId, nem confirm_purchase por outro caminho).
+const CAMPOS_EXISTENTE = {
+  'POST /mailbox': ['mail', 'displayname', 'password', 'accounttype', 'accountstatus'],
+  'PUT /mailbox': ['displayname', 'password', 'accountstatus']
+}
+const ACCOUNTSTATUS = ['active', 'disabled', 'noaccess']
+
+function verificarCorpoExistente(metodo, caminho, corpo, contexto) {
+  if (caminho.includes('?')) throw new ErroDeTrava(`query string recusada no modo domínio existente: ${metodo} ${caminho.split('?')[0]}`)
+  const rota = `${metodo} ${caminho.startsWith('/mailbox/') ? '/mailbox' : caminho}`
+  const dados = corpo ?? {}
+  const fora = Object.keys(dados).filter((campo) => !(CAMPOS_EXISTENTE[rota] ?? []).includes(campo))
+  if (fora.length > 0) throw new ErroDeTrava(`campo(s) ${fora.join(', ')} recusado(s) em ${metodo} ${caminho} no modo domínio existente`)
+  if ('mail' in dados) exigirCaixaExistente(dados.mail)
+  if ('accounttype' in dados && String(dados.accounttype) !== String(contexto.idPremium ?? '')) {
+    throw new ErroDeTrava(`accounttype ${dados.accounttype} diferente do ${PRODUTO_DOMINIO_EXISTENTE}`)
+  }
+  if ('accountstatus' in dados && !ACCOUNTSTATUS.includes(dados.accountstatus)) throw new ErroDeTrava(`accountstatus ${dados.accountstatus} fora de ${ACCOUNTSTATUS.join('|')}`)
+}
+
+// `contexto`: { idPoc, idRevenda, idNovo, allowlist, idPremium } lidos do
+// manifesto e, no `inspect-domain`, { dominioAlvo, idDono } conferidos pelo subcomando.
 export function verificarRequisicao(subcomando, metodo, caminho, corpo, contexto = {}) {
   const permitidos = CAMINHOS_PERMITIDOS[subcomando]
   if (!permitidos) throw new ErroDeTrava(`subcomando sem lista branca: ${subcomando}`)
@@ -227,6 +309,7 @@ export function verificarRequisicao(subcomando, metodo, caminho, corpo, contexto
     throw new ErroDeTrava(`${metodo} ${semQuery} fora da lista branca de "${subcomando}"`)
   }
   recusarConfirmPurchase(corpo)
+  if (subcomando.startsWith('existing-domain ')) return verificarCorpoExistente(metodo, caminho, corpo, contexto)
   // Sem clientId, POST /domain cria no cliente do usuário administrativo (a CIT).
   if (metodo === 'POST' && semQuery === '/domain' && !corpo?.clientId) throw new ErroDeTrava('POST /domain sem clientId do poc48')
   const consulta = new URLSearchParams(caminho.split('?')[1] ?? '')
@@ -254,6 +337,17 @@ export function exigirLicencaLivre(detalhe, productId, opcoes) {
   const resultado = licencaLivre(detalhe, opcoes)
   if (!resultado.livre) throw new ErroDeTrava(`sem licença livre do produto ${productId} (${resultado.motivo})`)
   return resultado
+}
+
+// Modo domínio existente: `count` do Premium 50GB na revenda é obrigatório (sem
+// ele não há como conferir depois que subiu 1) e `max(count, caixas do modo no
+// manifesto) < amount`.
+export function exigirLicencaPremium(detalhe, caixasDoModo) {
+  const count = detalhe?.count
+  if (count === undefined || count === null || !Number.isFinite(Number(count))) {
+    throw new ErroDeTrava(`${PRODUTO_DOMINIO_EXISTENTE} sem count na revenda; nada é criado`)
+  }
+  return exigirLicencaLivre(detalhe, PRODUTO_DOMINIO_EXISTENTE, { caixasDoProduto: caixasDoModo })
 }
 
 // CA8(d): segredo nunca entra por argumento de linha de comando (fica no histórico do shell).
@@ -294,6 +388,12 @@ export function allowlistDoEstoque(produtos) {
     }
   }
   return allowlist
+}
+
+// Modo domínio existente: o Premium 50GB pelo nome exato e único no estoque da revenda.
+export function produtoPremiumDoEstoque(produtos) {
+  const achado = unicoNoEstoque(produtos, PRODUTO_DOMINIO_EXISTENTE)
+  return achado ? { productId: achado.productId, nome: PRODUTO_DOMINIO_EXISTENTE } : null
 }
 
 export function produtosDoDominioDoEstoque(produtos) {

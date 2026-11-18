@@ -15,7 +15,9 @@ import {
   allowlistDoEstoque,
   CAMINHOS_PERMITIDOS,
   confirmarDono,
+  confirmarDonoExistente,
   dominioDoAlvo,
+  exigirCaixaExistente,
   exigirCaixaTeste,
   exigirCompraPermitida,
   exigirDominioTeste,
@@ -23,15 +25,17 @@ import {
   exigirIdCliente,
   exigirIdPoc,
   exigirLicencaLivre,
+  exigirLicencaPremium,
   exigirTeto,
   licencaLivre,
+  produtoPremiumDoEstoque,
   produtosDoDominioDoEstoque,
   recusarSegredoEmArgumento,
   TETO_REAIS,
   verificarRequisicao,
 } from '../poc/skymail/travas.js';
 import { variacoes } from '../poc/skymail/limpeza.js';
-import { executar, hojeLocal, processoDaPoc, SUBCOMANDOS } from '../poc/skymail/comandos.js';
+import { ESCRITAS, executar, hojeLocal, processoDaPoc, SUBCOMANDOS, SUBCOMANDOS_DOMINIO_EXISTENTE } from '../poc/skymail/comandos.js';
 
 const PASTA_API = join(dirname(fileURLToPath(import.meta.url)), '..');
 const REDACAO = pathToFileURL(join(PASTA_API, 'poc', 'skymail', 'redacao.js')).href;
@@ -1198,10 +1202,16 @@ test('CA8: check-secrets procura também senhas de caixa e o CNPJ do poc48; reda
 
 // --- Revisão do passo 1c ---
 
-test('revisão: todo subcomando que chama a API tem lista branca (delete-mailbox incluído)', () => {
-  for (const subcomando of SUBCOMANDOS.filter((nome) => !['check-secrets', 'password'].includes(nome))) {
+test('revisão: todo subcomando que chama a API tem lista branca (delete-mailbox e existing-domain incluídos)', () => {
+  const comApi = [
+    ...SUBCOMANDOS.filter((nome) => !['check-secrets', 'password', 'existing-domain'].includes(nome)),
+    ...SUBCOMANDOS_DOMINIO_EXISTENTE,
+    ...ESCRITAS,
+  ];
+  for (const subcomando of comApi) {
     assert.ok(CAMINHOS_PERMITIDOS[subcomando], `${subcomando} sem lista branca`);
   }
+  assert.equal(SUBCOMANDOS_DOMINIO_EXISTENTE.length, 7);
   verificarRequisicao('delete-mailbox', 'DELETE', `/mailbox/deleted/${CAIXA_5}`, null, CONTEXTO);
   assert.throws(() => verificarRequisicao('delete-mailbox', 'DELETE', `/mailbox/joao@${DOMINIO}`, null, CONTEXTO), /fora da lista branca/);
 });
@@ -1829,4 +1839,354 @@ test('inspect-domain: domínio inválido recusa sem chamar a API; dono fora do p
   const { erro } = await c.rodar(['inspect-domain', ALHEIO]);
   assert.match(erro.message, /clientId do dono fora do padrão/);
   assert.ok(c.servidor.fetch.chamadas.every((chamada) => !rota(chamada).includes('/client/')));
+});
+
+test('inspect-domain: marcador de productId só no caminho e na coluna productId, não num amount de mesmo valor', async (t) => {
+  const servidor = servidorComDominioAlheio();
+  // amount 66 = productId do 25gb: antes da correção virava <productId-25gb>.
+  servidor.estado.contratos.get(DONO_ALHEIO).set(P5, { amount: Number(P25), name: 'SkyMail 5GB' });
+  const c = cenario(t, { manifesto: manifestoPronto(), servidor });
+  const { codigo, saida } = await c.rodar(['inspect-domain', ALHEIO]);
+  assert.equal(codigo, 0, saida);
+  assert.match(saida, new RegExp(`<productId-5gb> \\| SkyMail 5GB \\| ${P25} \\| 1`));
+  assert.doesNotMatch(saida, /\| <productId-25gb>/);
+  assert.match(c.logs(), /GET \/client\/<clientId-dono>\/product\/<productId-5gb> 200/);
+});
+
+// --- Modo domínio existente (citmail.com.br, decisão de 2026-11-18) ---
+
+const DOMINIO_EX = 'citmail.com.br';
+const CAIXA_EX = `poc48-1@${DOMINIO_EX}`;
+const CAIXA_REAL = `joao@${DOMINIO_EX}`;
+const P_PREMIUM = '77';
+const CONTEXTO_EX = { ...CONTEXTO, idPremium: P_PREMIUM };
+
+// Skymail falsa com citmail.com.br da revenda e o Premium 50GB livre (amount 1, count 0).
+function servidorExistente(opcoes, { amount = 1, dono = REVENDA } = {}) {
+  const servidor = skymailFalsa(opcoes);
+  servidor.estado.contratos.get(REVENDA).set(P_PREMIUM, { amount, total: 9 * amount, name: 'SkyMail Premium 50GB' });
+  servidor.estado.dominios.set(DOMINIO_EX, { clientId: Number(dono), status: 'active' });
+  return servidor;
+}
+
+const comCaixaExistente = (estado = 'active') =>
+  manifestoPronto({
+    produtoDominioExistente: { productId: 77, nome: 'SkyMail Premium 50GB' },
+    dominioExistente: {
+      nome: DOMINIO_EX,
+      linhaDeBase: { amount: 1, count: 0 },
+      caixas: [{ endereco: CAIXA_EX, productId: 77, nomeExibicao: 'poc48 premium50', senha: ['Ex', '1#', 'q'].join(''), estado, licencaAntes: { amount: 1, count: 0 } }],
+    },
+  });
+
+test('domínio existente: alvo fixo citmail.com.br, caixa só poc48-<n>@citmail.com.br e dono = revenda a cada execução', async () => {
+  assert.equal(exigirCaixaExistente(CAIXA_EX), CAIXA_EX);
+  for (const caixa of ['poc48-a@citmail.com.br', CAIXA_REAL, 'poc48-1@poc48.citmail.com.br', 'poc48-1@x.citmail.com.br', 'POC48-1@citmail.com.br', 'poc48-1@citmail.com.br.exemplo.com', 'poc48-@citmail.com.br', 'poc48-5gb-1@citmail.com.br']) {
+    assert.throws(() => exigirCaixaExistente(caixa), { name: 'ErroDeTrava' }, caixa);
+  }
+  const pedidos = [];
+  const clienteFalso = (status, clientId) => ({
+    requisitar: async (metodo, caminho) => {
+      pedidos.push(`${metodo} ${caminho}`);
+      return { status, corpo: { success: status === 200, data: { clientId } } };
+    },
+  });
+  const manifesto = manifestoPronto();
+  assert.equal(await confirmarDonoExistente(clienteFalso(200, Number(REVENDA)), manifesto), REVENDA);
+  assert.deepEqual(pedidos, [`GET /domain/${DOMINIO_EX}`]);
+  await assert.rejects(confirmarDonoExistente(clienteFalso(200, Number(POC)), manifesto), /diferente da revenda/);
+  await assert.rejects(confirmarDonoExistente(clienteFalso(404), manifesto), /não foi possível ler o dono/);
+  await assert.rejects(confirmarDonoExistente(clienteFalso(200, Number(REVENDA)), manifestoPronto({ revenda: undefined })), /revenda ausente/);
+  assert.equal(pedidos.length, 3);
+});
+
+test('domínio existente: Premium 50GB pelo nome exato e único; count obrigatório e max(count, caixas do modo) < amount', () => {
+  const premium = { productId: 77, name: 'SkyMail Premium 50GB' };
+  assert.deepEqual(produtoPremiumDoEstoque([premium, { productId: 78, name: 'SkyMail Premium 50GB Plus' }, { productId: 55, name: 'SkyMail 5GB' }]), { productId: 77, nome: 'SkyMail Premium 50GB' });
+  assert.equal(produtoPremiumDoEstoque([premium, { productId: 79, name: 'SkyMail Premium 50GB' }]), null);
+  assert.equal(produtoPremiumDoEstoque([{ productId: 78, name: 'skymail premium 50gb' }]), null);
+  exigirLicencaPremium({ amount: 1, count: 0 }, 0);
+  assert.throws(() => exigirLicencaPremium({ amount: 1, count: 1 }, 0), /sem licença livre/);
+  assert.throws(() => exigirLicencaPremium({ amount: 1, count: 0 }, 1), /caixas poc48 1\) = 1 >= amount 1/);
+  for (const count of [undefined, null, 'x']) assert.throws(() => exigirLicencaPremium({ amount: 1, count }, 0), /sem count/);
+});
+
+test('domínio existente: lista branca só com as rotas do modo; nenhuma escrita em domínio, cliente, produto, DNS, SMTP, grupo ou feature', () => {
+  const escritasPorSubcomando = {
+    'existing-domain create-mailbox': ['POST /mailbox'],
+    'existing-domain change-password': [`PUT /mailbox/${CAIXA_EX}`],
+    'existing-domain suspend': [`PUT /mailbox/${CAIXA_EX}`],
+    'existing-domain reactivate': [`PUT /mailbox/${CAIXA_EX}`],
+    'existing-domain delete-mailbox': [`DELETE /mailbox/${CAIXA_EX}`, `DELETE /mailbox/deleted/${CAIXA_EX}`],
+    'existing-domain status': [],
+    'existing-domain cleanup': [`DELETE /mailbox/${CAIXA_EX}`, `DELETE /mailbox/deleted/${CAIXA_EX}`],
+  };
+  assert.deepEqual(Object.keys(escritasPorSubcomando).sort(), [...SUBCOMANDOS_DOMINIO_EXISTENTE].sort());
+  const proibidas = [
+    ['PUT', `/domain/${DOMINIO_EX}`],
+    ['DELETE', `/domain/${DOMINIO_EX}`],
+    ['POST', `/domain/${DOMINIO_EX}/property`],
+    ['POST', `/domain/${DOMINIO_EX}/app-feature/skybox.enabletalk`],
+    ['DELETE', `/domain/${DOMINIO_EX}/app-feature/skybox.enabletalk`],
+    ['POST', '/domain'],
+    ['POST', `/client/${REVENDA}/product`],
+    ['PUT', `/client/${REVENDA}/product/${P_PREMIUM}`],
+    ['DELETE', `/client/${REVENDA}/product/${P_PREMIUM}`],
+    ['PUT', `/client/${REVENDA}/block`],
+    ['PUT', `/client/${REVENDA}`],
+    ['POST', `/client/${REVENDA}/app-feature/skybox.enabletalk`],
+    ['POST', '/client'],
+    ['GET', '/client'],
+    ['POST', '/dns'],
+    ['POST', `/domain/${DOMINIO_EX}/dns`],
+    ['POST', '/smtp-out'],
+    ['POST', '/group'],
+    ['GET', `/client/${REVENDA}/product/${P5}`],
+    ['GET', `/client/${POC}/product`],
+    ['GET', `/domain/${DOMINIO}`],
+    ['POST', `/mailbox/${CAIXA_EX}/app-feature/skybox.enabletalk`],
+    ['DELETE', `/mailbox/${CAIXA_5}`],
+    ['DELETE', `/mailbox/${CAIXA_REAL}`],
+    ['PUT', `/mailbox/${CAIXA_REAL}`],
+    ['PUT', `/mailbox/${CAIXA_EX}/rename`],
+  ];
+  for (const [subcomando, escritas] of Object.entries(escritasPorSubcomando)) {
+    for (const [metodo, caminho] of [['POST', '/auth/login'], ['GET', `/domain/${DOMINIO_EX}`], ['GET', `/client/${REVENDA}/product`], ['GET', `/client/${REVENDA}/product/${P_PREMIUM}`]]) {
+      verificarRequisicao(subcomando, metodo, caminho, null, CONTEXTO_EX);
+    }
+    for (const [metodo, caminho] of proibidas) {
+      assert.throws(() => verificarRequisicao(subcomando, metodo, caminho, null, CONTEXTO_EX), /fora da lista branca/, `${subcomando}: ${metodo} ${caminho}`);
+    }
+    // Toda rota que não é GET (salvo o login) está na lista esperada de escritas do subcomando.
+    const naoLeitura = CAMINHOS_PERMITIDOS[subcomando].filter((item) => item.metodo !== 'GET' && item.caminho !== '/auth/login');
+    assert.equal(naoLeitura.length, new Set(escritas.map((rotaEscrita) => rotaEscrita.replace(CAIXA_EX, '{caixa}'))).size, subcomando);
+    for (const rotaEscrita of escritas) {
+      const [metodo, caminho] = rotaEscrita.split(' ');
+      const corpo = metodo === 'POST' ? { mail: CAIXA_EX, displayname: 'x', password: 'y', accounttype: P_PREMIUM, accountstatus: 'active' } : null;
+      verificarRequisicao(subcomando, metodo, caminho, corpo, CONTEXTO_EX);
+    }
+    assert.throws(() => verificarRequisicao(subcomando, 'POST', '/auth/login', { confirm_purchase: 'true' }, CONTEXTO_EX), /confirm_purchase/);
+  }
+  // Sem o id do Premium no manifesto, o detalhe do produto nunca casa.
+  assert.throws(() => verificarRequisicao('existing-domain status', 'GET', `/client/${REVENDA}/product/${P_PREMIUM}`, null, CONTEXTO), /fora da lista branca/);
+  // Corpo: accounttype só o Premium, nenhum campo fora da rota, caixa no padrão, sem query string.
+  const criar = (corpo) => verificarRequisicao('existing-domain create-mailbox', 'POST', '/mailbox', corpo, CONTEXTO_EX);
+  assert.throws(() => criar({ mail: CAIXA_EX, accounttype: P5 }), /accounttype 55 diferente/);
+  assert.throws(() => criar({ mail: CAIXA_REAL, accounttype: P_PREMIUM }), /fora do padrão/);
+  assert.throws(() => criar({ mail: CAIXA_EX, accounttype: P_PREMIUM, clientId: REVENDA }), /campo\(s\) clientId recusado/);
+  assert.throws(() => criar({ mail: CAIXA_EX, accounttype: P_PREMIUM, confirm_purchase: 'true' }), /confirm_purchase/);
+  const alterar = (corpo, caminho = `/mailbox/${CAIXA_EX}`) => verificarRequisicao('existing-domain change-password', 'PUT', caminho, corpo, CONTEXTO_EX);
+  alterar({ displayname: 'x', password: 'y', accountstatus: 'disabled' });
+  assert.throws(() => alterar({ accounttype: P_PREMIUM }), /campo\(s\) accounttype recusado/);
+  assert.throws(() => alterar({ accountstatus: 'deleted' }), /accountstatus deleted fora/);
+  assert.throws(() => alterar({ password: 'y' }, `/mailbox/${CAIXA_EX}?clientId=${REVENDA}`), /query string/);
+  assert.throws(() => verificarRequisicao('existing-domain delete-mailbox', 'DELETE', `/mailbox/${CAIXA_EX}`, { password: 'y' }, CONTEXTO_EX), /campo\(s\) password recusado/);
+  // O fluxo poc48 não aceita caixa de citmail.com.br.
+  assert.throws(() => verificarRequisicao('create-mailbox', 'POST', '/mailbox', { mail: CAIXA_EX }, CONTEXTO), /fora do padrão/);
+  assert.throws(() => verificarRequisicao('cleanup', 'DELETE', `/mailbox/${CAIXA_EX}`, null, CONTEXTO), /fora da lista branca/);
+});
+
+test('domínio existente: create-mailbox exige --confirm, lê count < amount logo antes do POST, cria poc48-1 com o Premium e confere count + 1', async (t) => {
+  const c = cenario(t, { manifesto: manifestoPronto(), servidor: servidorExistente() });
+  assert.match((await c.rodar(['existing-domain', 'create-mailbox'])).erro.message, /existing-domain create-mailbox escreve na conta real: exige --confirm=/);
+  assert.match((await c.rodar(['existing-domain', 'create-group', c.confirmar])).erro.message, /ação desconhecida/);
+  assert.equal(c.servidor.fetch.chamadas.length, 0);
+
+  const { codigo, saida } = await c.rodar(['existing-domain', 'create-mailbox', c.confirmar]);
+  assert.equal(codigo, 0, saida);
+  assert.deepEqual(c.escritas().map(rota), ['POST /mailbox']);
+  const chamadas = c.servidor.fetch.chamadas.map(rota);
+  const indicePost = chamadas.indexOf('POST /mailbox');
+  assert.equal(chamadas[indicePost - 1], `GET /client/${REVENDA}/product/${P_PREMIUM}`);
+  assert.ok(chamadas.slice(0, indicePost).includes(`GET /domain/${DOMINIO_EX}`));
+  assert.equal(chamadas[indicePost + 2], `GET /client/${REVENDA}/product/${P_PREMIUM}`);
+  const corpo = new URLSearchParams(c.escritas()[0].corpo);
+  assert.deepEqual([corpo.get('mail'), corpo.get('accounttype'), corpo.get('accountstatus'), corpo.has('confirm_purchase')], [CAIXA_EX, P_PREMIUM, 'active', false]);
+  const manifesto = c.lerManifestoAtual();
+  assert.deepEqual(manifesto.produtoDominioExistente, { productId: 77, nome: 'SkyMail Premium 50GB' });
+  const [caixa] = manifesto.dominioExistente.caixas;
+  assert.deepEqual([caixa.estado, caixa.licencaAntes, caixa.licencaDepois], ['active', { amount: 1, count: 0 }, { amount: 1, count: 1 }]);
+  assert.deepEqual(manifesto.dominioExistente.linhaDeBase.count, 0);
+  assert.equal(caixa.senha, corpo.get('password'));
+  assert.ok(!saida.includes(caixa.senha) && !c.logs().includes(caixa.senha));
+  assert.match(manifesto.latencias.at(-1).acao, /POST \/mailbox premium50 citmail\.com\.br/);
+  assert.match(saida, /count 0 → 1/);
+  assert.match(c.logs(), /GET \/client\/<clientId-revenda>\/product\/<productId-premium50> 200/);
+  assert.deepEqual(manifesto.caixas, undefined);
+
+  // No máximo 1 caixa viva do modo no manifesto: recusa antes de qualquer chamada.
+  const antes = c.servidor.fetch.chamadas.length;
+  assert.match((await c.rodar(['existing-domain', 'create-mailbox', c.confirmar])).erro.message, /limite de 1 caixa viva/);
+  assert.equal(c.servidor.fetch.chamadas.length, antes);
+});
+
+test('domínio existente: dono diferente da revenda, sem licença livre, sem count ou Premium ausente → recusa sem escrever', async (t) => {
+  const casos = [
+    ['dono poc48', servidorExistente(undefined, { dono: POC }), /diferente da revenda/],
+    ['licença ocupada', (() => { const s = servidorExistente(); s.estado.caixas.set(CAIXA_REAL, { accounttype: P_PREMIUM }); return s; })(), /sem licença livre .*= 1 >= amount 1/],
+    ['sem count', servidorExistente({ semCount: true }), /sem count/],
+    ['Premium ausente', (() => { const s = servidorExistente(); s.estado.contratos.get(REVENDA).delete(P_PREMIUM); return s; })(), /não achado \(ou repetido\)/],
+  ];
+  for (const [descricao, servidor, mensagem] of casos) {
+    const c = cenario(t, { manifesto: manifestoPronto(), servidor });
+    assert.match((await c.rodar(['existing-domain', 'create-mailbox', c.confirmar])).erro.message, mensagem, descricao);
+    assert.equal(c.escritas().length, 0, descricao);
+  }
+  // id gravado no manifesto diferente do estoque atual: para.
+  const d = cenario(t, { manifesto: manifestoPronto({ produtoDominioExistente: { productId: 78, nome: 'SkyMail Premium 50GB' } }), servidor: servidorExistente() });
+  assert.match((await d.rodar(['existing-domain', 'create-mailbox', d.confirmar])).erro.message, /difere do gravado/);
+  assert.equal(d.escritas().length, 0);
+  // Escritas na caixa existente também conferem o dono antes.
+  for (const acao of ['change-password', 'suspend', 'reactivate', 'delete-mailbox']) {
+    const e = cenario(t, { manifesto: comCaixaExistente(), servidor: servidorExistente(undefined, { dono: POC }) });
+    assert.match((await e.rodar(['existing-domain', acao, CAIXA_EX, e.confirmar])).erro.message, /diferente da revenda/, acao);
+    assert.equal(e.escritas().length, 0, acao);
+  }
+});
+
+test('domínio existente: count que não sobe exatamente 1 (ou amount que muda) depois do POST → PARE, saída 3', async (t) => {
+  for (const desvio of ['count + 2', 'amount']) {
+    const servidor = servidorExistente({
+      sobrescrever: ({ metodo, caminho, estado }) => {
+        if (metodo !== 'POST' || caminho !== '/mailbox') return null;
+        if (desvio === 'count + 2') estado.caixas.set(CAIXA_REAL, { accounttype: P_PREMIUM });
+        else estado.contratos.get(REVENDA).get(P_PREMIUM).amount = 2;
+        return null;
+      },
+    }, { amount: 1 });
+    const c = cenario(t, { manifesto: manifestoPronto(), servidor });
+    const { codigo, saida } = await c.rodar(['existing-domain', 'create-mailbox', c.confirmar]);
+    assert.equal(codigo, 3, desvio);
+    assert.match(saida, /PARE: .*esperado count \+ 1 e amount igual/, desvio);
+    assert.ok(c.lerManifestoAtual().dominioExistente.caixas[0].anomalia, desvio);
+  }
+});
+
+test('domínio existente: change-password, suspend, reactivate (só accountstatus), status só leitura, password com TTY e delete-mailbox com count de volta', async (t) => {
+  const c = cenario(t, { manifesto: manifestoPronto(), servidor: servidorExistente() });
+  assert.equal((await c.rodar(['existing-domain', 'create-mailbox', c.confirmar])).codigo, 0);
+  const senhaInicial = c.lerManifestoAtual().dominioExistente.caixas[0].senha;
+
+  const troca = await c.rodar(['existing-domain', 'change-password', CAIXA_EX, c.confirmar]);
+  assert.equal(troca.codigo, 0, troca.saida);
+  assert.equal((await c.rodar(['existing-domain', 'suspend', CAIXA_EX, c.confirmar])).codigo, 0);
+  assert.equal((await c.rodar(['existing-domain', 'reactivate', CAIXA_EX, c.confirmar])).codigo, 0);
+  const puts = c.escritas().slice(1).map((chamada) => [rota(chamada), Object.keys(Object.fromEntries(new URLSearchParams(chamada.corpo))).sort().join(',')]);
+  assert.deepEqual(puts, [
+    [`PUT /mailbox/${CAIXA_EX}`, 'displayname,password'],
+    [`PUT /mailbox/${CAIXA_EX}`, 'accountstatus,displayname,password'],
+    [`PUT /mailbox/${CAIXA_EX}`, 'accountstatus,displayname,password'],
+  ]);
+  let caixa = c.lerManifestoAtual().dominioExistente.caixas[0];
+  assert.deepEqual(caixa.senhasAnteriores, [senhaInicial]);
+  assert.equal(caixa.estado, 'active');
+  assert.ok(!troca.saida.includes(caixa.senha));
+
+  const antesDoStatus = readFileSync(join(c.pasta, 'manifesto.json'), 'utf8');
+  const escritasAntes = c.escritas().length;
+  const status = await c.rodar(['existing-domain', 'status']);
+  assert.equal(status.codigo, 0, status.saida);
+  assert.match(status.saida, /domínio citmail\.com\.br: existe, status active, dono revenda/);
+  assert.match(status.saida, /SkyMail Premium 50GB na revenda: amount 1, count 1/);
+  assert.match(status.saida, new RegExp(`${CAIXA_EX}: manifesto active; Skymail ativa`));
+  assert.ok(!status.saida.includes(REVENDA));
+  assert.equal(readFileSync(join(c.pasta, 'manifesto.json'), 'utf8'), antesDoStatus);
+  assert.equal(c.escritas().length, escritasAntes);
+
+  assert.match((await c.rodar(['password', CAIXA_EX], { tty: false })).erro.message, /TTY/);
+  const senha = await c.rodar(['password', CAIXA_EX], { tty: true });
+  assert.equal(senha.codigo, 0);
+  assert.equal(statSync(senha.saida.trim()).mode & 0o777, 0o600);
+  assert.equal(readFileSync(senha.saida.trim(), 'utf8').trim(), caixa.senha);
+
+  const exclusao = await c.rodar(['existing-domain', 'delete-mailbox', CAIXA_EX, c.confirmar]);
+  assert.equal(exclusao.codigo, 0, exclusao.saida);
+  assert.deepEqual(c.escritas().slice(-2).map(rota), [`DELETE /mailbox/${CAIXA_EX}`, `DELETE /mailbox/deleted/${CAIXA_EX}`]);
+  assert.match(exclusao.saida, /count 0 \(antes da criação 0\): voltou/);
+  caixa = c.lerManifestoAtual().dominioExistente.caixas[0];
+  assert.deepEqual([caixa.estado, caixa.licencaDepoisDaExclusao.count], ['purged', 0]);
+  // Toda escrita foi em /mailbox de poc48-1@citmail.com.br (nunca domínio, cliente ou produto).
+  assert.ok(c.escritas().every((chamada) => rota(chamada) === 'POST /mailbox' || rota(chamada).endsWith(`/mailbox/${CAIXA_EX}`) || rota(chamada).endsWith(`/mailbox/deleted/${CAIXA_EX}`)));
+});
+
+test('domínio existente: delete-mailbox com count que não volta ao de antes da criação sai 1', async (t) => {
+  const servidor = servidorExistente(undefined, { amount: 2 });
+  servidor.estado.caixas.set(CAIXA_EX, { accounttype: P_PREMIUM });
+  servidor.estado.caixas.set(CAIXA_REAL, { accounttype: P_PREMIUM });
+  const c = cenario(t, { manifesto: comCaixaExistente(), servidor });
+  const { codigo, saida } = await c.rodar(['existing-domain', 'delete-mailbox', CAIXA_EX, c.confirmar]);
+  assert.equal(codigo, 1);
+  assert.match(saida, /count 1 \(antes da criação 0\): NÃO voltou/);
+});
+
+test('domínio existente: cleanup remove só a caixa do modo (padrão e dono conferidos), antes do poc48; checagem de zero com o count de antes', async (t) => {
+  const servidor = servidorSujo();
+  servidor.estado.contratos.get(REVENDA).set(P_PREMIUM, { amount: 2, total: 18, name: 'SkyMail Premium 50GB' });
+  servidor.estado.dominios.set(DOMINIO_EX, { clientId: Number(REVENDA), status: 'active' });
+  servidor.estado.caixas.set(CAIXA_REAL, { accounttype: P_PREMIUM });
+  // O estoque de antes do create-client (checagem do cleanup do poc48) inclui o Premium.
+  const sujo = MANIFESTO_SUJO();
+  sujo.estoqueRevendaAntes.produtos.push({ productId: 77, amount: 2 });
+  const c = cenario(t, { manifesto: sujo, servidor });
+  assert.equal((await c.rodar(['existing-domain', 'create-mailbox', c.confirmar])).codigo, 0);
+  // Caixa real adulterada no manifesto do modo: o padrão impede que seja tocada.
+  const manifesto = c.lerManifestoAtual();
+  manifesto.dominioExistente.caixas.push({ endereco: CAIXA_REAL, estado: 'active' });
+  writeFileSync(join(c.pasta, 'manifesto.json'), JSON.stringify(manifesto));
+  writeFileSync(join(c.pasta, `password-${CAIXA_EX}.txt`), 'x\n');
+  const escritasAntes = c.escritas().length;
+
+  const { codigo, saida } = await c.rodar(['cleanup']);
+  assert.equal(codigo, 0, saida);
+  const rotas = c.escritas().slice(escritasAntes).map(rota);
+  assert.deepEqual(rotas.slice(0, 2), [`DELETE /mailbox/${CAIXA_EX}`, `DELETE /mailbox/deleted/${CAIXA_EX}`]);
+  assert.ok(rotas.includes(`PUT /client/${POC}/block`));
+  assert.ok(!rotas.some((item) => item.includes(CAIXA_REAL) || item.includes(DOMINIO_EX.replace('citmail', 'x')) || item === `DELETE /domain/${DOMINIO_EX}` || item.includes(`/client/${REVENDA}`)));
+  assert.ok(c.servidor.estado.caixas.has(CAIXA_REAL));
+  assert.match(saida, /0 caixas poc48-\* em citmail\.com\.br; SkyMail Premium 50GB com o count de antes/);
+  assert.match(saida, /0 recursos de teste restantes/);
+  assert.equal(c.lerManifestoAtual().dominioExistente.caixas[0].estado, 'purged');
+  assert.ok(!readdirSync(c.pasta).some((nome) => nome.startsWith('password-')));
+
+  // Idempotente: nada mais a remover.
+  const segunda = await c.rodar(['existing-domain', 'cleanup']);
+  assert.equal(segunda.codigo, 0, segunda.saida);
+  assert.equal(c.escritas().length, escritasAntes + rotas.length);
+});
+
+test('domínio existente: cleanup com dono diferente não toca a caixa; count diferente do de antes fica como RESTA', async (t) => {
+  const alheio = servidorExistente(undefined, { dono: POC });
+  alheio.estado.caixas.set(CAIXA_EX, { accounttype: P_PREMIUM });
+  const c = cenario(t, { manifesto: comCaixaExistente(), servidor: alheio });
+  const { codigo, saida } = await c.rodar(['existing-domain', 'cleanup']);
+  assert.equal(codigo, 1);
+  assert.equal(c.escritas().length, 0);
+  assert.match(saida, /FALHA: trava: dono de citmail\.com\.br diferente da revenda.*caixas não tocadas/);
+
+  const outro = servidorExistente(undefined, { amount: 2 });
+  outro.estado.caixas.set(CAIXA_EX, { accounttype: P_PREMIUM });
+  outro.estado.caixas.set(CAIXA_REAL, { accounttype: P_PREMIUM });
+  const d = cenario(t, { manifesto: comCaixaExistente(), servidor: outro });
+  const resto = await d.rodar(['existing-domain', 'cleanup']);
+  assert.equal(resto.codigo, 1);
+  assert.deepEqual(d.escritas().map(rota), [`DELETE /mailbox/${CAIXA_EX}`, `DELETE /mailbox/deleted/${CAIXA_EX}`]);
+  assert.match(resto.saida, /RESTA: SkyMail Premium 50GB: amount 2 count 1, antes amount 1 count 0/);
+});
+
+test('domínio existente: check-secrets procura também a senha da caixa do modo', async (t) => {
+  const raiz = pastaTemporaria(t);
+  const senhaDaCaixa = ['Ex', '1#', 'q'].join('');
+  const sujo = join(raiz, 'sujo.txt');
+  writeFileSync(sujo, `caixa ${senhaDaCaixa}\n`);
+  const pasta = join(pastaTemporaria(t), 'estado');
+  mkdirSync(pasta);
+  writeFileSync(join(pasta, 'manifesto.json'), JSON.stringify(comCaixaExistente()));
+  let saida = '';
+  const codigo = await executar(['check-secrets', sujo], {
+    ambiente: { ...AMBIENTE_FICTICIO, CITMAIL_POC_ESTADO: pasta },
+    executarGit: (argumentos) => (argumentos[0] === 'rev-parse' ? `${raiz}\n` : ''),
+    escreverSaida: (texto) => { saida += texto; },
+  });
+  assert.equal(codigo, 1);
+  assert.match(saida, /1 ocorrência\(s\)/);
 });
