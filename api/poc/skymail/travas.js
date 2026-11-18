@@ -6,6 +6,10 @@
 export const DOMINIO_TESTE = 'poc48.citmail.com.br'
 export const PADRAO_CAIXA = /^poc48-[a-z0-9-]+@poc48\.citmail\.com\.br$/
 export const PADRAO_GRUPO = PADRAO_CAIXA
+// `inspect-domain`: hostname estrito (minúsculas, rótulos [a-z0-9-] sem hífen nas
+// pontas, ao menos um ponto); nada de `/ ? # %` nem maiúsculas.
+export const PADRAO_DOMINIO = /^(?=.{4,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/
+export const PADRAO_ID_CLIENTE = /^[A-Za-z0-9-]+$/
 
 export class ErroDeTrava extends Error {
   constructor(mensagem) {
@@ -22,6 +26,9 @@ const DOMINIO = DOMINIO_TESTE.replaceAll('.', '\\.')
 const POC = '{POC}'
 const REVENDA = '{REVENDA}'
 const NOVO = '{NOVO}'
+// `inspect-domain`: o domínio do argumento e o `clientId` devolvido por GET /domain/{d}.
+const ALVO = '{ALVO}'
+const DONO = '{DONO}'
 const CAIXA = PADRAO_CAIXA.source.slice(1, -1)
 const FEATURE = '(skybox\\.enabletalk|skybox\\.enabledeck)'
 
@@ -86,6 +93,15 @@ export const CAMINHOS_PERMITIDOS = {
     ['DELETE', `/mailbox/${CAIXA}/app-feature/${FEATURE}`]
   ]),
   'delete-mailbox': lista([...VIGIA, ['DELETE', `/mailbox/${CAIXA}`], ['DELETE', `/mailbox/deleted/${CAIXA}`]]),
+  // Só leitura de um domínio qualquer e do dono dele; não lista caixas.
+  'inspect-domain': lista([
+    ['POST', '/auth/login'],
+    ['GET', `/domain/${ALVO}`],
+    ['GET', `/domain/${ALVO}/mail-products`],
+    ['GET', `/client/${DONO}`],
+    ['GET', `/client/${DONO}/product`],
+    ['GET', `/client/${DONO}/product/${ID}`]
+  ]),
   'block-client': lista([['POST', '/auth/login'], ['GET', `/client/${POC}`], ['PUT', `/client/${POC}/block`]]),
   'unblock-client': lista([['POST', '/auth/login'], ['GET', `/client/${POC}`], ['PUT', `/client/${POC}/unblock`]]),
   status: lista([...VIGIA, ['GET', `/client/${POC}`]]),
@@ -107,6 +123,16 @@ export const CAMINHOS_PERMITIDOS = {
 export function exigirDominioTeste(dominio) {
   if (dominio !== DOMINIO_TESTE) throw new ErroDeTrava(`domínio fora do teste: ${dominio}`)
   return dominio
+}
+
+export function exigirDominioValido(dominio) {
+  if (typeof dominio !== 'string' || !PADRAO_DOMINIO.test(dominio)) throw new ErroDeTrava(`domínio inválido: ${String(dominio).slice(0, 80)}`)
+  return dominio
+}
+
+export function exigirIdCliente(id) {
+  if (id === undefined || id === null || !PADRAO_ID_CLIENTE.test(String(id))) throw new ErroDeTrava('clientId do dono fora do padrão [A-Za-z0-9-]+')
+  return String(id)
 }
 
 export function exigirCaixaTeste(caixa) {
@@ -167,7 +193,8 @@ function escaparRegex(texto) {
 
 function casaCaminho(padrao, caminho, contexto) {
   let fonte = padrao
-  for (const [marcador, valor] of [[POC, contexto.idPoc], [REVENDA, contexto.idRevenda], [NOVO, contexto.idNovo]]) {
+  const marcadores = [[POC, contexto.idPoc], [REVENDA, contexto.idRevenda], [NOVO, contexto.idNovo], [ALVO, contexto.dominioAlvo], [DONO, contexto.idDono]]
+  for (const [marcador, valor] of marcadores) {
     if (!fonte.includes(marcador)) continue
     if (valor === undefined || valor === null || String(valor) === '') return false
     fonte = fonte.replaceAll(marcador, escaparRegex(String(valor)))
@@ -190,7 +217,8 @@ function verificarCorpo(corpo, contexto) {
   if ('amount' in corpo && String(corpo.amount) !== '1') throw new ErroDeTrava(`quantidade ${corpo.amount} diferente de 1`)
 }
 
-// `contexto`: { idPoc, idRevenda, idNovo, allowlist } lidos do manifesto.
+// `contexto`: { idPoc, idRevenda, idNovo, allowlist } lidos do manifesto e, no
+// `inspect-domain`, { dominioAlvo, idDono } conferidos pelo subcomando.
 export function verificarRequisicao(subcomando, metodo, caminho, corpo, contexto = {}) {
   const permitidos = CAMINHOS_PERMITIDOS[subcomando]
   if (!permitidos) throw new ErroDeTrava(`subcomando sem lista branca: ${subcomando}`)

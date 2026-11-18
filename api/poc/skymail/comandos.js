@@ -45,6 +45,8 @@ import {
   ErroDeTrava,
   exigirCaixaTeste,
   exigirCompraPermitida,
+  exigirDominioValido,
+  exigirIdCliente,
   exigirIdPoc,
   exigirLicencaLivre,
   exigirTeto,
@@ -58,8 +60,8 @@ import {
 
 // Subcomandos da PoC Skymail (CIT-48). Cada um lê o manifesto, faz um passo,
 // grava o resultado e sai; nenhum espera humano. Os de escrita exigem
-// `--confirm=<AAAA-MM-DD de hoje>`; `cleanup`, `password`, `dry-run`, `status` e
-// `check-secrets` não.
+// `--confirm=<AAAA-MM-DD de hoje>`; `cleanup`, `password`, `dry-run`, `status`,
+// `inspect-domain` e `check-secrets` não.
 
 export const ESCRITAS = [
   'create-client',
@@ -76,12 +78,14 @@ export const ESCRITAS = [
   'block-client',
   'unblock-client'
 ]
-export const SUBCOMANDOS = ['dry-run', 'status', 'check-secrets', 'cleanup', 'password', ...ESCRITAS]
+export const SUBCOMANDOS = ['dry-run', 'status', 'inspect-domain', 'check-secrets', 'cleanup', 'password', ...ESCRITAS]
 export const NOME_POC = 'poc48'
 const BASE_SEM_V1 = BASE_PADRAO.replace(/\/v1$/, '')
 const LIMITE_CAIXAS_VIVAS = 2
 const VIVAS = ['active', 'suspended']
 const FEATURES = { talk: 'skybox.enabletalk', deck: 'skybox.enabledeck' }
+// Subcomandos que só leem: o manifesto fica como estava (só o log é gravado).
+const SO_LEITURA = ['status', 'inspect-domain']
 
 export function pastaEstado(ambiente = process.env) {
   return ambiente.CITMAIL_POC_ESTADO ?? join(homedir(), '.local', 'state', 'citmail', 'poc48')
@@ -253,6 +257,8 @@ function contextoDasTravas(manifesto) {
 // O `cleanup` chamado por uma escrita abre outra sessão sobre o mesmo manifesto.
 function abrirSessao(subcomando, dependencias, manifesto = lerManifesto(dependencias.pasta)) {
   const { pasta, ambiente, fetch, agora, dormir, escreverSaida } = dependencias
+  // Valores conferidos pelo próprio subcomando (o domínio e o dono do `inspect-domain`).
+  const travasExtras = {}
   for (const caixa of manifesto.caixas ?? []) {
     for (const senha of [caixa.senha, caixa.senhaPendente, ...(caixa.senhasAnteriores ?? [])]) registrarSegredo(senha)
   }
@@ -269,7 +275,8 @@ function abrirSessao(subcomando, dependencias, manifesto = lerManifesto(dependen
     fetch,
     agora,
     dormir,
-    autorizar: (metodo, caminho, corpo) => verificarRequisicao(subcomando, metodo, caminho, corpo, contextoDasTravas(manifesto)),
+    autorizar: (metodo, caminho, corpo) =>
+      verificarRequisicao(subcomando, metodo, caminho, corpo, { ...contextoDasTravas(manifesto), ...travasExtras }),
     registrar: ({ metodo, caminho, status, ms, resumo }) => log.escrever(`${metodo} ${caminho} ${status} ${ms}ms ${resumo}`)
   })
   return {
@@ -277,6 +284,7 @@ function abrirSessao(subcomando, dependencias, manifesto = lerManifesto(dependen
     manifesto,
     cliente,
     log,
+    travasExtras,
     pasta,
     agora,
     instante: () => new Date(agora()).toISOString(),
@@ -985,6 +993,61 @@ async function mostrarStatus(sessao) {
   return 0
 }
 
+// `inspect-domain <domínio>`: só leituras de um domínio qualquer e do dono dele.
+// Imprime se existe, status, dono por papel ("revenda", "poc48" ou "<outro
+// cliente>"; nunca id, nome ou CNPJ), os produtos de caixa do domínio (nome) e os
+// contratos do dono, com `count` de uso nos produtos SkyMail. Nenhum endereço de
+// caixa. O id do dono vai só para o log, trocado pelo marcador.
+async function inspecionarDominio(sessao, { posicionais }) {
+  const { manifesto, cliente, log, travasExtras } = sessao
+  const dominio = exigirDominioValido(posicionais[0])
+  travasExtras.dominioAlvo = encodeURIComponent(dominio)
+  const caminho = `/domain/${travasExtras.dominioAlvo}`
+  const linhas = []
+  const resposta = await cliente.requisitar('GET', caminho)
+  if (resposta.status === 404) {
+    sessao.dizer(`domínio ${dominio}: não existe`)
+    return 0
+  }
+  if (resposta.status !== 200) {
+    sessao.dizer(`domínio ${dominio}: ilegível (HTTP ${resposta.status})`)
+    return 1
+  }
+  const dados = dadosDe(resposta) ?? {}
+  const idDono = exigirIdCliente(dados.clientId)
+  const papel =
+    idDono === String(manifesto.revenda?.clientId ?? '') ? 'revenda' : idDono === String(manifesto.poc48?.clientId ?? '') ? 'poc48' : '<outro cliente>'
+  if (papel === '<outro cliente>') log.marcador(idDono, '<clientId-dono>')
+  travasExtras.idDono = idDono
+  linhas.push(`domínio ${dominio}: existe, status ${dados.status ?? '?'}, dono ${papel}`)
+
+  const produtos = await cliente.requisitar('GET', `${caminho}/mail-products`)
+  const nomes = produtos.status === 200 && Array.isArray(dadosDe(produtos)) ? dadosDe(produtos).map((produto) => produto?.name ?? '?') : null
+  linhas.push(`produtos de caixa do domínio: ${nomes ? (nomes.length > 0 ? nomes.join(', ') : '(nenhum)') : `ilegível (HTTP ${produtos.status})`}`)
+
+  const infoDono = await cliente.requisitar('GET', `/client/${idDono}`)
+  const dadosDono = dadosDe(infoDono) ?? {}
+  linhas.push(`dono: HTTP ${infoDono.status}, status ${dadosDono.client_status ?? dadosDono.status ?? '?'}`)
+
+  linhas.push('contratos do dono (productId | nome | amount | count):')
+  try {
+    const contratos = await lerContratos(cliente, idDono)
+    for (const contrato of contratos) {
+      let count = '-'
+      if (/skymail/i.test(String(contrato.name ?? ''))) {
+        const detalhe = await lerDetalheProduto(cliente, idDono, encodeURIComponent(String(contrato.productId)))
+        count = detalhe?.count ?? '?'
+      }
+      linhas.push(`  ${contrato.productId} | ${contrato.name ?? '?'} | ${contrato.amount ?? '?'} | ${count}`)
+    }
+    if (contratos.length === 0) linhas.push('  (nenhum)')
+  } catch (erro) {
+    linhas.push(`  ${erro.message.replace('do poc48', 'do dono')}`)
+  }
+  sessao.dizer(linhas.join('\n'))
+  return 0
+}
+
 // `password <mailbox>`: só num terminal (o orquestrador nunca o roda); grava a
 // senha atual num arquivo 600 da pasta de estado e imprime só o caminho.
 function mostrarSenha({ posicionais, pasta, tty, escreverSaida }) {
@@ -1071,6 +1134,7 @@ const ACOES = {
   'block-client': bloquearCliente,
   'unblock-client': desbloquearCliente,
   status: mostrarStatus,
+  'inspect-domain': inspecionarDominio,
   cleanup: (sessao) => limpar(sessao)
 }
 
@@ -1104,8 +1168,7 @@ export async function executar(argumentos, {
     try {
       return await ACOES[subcomando](sessao, { posicionais, opcoes, ambiente })
     } finally {
-      // `status` só lê: o manifesto fica como estava.
-      if (subcomando !== 'status') sessao.salvar()
+      if (!SO_LEITURA.includes(subcomando)) sessao.salvar()
     }
   } finally {
     destravar()

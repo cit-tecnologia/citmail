@@ -19,6 +19,8 @@ import {
   exigirCaixaTeste,
   exigirCompraPermitida,
   exigirDominioTeste,
+  exigirDominioValido,
+  exigirIdCliente,
   exigirIdPoc,
   exigirLicencaLivre,
   exigirTeto,
@@ -1711,4 +1713,120 @@ test('retomada: a checagem da pasta de estado fora de repositório não deixa "f
   assert.equal(resultado.status, 0, resultado.stderr);
   assert.equal(resultado.stdout, 'ok');
   assert.equal(resultado.stderr, '');
+});
+
+const ALHEIO = 'cliente-x.com.br';
+const DONO_ALHEIO = '70707';
+const ErroDeTravaRegex = /ErroDeTrava: trava: /;
+
+test('inspect-domain: lista branca só com login, o domínio do argumento, mail-products e o dono conferido', () => {
+  const contexto = { ...CONTEXTO, dominioAlvo: ALHEIO, idDono: DONO_ALHEIO };
+  for (const [metodo, caminho] of [
+    ['POST', '/auth/login'],
+    ['GET', `/domain/${ALHEIO}`],
+    ['GET', `/domain/${ALHEIO}/mail-products`],
+    ['GET', `/client/${DONO_ALHEIO}`],
+    ['GET', `/client/${DONO_ALHEIO}/product`],
+    ['GET', `/client/${DONO_ALHEIO}/product/${P5}`],
+  ]) assert.doesNotThrow(() => verificarRequisicao('inspect-domain', metodo, caminho, null, contexto), caminho);
+  for (const [metodo, caminho] of [
+    ['GET', '/client'],
+    ['GET', `/domain/outro.com.br`],
+    ['GET', `/domain/${ALHEIO}/app-feature`],
+    ['GET', `/domain/${ALHEIO}/property`],
+    ['GET', `/mailbox/joao@${ALHEIO}`],
+    ['GET', `/client/${POC}/product`],
+    ['GET', `/client/${DONO_ALHEIO}/app-feature`],
+    ['GET', `/cloud/usage/client/${DONO_ALHEIO}/open-period-statement`],
+    ['PUT', `/client/${DONO_ALHEIO}/block`],
+    ['DELETE', `/domain/${ALHEIO}`],
+    ['POST', `/client/${DONO_ALHEIO}/product`],
+  ]) assert.throws(() => verificarRequisicao('inspect-domain', metodo, caminho, null, contexto), /fora da lista branca/, caminho);
+  // Sem o dono conferido (antes de GET /domain/{d}), nenhuma rota de cliente casa.
+  assert.throws(() => verificarRequisicao('inspect-domain', 'GET', `/client/${DONO_ALHEIO}`, null, { dominioAlvo: ALHEIO }), /fora da lista branca/);
+  assert.throws(() => verificarRequisicao('inspect-domain', 'GET', `/domain/${ALHEIO}`, null, {}), /fora da lista branca/);
+});
+
+test('inspect-domain: domínio por hostname estrito e dono só [A-Za-z0-9-]+', () => {
+  for (const valido of [ALHEIO, 'poc48.citmail.com.br', 'a1.io', 'x-y.z9.com']) assert.equal(exigirDominioValido(valido), valido);
+  for (const invalido of ['Cliente.com.br', 'localhost', 'a/b.com', 'x.com?y=1', 'x.com#a', 'x%2ecom.br', '-a.com', 'a-.com', 'a..com', '.a.com', 'a.com.', 'a b.com', 'a_b.com', '', undefined]) {
+    assert.throws(() => exigirDominioValido(invalido), ErroDeTravaRegex, String(invalido));
+  }
+  assert.equal(exigirIdCliente(707), '707');
+  for (const invalido of ['7/../8', '7?x', '7%2f8', '', null, undefined, 'a b']) assert.throws(() => exigirIdCliente(invalido), ErroDeTravaRegex, String(invalido));
+});
+
+
+// Skymail falsa com o domínio de outro cliente (nome e CNPJ fictícios), uma caixa
+// dele e contratos SkyMail e Domínio; mail-products por desvio.
+function servidorComDominioAlheio({ dono = DONO_ALHEIO } = {}) {
+  const servidor = skymailFalsa({
+    sobrescrever: ({ caminho }) =>
+      caminho === `/domain/${ALHEIO}/mail-products`
+        ? respostaJson(200, { success: true, data: [{ name: 'SkyMail 5GB', mail: `joao@${ALHEIO}` }, { name: 'SkyMail 25GB' }] })
+        : null,
+  });
+  servidor.estado.dominios.set(ALHEIO, { clientId: dono, status: 'active' });
+  servidor.estado.clientes.set(DONO_ALHEIO, { name: 'Fulano Ltda', taxNumber: CNPJ_FICTICIO, client_status: 'ACTIVE' });
+  servidor.estado.contratos.set(DONO_ALHEIO, new Map([[P5, { amount: 5, name: 'SkyMail 5GB' }], ['1', { amount: 1, name: 'Domínio' }]]));
+  servidor.estado.caixas.set(`joao@${ALHEIO}`, { accounttype: P5 });
+  return servidor;
+}
+
+test('inspect-domain: só leituras; dono como <outro cliente>, sem id, nome, CNPJ nem endereço de caixa; manifesto intocado', async (t) => {
+  const c = cenario(t, { manifesto: manifestoPronto(), servidor: servidorComDominioAlheio() });
+  const antes = readFileSync(join(c.pasta, 'manifesto.json'), 'utf8');
+  const { codigo, saida } = await c.rodar(['inspect-domain', ALHEIO]);
+  assert.equal(codigo, 0, saida);
+  assert.match(saida, new RegExp(`domínio ${ALHEIO.replaceAll('.', '\\.')}: existe, status active, dono <outro cliente>`));
+  assert.match(saida, /produtos de caixa do domínio: SkyMail 5GB, SkyMail 25GB/);
+  assert.match(saida, /dono: HTTP 200, status ACTIVE/);
+  assert.match(saida, /<productId-5gb> \| SkyMail 5GB \| 5 \| 1/);
+  assert.match(saida, /1 \| Domínio \| 1 \| -/);
+  for (const proibido of [DONO_ALHEIO, 'Fulano', CNPJ_FICTICIO, 'joao@']) {
+    assert.ok(!saida.includes(proibido), proibido);
+    assert.ok(!c.logs().includes(proibido), proibido);
+  }
+  assert.match(c.logs(), /GET \/client\/<clientId-dono>\/product 200/);
+  assert.deepEqual(
+    c.servidor.fetch.chamadas.map(rota),
+    [
+      'POST /auth/login',
+      `GET /domain/${ALHEIO}`,
+      `GET /domain/${ALHEIO}/mail-products`,
+      `GET /client/${DONO_ALHEIO}`,
+      `GET /client/${DONO_ALHEIO}/product`,
+      `GET /client/${DONO_ALHEIO}/product/${P5}`,
+    ],
+  );
+  assert.equal(readFileSync(join(c.pasta, 'manifesto.json'), 'utf8'), antes);
+  assert.ok(!readdirSync(c.pasta).includes('manifesto.json.bak'));
+});
+
+test('inspect-domain: dono igual à revenda ou ao poc48 sai pelo papel; domínio inexistente; sem --confirm', async (t) => {
+  for (const [dono, papel] of [[REVENDA, 'revenda'], [POC, 'poc48']]) {
+    const c = cenario(t, { manifesto: manifestoPronto(), servidor: servidorComDominioAlheio({ dono }) });
+    const { codigo, saida } = await c.rodar(['inspect-domain', ALHEIO]);
+    assert.equal(codigo, 0, saida);
+    assert.match(saida, new RegExp(`dono ${papel}\n`));
+    assert.ok(!saida.includes(dono));
+  }
+  const c = cenario(t, { manifesto: manifestoPronto() });
+  const { codigo, saida } = await c.rodar(['inspect-domain', ALHEIO]);
+  assert.equal(codigo, 0);
+  assert.match(saida, /não existe/);
+  assert.deepEqual(c.servidor.fetch.chamadas.map(rota), ['POST /auth/login', `GET /domain/${ALHEIO}`]);
+});
+
+test('inspect-domain: domínio inválido recusa sem chamar a API; dono fora do padrão recusa antes de GET /client', async (t) => {
+  for (const invalido of ['Cliente-X.com.br', 'x.com.br/../client', 'x.com.br?a=1', undefined]) {
+    const c = cenario(t, { manifesto: manifestoPronto(), servidor: servidorComDominioAlheio() });
+    const { erro } = await c.rodar(['inspect-domain', ...(invalido === undefined ? [] : [invalido])]);
+    assert.match(erro.message, /domínio inválido/);
+    assert.equal(c.servidor.fetch.chamadas.length, 0);
+  }
+  const c = cenario(t, { manifesto: manifestoPronto(), servidor: servidorComDominioAlheio({ dono: `${REVENDA}/../${POC}` }) });
+  const { erro } = await c.rodar(['inspect-domain', ALHEIO]);
+  assert.match(erro.message, /clientId do dono fora do padrão/);
+  assert.ok(c.servidor.fetch.chamadas.every((chamada) => !rota(chamada).includes('/client/')));
 });
