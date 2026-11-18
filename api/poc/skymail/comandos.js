@@ -37,10 +37,11 @@ import {
   sucesso,
   variacoes
 } from './limpeza.js'
-import { formasDoDocumento, redigir, registrarSegredo, VARIAVEIS_SECRETAS, VARIAVEIS_SECRETAS_OPCIONAIS } from './redacao.js'
+import { formasDoDocumento, redigir, registrarMarcador, registrarSegredo, VARIAVEIS_SECRETAS, VARIAVEIS_SECRETAS_OPCIONAIS } from './redacao.js'
 import {
   allowlistDeCompra,
   allowlistDoEstoque,
+  caixaNossa,
   conferirDono,
   confirmarDono,
   confirmarDonoExistente,
@@ -61,6 +62,7 @@ import {
   LIMITE_CAIXAS_DOMINIO_EXISTENTE,
   PADRAO_CAIXA_EXISTENTE,
   PRODUTO_DOMINIO_EXISTENTE,
+  produtoPremiumDosMailProducts,
   PRODUTOS_DA_ALLOWLIST,
   PRODUTOS_DO_DOMINIO,
   produtosDoDominioDoEstoque,
@@ -269,7 +271,11 @@ function abrirLog(pasta, agora) {
   return {
     arquivo,
     marcar,
-    marcador: (valor, nome) => definir(marcadores, valor, nome),
+    // Ids de cliente também saem mascarados em stdout/stderr (mensagens de erro).
+    marcador: (valor, nome) => {
+      definir(marcadores, valor, nome)
+      registrarMarcador(valor, nome)
+    },
     marcadorDeProduto: (valor, nome) => definir(deProduto, valor, nome),
     escrever(linha) {
       appendFileSync(arquivo, `${redigir(marcar(linha))}\n`)
@@ -294,7 +300,8 @@ function contextoDasTravas(manifesto) {
     idRevenda: manifesto.revenda?.clientId,
     idNovo: manifesto.criacaoCliente?.clientIdDevolvido,
     allowlist: Object.values(allowlistDeCompra(manifesto)).map((produto) => produto.productId),
-    idPremium: manifesto.produtoDominioExistente?.productId
+    idPremium: manifesto.produtoDominioExistente?.productId,
+    accounttypePremium: manifesto.produtoDominioExistente?.accounttype
   }
 }
 
@@ -1141,7 +1148,45 @@ function caixaDoDominioExistente(manifesto, endereco) {
   exigirCaixaExistente(endereco)
   const caixa = caixasDoDominioExistente(manifesto).find((item) => item.endereco === endereco)
   if (!caixa) throw new ErroDeTrava(`caixa ${endereco} não registrada no manifesto (modo domínio existente)`)
+  if (!caixaNossa(caixa)) throw new ErroDeTrava(`caixa ${endereco} sem a conferência de endereço livre antes do POST (ou sem POST 2xx): não tocada`)
   return caixa
+}
+
+const TENTATIVAS_ENDERECO = 3
+
+// Antes do POST: o endereço tem de dar 404 ativo e deletado (nunca tocar caixa
+// que o script não criou). Ocupado → registra e tenta o próximo número livre,
+// no máximo TENTATIVAS_ENDERECO vezes.
+async function enderecoLivre(sessao, registro) {
+  const usados = new Set([...registro.caixas.map((caixa) => caixa.endereco), ...(registro.enderecosOcupados ?? []).map((item) => item.endereco)])
+  for (let tentativa = 0; tentativa < TENTATIVAS_ENDERECO; tentativa++) {
+    let sequencia = 1
+    while (usados.has(`${NOME_POC}-${sequencia}@${DOMINIO_EXISTENTE}`)) sequencia++
+    const endereco = exigirCaixaExistente(`${NOME_POC}-${sequencia}@${DOMINIO_EXISTENTE}`)
+    const ativa = await sessao.cliente.requisitar('GET', `/mailbox/${endereco}`)
+    const deletada = await sessao.cliente.requisitar('GET', `/mailbox/deleted/${endereco}`)
+    if (ativa.status === 404 && deletada.status === 404) return endereco
+    usados.add(endereco)
+    registro.enderecosOcupados = [...(registro.enderecosOcupados ?? []), { endereco, em: sessao.instante(), ativa: ativa.status, deletada: deletada.status }]
+    sessao.salvar()
+    sessao.dizer(`${endereco} não está livre (ativa HTTP ${ativa.status}, deletada HTTP ${deletada.status}): não tocada`)
+  }
+  throw new ErroDeTrava(`nenhum endereço livre em ${TENTATIVAS_ENDERECO} tentativas; nada foi criado`)
+}
+
+// Antes do POST: o accounttype é o id do Premium 50GB em mail-products do domínio
+// (o productId do estoque continua sendo o da contagem).
+async function conferirAccounttype(sessao) {
+  const { manifesto, cliente } = sessao
+  delete manifesto.produtoDominioExistente.accounttype
+  const resposta = await cliente.requisitar('GET', `/domain/${DOMINIO_EXISTENTE}/mail-products`)
+  const id = resposta.status === 200 ? produtoPremiumDosMailProducts(dadosDe(resposta)) : null
+  if (!id) throw new ErroDeTrava(`${PRODUTO_DOMINIO_EXISTENTE} ausente (ou repetido) em mail-products de ${DOMINIO_EXISTENTE} (HTTP ${resposta.status}); nada foi criado`)
+  manifesto.produtoDominioExistente.accounttype = id
+  if (id !== String(manifesto.produtoDominioExistente.productId)) {
+    sessao.dizer(`accounttype de mail-products (${id}) difere do productId do estoque; uso o de mail-products e conto pelo do estoque`)
+  }
+  return id
 }
 
 async function lerPremium(sessao) {
@@ -1158,23 +1203,25 @@ async function criarCaixaExistente(sessao) {
   const registro = manifesto.dominioExistente
   const pendente = registro.caixas.find((caixa) => caixa.estado === 'pending')
   if (pendente) {
+    if (!caixaNossa(pendente)) throw new ErroDeTrava(`caixa pendente ${pendente.endereco} sem a conferência de endereço livre antes do POST: não tocada`)
     await confirmarDonoExistente(cliente, manifesto)
     const leituraCaixa = await cliente.requisitar('GET', `/mailbox/${pendente.endereco}`)
-    pendente.estado = leituraCaixa.status === 200 ? 'active' : 'absent'
+    // Só 404 é ausência; outro status (5xx, 403) mantém pending (e o limite de 1).
+    if (leituraCaixa.status === 200) pendente.estado = 'active'
+    else if (leituraCaixa.status === 404) pendente.estado = 'absent'
     sessao.salvar()
-    sessao.dizer(`caixa pendente ${pendente.endereco} reconciliada por GET: ${pendente.estado} (o POST não é repetido)`)
+    sessao.dizer(`caixa pendente ${pendente.endereco} reconciliada por GET (HTTP ${leituraCaixa.status}): ${pendente.estado} (o POST não é repetido)`)
     return pendente.estado === 'active' ? 0 : 1
   }
   const ocupadas = registro.caixas.filter((caixa) => OCUPAM_LICENCA.includes(caixa.estado)).length
   if (ocupadas >= LIMITE_CAIXAS_DOMINIO_EXISTENTE) {
     throw new ErroDeTrava(`limite de ${LIMITE_CAIXAS_DOMINIO_EXISTENTE} caixa viva em ${DOMINIO_EXISTENTE} atingido (rode existing-domain delete-mailbox ou cleanup)`)
   }
-  const usados = new Set(registro.caixas.map((caixa) => caixa.endereco))
-  let sequencia = 1
-  while (usados.has(`${NOME_POC}-${sequencia}@${DOMINIO_EXISTENTE}`)) sequencia++
-  const endereco = exigirCaixaExistente(`${NOME_POC}-${sequencia}@${DOMINIO_EXISTENTE}`)
 
   await confirmarDonoExistente(cliente, manifesto)
+  const endereco = await enderecoLivre(sessao, registro)
+  await lerPremium(sessao)
+  const accounttype = await conferirAccounttype(sessao)
   const antes = await lerPremium(sessao)
   exigirLicencaPremium(antes, ocupadas)
   registro.linhaDeBase ??= { amount: antes.amount, count: antes.count, em: sessao.instante() }
@@ -1182,8 +1229,10 @@ async function criarCaixaExistente(sessao) {
   const caixa = {
     endereco,
     productId: antes.productId,
+    accounttype,
     nomeExibicao: `${NOME_POC} premium50`,
     senha,
+    livreConferido: true,
     estado: 'pending',
     em: sessao.instante(),
     licencaAntes: { amount: antes.amount, count: antes.count }
@@ -1191,7 +1240,7 @@ async function criarCaixaExistente(sessao) {
   registro.caixas.push(caixa)
   sessao.salvar()
   const resposta = await cliente.requisitar('POST', '/mailbox', {
-    corpo: { mail: endereco, displayname: caixa.nomeExibicao, password: senha, accounttype: String(antes.productId), accountstatus: 'active' }
+    corpo: { mail: endereco, displayname: caixa.nomeExibicao, password: senha, accounttype, accountstatus: 'active' }
   })
   caixa.criacao = { em: sessao.instante(), status: resposta.status, ms: resposta.ms, mensagem: mensagemDe(resposta) }
   if (!sucesso(resposta)) {

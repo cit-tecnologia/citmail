@@ -62,6 +62,7 @@ const ESCRITA_EM_CAIXA = [...VIGIA, ['GET', `/mailbox/${CAIXA}`], ['PUT', `/mail
 const BASE_EXISTENTE = [
   ['POST', '/auth/login'],
   ['GET', `/domain/${DOMINIO_EX}`],
+  ['GET', `/domain/${DOMINIO_EX}/mail-products`],
   ['GET', `/client/${REVENDA}/product`],
   ['GET', `/client/${REVENDA}/product/${PREMIUM}`]
 ]
@@ -140,7 +141,7 @@ export const CAMINHOS_PERMITIDOS = {
     ['DELETE', `/domain/${DOMINIO}`],
     ['PUT', `/client/${POC}/block`]
   ]),
-  'existing-domain create-mailbox': lista([...BASE_EXISTENTE, ['POST', '/mailbox'], ['GET', `/mailbox/${CAIXA_EX}`]]),
+  'existing-domain create-mailbox': lista([...BASE_EXISTENTE, ['POST', '/mailbox'], ...CAIXA_EXISTENTE_LEITURA]),
   'existing-domain change-password': lista([...BASE_EXISTENTE, ['PUT', `/mailbox/${CAIXA_EX}`]]),
   'existing-domain suspend': lista([...BASE_EXISTENTE, ['PUT', `/mailbox/${CAIXA_EX}`]]),
   'existing-domain reactivate': lista([...BASE_EXISTENTE, ['PUT', `/mailbox/${CAIXA_EX}`]]),
@@ -293,8 +294,9 @@ function verificarCorpoExistente(metodo, caminho, corpo, contexto) {
   const fora = Object.keys(dados).filter((campo) => !(CAMPOS_EXISTENTE[rota] ?? []).includes(campo))
   if (fora.length > 0) throw new ErroDeTrava(`campo(s) ${fora.join(', ')} recusado(s) em ${metodo} ${caminho} no modo domínio existente`)
   if ('mail' in dados) exigirCaixaExistente(dados.mail)
-  if ('accounttype' in dados && String(dados.accounttype) !== String(contexto.idPremium ?? '')) {
-    throw new ErroDeTrava(`accounttype ${dados.accounttype} diferente do ${PRODUTO_DOMINIO_EXISTENTE}`)
+  // accounttype: o id do Premium 50GB conferido em GET /domain/citmail.com.br/mail-products.
+  if ('accounttype' in dados && String(dados.accounttype) !== String(contexto.accounttypePremium ?? '')) {
+    throw new ErroDeTrava(`accounttype ${dados.accounttype} diferente do ${PRODUTO_DOMINIO_EXISTENTE} conferido em mail-products`)
   }
   if ('accountstatus' in dados && !ACCOUNTSTATUS.includes(dados.accountstatus)) throw new ErroDeTrava(`accountstatus ${dados.accountstatus} fora de ${ACCOUNTSTATUS.join('|')}`)
 }
@@ -388,6 +390,24 @@ export function allowlistDoEstoque(produtos) {
     }
   }
   return allowlist
+}
+
+// Modo domínio existente: o Premium 50GB em GET /domain/citmail.com.br/mail-products,
+// pelo nome exato e único (espaços ignorados: a spec mostra "SkyMail 25 GB").
+export function produtoPremiumDosMailProducts(produtos) {
+  const nome = (texto) => String(texto ?? '').replace(/\s+/g, '')
+  const achados = (Array.isArray(produtos) ? produtos : []).filter((produto) => nome(produto?.name) === nome(PRODUTO_DOMINIO_EXISTENTE))
+  return achados.length === 1 && achados[0].productId !== undefined && achados[0].productId !== null ? String(achados[0].productId) : null
+}
+
+// Modo domínio existente: uma caixa só é tocada (cleanup, delete-mailbox,
+// reconciliação, troca de senha, status da conta) se o script a criou: endereço
+// conferido livre (404 ativa e deletada) antes do POST e POST 2xx, ou `pending`
+// depois daquela conferência.
+export function caixaNossa(caixa) {
+  if (caixa?.livreConferido !== true || !PADRAO_CAIXA_EXISTENTE.test(caixa.endereco ?? '')) return false
+  const status = caixa.criacao?.status
+  return (Number.isInteger(status) && status >= 200 && status < 300) || caixa.estado === 'pending'
 }
 
 // Modo domínio existente: o Premium 50GB pelo nome exato e único no estoque da revenda.

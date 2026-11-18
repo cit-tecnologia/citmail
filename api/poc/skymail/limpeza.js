@@ -5,6 +5,7 @@ import {
   confirmarDonoExistente,
   DOMINIO_EXISTENTE,
   DOMINIO_TESTE,
+  caixaNossa,
   ErroDeTrava,
   exigirIdPoc,
   idsDoDominio,
@@ -71,7 +72,7 @@ export async function lerLicencaPremium(cliente, manifesto) {
   if (gravado && String(gravado.productId) !== String(achado.productId)) {
     throw new ErroDeTrava(`id do ${PRODUTO_DOMINIO_EXISTENTE} no estoque difere do gravado no manifesto; conferir com o responsável`)
   }
-  manifesto.produtoDominioExistente = achado
+  manifesto.produtoDominioExistente = { ...gravado, ...achado }
   const detalhe = await lerDetalheProduto(cliente, String(idRevenda), achado.productId)
   if (!detalhe) throw new ErroDeTrava(`detalhe do ${PRODUTO_DOMINIO_EXISTENTE} ilegível na revenda`)
   return { productId: achado.productId, amount: numero(detalhe.amount), count: numero(detalhe.count) }
@@ -341,12 +342,16 @@ export const OCUPAM_LICENCA = ['active', 'suspended', 'deleted', 'pending']
 // manifesto e `count`/`amount` do Premium 50GB iguais aos de antes da primeira criação.
 export async function limparDominioExistente({ manifesto, cliente, salvar, agora, pasta, dizer, log }) {
   const registro = manifesto.dominioExistente
-  const caixas = (registro?.caixas ?? []).filter((caixa) => PADRAO_CAIXA_EXISTENTE.test(caixa.endereco))
-  if (caixas.length === 0) {
+  const doPadrao = (registro?.caixas ?? []).filter((caixa) => PADRAO_CAIXA_EXISTENTE.test(caixa.endereco))
+  // Só as caixas que o script criou (endereço conferido livre antes do POST).
+  const caixas = doPadrao.filter(caixaNossa)
+  const alheias = doPadrao.filter((caixa) => !caixaNossa(caixa) && OCUPAM_LICENCA.includes(caixa.estado))
+  if (caixas.length === 0 && alheias.length === 0) {
     dizer(`cleanup ${DOMINIO_EXISTENTE}: nenhuma caixa registrada no manifesto`)
     return 0
   }
   const limpeza = { em: new Date(agora()).toISOString(), acoes: [], falhas: [], restos: [] }
+  for (const caixa of alheias) limpeza.falhas.push(`caixa ${caixa.endereco} sem a conferência de endereço livre antes do POST (ou sem POST 2xx): não tocada`)
   let donoConfirmado = true
   try {
     await confirmarDonoExistente(cliente, manifesto)

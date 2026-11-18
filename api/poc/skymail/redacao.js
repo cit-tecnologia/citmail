@@ -21,6 +21,9 @@ const CAMPO_SENSIVEL =
 const JWT = /\beyJ[\w-]+\.[\w-]+\.[\w-]*/g
 
 const segredos = new Set()
+// Ids de cliente (revenda, poc48, dono) → marcador, como no log de execução: em
+// stdout/stderr, inclusive nas mensagens de ErroDeApi e de lista branca.
+const marcadores = new Map()
 let instalado = false
 
 function escaparRegex(texto) {
@@ -47,6 +50,11 @@ export function formasDoDocumento(valor) {
   return [...new Set(formas)].filter((forma) => forma.length >= TAMANHO_MINIMO)
 }
 
+export function registrarMarcador(valor, marcador) {
+  if (valor === undefined || valor === null || String(valor) === '') return
+  marcadores.set(String(valor), marcador)
+}
+
 export function registrarSegredosDoAmbiente(ambiente = process.env) {
   for (const nome of VARIAVEIS_SECRETAS) registrarSegredo(ambiente[nome])
   for (const forma of formasDoDocumento(ambiente.CITMAIL_POC_TAX_NUMBER)) registrarSegredo(forma)
@@ -57,6 +65,10 @@ export function redigir(texto) {
   // Valores mais longos primeiro, para um segredo que contém outro sair inteiro.
   for (const valor of [...segredos].sort((a, b) => b.length - a.length)) {
     saida = saida.replace(new RegExp(escaparRegex(valor), 'g'), MASCARA)
+  }
+  // Só o valor inteiro, não pedaço de outro número.
+  for (const [valor, marcador] of marcadores) {
+    saida = saida.replace(new RegExp(`(?<![A-Za-z0-9])${escaparRegex(valor)}(?![A-Za-z0-9])`, 'g'), marcador)
   }
   return saida
     .replace(JWT, MASCARA)
