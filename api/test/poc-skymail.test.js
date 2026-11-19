@@ -2082,8 +2082,8 @@ test('domínio existente: change-password, suspend, reactivate (só accountstatu
   const puts = c.escritas().slice(1).map((chamada) => [rota(chamada), Object.keys(Object.fromEntries(new URLSearchParams(chamada.corpo))).sort().join(',')]);
   assert.deepEqual(puts, [
     [`PUT /mailbox/${CAIXA_EX}`, 'displayname,password'],
-    [`PUT /mailbox/${CAIXA_EX}`, 'accountstatus,displayname,password'],
-    [`PUT /mailbox/${CAIXA_EX}`, 'accountstatus,displayname,password'],
+    [`PUT /mailbox/${CAIXA_EX}`, 'accountstatus,displayname'],
+    [`PUT /mailbox/${CAIXA_EX}`, 'accountstatus,displayname'],
   ]);
   let caixa = c.lerManifestoAtual().dominioExistente.caixas[0];
   assert.deepEqual(caixa.senhasAnteriores, [senhaInicial]);

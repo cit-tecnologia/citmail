@@ -846,9 +846,10 @@ async function criarCaixa(sessao, { posicionais }) {
 }
 
 // PUT /mailbox exige displayname e password: reenvia a senha atual.
+// Sem a senha atual: a API recusa um PUT que reenvia a mesma senha ("você deve
+// completar uma senha diferente da atual"); só a troca de senha manda `password`.
 function corpoDaCaixa(caixa, extras) {
-  const { senha } = caixa
-  return { displayname: caixa.nomeExibicao, password: senha, ...extras }
+  return { displayname: caixa.nomeExibicao, ...extras }
 }
 
 // Troca a senha de uma caixa já conferida (dono) pelo chamador.
@@ -911,7 +912,7 @@ function statusPedido(suspender, opcoes) {
   return accountstatus
 }
 
-// Só o `accountstatus` da caixa (com displayname e senha atuais, que o PUT exige).
+// Só o `accountstatus` da caixa (com o displayname; sem a senha).
 async function mudarStatusDaCaixa(sessao, caixa, accountstatus) {
   const resposta = await sessao.cliente.requisitar('PUT', `/mailbox/${caixa.endereco}`, { corpo: corpoDaCaixa(caixa, { accountstatus }) })
   if (sucesso(resposta)) caixa.estado = accountstatus === 'active' ? 'active' : 'suspended'
