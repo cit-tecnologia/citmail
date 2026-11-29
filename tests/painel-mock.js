@@ -1,5 +1,5 @@
 // @ts-check
-// CIT-70/CIT-71: mock de /api/painel/* para as specs de página (login e painel). Não é spec (não termina em .spec.js).
+// CIT-70/CIT-71/CIT-78: mock de /api/painel/* para as specs de página (login e painel). Não é spec (não termina em .spec.js).
 // Modo API = origem http://localhost:4200 (a mesma do Vite, presente em ORIGENS_API de login.js e painel.js);
 // o modo local é o baseURL padrão do Playwright (127.0.0.1). Só dados fictícios.
 
@@ -22,6 +22,8 @@ export const CONTRA_SITE_PUBLICADO = !!process.env.CITMAIL_BASE_URL;
  * @property {number|'abort'} definir  resposta de POST /api/painel/senha/definir (CIT-71; padrão 204)
  * @property {'primeiro_acesso'|'redefinicao'} tipo  tipo devolvido por `validar` em 200
  * @property {string} email            e-mail devolvido por GET /sessao
+ * @property {number} esperaSegundos   CIT-78: `esperaSegundos` do corpo de qualquer 429 (padrão 840 = 14 min)
+ * @property {null|'invalido'} [corpo429]  CIT-78: corpo do 429; null = vazio, 'invalido' = texto que não é JSON; omitido = { erro: 'muitas_tentativas', esperaSegundos }
  * @property {number} [atrasoSessao]   atraso (ms) da resposta de GET /sessao, para o painel ter tempo de (não) pintar
  * @property {{ rota: string, metodo: string, corpo: any }[]} reqs  requisições recebidas, em ordem
  */
@@ -35,10 +37,20 @@ const CORPO_ERRO = {
   definir: { 400: { erro: 'senha_fora_da_politica' }, 403: { erro: 'origem_recusada' }, 410: { erro: 'link_invalido' }, 503: { erro: 'sessao_indisponivel' } },
 };
 
-/** @param {any} route @param {number|'abort'} status @param {any} [corpo] */
-function responder(route, status, corpo) {
+/**
+ * @param {any} route @param {number|'abort'} status @param {any} [corpo]
+ * @param {Pick<EstadoPainel, 'esperaSegundos'|'corpo429'>} [limite] CIT-78: dados do 429 (só usados com status 429)
+ */
+function responder(route, status, corpo, limite) {
   if (status === 'abort') return route.abort('failed');
   const headers = { 'cache-control': 'no-store' };
+  if (status === 429 && limite) {
+    // Retry-After não é safelisted no CORS: o front lê só o corpo. Aqui o cabeçalho acompanha, como na API real.
+    const cabecalhos = { ...headers, 'retry-after': String(limite.esperaSegundos) };
+    if (limite.corpo429 === null) return route.fulfill({ status, headers: cabecalhos });
+    if (limite.corpo429 === 'invalido') return route.fulfill({ status, headers: cabecalhos, contentType: 'text/plain', body: 'muitas tentativas (texto, não JSON)' });
+    return route.fulfill({ status, headers: cabecalhos, contentType: 'application/json', body: JSON.stringify({ erro: 'muitas_tentativas', esperaSegundos: limite.esperaSegundos }) });
+  }
   if (status === 204 || status === 202) return route.fulfill({ status, headers });
   return route.fulfill({ status, headers, contentType: 'application/json', body: JSON.stringify(corpo ?? {}) });
 }
@@ -51,7 +63,9 @@ function responder(route, status, corpo) {
  */
 export async function mockarPainel(page, inicial = {}) {
   /** @type {EstadoPainel} */
-  const estado = { sessao: 401, login: 401, logout: 204, esqueci: 202, validar: 200, definir: 204, tipo: 'primeiro_acesso', email: EMAIL, reqs: [], ...inicial };
+  const estado = { sessao: 401, login: 401, logout: 204, esqueci: 202, validar: 200, definir: 204, tipo: 'primeiro_acesso', email: EMAIL, esperaSegundos: 840, reqs: [], ...inicial };
+  // CIT-78: 429 em qualquer rota (login, esqueci, validar, definir); corpo e espera vêm do estado, lidos na hora da resposta
+  const resp = (route, status, corpo) => responder(route, status, corpo, estado);
   const registrar = (rota, req) => {
     let corpo = null;
     try { corpo = req.postDataJSON(); } catch { /* sem corpo JSON */ }
@@ -61,32 +75,32 @@ export async function mockarPainel(page, inicial = {}) {
   await page.route('**/api/painel/sessao', async route => {
     registrar('sessao', route.request());
     if (estado.atrasoSessao) await new Promise(resolve => setTimeout(resolve, estado.atrasoSessao));
-    if (estado.sessao === 200) return responder(route, 200, { email: estado.email });
-    return responder(route, estado.sessao, CORPO_ERRO.sessao[/** @type {number} */ (estado.sessao)]);
+    if (estado.sessao === 200) return resp(route, 200, { email: estado.email });
+    return resp(route, estado.sessao, CORPO_ERRO.sessao[/** @type {number} */ (estado.sessao)]);
   });
   await page.route('**/api/painel/login', route => {
     registrar('login', route.request());
     if (estado.login === 204) estado.sessao = 200;
-    return responder(route, estado.login, CORPO_ERRO.login[/** @type {number} */ (estado.login)]);
+    return resp(route, estado.login, CORPO_ERRO.login[/** @type {number} */ (estado.login)]);
   });
   await page.route('**/api/painel/logout', route => {
     registrar('logout', route.request());
     if (estado.logout === 204) estado.sessao = 401;
-    return responder(route, estado.logout, CORPO_ERRO.logout[/** @type {number} */ (estado.logout)]);
+    return resp(route, estado.logout, CORPO_ERRO.logout[/** @type {number} */ (estado.logout)]);
   });
   // CIT-71: o corpo de cada POST fica em estado.reqs (rota 'esqueci' | 'validar' | 'definir'); o token só aparece aí.
   await page.route('**/api/painel/senha/esqueci', route => {
     registrar('esqueci', route.request());
-    return responder(route, estado.esqueci, CORPO_ERRO.esqueci[/** @type {number} */ (estado.esqueci)]);
+    return resp(route, estado.esqueci, CORPO_ERRO.esqueci[/** @type {number} */ (estado.esqueci)]);
   });
   await page.route('**/api/painel/senha/validar', route => {
     registrar('validar', route.request());
-    if (estado.validar === 200) return responder(route, 200, { tipo: estado.tipo });
-    return responder(route, estado.validar, CORPO_ERRO.validar[/** @type {number} */ (estado.validar)]);
+    if (estado.validar === 200) return resp(route, 200, { tipo: estado.tipo });
+    return resp(route, estado.validar, CORPO_ERRO.validar[/** @type {number} */ (estado.validar)]);
   });
   await page.route('**/api/painel/senha/definir', route => {
     registrar('definir', route.request());
-    return responder(route, estado.definir, CORPO_ERRO.definir[/** @type {number} */ (estado.definir)]);
+    return resp(route, estado.definir, CORPO_ERRO.definir[/** @type {number} */ (estado.definir)]);
   });
   return estado;
 }

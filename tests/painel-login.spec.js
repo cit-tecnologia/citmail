@@ -406,3 +406,95 @@ test.describe('CIT-70 modo local', { tag: '@CIT-70' }, () => {
     });
   }
 });
+
+// CIT-78: 429 (muitas tentativas) no login. Mock com `login: 429`, `esperaSegundos` (padrão 840) e `corpo429` (null = vazio,
+// 'invalido' = não JSON). O limite em si (5 falhas / 15 min, IP, auditoria) é provado em api/test/painel-limitador.test.js.
+// Ver .omc/plans/CIT-78.md (CA8, Decisão 12). Só dados fictícios.
+test.describe('CIT-78 login: 429 (modo API)', { tag: '@CIT-78' }, () => {
+  test.use({ baseURL: BASE_API });
+  test.skip(CONTRA_SITE_PUBLICADO, 'modo API só existe em http://localhost:4200 (Vite local)');
+
+  /** @param {import('@playwright/test').Page} page @param {string} seletor */
+  async function dentroDaViewport(page, seletor) {
+    const caixa = await page.locator(seletor).boundingBox();
+    const largura = page.viewportSize()?.width ?? 0;
+    expect(caixa, `${seletor} visível`).not.toBeNull();
+    expect(caixa?.x ?? -1, `${seletor}: borda esquerda`).toBeGreaterThanOrEqual(0);
+    expect((caixa?.x ?? 0) + (caixa?.width ?? 0), `${seletor}: borda direita`).toBeLessThanOrEqual(largura);
+  }
+
+  test('CA8 login 429 com 840 s mostra "em 14 minutos", limpa a senha, mantém o botão habilitado e não navega', async ({ page, erros }) => {
+    const estado = await mockarPainel(page, { login: 429, esperaSegundos: 840 });
+    await page.goto('login.html');
+    await entrar(page, EMAIL, 'senha-errada');
+
+    await expect(page.locator('#alertError')).toBeVisible();
+    await expect(page.locator('#alertErrorMsg')).toHaveText('Muitas tentativas. Tente de novo em 14 minutos.');
+    await expect(page.locator('#fPassword')).toHaveValue('');
+    await expect(page.locator('#btnLogin')).toBeEnabled();
+    await expect(page.locator('#btnLogin')).toContainText('Entrar no Painel');
+    await expect(page).toHaveURL(/\/login\.html$/);
+    expect(chamadas(estado, 'login')).toBe(1);
+    descartarPainel(erros);
+  });
+
+  for (const [segundos, mensagem] of /** @type {[number, string][]} */ ([
+    [60, 'Muitas tentativas. Tente de novo em 1 minuto.'],
+    [61, 'Muitas tentativas. Tente de novo em 2 minutos.'],
+  ])) {
+    test(`CA8 login 429 com ${segundos} s mostra "${mensagem}"`, async ({ page, erros }) => {
+      await mockarPainel(page, { login: 429, esperaSegundos: segundos });
+      await page.goto('login.html');
+      await entrar(page);
+      await expect(page.locator('#alertErrorMsg')).toHaveText(mensagem);
+      descartarPainel(erros);
+    });
+  }
+
+  for (const [rotulo, corpo429] of /** @type {[string, null|'invalido'][]} */ ([['vazio', null], ['não JSON', 'invalido']])) {
+    test(`CA8 login 429 com corpo ${rotulo} mostra "em alguns minutos"`, async ({ page, erros }) => {
+      await mockarPainel(page, { login: 429, corpo429 });
+      await page.goto('login.html');
+      await entrar(page);
+      await expect(page.locator('#alertErrorMsg')).toHaveText('Muitas tentativas. Tente de novo em alguns minutos.');
+      await expect(page.locator('#fPassword')).toHaveValue('');
+      descartarPainel(erros);
+    });
+  }
+
+  test('CA8 login 401 depois de um 429 volta a "E-mail ou senha incorretos."', async ({ page, erros }) => {
+    const estado = await mockarPainel(page, { login: 429 });
+    await page.goto('login.html');
+    await entrar(page);
+    await expect(page.locator('#alertErrorMsg')).toHaveText('Muitas tentativas. Tente de novo em 14 minutos.');
+
+    estado.login = 401;
+    await entrar(page, EMAIL, 'senha-errada');
+    await expect(page.locator('#alertErrorMsg')).toHaveText(MSG_INVALIDAS);
+    expect(chamadas(estado, 'login')).toBe(2);
+    descartarPainel(erros);
+  });
+
+  test.describe('CA8 — mobile', () => {
+    test.beforeEach(({}, testInfo) => {
+      test.skip(testInfo.project.name !== 'mobile', 'só aplica no perfil mobile');
+    });
+
+    for (const largura of [320, 375]) {
+      test(`CA8 login 429 a ${largura} px: mensagem dentro da viewport, sem rolagem horizontal e botão ≥ 44 × 44`, async ({ page, erros }) => {
+        await page.setViewportSize({ width: largura, height: 800 });
+        await mockarPainel(page, { login: 429, esperaSegundos: 840 });
+        await page.goto('login.html');
+        await entrar(page);
+        await expect(page.locator('#alertErrorMsg')).toHaveText('Muitas tentativas. Tente de novo em 14 minutos.');
+
+        expect(await semRolagem(page), `login ${largura}px: scrollWidth <= innerWidth`).toBe(true);
+        await dentroDaViewport(page, '#alertErrorMsg');
+        const caixa = await page.locator('#btnLogin').boundingBox();
+        expect(caixa?.width, '#btnLogin largura').toBeGreaterThanOrEqual(44);
+        expect(caixa?.height, '#btnLogin altura').toBeGreaterThanOrEqual(44);
+        descartarPainel(erros);
+      });
+    }
+  });
+});

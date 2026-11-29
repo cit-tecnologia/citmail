@@ -1,6 +1,6 @@
 // CIT-70: logout e GET /api/painel/sessao (CA4 e CA7), com a corrida logout × renovação.
 // Relógio injetado nas sessões; o TTL real do Redis é lido e manipulado direto.
-import { after, before, test } from 'node:test';
+import { after, before, beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { construirAppTeste, criarSessoesTeste, semearContaPainel } from './auxiliares.js';
 import { ABSOLUTO_MS, hashDoId, INATIVIDADE_MS } from '../src/painel/sessoes.js';
@@ -34,7 +34,7 @@ before(async () => {
   };
   teste = await construirAppTeste({
     sobrescritasConfig: { corsOrigens: [ORIGEM_PAINEL], painelOrigens: [ORIGEM_PAINEL] },
-    painel: { sessoes },
+    painel: { sessoes, limitador: ctx.limitador },
   });
   conta = await semearContaPainel(teste.pool, { email: EMAIL, senha: SENHA });
 });
@@ -42,6 +42,11 @@ before(async () => {
 after(async () => {
   await teste?.fechar();
   await ctx?.fechar();
+});
+
+// CIT-78: os contadores do limitador (por IP, todos de 127.0.0.1) não passam de um caso a outro.
+beforeEach(async () => {
+  await ctx.limparLimites();
 });
 
 const chave = (id) => `${ctx.prefixo}:sessao:${hashDoId(id)}`;
