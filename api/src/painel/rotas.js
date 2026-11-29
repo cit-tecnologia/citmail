@@ -119,12 +119,15 @@ export default async function rotasPainel(app, { origens, sessoes, limitador, ha
 
   // Transição para o bloqueio (5ª falha do e-mail na janela): quem bloqueia é o servidor
   // (autor `sistema`), em qualquer estado da conta. Sem conta, não há alvo: só o log.
-  function auditarBloqueio(request, conta) {
+  // Sem `await` no chamador: a gravação não atrasa o 401 da conta existente (o tempo não
+  // revela a conta); a falha é logada em `auditar`.
+  function auditarBloqueio(request, conta, consumo) {
+    if (consumo.contagens[1] !== LIMITES.login.email) return
     if (!conta) {
       request.log.info('bloqueio sem conta')
-      return Promise.resolve()
+      return
     }
-    return auditar(request, {
+    void auditar(request, {
       autor: { tipo: 'sistema', id: null },
       acao: 'conta_bloqueada',
       alvo: { tipo: 'conta', id: conta.id },
@@ -155,7 +158,7 @@ export default async function rotasPainel(app, { origens, sessoes, limitador, ha
     // resultado dessa verificação é ignorado de propósito (só iguala o tempo de resposta).
     const confere = await hash.verificar(podeEntrar ? conta.senha_hash : HASH_FALSO, senha)
     if (!podeEntrar || !confere) {
-      if (consumo.contagens[1] === LIMITES.login.email) await auditarBloqueio(request, conta)
+      auditarBloqueio(request, conta, consumo)
       return falhaDeLogin(request, reply, { motivo: 'credenciais' })
     }
 
@@ -174,6 +177,8 @@ export default async function rotasPainel(app, { origens, sessoes, limitador, ha
       // O mesmo 401 da senha errada: o status não revela que a senha conferiu. Só o código
       // do erro: o comando do Redis traz IP e agente de usuário.
       request.log.error({ codigo: erro.code ?? erro.name }, 'falha ao gravar a sessão do painel')
+      // A vaga ficou contada: na 5ª, o bloqueio é auditado como no 401 da senha errada.
+      auditarBloqueio(request, conta, consumo)
       return falhaDeLogin(request, reply)
     }
     // Limpeza do conjunto é manutenção: a falha vai ao log e não derruba o login.

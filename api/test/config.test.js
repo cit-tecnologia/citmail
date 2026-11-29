@@ -5,7 +5,7 @@ import {
 } from '../src/config.js';
 import { construirApp } from '../src/app.js';
 import { PRIVACIDADE_PROVISORIA, TERMOS_MINUTA } from '../src/pedidos/aceite.js';
-import { criarCapturaDeLog, criarConfigTeste } from './auxiliares.js';
+import { criarCapturaDeLog, criarConfigTeste, urlRedisTeste } from './auxiliares.js';
 
 // `carregarConfig(env = process.env)`: aceita um objeto de ambiente
 // explícito (conferido em `api/src/config.js`), então os testes abaixo não
@@ -919,11 +919,10 @@ test('CIT-78 CA9: lerPainelLimiteSegredo exige a variável em produção e a val
     assert.equal(lido.painelLimiteSegredoAleatorio, false);
   }
   // A mensagem nunca traz o valor.
-  try {
-    lerPainelLimiteSegredo({ PAINEL_LIMITE_SEGREDO: 'curto-demais' }, 'production');
-  } catch (erro) {
-    assert.ok(!erro.message.includes('curto-demais'));
-  }
+  assert.throws(
+    () => lerPainelLimiteSegredo({ PAINEL_LIMITE_SEGREDO: 'curto-demais' }, 'production'),
+    (erro) => erro.message === SEGREDO_INVALIDO && !erro.message.includes('curto-demais'),
+  );
 });
 
 test('CIT-78 CA9: lerPainelLimiteSegredo sem a variável fora de produção → 32 bytes aleatórios por chamada, marcados', { tag: '@CIT-78' }, () => {
@@ -961,14 +960,16 @@ test('CIT-78 CA9: produção com a flag → a mensagem exata da trava na API e n
   );
 });
 
-test('CIT-78 CA9: construirApp com segredo aleatório loga warn sem o valor em development, não em test; em produção sem segredo lança', { tag: '@CIT-78' }, async () => {
+test('CIT-78 CA9: construirApp com segredo aleatório loga warn sem o valor em development (só quando cria o limitador), não em test; em produção sem segredo lança', { tag: '@CIT-78' }, async () => {
+  const REDIS_URL = urlRedisTeste();
+  const avisosDe = (captura) => captura.linhas().filter((linha) => linha.msg === 'segredo do limitador aleatório');
   for (const [nodeEnv, esperaWarn] of [['development', true], ['test', false]]) {
-    const config = carregarConfig({ ...AMBIENTE_BASE, NODE_ENV: nodeEnv });
+    const config = carregarConfig({ ...AMBIENTE_BASE, NODE_ENV: nodeEnv, REDIS_URL });
     const captura = criarCapturaDeLog();
     const app = construirApp(config, { pool: { query: async () => ({ rows: [] }) }, logStream: captura.stream });
     await app.ready();
     await app.close();
-    const avisos = captura.linhas().filter((linha) => linha.msg === 'segredo do limitador aleatório');
+    const avisos = avisosDe(captura);
     assert.equal(avisos.length, esperaWarn ? 1 : 0, nodeEnv);
     if (esperaWarn) assert.equal(avisos[0].level, 40);
     const texto = captura.texto();
@@ -976,12 +977,18 @@ test('CIT-78 CA9: construirApp com segredo aleatório loga warn sem o valor em d
     assert.ok(!texto.includes(config.painelLimiteSegredo.toString('hex')));
     assert.ok(!texto.includes(config.painelLimiteSegredo.toString('base64')));
   }
+  // Sem REDIS_URL o limitador não é criado (rotas em 503): sem warn.
+  const semRedis = criarCapturaDeLog();
+  const app0 = construirApp(carregarConfig({ ...AMBIENTE_BASE, NODE_ENV: 'development' }), { pool: { query: async () => ({ rows: [] }) }, logStream: semRedis.stream });
+  await app0.ready();
+  await app0.close();
+  assert.equal(avisosDe(semRedis).length, 0);
   // Config montada à mão sem segredo: aleatório fora de produção, com o mesmo warn fora de test.
   const captura = criarCapturaDeLog();
-  const app = construirApp(criarConfigTeste({ nodeEnv: 'development' }), { pool: { query: async () => ({ rows: [] }) }, logStream: captura.stream });
+  const app = construirApp(criarConfigTeste({ nodeEnv: 'development', redisUrl: REDIS_URL }), { pool: { query: async () => ({ rows: [] }) }, logStream: captura.stream });
   await app.ready();
   await app.close();
-  assert.equal(captura.linhas().filter((linha) => linha.msg === 'segredo do limitador aleatório').length, 1);
+  assert.equal(avisosDe(captura).length, 1);
   assert.throws(
     () => construirApp(criarConfigTeste({ nodeEnv: 'production', painelHabilitado: true }), { pool: { query: async () => ({ rows: [] }) } }),
     { message: 'PAINEL_LIMITE_SEGREDO não definida' },
@@ -989,10 +996,22 @@ test('CIT-78 CA9: construirApp com segredo aleatório loga warn sem o valor em d
   // Com o segredo da config, sem warn.
   const comSegredo = criarCapturaDeLog();
   const app2 = construirApp(
-    criarConfigTeste({ nodeEnv: 'development', painelLimiteSegredo: Buffer.alloc(32, 9), painelLimiteSegredoAleatorio: false }),
+    criarConfigTeste({ nodeEnv: 'development', redisUrl: REDIS_URL, painelLimiteSegredo: Buffer.alloc(32, 9), painelLimiteSegredoAleatorio: false }),
     { pool: { query: async () => ({ rows: [] }) }, logStream: comSegredo.stream },
   );
   await app2.ready();
   await app2.close();
-  assert.equal(comSegredo.linhas().filter((linha) => linha.msg === 'segredo do limitador aleatório').length, 0);
+  assert.equal(avisosDe(comSegredo).length, 0);
+});
+
+test('CIT-78 CA9: construirApp com painel.sessoes injetado sem painel.limitador lança erro de configuração', { tag: '@CIT-78' }, () => {
+  const sessoes = { pronto: () => true };
+  assert.throws(
+    () => construirApp(criarConfigTeste({ nodeEnv: 'test' }), { pool: { query: async () => ({ rows: [] }) }, painel: { sessoes } }),
+    { message: 'painel.limitador obrigatório com painel.sessoes injetado (CIT-78)' },
+  );
+  // Painel desligado: nada é exigido.
+  assert.doesNotThrow(() => construirApp(
+    criarConfigTeste({ nodeEnv: 'test', painelHabilitado: false }), { pool: { query: async () => ({ rows: [] }) }, painel: { sessoes } },
+  ));
 });

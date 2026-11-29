@@ -147,3 +147,8 @@ redact: {
   - Risco aceito da recuperação silenciosa: 5 "esqueci" de um terceiro para o e-mail da vítima seguram a recuperação dela por até 15 min, e ela vê o 202 normal sem receber nada. Cabe na regra do ADR 0008 (não bloquear por mais que a janela); o `definir` com link já recebido continua livre. Um aviso diferenciado enumeraria o e-mail.
   - A trava de `PAINEL_HABILITADO` em produção **continua**, agora pelos pré-requisitos da publicação: o Redis e o papel de banco de produção, o transporte de e-mail de produção (CIT-57) e a liberação do responsável.
   - Verificação da publicação (#57): o proxy, em "Consequências".
+- 2026-11-29: ajustes da revisão do item 4 (CIT-78):
+  - A gravação do `conta_bloqueada` sai sem `await`: o 401 da 5ª falha não espera o INSERT, e o tempo de resposta não distingue conta existente de inexistente. A falha da gravação continua no log `error`.
+  - Senha certa com falha ao gravar a sessão na 5ª tentativa (o mesmo 401 genérico; a vaga já foi contada): também audita `conta_bloqueada`, como a senha errada.
+  - `construirApp` com `painel.sessoes` injetado e sem `painel.limitador` lança erro de configuração; o `warn` `segredo do limitador aleatório` só sai quando o app cria o limitador (com `REDIS_URL`).
+  - Redis Cluster: o script recebe as chaves de IP e de e-mail no mesmo `EVAL`, que no Cluster exige o mesmo slot. Se um dia houver Cluster, as chaves passam a levar a hash tag da rota (`<prefixo>:limite:{<rota>}:...`). Hoje o Redis é uma instância só (ADR 0006).

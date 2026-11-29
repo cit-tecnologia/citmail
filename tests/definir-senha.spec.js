@@ -652,15 +652,16 @@ test.describe('CIT-78 definir-senha.html: 429 (modo API)', { tag: '@CIT-78' }, (
       descartarPainel(erros);
     });
 
-    test('CA8 definir 503 depois do 429 esconde #definirAviso', async ({ page, erros }) => {
+    test('CA8 definir 400 depois do 429 esconde #definirAviso e mantém o formulário', async ({ page, erros }) => {
       const estado = await mockarPainel(page, { definir: 429 });
       await page.goto(URL_DEFINIR, { waitUntil: 'load' });
       await preencherEEnviar(page, SENHA_OK);
       await expect(page.locator('#definirAviso')).toBeVisible();
 
-      estado.definir = 503;
+      estado.definir = 400;
       await preencherEEnviar(page, SENHA_OK);
       await expect(page.locator('#definirAviso')).toBeHidden();
+      await expect(page.locator('#definirForm')).toBeVisible();
       expect(chamadas(estado, 'definir')).toBe(2);
       descartarPainel(erros);
     });

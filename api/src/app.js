@@ -135,26 +135,32 @@ export function construirApp(config, { pool, logStream, filas, asaas, pedidos, p
   // conexão de produtor das sessões (falha rápida).
   // Limitador de tentativas (CIT-78, ADR 0013): na mesma conexão; sem ele, as rotas de login
   // e de senha respondem 503. Sem `painelLimiteSegredo` (config montada à mão): aleatório fora
-  // de produção e erro nela.
+  // de produção e erro nela. `painel.sessoes` injetado exige `painel.limitador` (o app só cria
+  // o limitador junto das sessões).
   if (config.painelHabilitado ?? config.nodeEnv !== 'production') {
+    if (painel.sessoes && !painel.limitador) {
+      throw new Error('painel.limitador obrigatório com painel.sessoes injetado (CIT-78)')
+    }
     app.register(cookie)
     let sessoes = painel.sessoes
     let filasPainel = painel.filas
     let limitador = painel.limitador
-    let segredo = config.painelLimiteSegredo
-    if (!limitador) {
-      if (!segredo && config.nodeEnv === 'production') throw new Error('PAINEL_LIMITE_SEGREDO não definida')
-      if (!segredo || config.painelLimiteSegredoAleatorio) {
-        segredo ??= randomBytes(32)
-        if (config.nodeEnv !== 'test') app.log.warn('segredo do limitador aleatório')
-      }
+    if (!limitador && !config.painelLimiteSegredo && config.nodeEnv === 'production') {
+      throw new Error('PAINEL_LIMITE_SEGREDO não definida')
     }
     if (!sessoes && config.redisUrl) {
       const redis = criarConexaoProdutor(config.redisUrl)
       // Só o código: a mensagem pode trazer host e porta.
       redis.on('error', (erro) => app.log.warn({ codigo: erro.code ?? 'desconhecido' }, 'erro na conexão de sessões'))
       sessoes = criarSessoes({ redis, prefixo: config.filaPrefixo ?? 'citmail', agora: painel.agora })
-      limitador ??= criarLimitador({ redis, prefixo: config.filaPrefixo ?? 'citmail', segredo })
+      if (!limitador) {
+        let segredo = config.painelLimiteSegredo
+        if (!segredo || config.painelLimiteSegredoAleatorio) {
+          segredo ??= randomBytes(32)
+          if (config.nodeEnv !== 'test') app.log.warn('segredo do limitador aleatório')
+        }
+        limitador = criarLimitador({ redis, prefixo: config.filaPrefixo ?? 'citmail', segredo })
+      }
       const filasProprias = filasPainel ? null : criarFilas({
         conexao: redis,
         prefixo: config.filaPrefixo ?? 'citmail',

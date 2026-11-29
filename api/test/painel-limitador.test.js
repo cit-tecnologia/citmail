@@ -29,7 +29,13 @@ const CORPO_401 = '{"erro":"credenciais_invalidas"}'
 const CORPO_503 = '{"erro":"sessao_indisponivel"}'
 
 const estado = {
-  verificacoes: 0, consultas: 0, falharConsulta: false, falharAuditoria: false, falharLimpar: false
+  verificacoes: 0, consultas: 0, falharConsulta: false, falharAuditoria: false, falharLimpar: false,
+  falharSessao: false, segurarBloqueio: null
+}
+// Gravações da auditoria em curso: o `conta_bloqueada` sai sem `await` na rota (o 401 não espera).
+const auditoriasPendentes = new Set()
+async function assentarAuditoria() {
+  while (auditoriasPendentes.size > 0) await Promise.allSettled([...auditoriasPendentes])
 }
 let banco
 let sessoesTeste
@@ -79,18 +85,31 @@ before(async () => {
       return sessoesTeste.limitador.limpar(...args)
     }
   }
+  const sessoes = {
+    ...sessoesTeste.sessoes,
+    async criar(dados) {
+      if (estado.falharSessao) throw Object.assign(new Error('falha injetada'), { code: 'FALHA_INJETADA' })
+      return sessoesTeste.sessoes.criar(dados)
+    }
+  }
   teste = await construirAppTeste({
     comBanco: false,
     pool: poolEspiao(banco.app),
     sobrescritasConfig: configPainel,
     painel: {
-      sessoes: sessoesTeste.sessoes,
+      sessoes,
       limitador,
       filas: filasTeste.filas,
       hash: hashEspiao,
       auditoria(dados) {
-        if (estado.falharAuditoria) throw new Error('auditoria fora')
-        return registrarAuditoria(banco.app, dados)
+        const gravar = (async () => {
+          if (dados.acao === 'conta_bloqueada' && estado.segurarBloqueio) await estado.segurarBloqueio
+          if (estado.falharAuditoria) throw new Error('auditoria fora')
+          return registrarAuditoria(banco.app, dados)
+        })()
+        auditoriasPendentes.add(gravar)
+        gravar.finally(() => auditoriasPendentes.delete(gravar)).catch(() => {})
+        return gravar
       }
     }
   })
@@ -107,7 +126,8 @@ beforeEach(async () => {
   await banco.admin.query(TRUNCAR)
   await sessoesTeste.limparLimites()
   Object.assign(estado, {
-    verificacoes: 0, consultas: 0, falharConsulta: false, falharAuditoria: false, falharLimpar: false
+    verificacoes: 0, consultas: 0, falharConsulta: false, falharAuditoria: false, falharLimpar: false,
+    falharSessao: false, segurarBloqueio: null
   })
 })
 
@@ -148,10 +168,10 @@ function conferir429(resposta, contexto) {
   return espera
 }
 
-const contarAcao = async (acao, alvoId) => Number((await banco.admin.query(
+const contarAcao = async (acao, alvoId) => (await assentarAuditoria(), Number((await banco.admin.query(
   `SELECT count(*) FROM auditoria WHERE acao = $1 ${alvoId ? 'AND alvo_id = $2' : ''}`,
   alvoId ? [acao, alvoId] : [acao]
-)).rows[0].count)
+)).rows[0].count))
 
 async function jobsDoEsqueci() {
   const jobs = await filasTeste.filas.jobs.getJobs(['waiting', 'delayed', 'active', 'completed', 'failed'])
@@ -347,6 +367,7 @@ test('CA4: 8 erradas numa conta ativa → 1 conta_bloqueada (autor sistema, alvo
   const { contaId } = await semearContaPainel(banco.admin, { email: EMAIL, senha: SENHA })
   const falhasAntes = await contarAcao('login_falhou')
   for (let i = 1; i <= 8; i++) await login(EMAIL, `errada-${i}`, '203.0.113.80')
+  await assentarAuditoria()
   const linhas = (await banco.admin.query(
     `SELECT autor_tipo, autor_id, alvo_tipo, alvo_id, resultado, host(ip) AS ip, detalhes
        FROM auditoria WHERE acao = 'conta_bloqueada' AND alvo_id = $1`, [contaId]
@@ -398,6 +419,30 @@ test('CA4: nova janela → a 2ª linha só na nova 5ª falha; auditoria que lan�
   await travar(EMAIL, '203.0.113.102')
   assert.equal(await contarAcao('conta_bloqueada', contaId), 2)
   assert.ok(teste.captura.linhas().some((l) => l.msg === 'falha ao gravar a auditoria do login' && l.level === 50))
+})
+
+test('CA4: a gravação do conta_bloqueada não atrasa o 401 da 5ª falha (sem oráculo de tempo)', { tag: '@CIT-78' }, async () => {
+  const { contaId } = await semearContaPainel(banco.admin, { email: EMAIL, senha: SENHA })
+  for (let i = 1; i <= 4; i++) await login(EMAIL, `errada-${i}`, '203.0.113.105')
+  let liberar
+  estado.segurarBloqueio = new Promise((resolve) => { liberar = resolve })
+  const quinta = await login(EMAIL, 'errada-5', '203.0.113.105')
+  assert.equal(quinta.body, CORPO_401, 'o 401 saiu com a gravação ainda presa')
+  assert.equal(auditoriasPendentes.size, 1)
+  liberar()
+  assert.equal(await contarAcao('conta_bloqueada', contaId), 1)
+})
+
+test('CA4: senha certa com falha ao gravar a sessão na 5ª tentativa → o mesmo 401 e 1 conta_bloqueada; a 6ª → 429', { tag: '@CIT-78' }, async () => {
+  const { contaId } = await semearContaPainel(banco.admin, { email: EMAIL, senha: SENHA })
+  for (let i = 1; i <= 4; i++) assert.equal((await login(EMAIL, `errada-${i}`, '203.0.113.106')).statusCode, 401)
+  estado.falharSessao = true
+  const quinta = await login(EMAIL, SENHA, '203.0.113.106')
+  assert.equal(quinta.statusCode, 401)
+  assert.equal(quinta.body, CORPO_401)
+  estado.falharSessao = false
+  assert.equal(await contarAcao('conta_bloqueada', contaId), 1)
+  conferir429(await login(EMAIL, SENHA, '203.0.113.106'), '6ª')
 })
 
 test('CA4: banco falhando na 5ª tentativa → 500 sem conta_bloqueada; a 6ª → 429', { tag: '@CIT-78' }, async () => {
