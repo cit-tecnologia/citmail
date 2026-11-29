@@ -2,6 +2,7 @@
 // das variáveis de ambiente. Cada processo exige só o que usa (CIT-56).
 // As mensagens de erro citam o nome da variável, nunca o valor.
 
+import { randomBytes } from 'node:crypto'
 import { PRIVACIDADE_PROVISORIA, TERMOS_MINUTA } from './pedidos/aceite.js'
 
 const AMBIENTES = ['production', 'development', 'test']
@@ -227,19 +228,19 @@ function lerOrigens(env, nome) {
 }
 
 // Login do painel (ADR 0008; CIT-70). Desligado em produção e ligado fora dela. Ligado em
-// produção, a API não sobe enquanto não houver limitador de tentativas (CIT-78, ADR 0013):
-// cada tentativa custa 19 MiB no Argon2id. Fora de produção, sem `REDIS_URL`, as rotas
-// respondem 503. `PAINEL_ORIGENS` (origens com cookie e as únicas aceitas no `Origin` do
-// login e do logout) é subconjunto de `CORS_ORIGENS`.
-// A mesma trava vale para o worker (CIT-71): o envio do link já existe (CIT-72), e a trava
-// continua até o limitador de tentativas do login e das rotas de senha (CIT-78) e o
-// transporte de e-mail de produção (CIT-57).
+// produção, a API não sobe: o limitador de tentativas já existe (CIT-78, ADR 0013), e a
+// trava continua até o Redis e o papel de banco de produção, o transporte de e-mail de
+// produção (CIT-57) e a liberação do responsável. Fora de produção, sem `REDIS_URL`, as
+// rotas respondem 503. `PAINEL_ORIGENS` (origens com cookie e as únicas aceitas no
+// `Origin` do login e do logout) é subconjunto de `CORS_ORIGENS`.
+// A mesma trava vale para o worker (CIT-71), com a mesma mensagem.
 function lerPainelHabilitado(env, nodeEnv) {
   const producao = nodeEnv === 'production'
   const painelHabilitado = lerBooleano(env, 'PAINEL_HABILITADO', !producao)
   if (painelHabilitado && producao) {
     throw new Error(
-      'PAINEL_HABILITADO recusada em produção: sem limitador de tentativas no login (CIT-78, ADR 0013)'
+      'PAINEL_HABILITADO recusada em produção: faltam o Redis e o papel de banco de produção, ' +
+      'o transporte de e-mail de produção (CIT-57) e a liberação do responsável'
     )
   }
   return painelHabilitado
@@ -252,7 +253,8 @@ const PAINEL_URL_BASE_DEV = 'http://127.0.0.1:4200/citmail/'
  * Absoluta, com o caminho terminado em `/`, sem query, fragmento nem credenciais; `https:`
  * fora de `development` e `test` (lá também `http:`). Ausente: o padrão do Vite em
  * `development` e `test`; fora deles, obrigatória. Com `PAINEL_HABILITADO` recusada em
- * produção, o ramo de produção fica dormente até a CIT-78.
+ * produção, o ramo de produção fica dormente até a liberação do painel em produção (CIT-57 e
+ * decisão do responsável).
  */
 export function lerPainelUrlBase(env, nodeEnv) {
   const desenvolvimento = nodeEnv === 'development' || nodeEnv === 'test'
@@ -279,19 +281,42 @@ export function lerPainelUrlBase(env, nodeEnv) {
   return url.href
 }
 
+/**
+ * Segredo do HMAC das chaves do limitador de tentativas (CIT-78, ADR 0008; só a API lê, e
+ * só com `PAINEL_HABILITADO`). base64url que decodifica para ao menos 32 bytes. Obrigatória
+ * em produção (dormente enquanto a flag for recusada lá). Fora dela, ausente: 32 bytes
+ * aleatórios por partida, com `painelLimiteSegredoAleatorio` (o app loga `warn` fora de `test`).
+ */
+export function lerPainelLimiteSegredo(env, nodeEnv) {
+  const valor = (env.PAINEL_LIMITE_SEGREDO ?? '').trim()
+  if (!valor) {
+    if (nodeEnv === 'production') throw new Error('PAINEL_LIMITE_SEGREDO não definida')
+    return { painelLimiteSegredo: randomBytes(32), painelLimiteSegredoAleatorio: true }
+  }
+  const segredo = /^[A-Za-z0-9_-]+$/.test(valor) ? Buffer.from(valor, 'base64url') : null
+  if (!segredo || segredo.length < 32) {
+    throw new Error('PAINEL_LIMITE_SEGREDO inválida: use ao menos 32 bytes em base64url')
+  }
+  return { painelLimiteSegredo: segredo, painelLimiteSegredoAleatorio: false }
+}
+
 function lerPainel(env, nodeEnv, corsOrigens) {
   const painelHabilitado = lerPainelHabilitado(env, nodeEnv)
   const painelOrigens = lerOrigens(env, 'PAINEL_ORIGENS')
   if (!painelOrigens.every((origem) => corsOrigens.includes(origem))) {
     throw new Error('PAINEL_ORIGENS inválida: cada origem deve estar também em CORS_ORIGENS')
   }
-  return { painelHabilitado, painelOrigens }
+  return {
+    painelHabilitado,
+    painelOrigens,
+    ...(painelHabilitado ? lerPainelLimiteSegredo(env, nodeEnv) : {})
+  }
 }
 
 // Configuração da API. `REDIS_URL` é opcional: sem ela não há fila, rota de exemplo de job
 // nem sessão do painel (503). A API ainda não usa o Redis em produção: o painel (CIT-70),
-// único uso lá, fica recusado até o limitador de tentativas; o webhook do Asaas (CIT-64) só
-// grava no banco, e quem enfileira é o worker. Não lê Telegram. `termosMinuta` e
+// único uso lá, fica recusado até a liberação dele em produção; o webhook do Asaas (CIT-64)
+// só grava no banco, e quem enfileira é o worker. Não lê Telegram. `termosMinuta` e
 // `privacidadeProvisoria` são injetáveis para os testes (padrão: as constantes de
 // pedidos/aceite.js).
 export function carregarConfig(
