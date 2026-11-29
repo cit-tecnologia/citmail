@@ -2,8 +2,12 @@
 // GET /api/painel/sessao. Registradas só com `PAINEL_HABILITADO` (app.js). Sem sessões
 // (fora de produção sem `REDIS_URL`) ou com o Redis fora, 503 antes do banco e do hash.
 // Toda resposta leva `Cache-Control: no-store`.
+// Limite de tentativas do login (CIT-78, ADR 0013): `Origin` → schema → Redis pronto
+// (sessões e limitador) → limite por IP → limite por e-mail (falhas; o sucesso apaga) →
+// banco → Argon2. O 429 sai antes do banco e do hash.
 import { registrarAuditoria } from '../auditoria/servico.js'
 import { buscarContaParaLogin, buscarContaPorId } from '../contas/repositorio.js'
+import { consumirNaRota, EMAIL_ASCII, LIMITES, responderLimite, resposta429 } from './limitador.js'
 import { HASH_FALSO, hashPadrao } from './senha.js'
 
 export const COOKIE_SESSAO = '__Host-citmail_sessao'
@@ -22,7 +26,7 @@ const corpoLogin = {
   additionalProperties: false,
   required: ['email', 'senha'],
   properties: {
-    email: { type: 'string', minLength: 3, maxLength: 254 },
+    email: EMAIL_ASCII,
     senha: { type: 'string', minLength: 1, maxLength: 1024 }
   }
 }
@@ -76,7 +80,7 @@ export function criarExigirSessao({ sessoes, banco }) {
   }
 }
 
-export default async function rotasPainel(app, { origens, sessoes, hash = hashPadrao, auditoria }) {
+export default async function rotasPainel(app, { origens, sessoes, limitador, hash = hashPadrao, auditoria }) {
   const registrar = auditoria ?? ((dados) => registrarAuditoria(app.banco, dados))
 
   app.addHook('onSend', async (request, reply) => {
@@ -113,18 +117,47 @@ export default async function rotasPainel(app, { origens, sessoes, hash = hashPa
     }).then(() => reply.code(401).send({ erro: 'credenciais_invalidas' }))
   }
 
+  // Transição para o bloqueio (5ª falha do e-mail na janela): quem bloqueia é o servidor
+  // (autor `sistema`), em qualquer estado da conta. Sem conta, não há alvo: só o log.
+  function auditarBloqueio(request, conta) {
+    if (!conta) {
+      request.log.info('bloqueio sem conta')
+      return Promise.resolve()
+    }
+    return auditar(request, {
+      autor: { tipo: 'sistema', id: null },
+      acao: 'conta_bloqueada',
+      alvo: { tipo: 'conta', id: conta.id },
+      resultado: 'sucesso',
+      detalhes: { motivo: 'tentativas' }
+    })
+  }
+
   app.post('/painel/login', {
     onRequest: exigirOrigem,
-    schema: { body: corpoLogin, response: { 401: respostaErro, 403: respostaErro, 503: respostaErro } }
+    schema: {
+      body: corpoLogin,
+      response: { 401: respostaErro, 403: respostaErro, 429: resposta429, 503: respostaErro }
+    }
   }, async (request, reply) => {
-    if (!sessoes?.pronto()) return indisponivel(reply)
+    if (!sessoes?.pronto() || !limitador?.pronto()) return indisponivel(reply)
     const { email, senha } = request.body
+    // A tentativa conta ao entrar (reserva da vaga): limite exato com tentativas concorrentes.
+    const consumo = await consumirNaRota({ limitador, request, reply, rota: 'login', email })
+    if (!consumo) return reply
+    if (consumo.excedida) {
+      request.log.info({ rota: 'login', tipo: 'email' }, 'limite de tentativas excedido')
+      return responderLimite(reply, consumo.excedida.pttl)
+    }
     const conta = await buscarContaParaLogin(app.banco, email)
     const podeEntrar = conta?.estado === 'ativa' && typeof conta.senha_hash === 'string'
     // Sempre uma verificação: e-mail inexistente e conta sem login usam o hash falso, e o
     // resultado dessa verificação é ignorado de propósito (só iguala o tempo de resposta).
     const confere = await hash.verificar(podeEntrar ? conta.senha_hash : HASH_FALSO, senha)
-    if (!podeEntrar || !confere) return falhaDeLogin(request, reply, { motivo: 'credenciais' })
+    if (!podeEntrar || !confere) {
+      if (consumo.contagens[1] === LIMITES.login.email) await auditarBloqueio(request, conta)
+      return falhaDeLogin(request, reply, { motivo: 'credenciais' })
+    }
 
     let id
     try {
@@ -148,6 +181,12 @@ export default async function rotasPainel(app, { origens, sessoes, hash = hashPa
       await sessoes.limparConjunto(conta.id)
     } catch (erro) {
       request.log.warn({ codigo: erro.code ?? erro.name }, 'falha ao limpar as sessões vencidas da conta')
+    }
+    // O sucesso zera as falhas do e-mail; a falha da remoção vai ao log e não derruba o login.
+    try {
+      await limitador.limpar('login', 'email', email)
+    } catch (erro) {
+      request.log.warn({ codigo: erro.code ?? erro.name }, 'falha ao limpar o limite de tentativas')
     }
 
     await auditar(request, {
