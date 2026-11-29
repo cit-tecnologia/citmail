@@ -16,6 +16,15 @@ const REQUISICAO_TIMEOUT_MS = 15000;
 const REGRA_SENHA = 'Use de 12 a 128 caracteres, diferente do seu e-mail.';
 const SENHA_MIN = 12;
 const SENHA_MAX = 128;
+const MSG_ERRO = 'Não conseguimos falar com o servidor agora. Tente novamente em instantes.';
+
+// 429 { erro: 'muitas_tentativas', esperaSegundos } (CIT-78): minutos arredondados para cima; corpo fora do formato,
+// "alguns minutos". Cópia em assets/login.js: as duas mudam juntas.
+function mensagemLimite(espera) {
+  if (!Number.isInteger(espera) || espera < 1 || espera > 3600) return 'Muitas tentativas. Tente de novo em alguns minutos.';
+  const minutos = Math.max(1, Math.ceil(espera / 60));
+  return `Muitas tentativas. Tente de novo em ${minutos} ${minutos === 1 ? 'minuto' : 'minutos'}.`;
+}
 
 function origemApi() {
   return Object.prototype.hasOwnProperty.call(ORIGENS_API, location.origin) ? ORIGENS_API[location.origin] : null;
@@ -36,7 +45,8 @@ function linkInvalido() {
   mostrarEstado('linkInvalido');
 }
 
-// POST na API com o token no corpo; devolve { status, dados }. Status 0 = rede ou prazo.
+// POST na API com o token no corpo; devolve { status, dados }. Status 0 = rede ou prazo. Corpo lido no 200 e no 429
+// (vazio ou não JSON → dados null).
 async function postar(rota, corpo) {
   const controlador = new AbortController();
   // setTimeout + abort (e não AbortSignal.timeout) para o page.clock dos testes controlar o prazo.
@@ -54,7 +64,13 @@ async function postar(rota, corpo) {
       signal: controlador.signal,
     });
     status = r.status;
-    dados = status === 200 ? await r.json().catch(() => null) : null;
+    if (status === 200 || status === 429) {
+      try {
+        dados = await r.json();
+      } catch {
+        dados = null;
+      }
+    }
   } catch {
     status = 0;
   } finally {
@@ -63,14 +79,19 @@ async function postar(rota, corpo) {
   return { status, dados };
 }
 
-// 200 { tipo } → formulário; 410 → link inválido; demais respostas e rede → erro com "Tentar novamente".
+// 200 { tipo } → formulário; 410 → link inválido; 429 → erro com a espera (CIT-78); demais respostas e rede → erro
+// padrão. As duas últimas com "Tentar novamente".
 async function validar() {
   if (!token) { linkInvalido(); return; }
   mostrarEstado('definirCarregando');
   const { status, dados } = await postar('validar', { token });
   if (!token) return;   // a página foi abandonada/invalidada enquanto validava
   if (status === 410) { linkInvalido(); return; }
-  if (status !== 200) { mostrarEstado('definirErro'); return; }
+  if (status !== 200) {
+    el('definirErroMsg').textContent = status === 429 ? mensagemLimite(dados?.esperaSegundos) : MSG_ERRO;
+    mostrarEstado('definirErro');
+    return;
+  }
   el('definirTitulo').textContent = dados?.tipo === 'redefinicao' ? 'Redefina sua senha' : 'Defina sua senha';
   mostrarEstado('definirForm');
   restaurarBotao();
@@ -114,7 +135,14 @@ async function definir(e) {
   enviando = true;
   el('btnDefinir').disabled = true;
   el('btnDefinirLabel').textContent = 'Salvando…';
-  const { status } = await postar('definir', { token, senha });
+  const { status, dados } = await postar('definir', { token, senha });
+  // 429 (CIT-78): o formulário fica, com o aviso acima do botão e o token em memória; qualquer outra resposta o esconde.
+  el('definirAviso').classList.toggle('visible', status === 429);
+  if (status === 429) {
+    el('definirAvisoMsg').textContent = mensagemLimite(dados?.esperaSegundos);
+    restaurarBotao();
+    return;
+  }
   if (status === 204) {
     // Sem login automático (Decisão 7): zera o token e as senhas antes de sair.
     token = null;
@@ -135,6 +163,7 @@ async function definir(e) {
   restaurarBotao();
   if (status === 400) { erroPolitica(); return; }
   if (status === 410) { linkInvalido(); return; }
+  el('definirErroMsg').textContent = MSG_ERRO;
   mostrarEstado('definirErro');
 }
 

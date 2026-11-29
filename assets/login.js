@@ -22,6 +22,25 @@ const LOGIN_TIMEOUT_MS = 15000;
 const MSG_CREDENCIAIS = 'E-mail ou senha incorretos.';
 const MSG_INDISPONIVEL = 'Não foi possível entrar agora. Tente novamente em instantes.';
 const MSG_ESQUECI = 'Se houver uma conta com este e-mail, enviaremos um link em instantes.';
+const MSG_ESQUECI_FALHA = 'Não foi possível enviar agora. Tente novamente em instantes.';
+
+// 429 { erro: 'muitas_tentativas', esperaSegundos } (CIT-78): minutos arredondados para cima; corpo fora do formato,
+// "alguns minutos". Cópia em assets/definir-senha.js: as duas mudam juntas.
+function mensagemLimite(espera) {
+  if (!Number.isInteger(espera) || espera < 1 || espera > 3600) return 'Muitas tentativas. Tente de novo em alguns minutos.';
+  const minutos = Math.max(1, Math.ceil(espera / 60));
+  return `Muitas tentativas. Tente de novo em ${minutos} ${minutos === 1 ? 'minuto' : 'minutos'}.`;
+}
+
+// Lê esperaSegundos do corpo do 429; corpo vazio ou não JSON → undefined.
+async function lerEspera(r) {
+  if (r.status !== 429) return undefined;
+  try {
+    return (await r.json())?.esperaSegundos;
+  } catch {
+    return undefined;
+  }
+}
 
 function origemApi() {
   return Object.prototype.hasOwnProperty.call(ORIGENS_API, location.origin) ? ORIGENS_API[location.origin] : null;
@@ -43,13 +62,14 @@ function restaurarBotao() {
   setIcon(document.getElementById('btnIcon'), 'log-in');
 }
 
-// POST /api/painel/login (ADR 0008): 204 com o cookie de sessão; 401 genérico; demais respostas e rede, mensagem de
-// indisponibilidade.
+// POST /api/painel/login (ADR 0008): 204 com o cookie de sessão; 401 genérico; 429 com a espera (CIT-78); demais
+// respostas e rede, mensagem de indisponibilidade. Devolve { status, espera }.
 async function entrar(email, senha) {
   const controlador = new AbortController();
   // setTimeout + abort (e não AbortSignal.timeout) para o page.clock dos testes controlar o prazo.
   const prazo = setTimeout(() => controlador.abort(), LOGIN_TIMEOUT_MS);
   let status = 0;
+  let espera;
   try {
     const r = await fetch(`${origem}/api/painel/login`, {
       method: 'POST',
@@ -60,12 +80,13 @@ async function entrar(email, senha) {
       signal: controlador.signal,
     });
     status = r.status;
+    espera = await lerEspera(r);
   } catch {
     status = 0;
   } finally {
     clearTimeout(prazo);
   }
-  return status;
+  return { status, espera };
 }
 
 async function handleLogin(e) {
@@ -105,15 +126,15 @@ async function handleLogin(e) {
   spinner.className = 'spinner';
   btn.insertBefore(spinner, label);
 
-  const status = await entrar(email, pass);
+  const { status, espera } = await entrar(email, pass);
   if (status === 204) {
     location.replace('painel.html');
     return;
   }
   entrando = false;
   restaurarBotao();
-  if (status === 401) {
-    mostrarErroLogin(MSG_CREDENCIAIS);
+  if (status === 401 || status === 429) {
+    mostrarErroLogin(status === 401 ? MSG_CREDENCIAIS : mensagemLimite(espera));
     document.getElementById('fPassword').value = '';
     document.getElementById('fPassword').focus();
   } else {
@@ -156,12 +177,13 @@ function mostrarToastEsqueci() {
   setTimeout(() => { note.style.opacity='0'; note.style.transition='opacity .3s'; setTimeout(()=>note.remove(),300); }, 4000);
 }
 
-// POST /api/painel/senha/esqueci (ADR 0008; CIT-71): 202 sem corpo para qualquer e-mail; demais respostas e rede, erro
-// no modal.
+// POST /api/painel/senha/esqueci (ADR 0008; CIT-71): 202 sem corpo para qualquer e-mail; 429 (limite por IP, CIT-78)
+// com a espera; demais respostas e rede, erro no modal. Devolve { status, espera }.
 async function pedirLink(email) {
   const controlador = new AbortController();
   const prazo = setTimeout(() => controlador.abort(), LOGIN_TIMEOUT_MS);
   let status = 0;
+  let espera;
   try {
     const r = await fetch(`${origem}/api/painel/senha/esqueci`, {
       method: 'POST',
@@ -173,12 +195,13 @@ async function pedirLink(email) {
       signal: controlador.signal,
     });
     status = r.status;
+    espera = await lerEspera(r);
   } catch {
     status = 0;
   } finally {
     clearTimeout(prazo);
   }
-  return status;
+  return { status, espera };
 }
 
 let pedindoLink = false;
@@ -194,13 +217,14 @@ async function sendForgot() {
   pedindoLink = true;
   const botao = document.querySelector('[data-login-acao="enviar"]');
   botao.disabled = true;
-  const status = await pedirLink(email);
+  const { status, espera } = await pedirLink(email);
   pedindoLink = false;
   botao.disabled = false;
   if (status === 202) {
     closeForgot();
     mostrarToastEsqueci();
   } else {
+    document.getElementById('forgotErroMsg').textContent = status === 429 ? mensagemLimite(espera) : MSG_ESQUECI_FALHA;
     document.getElementById('forgotErro').classList.add('visible');
   }
 }
