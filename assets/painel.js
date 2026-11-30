@@ -17,12 +17,25 @@ function origemApi() {
   return Object.prototype.hasOwnProperty.call(ORIGENS_API, location.origin) ? ORIGENS_API[location.origin] : null;
 }
 
+// Regra da URL de fatura do Asaas. Cópia de api/src/pedidos/fatura.js, assets/checkout.js e assets/pedido.js (paridade
+// por teste, api/test/fatura-paridade.test.js): as quatro mudam juntas.
+const HOSTS_FATURA = Object.freeze(['www.asaas.com', 'sandbox.asaas.com']);
+
+function urlFaturaSegura(url) {
+  if (typeof url !== 'string') return null;
+  let u;
+  try { u = new URL(url); } catch { return null; }
+  if (u.protocol !== 'https:' || !HOSTS_FATURA.includes(u.hostname) || u.port !== '' || u.username !== '' || u.password !== '') return null;
+  return u.href;
+}
+
 const origem = origemApi();
 if (!origem) location.replace('login.html');
 
 /* ── NAVIGATION ── */
 const SECTION_TITLES = {
   dashboard: 'Dashboard',
+  financeiro: 'Financeiro',
 };
 
 function navigate(id) {
@@ -33,6 +46,7 @@ function navigate(id) {
   const navItem = document.querySelector(`.nav-item[data-section="${id}"]`);
   if (navItem) navItem.classList.add('active');
   document.getElementById('topbarTitle').textContent = SECTION_TITLES[id] || id;
+  if (id === 'financeiro' && !faturasCarregadas) carregarFaturas();
   closeSidebar();
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
@@ -79,8 +93,8 @@ function preencherUsuario(email) {
   document.getElementById('topbarAvatar').textContent = inicial;
 }
 
-// Esconde o painel e apaga o e-mail e o resumo: estado de antes de GET /sessao responder 200. A geração sobe para
-// a resposta de uma consulta do resumo ainda pendente ser descartada (corrida e bfcache).
+// Esconde o painel e apaga o e-mail, o resumo e as faturas: estado de antes de GET /sessao responder 200. As gerações
+// sobem para a resposta de uma consulta ainda pendente ser descartada (corrida e bfcache).
 function ocultarPainel() {
   document.body.classList.add('sessao-pendente');
   preencherUsuario('');
@@ -89,6 +103,12 @@ function ocultarPainel() {
   document.getElementById('btnResumoTentar').disabled = false;
   limparResumo();
   document.getElementById('resumoErro').hidden = true;
+  geracaoFaturas++;
+  consultandoFaturas = false;
+  faturasCarregadas = false;
+  document.getElementById('faturasTentar').disabled = false;
+  limparFaturas();
+  document.getElementById('faturasIndisponivel').hidden = true;
 }
 
 // setTimeout + abort (e não AbortSignal.timeout) para o page.clock dos testes controlar o prazo.
@@ -123,6 +143,8 @@ async function carregarSessao() {
     preencherUsuario(dados.email);
     document.body.classList.remove('sessao-pendente');
     carregarResumo();
+    // bfcache: a seção Financeiro aberta na volta recarrega as faturas apagadas no pagehide.
+    if (document.getElementById('sec-financeiro').classList.contains('active')) carregarFaturas();
     return;
   }
   if (status === 401) {
@@ -207,8 +229,8 @@ function pintarAlerta(estado, dominio) {
   let acao = cfg.acao;
   let nota = null;
   if (estado === 'dominio_pendente') {
-    const url = dominio && typeof dominio.fatura_dominio_url === 'string' ? dominio.fatura_dominio_url : '';
-    if (/^https:\/\//.test(url)) acao = { texto: 'Pagar o domínio', href: url, externo: true };
+    const url = urlFaturaSegura(dominio ? dominio.fatura_dominio_url : null);
+    if (url) acao = { texto: 'Pagar o domínio', href: url, externo: true };
     else nota = 'A fatura do domínio foi enviada por e-mail.';
   }
   const lugar = document.getElementById('alertaEstadoAcaoLugar');
@@ -335,6 +357,147 @@ async function carregarResumo() {
   document.getElementById('resumoErro').hidden = false;
 }
 
+/* ── FATURAS (CIT-86) ── */
+const MSG_FATURAS_FALHA = 'Não foi possível consultar as faturas agora.';
+const ROTULOS_ESTADO_FATURA = Object.freeze({
+  paga: 'Paga',
+  pendente: 'Pendente',
+  vencida: 'Vencida',
+  estornada: 'Estornada',
+  em_processamento: 'Em processamento',
+});
+const ESTADOS_PAGAVEIS = new Set(['pendente', 'vencida']);
+
+let geracaoFaturas = 0;
+let consultandoFaturas = false;
+let faturasCarregadas = false;   // uma carga por exibição do painel; "Tentar novamente" recarrega
+
+// Apaga a lista e as notas: a cópia do bfcache não guarda dados do cliente.
+function limparFaturas() {
+  document.getElementById('faturasLista').textContent = '';
+  ['faturasLista', 'faturasCabecalho', 'faturasCarregando', 'faturasVazia', 'faturasExcesso', 'faturasMaisAntigas'].forEach(id => {
+    document.getElementById(id).hidden = true;
+  });
+}
+
+function campoFatura(rotulo, campo, texto) {
+  const div = document.createElement('div');
+  div.className = 'fatura-campo';
+  const r = document.createElement('span');
+  r.className = 'fatura-rotulo';
+  r.textContent = rotulo;
+  const v = document.createElement('span');
+  v.className = 'fatura-valor';
+  v.dataset.campo = campo;
+  v.textContent = texto;
+  div.append(r, v);
+  return div;
+}
+
+function linkFatura(classe, texto, url) {
+  const a = document.createElement('a');
+  a.className = `btn fatura-acao ${classe}`;
+  a.href = url;
+  a.target = '_blank';
+  a.rel = 'noopener noreferrer';
+  a.textContent = texto;
+  return a;
+}
+
+// Item fora do formato → null (ignorado). Tudo por textContent; link só com estado pagável/pago e URL aprovada.
+function criarItemFatura(f) {
+  if (!f || typeof f !== 'object') return null;
+  const emissao = formatarData(f.emissao);
+  const vencimento = formatarData(f.vencimento);
+  if (!emissao || !vencimento || typeof f.descricao !== 'string' || f.descricao === ''
+    || !inteiroNaoNegativo(f.valor_centavos) || !Object.prototype.hasOwnProperty.call(ROTULOS_ESTADO_FATURA, f.estado)) return null;
+
+  const li = document.createElement('li');
+  li.className = 'fatura-item';
+  li.append(
+    campoFatura('Emissão', 'data', emissao),
+    campoFatura('Descrição', 'descricao', f.descricao),
+    campoFatura('Valor', 'valor', formatarReais(f.valor_centavos)),
+    campoFatura('Vencimento', 'vencimento', vencimento),
+  );
+
+  const estado = campoFatura('Estado', 'estado', ROTULOS_ESTADO_FATURA[f.estado]);
+  const status = estado.querySelector('[data-campo="estado"]');
+  status.classList.add('fatura-status', `is-${f.estado}`);
+  const pagoEm = f.estado === 'paga' ? formatarData(f.pago_em) : null;
+  if (pagoEm) {
+    const nota = document.createElement('span');
+    nota.className = 'fatura-pago-em';
+    nota.dataset.campo = 'pago-em';
+    nota.textContent = `Paga em ${pagoEm}`;
+    estado.appendChild(nota);
+  }
+  li.appendChild(estado);
+
+  const acoes = document.createElement('div');
+  acoes.className = 'fatura-acoes';
+  if (ESTADOS_PAGAVEIS.has(f.estado)) {
+    const pagar = urlFaturaSegura(f.pagar_url);
+    const boleto = urlFaturaSegura(f.boleto_url);
+    if (pagar) acoes.appendChild(linkFatura('fatura-pagar', 'Pagar', pagar));
+    if (boleto) acoes.appendChild(linkFatura('fatura-boleto', 'Boleto', boleto));
+  } else if (f.estado === 'paga') {
+    const comprovante = urlFaturaSegura(f.comprovante_url);
+    if (comprovante) acoes.appendChild(linkFatura('fatura-comprovante', 'Comprovante', comprovante));
+  }
+  li.appendChild(acoes);
+  return li;
+}
+
+function pintarFaturas(d) {
+  if (d.excesso === true) {
+    document.getElementById('faturasExcesso').hidden = false;
+    return;
+  }
+  const lista = document.getElementById('faturasLista');
+  d.faturas.forEach(f => {
+    const li = criarItemFatura(f);
+    if (li) lista.appendChild(li);
+  });
+  const vazia = lista.children.length === 0;
+  document.getElementById('faturasVazia').hidden = !vazia;
+  lista.hidden = vazia;
+  document.getElementById('faturasCabecalho').hidden = vazia;
+  document.getElementById('faturasMaisAntigas').hidden = d.ha_mais_antigas !== true;
+}
+
+// GET /api/painel/faturas, só ao abrir a seção Financeiro: 200 pinta a lista; 401 volta ao login; demais respostas e
+// rede, #faturasIndisponivel sem afetar o dashboard. Resposta de geração antiga é descartada.
+async function carregarFaturas() {
+  if (consultandoFaturas) return;
+  consultandoFaturas = true;
+  faturasCarregadas = true;
+  const geracao = ++geracaoFaturas;
+  const btn = document.getElementById('faturasTentar');
+  const erro = document.getElementById('faturasIndisponivel');
+  btn.disabled = true;
+  limparFaturas();
+  document.getElementById('faturasCarregando').hidden = !erro.hidden;
+  const { status, dados } = await chamarApi('/api/painel/faturas', { method: 'GET' });
+  if (geracao !== geracaoFaturas) return;
+  consultandoFaturas = false;
+  btn.disabled = false;
+  document.getElementById('faturasCarregando').hidden = true;
+  if (status === 200 && dados && typeof dados === 'object' && Array.isArray(dados.faturas)) {
+    erro.hidden = true;
+    document.getElementById('faturasErroMsg').textContent = MSG_FATURAS_FALHA;
+    pintarFaturas(dados);
+    return;
+  }
+  if (status === 401) {
+    ocultarPainel();
+    location.replace('login.html');
+    return;
+  }
+  document.getElementById('faturasErroMsg').textContent = status === 429 ? mensagemLimite(dados?.esperaSegundos) : MSG_FATURAS_FALHA;
+  erro.hidden = false;
+}
+
 // POST /api/painel/logout: 204 volta ao login; 403, 5xx ou rede mantêm o painel com um aviso.
 let saindo = false;
 async function sair() {
@@ -368,10 +531,11 @@ document.getElementById('sidebarBackdrop').addEventListener('click', () => close
 document.getElementById('btnSair').addEventListener('click', () => sair());
 document.getElementById('btnPainelTentar').addEventListener('click', () => carregarSessao());
 document.getElementById('btnResumoTentar').addEventListener('click', () => carregarResumo());
+document.getElementById('faturasTentar').addEventListener('click', () => carregarFaturas());
 
 if (origem) {
   carregarSessao();
-  // bfcache: a cópia guardada sai sem o e-mail nem o resumo e, ao voltar, a sessão é consultada de novo.
+  // bfcache: a cópia guardada sai sem o e-mail, o resumo nem as faturas e, ao voltar, a sessão é consultada de novo.
   // (consultandoSessao volta a false para o pageshow reconsultar mesmo com o fetch da ida ainda pendente)
   window.addEventListener('pagehide', () => { consultandoSessao = false; ocultarPainel(); });
   window.addEventListener('pageshow', e => {
