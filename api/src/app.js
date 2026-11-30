@@ -36,11 +36,13 @@ function construirValidador(externos, opcoesAjv) {
   return (rota) => (rota.httpPart === 'body' ? semCoercao : comCoercao)(rota)
 }
 
-// `asaas`: adaptador injetado (testes), com prioridade sobre o criado pela chave.
+// `asaas`: adaptador injetado (testes), com prioridade sobre o criado pela chave; usado
+// pelos pedidos e pelo resumo do painel (CIT-73).
 // `pedidos`: opções do serviço de pedidos para os testes (`agora`, `versaoTabela`,
 // `versaoTermos`, `versaoPrivacidade`, `prazoPedidoMs`, `prazoCriandoMs`).
 // `painel` (CIT-70, testes): `sessoes` (de `criarSessoes`, de quem a criou), `limitador`
-// (CIT-78, de `criarLimitador`, de quem o criou), `agora`,
+// (CIT-78, de `criarLimitador`, de quem o criou), `agora`, `faturaTimeoutMs` (CIT-73,
+// prazo das consultas da fatura do resumo; padrão 5000),
 // `hash` (`{ verificar, gerar }`) e `auditoria` (função no lugar de `registrarAuditoria`);
 // da senha por link (CIT-71): `filas` (de quem as criou), `antesDeConsumir` e
 // `auditoriaSenha` (`(cliente, dados)`, no lugar de `registrarAuditoria` na transação).
@@ -107,6 +109,13 @@ export function construirApp(config, { pool, logStream, filas, asaas, pedidos, p
     }
   })
 
+  // Um adaptador só, para pedidos e painel. Sem adaptador nem chave (fora de produção), a
+  // criação do pedido responde 503 e o resumo do painel sai com a fatura indisponível.
+  const asaasTimeoutMs = config.asaasTimeoutMs ?? 10000
+  const adaptador = asaas ?? (config.asaasApiKey
+    ? criarClienteAsaas({ baseUrl: config.asaasBaseUrl, apiKey: config.asaasApiKey, timeoutMs: asaasTimeoutMs })
+    : undefined)
+
   registrarErros(app)
   app.register(rotasSaude, { prefix: '/api' })
   app.register(rotasPrecos, { prefix: '/api' })
@@ -117,10 +126,6 @@ export function construirApp(config, { pool, logStream, filas, asaas, pedidos, p
   if (config.pedidosHabilitado ?? config.nodeEnv !== 'production') {
     // CIT-62: `TERMOS_MINUTA_ACEITA=true` liberou a produção com aceite provisório (só homologação).
     if (config.aceiteLiberado) app.log.warn('aceite liberado com termos em minuta ou política provisória')
-    const asaasTimeoutMs = config.asaasTimeoutMs ?? 10000
-    const adaptador = asaas ?? (config.asaasApiKey
-      ? criarClienteAsaas({ baseUrl: config.asaasBaseUrl, apiKey: config.asaasApiKey, timeoutMs: asaasTimeoutMs })
-      : undefined)
     app.register(rotasPedidos, { prefix: '/api', asaas: adaptador, asaasTimeoutMs, ...pedidos })
   }
   // ADR 0015 (CIT-64): mesmo padrão da rota de pedidos; desligada, não é registrada (404).
@@ -184,7 +189,9 @@ export function construirApp(config, { pool, logStream, filas, asaas, pedidos, p
       sessoes,
       limitador,
       hash: painel.hash,
-      auditoria: painel.auditoria
+      auditoria: painel.auditoria,
+      asaas: adaptador,
+      faturaTimeoutMs: painel.faturaTimeoutMs
     })
     app.register(rotasSenha, {
       prefix: '/api',

@@ -25,6 +25,9 @@ export const CONTRA_SITE_PUBLICADO = !!process.env.CITMAIL_BASE_URL;
  * @property {number} esperaSegundos   CIT-78: `esperaSegundos` do corpo de qualquer 429 (padrão 840 = 14 min)
  * @property {null|'invalido'} [corpo429]  CIT-78: corpo do 429; null = vazio, 'invalido' = texto que não é JSON; omitido = { erro: 'muitas_tentativas', esperaSegundos }
  * @property {number} [atrasoSessao]   atraso (ms) da resposta de GET /sessao, para o painel ter tempo de (não) pintar
+ * @property {number|'abort'} resumo   CIT-73: resposta de GET /api/painel/resumo (padrão 200 com `corpoResumo`)
+ * @property {any} corpoResumo         CIT-73: corpo do 200 de /resumo (padrão: `RESUMO_PADRAO`)
+ * @property {number} [atrasoResumo]   CIT-73: atraso (ms) da resposta de GET /resumo (cartões ficam ocultos até ela)
  * @property {{ rota: string, metodo: string, corpo: any }[]} reqs  requisições recebidas, em ordem
  */
 
@@ -33,8 +36,18 @@ const CORPO_ERRO = {
   login: { 401: { erro: 'credenciais_invalidas' }, 403: { erro: 'origem_recusada' }, 503: { erro: 'sessao_indisponivel' } },
   logout: { 403: { erro: 'origem_recusada' }, 503: { erro: 'sessao_indisponivel' } },
   esqueci: { 400: { erro: 'requisicao_invalida' }, 403: { erro: 'origem_recusada' }, 503: { erro: 'sessao_indisponivel' } },
+  resumo: { 401: { erro: 'sem_sessao' }, 503: { erro: 'resumo_indisponivel' } },
   validar: { 400: { erro: 'requisicao_invalida' }, 403: { erro: 'origem_recusada' }, 410: { erro: 'link_invalido' }, 503: { erro: 'sessao_indisponivel' } },
   definir: { 400: { erro: 'senha_fora_da_politica' }, 403: { erro: 'origem_recusada' }, 410: { erro: 'link_invalido' }, 503: { erro: 'sessao_indisponivel' } },
+};
+
+/** CIT-73: corpo padrão de GET /api/painel/resumo (cliente ativo; fatura somada de contas e domínios). */
+export const RESUMO_PADRAO = {
+  estado: 'ativa',
+  dominio: { principal: 'exemplo-a.com.br', extras: 1, vencimento: null },
+  contas: { '5gb': { contratadas: 2, em_uso: null }, '25gb': { contratadas: 1, em_uso: null }, '50gb': { contratadas: 0, em_uso: null } },
+  addons: [{ chave: 'talk', quantidade: 3 }, { chave: 'skybox', plano: '1tb', quantidade: 1 }],
+  fatura: { disponivel: true, valor_centavos: 11100, vencimento: '2026-12-10', status: 'pendente' },
 };
 
 /**
@@ -63,7 +76,7 @@ function responder(route, status, corpo, limite) {
  */
 export async function mockarPainel(page, inicial = {}) {
   /** @type {EstadoPainel} */
-  const estado = { sessao: 401, login: 401, logout: 204, esqueci: 202, validar: 200, definir: 204, tipo: 'primeiro_acesso', email: EMAIL, esperaSegundos: 840, reqs: [], ...inicial };
+  const estado = { sessao: 401, login: 401, logout: 204, esqueci: 202, validar: 200, definir: 204, tipo: 'primeiro_acesso', email: EMAIL, esperaSegundos: 840, resumo: 200, corpoResumo: RESUMO_PADRAO, reqs: [], ...inicial };
   // CIT-78: 429 em qualquer rota (login, esqueci, validar, definir); corpo e espera vêm do estado, lidos na hora da resposta
   const resp = (route, status, corpo) => responder(route, status, corpo, estado);
   const registrar = (rota, req) => {
@@ -77,6 +90,14 @@ export async function mockarPainel(page, inicial = {}) {
     if (estado.atrasoSessao) await new Promise(resolve => setTimeout(resolve, estado.atrasoSessao));
     if (estado.sessao === 200) return resp(route, 200, { email: estado.email });
     return resp(route, estado.sessao, CORPO_ERRO.sessao[/** @type {number} */ (estado.sessao)]);
+  });
+  await page.route('**/api/painel/resumo', async route => {
+    registrar('resumo', route.request());
+    // resposta fixada na chegada do pedido: trocar o estado durante o atraso não muda a resposta já em voo
+    const { resumo: status, corpoResumo: corpo, atrasoResumo: atraso } = estado;
+    if (atraso) await new Promise(resolve => setTimeout(resolve, atraso));
+    if (status === 200) return resp(route, 200, corpo);
+    return resp(route, status, CORPO_ERRO.resumo[/** @type {number} */ (status)]);
   });
   await page.route('**/api/painel/login', route => {
     registrar('login', route.request());
@@ -105,7 +126,7 @@ export async function mockarPainel(page, inicial = {}) {
   return estado;
 }
 
-/** Quantas vezes a rota foi chamada. @param {EstadoPainel} estado @param {'sessao'|'login'|'logout'|'esqueci'|'validar'|'definir'} rota */
+/** Quantas vezes a rota foi chamada. @param {EstadoPainel} estado @param {'sessao'|'resumo'|'login'|'logout'|'esqueci'|'validar'|'definir'} rota */
 export const chamadas = (estado, rota) => estado.reqs.filter(r => r.rota === rota).length;
 
 /**
@@ -115,7 +136,7 @@ export const chamadas = (estado, rota) => estado.reqs.filter(r => r.rota === rot
  */
 export function descartarPainel(erros) {
   for (let i = erros.length - 1; i >= 0; i--) {
-    if (/\/api\/painel\/(sessao|login|logout|senha\/(esqueci|validar|definir))$/.test(erros[i].split(' ').slice(1).join(' '))) erros.splice(i, 1);
+    if (/\/api\/painel\/(sessao|resumo|login|logout|senha\/(esqueci|validar|definir))$/.test(erros[i].split(' ').slice(1).join(' '))) erros.splice(i, 1);
   }
 }
 

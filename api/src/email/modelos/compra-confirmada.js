@@ -1,4 +1,5 @@
 import { html, texto } from '../html.js'
+import { ESTADOS_PAGOS, ROTULOS_ADDONS, ROTULOS_CONTAS, ROTULOS_SKYBOX } from '../../pedidos/estados.js'
 
 // E-mail de compra confirmada (E7-H2; CIT-66), consumidor `email_compra_confirmada` do
 // evento `pedido_pago`. `refs = { pedidoId }`; destinatário (contato do pedido), itens,
@@ -9,21 +10,9 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 export const ASSUNTO_COMPRA_CONFIRMADA = 'Compra confirmada no CITMail'
 
-// Rótulos por chave do snapshot do pedido (chaves de `api/src/precos/tabela.js`; nomes de
-// exibição de `assets/checkout.js`). Chave sem rótulo: item omitido, nunca a chave crua.
-export const ROTULOS_CONTAS = Object.freeze({ '5gb': 'Conta 5 GB', '25gb': 'Conta 25 GB', '50gb': 'Conta 50 GB' })
-export const ROTULOS_ADDONS = Object.freeze({
-  talk: 'Talk',
-  backup90: 'Backup 90 dias',
-  backup365: 'Backup 365 dias',
-  grupoEmail: 'Grupo de E-mail'
-})
-export const ROTULOS_SKYBOX = Object.freeze({ '50gb': 'Skybox 50 GB', '100gb': 'Skybox 100 GB', '1tb': 'Skybox 1 TB' })
-
-// Depois do pagamento das contas. `falha_no_provisionamento` também: o pagamento foi feito.
-const ESTADOS_PAGOS = new Set([
-  'aguardando_pagamento_do_dominio', 'aguardando_registro_de_dominio', 'pago', 'ativo', 'falha_no_provisionamento'
-])
+// Rótulos e estados pagos em `pedidos/estados.js` (CIT-73); reexportados para quem já os
+// importa daqui.
+export { ROTULOS_ADDONS, ROTULOS_CONTAS, ROTULOS_SKYBOX }
 
 const BRL = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' })
 

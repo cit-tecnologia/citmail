@@ -33,9 +33,10 @@ export async function buscarContaParaLogin(executor, email) {
 }
 
 // Sessão do painel (CIT-70): e-mail, estado e data da senha (CIT-71) atuais da conta da sessão.
+// `cliente_id` (CIT-73): o dono dos dados do resumo vem daqui, nunca da sessão.
 export async function buscarContaPorId(executor, id) {
   const resultado = await executor.query(
-    'SELECT id, email, estado, senha_definida_em FROM conta_titular WHERE id = $1',
+    'SELECT id, cliente_id, email, estado, senha_definida_em FROM conta_titular WHERE id = $1',
     [id]
   )
   return resultado.rows[0] ?? null

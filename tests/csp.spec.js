@@ -255,10 +255,8 @@ test.describe('CSP — landing e checkout', { tag: '@CIT-49' }, () => {
 
 // CIT-70: login e painel só existem por inteiro no modo API (http://localhost:4200, com /api/painel/* mockado por
 // tests/painel-mock.js); no modo local o formulário fica oculto e o painel redireciona para o login.
-const SECTION_TITLES_PAINEL = {
-  dashboard: 'Dashboard', email: 'E-mail', financeiro: 'Financeiro', produtos: 'Meus Produtos',
-  marketplace: 'Marketplace', dns: 'DNS', configuracoes: 'Configurações', suporte: 'Suporte',
-};
+// CIT-73: o menu ficou só com o Dashboard (sem [data-ir-para]).
+const SECTION_TITLES_PAINEL = { dashboard: 'Dashboard' };
 /** Percorre os fluxos do login por clique, exceto o login válido (fica de fora porque zera window.__csp ao
  * navegar — ver CA3 "login + redirecionamento"). Exige o modo API (baseURL = BASE_API). Devolve o estado do mock. */
 async function percorrerLogin(page, estado) {
@@ -306,19 +304,18 @@ async function irParaSecao(page, secao, testInfo) {
   await page.locator(`.nav-item[data-section="${secao}"]`).click();
 }
 
-/** Percorre o painel com a sessão mockada (200): carga, menu e avatar. "Sair" fica por conta do chamador
+/** Percorre o painel com a sessão mockada (200): carga e menu. "Sair" fica por conta do chamador
  * (`sair()`), porque navega para o login e zera window.__csp. Exige o modo API (baseURL = BASE_API). */
 async function percorrerPainel(page, testInfo) {
   const estado = await mockarPainel(page, { sessao: 200 });
   await page.goto('painel.html', { waitUntil: 'networkidle' });
   await expect(page.locator('#painelEmail')).toHaveText(EMAIL);
 
-  for (const secao of ['email', 'financeiro', 'produtos', 'marketplace', 'dns', 'configuracoes', 'suporte', 'dashboard']) {
+  for (const secao of Object.keys(SECTION_TITLES_PAINEL)) {
     await irParaSecao(page, secao, testInfo);
     await expect(page.locator(`#sec-${secao}`)).toHaveClass(/active/);
+    await expect(page.locator('#topbarTitle')).toHaveText(SECTION_TITLES_PAINEL[secao]);
   }
-  await page.locator('#topbarAvatar').click();
-  await expect(page.locator('#sec-configuracoes')).toHaveClass(/active/);
   return estado;
 }
 
@@ -327,14 +324,6 @@ async function sair(page, testInfo) {
   if (testInfo?.project.name === 'mobile') await page.locator('#sidebarToggle').click();
   await page.locator('.sidebar-logout').click();
   await expect(page).toHaveURL(/\/login\.html$/);
-}
-
-async function listarIrPara(page) {
-  return page.evaluate(() => [...document.querySelectorAll('[data-ir-para]')].map((el, idx) => ({
-    idx,
-    destino: el.getAttribute('data-ir-para'),
-    secao: el.closest('.section')?.id?.replace(/^sec-/, '') || null,
-  })));
 }
 
 test.describe('CSP — login e painel', { tag: ['@CIT-158', '@CIT-70'] }, () => {
@@ -450,20 +439,11 @@ test.describe('CSP — login e painel', { tag: ['@CIT-158', '@CIT-70'] }, () => 
       test.skip(testInfo.project.name !== 'desktop', 'CA5 é desktop apenas');
     });
 
-    test('CIT-158 CA5 navegação: cada [data-ir-para] leva à seção certa', async ({ page, erros }) => {
+    test('CIT-73 CA5 navegação: o painel não tem [data-ir-para] (menu só com o Dashboard)', { tag: '@CIT-73' }, async ({ page, erros }) => {
       await mockarPainel(page, { sessao: 200 });
       await page.goto('painel.html', { waitUntil: 'networkidle' });
       await expect(page.locator('#painelEmail')).toHaveText(EMAIL);
-      const casos = await listarIrPara(page);
-      expect(casos.length, 'há ao menos um [data-ir-para]').toBeGreaterThan(0);
-
-      for (const c of casos) {
-        await test.step(`#${c.idx} -> ${c.destino}`, async () => {
-          if (c.secao) await page.locator(`.nav-item[data-section="${c.secao}"]`).click();
-          await page.locator('[data-ir-para]').nth(c.idx).click();
-          await expect(page.locator('#topbarTitle')).toHaveText(SECTION_TITLES_PAINEL[c.destino]);
-        });
-      }
+      await expect(page.locator('[data-ir-para]')).toHaveCount(0);
       descartarPainel(erros);
     });
 
@@ -534,7 +514,7 @@ test.describe('CSP — login e painel', { tag: ['@CIT-158', '@CIT-70'] }, () => 
       await expect(page.locator('#sidebar')).not.toHaveClass(/open/);
 
       await page.locator('#sidebarToggle').click();
-      await page.locator('.nav-item[data-section="email"]').click();
+      await page.locator('.nav-item[data-section="dashboard"]').click();
       await expect(page.locator('#sidebar')).not.toHaveClass(/open/);
       descartarPainel(erros);
     });

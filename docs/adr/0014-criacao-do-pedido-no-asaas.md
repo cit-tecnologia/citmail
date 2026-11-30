@@ -23,6 +23,7 @@ Premissas da API v3 do Asaas, adotadas e **a confirmar no sandbox (#57)**:
 - P6. Sem idempotência nativa; CNPJ alfanumérico aceito a partir de 07/2026.
 - P7. As listas podem trazer itens removidos com `deleted: true`.
 - P8. `customers` aceita `phone` (fixo) e `mobilePhone` (celular).
+- P9 (CIT-73). `GET /subscriptions/{id}/payments?status=<PENDING|OVERDUE>` filtra pelo status e a 1ª página traz as cobranças em aberto, com `value` (reais), `dueDate` (`AAAA-MM-DD`) e `status`. O adaptador (`proximaCobranca`) também filtra no cliente. Se o filtro não valer, a alternativa registrada é `GET /payments?customer=<asaas_cliente_id>&status=...`, uma chamada por status para o cliente inteiro, sem o teto de assinaturas do painel.
 
 ## Opções consideradas
 
@@ -127,3 +128,4 @@ Regras do fluxo:
 - 2026-11-23: aceite dos termos no pedido e trava da minuta em produção (CIT-62, decisões 11 e 12).
 - 2026-11-24: cliente da rota no checkout: regra da chave em três classes, estado ambíguo e allowlist do host da fatura no front (CIT-63, decisão 13).
 - 2026-11-24: revisão do CIT-63: o 1º 500 `interno` passa a ambíguo e o 2º seguido na mesma chave, a definitivo; 404 no estado ambíguo mantém o aviso; região viva única para os alertas do pedido.
+- 2026-11-29: premissa P9 (CIT-73): o resumo do painel lê as cobranças em aberto por assinatura (`proximaCobranca`), duas chamadas por assinatura (`OVERDUE` e `PENDING`), no máximo 4 assinaturas por carga, com prazo comum de 5 s, abort na 1ª falha e resultado tudo ou nada (sem fatura parcial, sem cache). Sem `invoiceUrl` no retorno (fica para a E5-H8). Pior caso até a confirmação na #57: "Nenhuma fatura em aberto." com fatura existente.

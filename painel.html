@@ -9,7 +9,7 @@
   <link rel="apple-touch-icon" sizes="180x180" href="assets/brand/apple-touch-icon.png" />
   <link rel="stylesheet" href="assets/fonts.css" />
   <link rel="stylesheet" href="assets/tokens.css" />
-  <link rel="stylesheet" href="assets/painel.css?v=2" />
+  <link rel="stylesheet" href="assets/painel.css?v=3" />
 </head>
 <body class="sessao-pendente">
 
@@ -28,31 +28,6 @@
     <div class="nav-section-label">Principal</div>
     <a class="nav-item active" data-section="dashboard">
       <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#layout-dashboard"></use></svg> Dashboard
-    </a>
-    <a class="nav-item" data-section="email">
-      <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#mail"></use></svg> E-mail
-    </a>
-
-    <div class="nav-section-label">Gestão</div>
-    <a class="nav-item" data-section="financeiro">
-      <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#file-text"></use></svg> Financeiro
-    </a>
-    <a class="nav-item" data-section="produtos">
-      <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#package"></use></svg> Meus Produtos
-    </a>
-    <a class="nav-item" data-section="marketplace">
-      <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#store"></use></svg> Marketplace
-    </a>
-    <a class="nav-item" data-section="dns">
-      <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#server"></use></svg> DNS
-    </a>
-
-    <div class="nav-section-label">Conta</div>
-    <a class="nav-item" data-section="configuracoes">
-      <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#sliders-horizontal"></use></svg> Configurações
-    </a>
-    <a class="nav-item" data-section="suporte">
-      <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#headset"></use></svg> Suporte
     </a>
   </nav>
 
@@ -81,7 +56,7 @@
     <img class="topbar-logo" src="assets/brand/citmail-horizontal-claro.png" alt="CITMail" width="133" height="30">
     <div class="topbar-title" id="topbarTitle">Dashboard</div>
     <div class="topbar-actions">
-      <div class="topbar-avatar" id="topbarAvatar" data-ir-para="configuracoes" aria-hidden="true"></div>
+      <div class="topbar-avatar" id="topbarAvatar" aria-hidden="true"></div>
     </div>
   </header>
 
@@ -95,102 +70,55 @@
         <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#circle-check"></use></svg>
         <span>Você entrou como <strong class="painel-email" id="painelEmail"></strong>.</span>
       </div>
-      <div class="empty-state">
-        <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#layout-dashboard"></use></svg>
-        <strong>Em breve</strong>
-        <p>Contas de e-mail, faturas, DNS e suporte aparecerão aqui nas próximas versões do painel.</p>
+      <div class="alert alert-error" id="resumoErro" role="alert" hidden>
+        <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#circle-x"></use></svg>
+        <span class="alerta-corpo">
+          <span id="resumoErroMsg">Não foi possível carregar o resumo agora.</span>
+          <button type="button" class="btn btn-primary" id="btnResumoTentar"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#refresh-cw"></use></svg> Tentar novamente</button>
+        </span>
       </div>
-    </section>
 
-    <section class="section" id="sec-email">
-      <div class="page-hdr">
-        <div class="page-hdr-left">
-          <h1>Contas de E-mail</h1>
-          <p>Caixas postais, aliases e configurações</p>
-        </div>
+      <div class="alert" id="alertaEstado" role="status" hidden>
+        <svg class="icon" aria-hidden="true"><use id="alertaEstadoIcone" href="assets/icons.svg#info"></use></svg>
+        <span class="alerta-corpo">
+          <span id="alertaEstadoTexto"></span>
+          <span id="alertaEstadoAcaoLugar"></span>
+        </span>
       </div>
-      <div class="empty-state">
-        <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#mail"></use></svg>
-        <strong>Em breve</strong>
-        <p>Esta área estará disponível nas próximas versões do painel.</p>
-      </div>
-    </section>
-    <section class="section" id="sec-financeiro">
-      <div class="page-hdr">
-        <div class="page-hdr-left">
-          <h1>Financeiro</h1>
-          <p>Faturas, assinaturas e formas de pagamento</p>
-        </div>
-      </div>
-      <div class="empty-state">
-        <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#file-text"></use></svg>
-        <strong>Em breve</strong>
-        <p>Esta área estará disponível nas próximas versões do painel.</p>
-      </div>
-    </section>
-    <section class="section" id="sec-produtos">
-      <div class="page-hdr">
-        <div class="page-hdr-left">
-          <h1>Meus Produtos</h1>
-          <p>Serviços contratados na CITMail</p>
-        </div>
-      </div>
-      <div class="empty-state">
-        <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#package"></use></svg>
-        <strong>Em breve</strong>
-        <p>Esta área estará disponível nas próximas versões do painel.</p>
-      </div>
-    </section>
-    <section class="section" id="sec-marketplace">
-      <div class="page-hdr">
-        <div class="page-hdr-left">
-          <h1>Marketplace</h1>
-          <p>Servidores, backup e DevOps</p>
-        </div>
-      </div>
-      <div class="empty-state">
-        <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#store"></use></svg>
-        <strong>Em breve</strong>
-        <p>Esta área estará disponível nas próximas versões do painel.</p>
-      </div>
-    </section>
-    <section class="section" id="sec-dns">
-      <div class="page-hdr">
-        <div class="page-hdr-left">
-          <h1>DNS</h1>
-          <p>Registros DNS dos seus domínios</p>
-        </div>
-      </div>
-      <div class="empty-state">
-        <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#server"></use></svg>
-        <strong>Em breve</strong>
-        <p>Esta área estará disponível nas próximas versões do painel.</p>
-      </div>
-    </section>
-    <section class="section" id="sec-configuracoes">
-      <div class="page-hdr">
-        <div class="page-hdr-left">
-          <h1>Configurações</h1>
-          <p>Dados da conta e preferências</p>
-        </div>
-      </div>
-      <div class="empty-state">
-        <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#sliders-horizontal"></use></svg>
-        <strong>Em breve</strong>
-        <p>Esta área estará disponível nas próximas versões do painel.</p>
-      </div>
-    </section>
-    <section class="section" id="sec-suporte">
-      <div class="page-hdr">
-        <div class="page-hdr-left">
-          <h1>Suporte</h1>
-          <p>Atendimento técnico e chamados</p>
-        </div>
-      </div>
-      <div class="empty-state">
-        <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#headset"></use></svg>
-        <strong>Em breve</strong>
-        <p>Esta área estará disponível nas próximas versões do painel.</p>
+
+      <div class="resumo-grid" id="resumo" hidden>
+        <article class="resumo-card" id="cardDominio">
+          <h2 class="resumo-card-titulo"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#globe"></use></svg> Domínio</h2>
+          <p class="resumo-destaque" id="resumoDominio"></p>
+          <p class="resumo-nota" id="resumoExtras" hidden></p>
+          <p class="resumo-nota" id="resumoDominioVence" hidden></p>
+        </article>
+
+        <article class="resumo-card" id="cardContas">
+          <h2 class="resumo-card-titulo"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#mails"></use></svg> Contas de e-mail</h2>
+          <ul class="resumo-lista">
+            <li class="resumo-linha" data-tipo="5gb"><span class="rotulo"></span><span class="resumo-qtd">Contratadas: <span class="contratadas"></span></span><span class="resumo-nota">Em uso: <span class="em-uso"></span></span></li>
+            <li class="resumo-linha" data-tipo="25gb"><span class="rotulo"></span><span class="resumo-qtd">Contratadas: <span class="contratadas"></span></span><span class="resumo-nota">Em uso: <span class="em-uso"></span></span></li>
+            <li class="resumo-linha" data-tipo="50gb"><span class="rotulo"></span><span class="resumo-qtd">Contratadas: <span class="contratadas"></span></span><span class="resumo-nota">Em uso: <span class="em-uso"></span></span></li>
+          </ul>
+        </article>
+
+        <article class="resumo-card" id="cardAddons">
+          <h2 class="resumo-card-titulo"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#puzzle"></use></svg> Add-ons</h2>
+          <ul class="resumo-lista" id="resumoAddons"></ul>
+          <p class="resumo-nota" id="resumoSemAddons" hidden>Nenhum add-on contratado</p>
+        </article>
+
+        <article class="resumo-card" id="cardFatura">
+          <h2 class="resumo-card-titulo"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#receipt"></use></svg> Próxima fatura</h2>
+          <div id="faturaDados" hidden>
+            <p class="resumo-destaque" id="faturaValor"></p>
+            <p class="resumo-nota">Vencimento: <span id="faturaVencimento"></span></p>
+            <p><span class="resumo-status" id="faturaStatus"></span></p>
+          </div>
+          <p class="resumo-nota" id="faturaNenhuma" hidden>Nenhuma fatura em aberto.</p>
+          <p class="resumo-nota" id="faturaIndisponivel" hidden>Não foi possível consultar a fatura agora.</p>
+        </article>
       </div>
     </section>
 
@@ -211,6 +139,6 @@
 <!-- TOAST CONTAINER -->
 <div class="toast-wrap" id="toastWrap"></div>
 
-<script src="assets/painel.js?v=4"></script>
+<script src="assets/painel.js?v=6"></script>
 </body>
 </html>

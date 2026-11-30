@@ -16,6 +16,7 @@ import {
 } from '../src/email/modelos/compra-confirmada.js';
 import { modelosForaDeProducao, modelosPadrao, validarModelos } from '../src/email/modelos/index.js';
 import { ADDONS, CONTAS } from '../src/precos/tabela.js';
+import * as estados from '../src/pedidos/estados.js';
 import { criarCapturaDeLog } from './auxiliares.js';
 import { ENDERECO, linhaDe, REMETENTE, SENHA_SMTP } from './email-fixtures.js';
 import { criarStubSmtp } from './stub-smtp.js';
@@ -348,6 +349,12 @@ test('CA6: toda chave de conta, add-on e plano de Skybox da tabela de preços te
   assert.deepEqual(Object.keys(ROTULOS_SKYBOX).sort(), Object.keys(ADDONS.skybox).sort());
   const addonsSemSkybox = Object.keys(ADDONS).filter((chave) => chave !== 'skybox');
   assert.deepEqual(Object.keys(ROTULOS_ADDONS).sort(), addonsSemSkybox.sort());
+});
+
+test('CIT-73: os rótulos reexportados são os de pedidos/estados.js (fonte única)', { tag: '@CIT-73' }, () => {
+  assert.equal(ROTULOS_CONTAS, estados.ROTULOS_CONTAS);
+  assert.equal(ROTULOS_ADDONS, estados.ROTULOS_ADDONS);
+  assert.equal(ROTULOS_SKYBOX, estados.ROTULOS_SKYBOX);
 });
 
 test('CA6: item com chave desconhecida é omitido, sem a chave crua no e-mail', async () => {

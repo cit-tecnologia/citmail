@@ -87,7 +87,7 @@ test.describe('CIT-70 modo API', { tag: '@CIT-70' }, () => {
       descartarPainel(erros);
     });
 
-    test('CA4 sessão e logout enviam o cookie (credentials include) e não usam cache', async ({ page, erros }) => {
+    test('CA4 sessão, resumo e logout enviam o cookie (credentials include) e não usam cache', async ({ page, erros }) => {
       await mockarPainel(page, { sessao: 200, logout: 403 });
       await registrarFetches(page);
       await page.goto('painel.html');
@@ -96,7 +96,8 @@ test.describe('CIT-70 modo API', { tag: '@CIT-70' }, () => {
       await page.locator('.sidebar-logout').click();
       await expect(page.locator('#toastWrap .toast', { hasText: MSG_SAIR })).toBeVisible();
       const chamadas = await fetches(page);
-      expect(chamadas.map(f => f.method)).toEqual(['GET', 'POST']);
+      // CIT-73: o GET /sessao com 200 encadeia o GET /resumo
+      expect(chamadas.map(f => `${f.method} ${new URL(f.url).pathname}`)).toEqual(['GET /api/painel/sessao', 'GET /api/painel/resumo', 'POST /api/painel/logout']);
       for (const f of chamadas) expect(f, f.url).toMatchObject({ credentials: 'include', cache: 'no-store' });
       descartarPainel(erros);
     });
@@ -309,7 +310,7 @@ test.describe('CIT-70 modo API', { tag: '@CIT-70' }, () => {
         descartarPainel(erros);
       });
 
-      test(`CA11 painel a ${largura} px com e-mail de 64 caracteres, seção "Em breve" e menu aberto: sem rolagem horizontal e Sair ≥ 44 × 44`, async ({ page, erros }) => {
+      test(`CA11 painel a ${largura} px com e-mail de 64 caracteres, cartões do resumo e menu aberto: sem rolagem horizontal e Sair ≥ 44 × 44`, async ({ page, erros }) => {
         const longo = `${'a'.repeat(64 - '@exemplo.com.br'.length)}@exemplo.com.br`;
         expect(longo).toHaveLength(64);
         await page.setViewportSize({ width: largura, height: 800 });
@@ -325,10 +326,10 @@ test.describe('CIT-70 modo API', { tag: '@CIT-70' }, () => {
         expect(sair?.width, '.sidebar-logout largura').toBeGreaterThanOrEqual(44);
         expect(sair?.height, '.sidebar-logout altura').toBeGreaterThanOrEqual(44);
 
-        await page.locator('.nav-item[data-section="email"]').click();
-        await expect(page.locator('#sec-email')).toBeVisible();
-        await expect(page.locator('#sec-email .empty-state')).toContainText('Em breve');
-        expect(await semRolagem(page), `seção "Em breve" ${largura}px`).toBe(true);
+        await page.locator('.nav-item[data-section="dashboard"]').click();
+        await expect(page.locator('#resumo')).toBeVisible();
+        await expect(page.locator('#resumoDominio')).toHaveText('exemplo-a.com.br');
+        expect(await semRolagem(page), `cartões do resumo ${largura}px`).toBe(true);
 
         await page.locator('#sidebarToggle').click();
         expect(await semRolagem(page), `menu reaberto ${largura}px`).toBe(true);
