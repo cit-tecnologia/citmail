@@ -51,6 +51,7 @@ before(async () => {
     sobrescritasConfig: configPainel,
     painel: {
       sessoes,
+      limitador: sessoesTeste.limitador,
       filas: filasTeste.filas,
       hash: {
         verificar: verificarSenha,
@@ -79,6 +80,8 @@ after(async () => {
 
 beforeEach(async () => {
   await banco.admin.query(TRUNCAR)
+  // CIT-78: os contadores do limitador (por IP, todos de 127.0.0.1) não passam de um caso a outro.
+  await sessoesTeste.limparLimites()
   Object.assign(estado, { gancho: null, falharAuditoria: false, falharEncerrarTodas: false, hashes: 0 })
 })
 
@@ -432,7 +435,7 @@ test('CA8: Redis em porta fechada → 503 sessao_indisponivel em até 3 s, sem b
     comBanco: false,
     pool: banco.app,
     sobrescritasConfig: configPainel,
-    painel: { sessoes: fora.sessoes, filas: filasTeste.filas, hash: { verificar: verificarSenha, gerar: () => { estado.hashes++ } } }
+    painel: { sessoes: fora.sessoes, limitador: fora.limitador, filas: filasTeste.filas, hash: { verificar: verificarSenha, gerar: () => { estado.hashes++ } } }
   })
   t.after(() => semRedis.fechar())
   await semearContaPainel(banco.admin, { email: EMAIL, senha: SENHA_ANTIGA })

@@ -1,9 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { carregarConfig, carregarConfigBanco, carregarConfigFila, carregarConfigWorker, lerPainelUrlBase } from '../src/config.js';
+import {
+  carregarConfig, carregarConfigBanco, carregarConfigFila, carregarConfigWorker, lerPainelLimiteSegredo, lerPainelUrlBase,
+} from '../src/config.js';
 import { construirApp } from '../src/app.js';
 import { PRIVACIDADE_PROVISORIA, TERMOS_MINUTA } from '../src/pedidos/aceite.js';
-import { criarCapturaDeLog, criarConfigTeste } from './auxiliares.js';
+import { criarCapturaDeLog, criarConfigTeste, urlRedisTeste } from './auxiliares.js';
 
 // `carregarConfig(env = process.env)`: aceita um objeto de ambiente
 // explícito (conferido em `api/src/config.js`), então os testes abaixo não
@@ -777,6 +779,11 @@ test('CIT-77 CA4: carregarConfigBanco com DATABASE_URL só de espaços lança er
 
 // CIT-70 (CA9): login do painel. Desligado em produção por padrão; ligado lá, exige
 // REDIS_URL e PAINEL_ORIGENS; PAINEL_ORIGENS é subconjunto exato de CORS_ORIGENS.
+// CIT-78 (D1): a trava continua, pelos pré-requisitos da publicação; mesma mensagem na API e no worker.
+const TRAVA_PAINEL =
+  'PAINEL_HABILITADO recusada em produção: faltam o Redis e o papel de banco de produção, ' +
+  'o transporte de e-mail de produção (CIT-57) e a liberação do responsável';
+
 const AMBIENTE_PAINEL = {
   CORS_ORIGENS: 'http://127.0.0.1:4200,https://painel.exemplo.test',
   PAINEL_ORIGENS: 'https://painel.exemplo.test',
@@ -791,7 +798,7 @@ test('CA9 (CIT-70): PAINEL_HABILITADO desligada por padrão em produção e liga
   assert.throws(() => carregarConfig({ ...AMBIENTE_BASE, PAINEL_HABILITADO: 'sim' }), /PAINEL_HABILITADO inválida/);
 });
 
-test('CA9 (CIT-70): produção com o painel ligado é recusada (sem limitador de tentativas, CIT-78), mesmo com tudo definido', { tag: '@CIT-70' }, () => {
+test('CA9 (CIT-70; CIT-78): produção com o painel ligado é recusada (pré-requisitos da publicação), mesmo com tudo definido', { tag: '@CIT-70' }, () => {
   const { REDIS_URL: _r, PAINEL_ORIGENS: _p, ...semRedisNemOrigens } = AMBIENTE_PAINEL;
   for (const ambiente of [AMBIENTE_PAINEL, semRedisNemOrigens]) {
     assert.throws(
@@ -799,7 +806,7 @@ test('CA9 (CIT-70): produção com o painel ligado é recusada (sem limitador de
       (erro) => {
         assert.equal(
           erro.message,
-          'PAINEL_HABILITADO recusada em produção: sem limitador de tentativas no login (CIT-78, ADR 0013)',
+          TRAVA_PAINEL,
         );
         return true;
       },
@@ -831,7 +838,7 @@ test('CIT-71: carregarConfigWorker lê PAINEL_HABILITADO com a trava da API: lig
     (erro) => {
       assert.equal(
         erro.message,
-        'PAINEL_HABILITADO recusada em produção: sem limitador de tentativas no login (CIT-78, ADR 0013)',
+        TRAVA_PAINEL,
       );
       return true;
     },
@@ -881,6 +888,130 @@ test('CIT-72 CA5: carregarConfigWorker lê PAINEL_URL_BASE só com a flag; produ
   );
   assert.throws(
     () => carregarConfigWorker({ ...AMBIENTE_WORKER_PRODUCAO, PAINEL_HABILITADO: 'true', PAINEL_URL_BASE: 'https://novo.citmail.com.br/' }),
-    { message: 'PAINEL_HABILITADO recusada em produção: sem limitador de tentativas no login (CIT-78, ADR 0013)' },
+    { message: TRAVA_PAINEL },
   );
+});
+
+// ---------------------------------------------------------------------------
+// CIT-78 CA9: segredo do HMAC do limitador e trava de produção.
+// ---------------------------------------------------------------------------
+
+const SEGREDO_32 = Buffer.alloc(32, 9).toString('base64url');
+const SEGREDO_INVALIDO = 'PAINEL_LIMITE_SEGREDO inválida: use ao menos 32 bytes em base64url';
+
+test('CIT-78 CA9: lerPainelLimiteSegredo exige a variável em produção e a valida (base64url, ≥ 32 bytes)', { tag: '@CIT-78' }, () => {
+  assert.throws(() => lerPainelLimiteSegredo({}, 'production'), { message: 'PAINEL_LIMITE_SEGREDO não definida' });
+  assert.throws(() => lerPainelLimiteSegredo({ PAINEL_LIMITE_SEGREDO: '  ' }, 'production'), { message: 'PAINEL_LIMITE_SEGREDO não definida' });
+  const invalidas = [
+    Buffer.alloc(31, 9).toString('base64url'),
+    `${SEGREDO_32.slice(0, -1)}+`,
+    `${SEGREDO_32}=`,
+    Buffer.alloc(33, 0xff).toString('base64'),
+  ];
+  for (const nodeEnv of ['production', 'development', 'test']) {
+    for (const PAINEL_LIMITE_SEGREDO of invalidas) {
+      assert.throws(() => lerPainelLimiteSegredo({ PAINEL_LIMITE_SEGREDO }, nodeEnv), { message: SEGREDO_INVALIDO }, PAINEL_LIMITE_SEGREDO);
+    }
+    const lido = lerPainelLimiteSegredo({ PAINEL_LIMITE_SEGREDO: SEGREDO_32 }, nodeEnv);
+    assert.ok(Buffer.isBuffer(lido.painelLimiteSegredo));
+    assert.equal(lido.painelLimiteSegredo.length, 32);
+    assert.ok(lido.painelLimiteSegredo.equals(Buffer.alloc(32, 9)));
+    assert.equal(lido.painelLimiteSegredoAleatorio, false);
+  }
+  // A mensagem nunca traz o valor.
+  assert.throws(
+    () => lerPainelLimiteSegredo({ PAINEL_LIMITE_SEGREDO: 'curto-demais' }, 'production'),
+    (erro) => erro.message === SEGREDO_INVALIDO && !erro.message.includes('curto-demais'),
+  );
+});
+
+test('CIT-78 CA9: lerPainelLimiteSegredo sem a variável fora de produção → 32 bytes aleatórios por chamada, marcados', { tag: '@CIT-78' }, () => {
+  for (const nodeEnv of ['development', 'test']) {
+    const a = lerPainelLimiteSegredo({}, nodeEnv);
+    const b = lerPainelLimiteSegredo({}, nodeEnv);
+    assert.equal(a.painelLimiteSegredo.length, 32);
+    assert.equal(b.painelLimiteSegredo.length, 32);
+    assert.ok(!a.painelLimiteSegredo.equals(b.painelLimiteSegredo));
+    assert.equal(a.painelLimiteSegredoAleatorio, true);
+  }
+});
+
+test('CIT-78 CA9: carregarConfig só lê PAINEL_LIMITE_SEGREDO com o painel ligado', { tag: '@CIT-78' }, () => {
+  const desligado = carregarConfig({ ...AMBIENTE_BASE, PAINEL_HABILITADO: 'false', PAINEL_LIMITE_SEGREDO: 'invalida' });
+  assert.ok(!Object.hasOwn(desligado, 'painelLimiteSegredo'));
+  assert.ok(!Object.hasOwn(carregarConfig(AMBIENTE_PRODUCAO), 'painelLimiteSegredo'));
+  assert.throws(() => carregarConfig({ ...AMBIENTE_BASE, PAINEL_LIMITE_SEGREDO: 'invalida' }), { message: SEGREDO_INVALIDO });
+  const ligado = carregarConfig({ ...AMBIENTE_BASE, PAINEL_LIMITE_SEGREDO: SEGREDO_32 });
+  assert.ok(ligado.painelLimiteSegredo.equals(Buffer.alloc(32, 9)));
+  assert.equal(ligado.painelLimiteSegredoAleatorio, false);
+  assert.equal(carregarConfig(AMBIENTE_BASE).painelLimiteSegredoAleatorio, true);
+  // O worker não lê.
+  assert.ok(!Object.hasOwn(carregarConfigWorker({ ...AMBIENTE_WORKER, NODE_ENV: 'development', PAINEL_LIMITE_SEGREDO: SEGREDO_32 }), 'painelLimiteSegredo'));
+});
+
+test('CIT-78 CA9: produção com a flag → a mensagem exata da trava na API e no worker, mesmo com o segredo', { tag: '@CIT-78' }, () => {
+  assert.throws(
+    () => carregarConfig({ ...AMBIENTE_PRODUCAO, ...AMBIENTE_PAINEL, PAINEL_HABILITADO: 'true', PAINEL_LIMITE_SEGREDO: SEGREDO_32 }),
+    { message: TRAVA_PAINEL },
+  );
+  assert.throws(
+    () => carregarConfigWorker({ ...AMBIENTE_WORKER_PRODUCAO, PAINEL_HABILITADO: 'true' }),
+    { message: TRAVA_PAINEL },
+  );
+});
+
+test('CIT-78 CA9: construirApp com segredo aleatório loga warn sem o valor em development (só quando cria o limitador), não em test; em produção sem segredo lança', { tag: '@CIT-78' }, async () => {
+  const REDIS_URL = urlRedisTeste();
+  const avisosDe = (captura) => captura.linhas().filter((linha) => linha.msg === 'segredo do limitador aleatório');
+  for (const [nodeEnv, esperaWarn] of [['development', true], ['test', false]]) {
+    const config = carregarConfig({ ...AMBIENTE_BASE, NODE_ENV: nodeEnv, REDIS_URL });
+    const captura = criarCapturaDeLog();
+    const app = construirApp(config, { pool: { query: async () => ({ rows: [] }) }, logStream: captura.stream });
+    await app.ready();
+    await app.close();
+    const avisos = avisosDe(captura);
+    assert.equal(avisos.length, esperaWarn ? 1 : 0, nodeEnv);
+    if (esperaWarn) assert.equal(avisos[0].level, 40);
+    const texto = captura.texto();
+    assert.ok(!texto.includes(config.painelLimiteSegredo.toString('base64url')));
+    assert.ok(!texto.includes(config.painelLimiteSegredo.toString('hex')));
+    assert.ok(!texto.includes(config.painelLimiteSegredo.toString('base64')));
+  }
+  // Sem REDIS_URL o limitador não é criado (rotas em 503): sem warn.
+  const semRedis = criarCapturaDeLog();
+  const app0 = construirApp(carregarConfig({ ...AMBIENTE_BASE, NODE_ENV: 'development' }), { pool: { query: async () => ({ rows: [] }) }, logStream: semRedis.stream });
+  await app0.ready();
+  await app0.close();
+  assert.equal(avisosDe(semRedis).length, 0);
+  // Config montada à mão sem segredo: aleatório fora de produção, com o mesmo warn fora de test.
+  const captura = criarCapturaDeLog();
+  const app = construirApp(criarConfigTeste({ nodeEnv: 'development', redisUrl: REDIS_URL }), { pool: { query: async () => ({ rows: [] }) }, logStream: captura.stream });
+  await app.ready();
+  await app.close();
+  assert.equal(avisosDe(captura).length, 1);
+  assert.throws(
+    () => construirApp(criarConfigTeste({ nodeEnv: 'production', painelHabilitado: true }), { pool: { query: async () => ({ rows: [] }) } }),
+    { message: 'PAINEL_LIMITE_SEGREDO não definida' },
+  );
+  // Com o segredo da config, sem warn.
+  const comSegredo = criarCapturaDeLog();
+  const app2 = construirApp(
+    criarConfigTeste({ nodeEnv: 'development', redisUrl: REDIS_URL, painelLimiteSegredo: Buffer.alloc(32, 9), painelLimiteSegredoAleatorio: false }),
+    { pool: { query: async () => ({ rows: [] }) }, logStream: comSegredo.stream },
+  );
+  await app2.ready();
+  await app2.close();
+  assert.equal(avisosDe(comSegredo).length, 0);
+});
+
+test('CIT-78 CA9: construirApp com painel.sessoes injetado sem painel.limitador lança erro de configuração', { tag: '@CIT-78' }, () => {
+  const sessoes = { pronto: () => true };
+  assert.throws(
+    () => construirApp(criarConfigTeste({ nodeEnv: 'test' }), { pool: { query: async () => ({ rows: [] }) }, painel: { sessoes } }),
+    { message: 'painel.limitador obrigatório com painel.sessoes injetado (CIT-78)' },
+  );
+  // Painel desligado: nada é exigido.
+  assert.doesNotThrow(() => construirApp(
+    criarConfigTeste({ nodeEnv: 'test', painelHabilitado: false }), { pool: { query: async () => ({ rows: [] }) }, painel: { sessoes } },
+  ));
 });

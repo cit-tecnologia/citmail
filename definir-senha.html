@@ -81,7 +81,7 @@
       <div class="login-indisponivel estado-invalido is-hidden" id="definirErro" role="alert">
         <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#circle-x"></use></svg>
         <strong>Não foi possível continuar</strong>
-        <p>Não conseguimos falar com o servidor agora. Tente novamente em instantes.</p>
+        <p id="definirErroMsg">Não conseguimos falar com o servidor agora. Tente novamente em instantes.</p>
         <button type="button" class="btn-login" id="btnTentarNovamente" data-definir-acao="tentar">Tentar novamente</button>
       </div>
 
@@ -136,6 +136,11 @@
             <span class="field-error" id="errConfirma" role="alert">As senhas não conferem.</span>
           </div>
 
+          <div class="alert-error" id="definirAviso" role="alert">
+            <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#circle-x"></use></svg>
+            <span id="definirAvisoMsg"></span>
+          </div>
+
           <button type="submit" class="btn-login" id="btnDefinir">
             <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#lock"></use></svg>
             <span id="btnDefinirLabel">Salvar senha</span>
@@ -151,7 +156,7 @@
     </div>
   </main>
 
-  <script src="assets/definir-senha.js?v=2"></script>
+  <script src="assets/definir-senha.js?v=3"></script>
 
 </body>
 </html>

@@ -537,21 +537,236 @@ test.describe('CIT-71 mobile', { tag: '@CIT-71' }, () => {
   }
 });
 
-// CA12: versões dos assets alterados (padrão de tests/checkout-pedido.spec.js, CA15).
-test.describe('CIT-71 versões dos assets', { tag: '@CIT-71' }, () => {
+// CA12 (CIT-71, atualizado na CIT-78: login.js?v=5 e definir-senha.js?v=3): versões dos assets alterados (padrão de tests/checkout-pedido.spec.js, CA15).
+test.describe('CIT-71 versões dos assets', { tag: ['@CIT-71', '@CIT-78'] }, () => {
   test.beforeEach(({}, testInfo) => {
     test.skip(testInfo.project.name !== 'desktop', 'leitura de arquivo: roda num perfil só');
   });
 
-  test('CA12 login.html referencia login.js?v=4 e login.css?v=3', () => {
+  test('CA12 login.html referencia login.js?v=5 e login.css?v=3', () => {
     const html = ler('login.html');
-    expect(html).toContain('assets/login.js?v=4"');
+    expect(html).toContain('assets/login.js?v=5"');
     expect(html).toContain('assets/login.css?v=3"');
   });
 
-  test('CA12 definir-senha.html referencia definir-senha.js?v=2 e definir-senha.css?v=1', () => {
+  test('CA12 definir-senha.html referencia definir-senha.js?v=3 e definir-senha.css?v=1', () => {
     const html = ler('definir-senha.html');
-    expect(html).toContain('assets/definir-senha.js?v=2"');
+    expect(html).toContain('assets/definir-senha.js?v=3"');
     expect(html).toContain('assets/definir-senha.css?v=1"');
+  });
+});
+
+// CIT-78: 429 (muitas tentativas) em validar e definir. Mock com `validar`/`definir` = 429, `esperaSegundos` (padrão 840 = 14 min)
+// e `corpo429` (null = vazio, 'invalido' = não JSON). Ver .omc/plans/CIT-78.md (CA8, Decisão 12). Só dados fictícios.
+const MSG_429_14 = 'Muitas tentativas. Tente de novo em 14 minutos.';
+const MSG_429_ALGUNS = 'Muitas tentativas. Tente de novo em alguns minutos.';
+const MSG_SERVIDOR = 'Não conseguimos falar com o servidor agora. Tente novamente em instantes.';
+
+/** A caixa do elemento cabe na janela (sem estourar para a direita nem para a esquerda). @param {import('@playwright/test').Page} page @param {string} seletor */
+async function dentroDaViewport(page, seletor) {
+  const caixa = await page.locator(seletor).boundingBox();
+  const largura = page.viewportSize()?.width ?? 0;
+  expect(caixa, `${seletor} visível`).not.toBeNull();
+  expect(caixa?.x ?? -1, `${seletor}: borda esquerda`).toBeGreaterThanOrEqual(0);
+  expect((caixa?.x ?? 0) + (caixa?.width ?? 0), `${seletor}: borda direita`).toBeLessThanOrEqual(largura);
+}
+
+test.describe('CIT-78 definir-senha.html: 429 (modo API)', { tag: '@CIT-78' }, () => {
+  test.use({ baseURL: BASE_API });
+  test.skip(CONTRA_SITE_PUBLICADO, 'modo API só existe em http://localhost:4200 (Vite local)');
+
+  test.describe('CA8 — validar', () => {
+    test('CA8 validar 429 mostra #definirErro com a mensagem de espera e não cai em #linkInvalido', async ({ page, erros }) => {
+      await mockarPainel(page, { validar: 429, esperaSegundos: 840 });
+      await page.goto(URL_DEFINIR, { waitUntil: 'load' });
+      await expect(page.locator('#definirErro')).toBeVisible();
+      await expect(page.locator('#definirErroMsg')).toHaveText(MSG_429_14);
+      await expect(page.locator('#btnTentarNovamente')).toBeVisible();
+      await expect(page.locator('#linkInvalido')).toBeHidden();
+      await expect(page.locator('#definirForm')).toBeHidden();
+      descartarPainel(erros);
+    });
+
+    test('CA8 validar 429, "Tentar novamente" com 503 e depois com 200: o texto padrão volta e o formulário abre', async ({ page, erros }) => {
+      const estado = await mockarPainel(page, { validar: 429 });
+      await page.goto(URL_DEFINIR, { waitUntil: 'load' });
+      await expect(page.locator('#definirErroMsg')).toHaveText(MSG_429_14);
+
+      estado.validar = 503;
+      await page.locator('#btnTentarNovamente').click();
+      await expect(page.locator('#definirErroMsg')).toHaveText(MSG_SERVIDOR);
+      await expect(page.locator('#definirErro')).toBeVisible();
+      await expect(page.locator('#linkInvalido')).toBeHidden();
+
+      estado.validar = 200;
+      await page.locator('#btnTentarNovamente').click();
+      await expect(page.locator('#definirForm')).toBeVisible();
+      await expect(page.locator('#definirErro')).toBeHidden();
+      // a repetição reenvia o mesmo token, sem fragmento na URL
+      const validacoes = estado.reqs.filter(r => r.rota === 'validar');
+      expect(validacoes.map(r => r.corpo)).toEqual([{ token: TOKEN }, { token: TOKEN }, { token: TOKEN }]);
+      descartarPainel(erros);
+    });
+
+    for (const [rotulo, corpo429] of /** @type {[string, null|'invalido'][]} */ ([['vazio', null], ['não JSON', 'invalido']])) {
+      test(`CA8 validar 429 com corpo ${rotulo} mostra "em alguns minutos"`, async ({ page, erros }) => {
+        await mockarPainel(page, { validar: 429, corpo429 });
+        await page.goto(URL_DEFINIR, { waitUntil: 'load' });
+        await expect(page.locator('#definirErroMsg')).toHaveText(MSG_429_ALGUNS);
+        await expect(page.locator('#linkInvalido')).toBeHidden();
+        descartarPainel(erros);
+      });
+    }
+  });
+
+  test.describe('CA8 — definir', () => {
+    test('CA8 definir 429 mantém o formulário, mostra #definirAviso com a mensagem e restaura o botão "Salvar senha"', async ({ page, erros }) => {
+      await mockarPainel(page, { definir: 429, esperaSegundos: 840 });
+      await page.goto(URL_DEFINIR, { waitUntil: 'load' });
+      await expect(page.locator('#definirForm')).toBeVisible();
+      await expect(page.locator('#definirAviso')).toBeHidden();
+      await preencherEEnviar(page, SENHA_OK);
+
+      await expect(page.locator('#definirAviso')).toBeVisible();
+      await expect(page.locator('#definirAvisoMsg')).toHaveText(MSG_429_14);
+      await expect(page.locator('#definirForm')).toBeVisible();
+      await expect(page.locator('#btnDefinirLabel')).toHaveText('Salvar senha');
+      await expect(page.locator('#btnDefinir')).toBeEnabled();
+      await expect(page.locator('#definirErro')).toBeHidden();
+      await expect(page.locator('#linkInvalido')).toBeHidden();
+      descartarPainel(erros);
+    });
+
+    test('CA8 definir 429 e novo envio com 204 reenvia o mesmo token e leva ao login com o aviso de sucesso', async ({ page, erros }) => {
+      const estado = await mockarPainel(page, { definir: 429 });
+      await page.goto(URL_DEFINIR, { waitUntil: 'load' });
+      await preencherEEnviar(page, SENHA_OK);
+      await expect(page.locator('#definirAviso')).toBeVisible();
+
+      estado.definir = 204;
+      await preencherEEnviar(page, SENHA_OK);
+      await expect(page).toHaveURL(/login\.html/, { timeout: 10000 });
+      await expect(page.locator('#loginAviso')).toContainText(AVISO_SUCESSO);
+      const definicoes = estado.reqs.filter(r => r.rota === 'definir');
+      expect(definicoes.map(r => r.corpo)).toEqual([{ token: TOKEN, senha: SENHA_OK }, { token: TOKEN, senha: SENHA_OK }]);
+      descartarPainel(erros);
+    });
+
+    test('CA8 definir 400 depois do 429 esconde #definirAviso e mantém o formulário', async ({ page, erros }) => {
+      const estado = await mockarPainel(page, { definir: 429 });
+      await page.goto(URL_DEFINIR, { waitUntil: 'load' });
+      await preencherEEnviar(page, SENHA_OK);
+      await expect(page.locator('#definirAviso')).toBeVisible();
+
+      estado.definir = 400;
+      await preencherEEnviar(page, SENHA_OK);
+      await expect(page.locator('#definirAviso')).toBeHidden();
+      await expect(page.locator('#definirForm')).toBeVisible();
+      expect(chamadas(estado, 'definir')).toBe(2);
+      descartarPainel(erros);
+    });
+
+    for (const [rotulo, corpo429] of /** @type {[string, null|'invalido'][]} */ ([['vazio', null], ['não JSON', 'invalido']])) {
+      test(`CA8 definir 429 com corpo ${rotulo} mostra "em alguns minutos" e mantém o formulário`, async ({ page, erros }) => {
+        await mockarPainel(page, { definir: 429, corpo429 });
+        await page.goto(URL_DEFINIR, { waitUntil: 'load' });
+        await preencherEEnviar(page, SENHA_OK);
+        await expect(page.locator('#definirAvisoMsg')).toHaveText(MSG_429_ALGUNS);
+        await expect(page.locator('#definirForm')).toBeVisible();
+        descartarPainel(erros);
+      });
+    }
+  });
+
+  test.describe('CA8 — mobile', () => {
+    test.beforeEach(({}, testInfo) => {
+      test.skip(testInfo.project.name !== 'mobile', 'só aplica no perfil mobile');
+    });
+
+    for (const largura of [320, 375]) {
+      test(`CA8 validar 429 a ${largura} px: #definirErroMsg dentro da viewport, sem rolagem horizontal e "Tentar novamente" de 44 px`, async ({ page, erros }) => {
+        await page.setViewportSize({ width: largura, height: 800 });
+        await mockarPainel(page, { validar: 429 });
+        await page.goto(URL_DEFINIR, { waitUntil: 'load' });
+        await expect(page.locator('#definirErroMsg')).toHaveText(MSG_429_14);
+        expect(await semRolagem(page), 'scrollWidth <= innerWidth').toBe(true);
+        await dentroDaViewport(page, '#definirErroMsg');
+        await alvoDeToque(page.locator('#btnTentarNovamente'), '#btnTentarNovamente');
+        descartarPainel(erros);
+      });
+
+      test(`CA8 definir 429 a ${largura} px: #definirAviso dentro da viewport, sem rolagem horizontal e #btnDefinir de 44 px`, async ({ page, erros }) => {
+        await page.setViewportSize({ width: largura, height: 800 });
+        await mockarPainel(page, { definir: 429 });
+        await page.goto(URL_DEFINIR, { waitUntil: 'load' });
+        await preencherEEnviar(page, SENHA_OK);
+        await expect(page.locator('#definirAvisoMsg')).toHaveText(MSG_429_14);
+        expect(await semRolagem(page), 'scrollWidth <= innerWidth').toBe(true);
+        await dentroDaViewport(page, '#definirAviso');
+        await alvoDeToque(page.locator('#btnDefinir'), '#btnDefinir');
+        descartarPainel(erros);
+      });
+    }
+  });
+});
+
+test.describe('CIT-78 login.html: 429 do "Esqueci a senha" (modo API)', { tag: '@CIT-78' }, () => {
+  test.use({ baseURL: BASE_API });
+  test.skip(CONTRA_SITE_PUBLICADO, 'modo API só existe em http://localhost:4200 (Vite local)');
+
+  /** @param {import('@playwright/test').Page} page */
+  async function pedirLink(page) {
+    await page.locator('#fForgotEmail').fill('titular@exemplo.com.br');
+    await page.locator('[data-login-acao="enviar"]').click();
+  }
+
+  test('CA8 esqueci 429 mantém o modal aberto e mostra #forgotErroMsg com a espera; depois 503 restaura o texto padrão', async ({ page, erros }) => {
+    const estado = await mockarPainel(page, { esqueci: 429, esperaSegundos: 900 });
+    await page.goto('login.html', { waitUntil: 'networkidle' });
+    await page.locator('[data-login-acao="esqueci"]').click();
+    await pedirLink(page);
+
+    await expect(page.locator('#forgotOverlay')).toBeVisible();
+    await expect(page.locator('#forgotErro')).toBeVisible();
+    await expect(page.locator('#forgotErroMsg')).toHaveText('Muitas tentativas. Tente de novo em 15 minutos.');
+    await expect(toast(page)).toHaveCount(0);
+
+    estado.esqueci = 503;
+    await page.locator('[data-login-acao="enviar"]').click();
+    await expect(page.locator('#forgotErroMsg')).toHaveText(ERRO_ESQUECI);
+    await expect(page.locator('#forgotOverlay')).toBeVisible();
+    descartarPainel(erros);
+  });
+
+  for (const [rotulo, corpo429] of /** @type {[string, null|'invalido'][]} */ ([['vazio', null], ['não JSON', 'invalido']])) {
+    test(`CA8 esqueci 429 com corpo ${rotulo} mostra "em alguns minutos"`, async ({ page, erros }) => {
+      await mockarPainel(page, { esqueci: 429, corpo429 });
+      await page.goto('login.html', { waitUntil: 'networkidle' });
+      await page.locator('[data-login-acao="esqueci"]').click();
+      await pedirLink(page);
+      await expect(page.locator('#forgotErroMsg')).toHaveText(MSG_429_ALGUNS);
+      await expect(page.locator('#forgotOverlay')).toBeVisible();
+      descartarPainel(erros);
+    });
+  }
+
+  test.describe('CA8 — mobile', () => {
+    test.beforeEach(({}, testInfo) => {
+      test.skip(testInfo.project.name !== 'mobile', 'só aplica no perfil mobile');
+    });
+
+    for (const largura of [320, 375]) {
+      test(`CA8 modal com esqueci 429 a ${largura} px: #forgotErroMsg dentro da viewport e sem rolagem horizontal`, async ({ page, erros }) => {
+        await page.setViewportSize({ width: largura, height: 800 });
+        await mockarPainel(page, { esqueci: 429, esperaSegundos: 900 });
+        await page.goto('login.html', { waitUntil: 'networkidle' });
+        await page.locator('[data-login-acao="esqueci"]').click();
+        await pedirLink(page);
+        await expect(page.locator('#forgotErroMsg')).toHaveText('Muitas tentativas. Tente de novo em 15 minutos.');
+        expect(await semRolagem(page), 'scrollWidth <= innerWidth').toBe(true);
+        await dentroDaViewport(page, '#forgotErroMsg');
+        descartarPainel(erros);
+      });
+    }
   });
 });

@@ -110,7 +110,7 @@ export class ErroAuditoriaSenha extends Error {
  * token, grava a senha, invalida as outras abertas da conta e audita `senha_trocada`.
  * `antesDeConsumir` (só testes) roda depois da trava da conta.
  *
- * @returns {Promise<{ definida: true, contaId: string } |
+ * @returns {Promise<{ definida: true, contaId: string, email: string } |
  *   { erro: 'senha_fora_da_politica' | 'link_invalido' }>}
  */
 export async function definirSenha({
@@ -151,7 +151,7 @@ export async function definirSenha({
       throw new ErroAuditoriaSenha(erro)
     }
     await cliente.query('COMMIT')
-    return { definida: true, contaId }
+    return { definida: true, contaId, email: solicitacao.email }
   } catch (erro) {
     try {
       await cliente.query('ROLLBACK')

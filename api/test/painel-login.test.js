@@ -1,6 +1,6 @@
 // CIT-70: POST /api/painel/login (CA1, CA2, CA3, CA6, CA8 e CA9 de rota). Postgres e Redis
 // de teste; conta e senha fictícias semeadas direto no banco.
-import { after, before, test } from 'node:test';
+import { after, before, beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { construirAppTeste, criarSessoesTeste, semearContaPainel } from './auxiliares.js';
 import { HASH_FALSO, verificarSenha } from '../src/painel/senha.js';
@@ -38,6 +38,7 @@ before(async () => {
     sobrescritasConfig: configPainel,
     painel: {
       sessoes,
+      limitador: ctx.limitador,
       hash: {
         verificar(hash, senha) {
           estado.verificacoes++;
@@ -59,6 +60,11 @@ before(async () => {
 after(async () => {
   await teste?.fechar();
   await ctx?.fechar();
+});
+
+// CIT-78: os contadores do limitador (por IP, todos de 127.0.0.1) não passam de um caso a outro.
+beforeEach(async () => {
+  await ctx.limparLimites();
 });
 
 function login(corpo, headers = { origin: ORIGEM_PAINEL }) {
@@ -299,7 +305,7 @@ test('CA9: Redis fora do ar → 503 em até 3 s no login e na sessão (logout 20
     comBanco: false,
     pool: { query: async () => { consultas++; throw new Error('sem banco'); } },
     sobrescritasConfig: configPainel,
-    painel: { sessoes: fora.sessoes, hash: { verificar: async () => { verificacoes++; return false; } } },
+    painel: { sessoes: fora.sessoes, limitador: fora.limitador, hash: { verificar: async () => { verificacoes++; return false; } } },
   });
   t.after(async () => {
     await app.fechar();
