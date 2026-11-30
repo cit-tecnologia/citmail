@@ -31,6 +31,12 @@ export const CONTRA_SITE_PUBLICADO = !!process.env.CITMAIL_BASE_URL;
  * @property {number|'abort'} faturas  CIT-86: resposta de GET /api/painel/faturas (padrão 200 com `corpoFaturas`)
  * @property {any} corpoFaturas        CIT-86: corpo do 200 de /faturas (padrão: `FATURAS_PADRAO`)
  * @property {number} [atrasoFaturas]  CIT-86: atraso (ms) da resposta de GET /faturas (lido na chegada do pedido)
+ * @property {number|'abort'} dados   CIT-87: resposta de GET /api/painel/dados (padrão 200 com `corpoDados`)
+ * @property {any} corpoDados          CIT-87: corpo do 200 de GET /dados (padrão: `DADOS_PADRAO`)
+ * @property {number} [atrasoDados]    CIT-87: atraso (ms) da resposta de GET /dados (lido na chegada do pedido)
+ * @property {number|'abort'} salvarDados  CIT-87: resposta de POST /api/painel/dados (200 devolve `corpoSalvar` ou, sem ele, o corpo enviado sobre `corpoDados`)
+ * @property {any} [corpoSalvar]       CIT-87: corpo do POST (200 ou erro); omitido = corpo padrão do status
+ * @property {number} [atrasoSalvar]   CIT-87: atraso (ms) da resposta de POST /dados (lido na chegada do pedido)
  * @property {{ rota: string, metodo: string, corpo: any }[]} reqs  requisições recebidas, em ordem
  */
 
@@ -41,6 +47,8 @@ const CORPO_ERRO = {
   esqueci: { 400: { erro: 'requisicao_invalida' }, 403: { erro: 'origem_recusada' }, 503: { erro: 'sessao_indisponivel' } },
   resumo: { 401: { erro: 'sem_sessao' }, 503: { erro: 'resumo_indisponivel' } },
   faturas: { 401: { erro: 'sem_sessao' }, 503: { erro: 'faturas_indisponiveis' } },
+  dados: { 401: { erro: 'sem_sessao' }, 503: { erro: 'dados_indisponiveis' } },
+  salvarDados: { 400: { erro: 'dados_invalidos', campos: ['telefone'] }, 401: { erro: 'sem_sessao' }, 403: { erro: 'origem_recusada' }, 409: { erro: 'cadastro_em_conferencia' }, 503: { erro: 'asaas_indisponivel' } },
   validar: { 400: { erro: 'requisicao_invalida' }, 403: { erro: 'origem_recusada' }, 410: { erro: 'link_invalido' }, 503: { erro: 'sessao_indisponivel' } },
   definir: { 400: { erro: 'senha_fora_da_politica' }, 403: { erro: 'origem_recusada' }, 410: { erro: 'link_invalido' }, 503: { erro: 'sessao_indisponivel' } },
 };
@@ -63,6 +71,12 @@ export const FATURAS_PADRAO = {
   ],
   ha_mais_antigas: false,
 };
+
+/** CIT-87: corpo padrão de GET /api/painel/dados (PF; documento mascarado como na API). */
+export const DADOS_PADRAO = { nome: 'Maria da Silva', telefone: '1133334444', email: 'titular@exemplo.com.br', documento: '***.456.789-**', tipo_pessoa: 'fisica' };
+
+/** CIT-87: titular PJ (CNPJ inteiro). */
+export const DADOS_PJ = { nome: 'CIT Tecnologia Ltda.', telefone: '11987654321', email: 'titular@exemplo.com.br', documento: '11.222.333/0001-81', tipo_pessoa: 'juridica' };
 
 /**
  * @param {any} route @param {number|'abort'} status @param {any} [corpo]
@@ -90,7 +104,7 @@ function responder(route, status, corpo, limite) {
  */
 export async function mockarPainel(page, inicial = {}) {
   /** @type {EstadoPainel} */
-  const estado = { sessao: 401, login: 401, logout: 204, esqueci: 202, validar: 200, definir: 204, tipo: 'primeiro_acesso', email: EMAIL, esperaSegundos: 840, resumo: 200, corpoResumo: RESUMO_PADRAO, faturas: 200, corpoFaturas: FATURAS_PADRAO, reqs: [], ...inicial };
+  const estado = { sessao: 401, login: 401, logout: 204, esqueci: 202, validar: 200, definir: 204, tipo: 'primeiro_acesso', email: EMAIL, esperaSegundos: 840, resumo: 200, corpoResumo: RESUMO_PADRAO, faturas: 200, corpoFaturas: FATURAS_PADRAO, dados: 200, corpoDados: DADOS_PADRAO, salvarDados: 200, reqs: [], ...inicial };
   // CIT-78: 429 em qualquer rota (login, esqueci, validar, definir); corpo e espera vêm do estado, lidos na hora da resposta
   const resp = (route, status, corpo) => responder(route, status, corpo, estado);
   const registrar = (rota, req) => {
@@ -120,6 +134,26 @@ export async function mockarPainel(page, inicial = {}) {
     if (status === 200) return resp(route, 200, corpo);
     return resp(route, status, CORPO_ERRO.faturas[/** @type {number} */ (status)]);
   });
+  // CIT-87: GET e POST na mesma rota; o POST fica em estado.reqs como 'dados:post' (corpo enviado)
+  await page.route('**/api/painel/dados', async route => {
+    const req = route.request();
+    if (req.method() === 'POST') {
+      registrar('dados:post', req);
+      const { salvarDados: status, corpoSalvar, atrasoSalvar: atraso } = estado;
+      if (atraso) await new Promise(resolve => setTimeout(resolve, atraso));
+      if (status === 200) {
+        let enviado = null;
+        try { enviado = req.postDataJSON(); } catch { /* sem corpo JSON */ }
+        return resp(route, 200, corpoSalvar ?? { ...estado.corpoDados, ...(enviado ?? {}) });
+      }
+      return resp(route, status, corpoSalvar ?? CORPO_ERRO.salvarDados[/** @type {number} */ (status)]);
+    }
+    registrar('dados', req);
+    const { dados: status, corpoDados: corpo, atrasoDados: atraso } = estado;
+    if (atraso) await new Promise(resolve => setTimeout(resolve, atraso));
+    if (status === 200) return resp(route, 200, corpo);
+    return resp(route, status, CORPO_ERRO.dados[/** @type {number} */ (status)]);
+  });
   await page.route('**/api/painel/login', route => {
     registrar('login', route.request());
     if (estado.login === 204) estado.sessao = 200;
@@ -147,7 +181,7 @@ export async function mockarPainel(page, inicial = {}) {
   return estado;
 }
 
-/** Quantas vezes a rota foi chamada. @param {EstadoPainel} estado @param {'sessao'|'resumo'|'faturas'|'login'|'logout'|'esqueci'|'validar'|'definir'} rota */
+/** Quantas vezes a rota foi chamada. @param {EstadoPainel} estado @param {'sessao'|'resumo'|'faturas'|'dados'|'dados:post'|'login'|'logout'|'esqueci'|'validar'|'definir'} rota */
 export const chamadas = (estado, rota) => estado.reqs.filter(r => r.rota === rota).length;
 
 /**
@@ -157,7 +191,7 @@ export const chamadas = (estado, rota) => estado.reqs.filter(r => r.rota === rot
  */
 export function descartarPainel(erros) {
   for (let i = erros.length - 1; i >= 0; i--) {
-    if (/\/api\/painel\/(sessao|resumo|faturas|login|logout|senha\/(esqueci|validar|definir))$/.test(erros[i].split(' ').slice(1).join(' '))) erros.splice(i, 1);
+    if (/\/api\/painel\/(sessao|resumo|faturas|dados|login|logout|senha\/(esqueci|validar|definir))$/.test(erros[i].split(' ').slice(1).join(' '))) erros.splice(i, 1);
   }
 }
 
