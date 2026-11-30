@@ -8,6 +8,7 @@ import { construirApp } from '../src/app.js';
 import { criarClienteAsaas } from '../src/asaas/cliente.js';
 import { hashDoId } from '../src/painel/sessoes.js';
 import { CHAVES_ADDON, PLANOS_SKYBOX } from '../src/painel/resumo.js';
+import { LIMITES } from '../src/painel/limitador.js';
 import { ADDONS } from '../src/precos/tabela.js';
 import {
   construirAppTeste, criarCapturaDeLog, criarConfigTeste, criarSessoesTeste, semearContaPainel, semearPedidoPainel,
@@ -482,6 +483,57 @@ test('CIT-73 CA4: falha do banco na montagem → 503 resumo_indisponivel, log s�
   const erro = teste.captura.linhas().filter((l) => l.msg === 'falha ao montar o resumo do painel').at(-1);
   assert.equal(erro.level, 50);
   assert.equal(erro.codigo, 'XX000');
+});
+
+// ---------------------------------------------------------------------------
+// Limite por conta (revisão de segurança): 60 cargas por janela, 429 sem banco nem Asaas.
+// ---------------------------------------------------------------------------
+
+test('CIT-73: limite exato por conta (60 por janela); acima dele, 429 sem chamar o Asaas e sem afetar outra conta', TAG, async () => {
+  assert.equal(LIMITES.resumo.conta, 60);
+  await semearA();
+  for (let n = 1; n <= LIMITES.resumo.conta; n++) {
+    assert.equal((await resumo(cookieA)).statusCode, 200, `carga ${n}`);
+  }
+  const chamadasAntes = stub.chamadas.length;
+  assert.equal(chamadasAntes, LIMITES.resumo.conta * 4);
+  const antes = teste.captura.linhas().length;
+  const excedida = await resumo(cookieA);
+  assert.equal(excedida.statusCode, 429);
+  assert.equal(excedida.headers['cache-control'], 'no-store');
+  const corpo = excedida.json();
+  assert.deepEqual(Object.keys(corpo).sort(), ['erro', 'esperaSegundos']);
+  assert.equal(corpo.erro, 'muitas_tentativas');
+  assert.ok(Number.isInteger(corpo.esperaSegundos) && corpo.esperaSegundos >= 1 && corpo.esperaSegundos <= 900);
+  assert.equal(excedida.headers['retry-after'], String(corpo.esperaSegundos));
+  assert.equal(stub.chamadas.length, chamadasAntes, 'o 429 não consulta o Asaas');
+  const aviso = teste.captura.linhas().slice(antes).find((l) => l.msg === 'limite de tentativas excedido');
+  assert.equal(aviso.level, 40);
+  assert.equal(aviso.rota, 'resumo');
+  assert.equal(aviso.tipo, 'conta');
+
+  const chaves = await ctx.redis.keys(`${ctx.prefixo}:limite:resumo:conta:*`);
+  assert.equal(chaves.length, 1);
+  assert.match(chaves[0], /:conta:[0-9a-f]{64}$/);
+  assert.ok(!chaves[0].includes(contaA.contaId));
+
+  assert.equal((await resumo(cookieB)).statusCode, 200, 'a conta B tem a própria vaga');
+});
+
+test('CIT-73: limitador fora → 503 sessao_indisponivel, sem banco nem Asaas', TAG, async () => {
+  const { app } = appExtra({
+    painel: {
+      limitador: {
+        ...ctx.limitador,
+        async consumir() { throw Object.assign(new Error('falha injetada'), { code: 'FALHA_INJETADA' }); },
+      },
+    },
+  });
+  await semearA();
+  const resposta = await resumo(cookieA, { app });
+  assert.equal(resposta.statusCode, 503);
+  assert.equal(resposta.body, '{"erro":"sessao_indisponivel"}');
+  assert.equal(stub.chamadas.length, 0);
 });
 
 test('CIT-73 CA4: nenhum log tem domínio, e-mail nem id de assinatura do Asaas', TAG, async () => {

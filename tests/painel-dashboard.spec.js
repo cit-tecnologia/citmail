@@ -161,6 +161,18 @@ test.describe('CIT-73 painel: resumo do dashboard', { tag: '@CIT-73' }, () => {
       descartarPainel(erros);
     });
 
+    test('CA1 429 no resumo mostra o tempo de espera em #resumoErro; outra falha volta ao texto padrão', async ({ page, erros }) => {
+      const estado = await abrir(page, { resumo: 429, esperaSegundos: 840 });
+      await expect(page.locator('#resumoErro')).toBeVisible();
+      await expect(page.locator('#resumoErroMsg')).toHaveText('Muitas tentativas. Tente de novo em 14 minutos.');
+      await expect(page.locator('#resumo')).toBeHidden();
+      estado.resumo = 503;
+      await page.locator('#btnResumoTentar').click();
+      await expect(page.locator('#resumoErroMsg')).toHaveText('Não foi possível carregar o resumo agora.');
+      expect(chamadas(estado, 'resumo')).toBe(2);
+      descartarPainel(erros);
+    });
+
     test('CA1 corpo inválido com 200 mostra #resumoErro e nenhum cartão', async ({ page, erros }) => {
       await abrir(page, { corpoResumo: { estado: 'inventado' } });
       await expect(page.locator('#resumoErro')).toBeVisible();
@@ -202,7 +214,8 @@ test.describe('CIT-73 painel: resumo do dashboard', { tag: '@CIT-73' }, () => {
     test('CA1 resposta antiga do resumo não sobrescreve a mais nova (geração)', async ({ page, erros }) => {
       const antigo = resumo({ dominio: { principal: 'exemplo-b.com.br', extras: 0, vencimento: null } });
       const estado = await abrir(page, { atrasoResumo: 1500, corpoResumo: antigo });
-      // a 1ª consulta (domínio antigo) segue em voo; o bfcache esconde e reconsulta (domínio novo, sem atraso)
+      // a 1ª consulta (domínio antigo) já chegou ao mock e segue em voo; o bfcache esconde e reconsulta (domínio novo, sem atraso)
+      await expect.poll(() => chamadas(estado, 'resumo')).toBe(1);
       await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true })));
       estado.atrasoResumo = 0;
       estado.corpoResumo = resumo();
@@ -375,9 +388,9 @@ test.describe('CIT-73 painel: resumo do dashboard', { tag: '@CIT-73' }, () => {
   });
 
   test.describe('CA6 — regressão', () => {
-    test('CA6 painel.html referencia painel.js?v=5 e painel.css?v=3', () => {
+    test('CA6 painel.html referencia painel.js?v=6 e painel.css?v=3', () => {
       const html = ler('painel.html');
-      expect(html).toContain('assets/painel.js?v=5"');
+      expect(html).toContain('assets/painel.js?v=6"');
       expect(html).toContain('assets/painel.css?v=3"');
     });
 

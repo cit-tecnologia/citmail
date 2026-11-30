@@ -5,7 +5,7 @@
 // A fatura é tudo ou nada: qualquer falha do Asaas vira `{ disponivel: false }`.
 // Sem dado pessoal no log: só códigos.
 import { ROTULOS_ADDONS, ROTULOS_CONTAS, ROTULOS_SKYBOX } from '../pedidos/estados.js'
-import { urlFaturaSegura } from '../pedidos/rotas.js'
+import { urlFaturaSegura } from '../pedidos/fatura.js'
 import { listarPedidosDoResumo } from './repositorio.js'
 
 export const ESTADOS_RESUMO = ['ativa', 'em_ativacao', 'dominio_pendente', 'suspensa', 'sem_servico']
@@ -66,6 +66,10 @@ function somarItens(pedidos) {
   }
 }
 
+// Premissa: todo pedido somado tem um `pedido_dominio` principal (o índice único garante no
+// máximo um, e o serviço de pedidos sempre grava um). Sem principal válido em nenhum pedido
+// somado, `dominio` é null, e `fatura_dominio_url` vai junto: em `dominio_pendente` a tela
+// mostra então o aviso do e-mail, sem link. Não vale a pena um objeto `dominio` só com a URL.
 function dominioDoResumo(pedidos, estado) {
   const dominios = pedidos.flatMap((p) => (Array.isArray(p.dominios) ? p.dominios : [])).filter(nomeValido)
   const principal = pedidos

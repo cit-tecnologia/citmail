@@ -61,3 +61,4 @@ Proposto (CIT-69), na posição conservadora; validar a posteriori com o respons
 ## Revisões
 
 - 2026-11-24: criação (CIT-69).
+- 2026-11-30: o resumo do painel (CIT-73, ADR 0008) aplica a mesma regra à fatura do domínio pendente (`url_primeira_fatura` da assinatura `dominios`, nunca com `fatura_retida`, só host do Asaas por `https:`), com o dono vindo da sessão em vez do token. A regra fica em `api/src/pedidos/fatura.js` (`urlFaturaSegura` e `HOSTS_FATURA`), reexportada por `pedidos/rotas.js`.

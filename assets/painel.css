@@ -288,6 +288,9 @@ body.sessao-pendente .app { display: none; }
 .painel-erro-card .btn { min-height: 44px; }
 
 /* ── CIT-73: resumo do dashboard ── */
+/* O `hidden` do navegador é só `display: none` com a especificidade mais baixa: qualquer classe
+   com `display` (.alert, .resumo-card, .resumo-grid, .alerta-corpo) o venceria e o elemento
+   oculto apareceria. O `!important` faz o atributo vencer sempre, e o JS só troca `hidden`. */
 [hidden] { display: none !important; }
 .alerta-corpo {
   display: flex; flex-wrap: wrap; align-items: center; gap: var(--cit-space-2) var(--cit-space-4);

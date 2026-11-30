@@ -1,6 +1,7 @@
 // Limitador de tentativas do painel (ADR 0013; CIT-78): contadores de janela fixa no Redis,
-// por IP e por e-mail, nas chaves `<prefixo>:limite:<rota>:<ip|email>:<hmac hex>`, com
-// `hmac = HMAC-SHA256(segredo, '<ip|email>:' + valor normalizado)`. Nunca e-mail ou IP em
+// por IP, por e-mail e por conta (CIT-73, id da conta da sessão), nas chaves
+// `<prefixo>:limite:<rota>:<ip|email|conta>:<hmac hex>`, com
+// `hmac = HMAC-SHA256(segredo, '<tipo>:' + valor normalizado)`. Nunca e-mail ou IP em
 // claro no Redis nem no log. A vaga é reservada ao entrar (antes do banco e do Argon2):
 // o limite é exato também com tentativas concorrentes.
 import { createHmac } from 'node:crypto'
@@ -12,7 +13,11 @@ export const LIMITES = {
   login: { ip: 20, email: 5 },
   esqueci: { ip: 10, email: 5 },
   validar: { ip: 30 },
-  definir: { ip: 10 }
+  definir: { ip: 10 },
+  // CIT-73: cargas do resumo por conta da sessão. Cada carga faz até 8 chamadas ao Asaas
+  // (4 assinaturas × 2 status): 60 por janela dão no máximo ~32 chamadas por minuto por conta,
+  // na cota da mesma chave do checkout e do webhook (ADR 0013, item 4).
+  resumo: { conta: 60 }
 }
 
 // KEYS: chaves em ordem; ARGV: o limite de cada chave e, por último, a janela em ms. Para
@@ -89,7 +94,7 @@ export function segundosDeEspera(pttl) {
   return Math.min(JANELA_MS / 1000, Math.max(1, Math.ceil(pttl / 1000)))
 }
 
-// Schema da resposta 429 das quatro rotas.
+// Schema da resposta 429 das rotas limitadas (login, senha e resumo).
 export const resposta429 = {
   type: 'object',
   additionalProperties: false,
@@ -138,14 +143,14 @@ export async function consumirNaRota({ limitador, request, reply, rota, email })
 const inteiro = (valor) => Number.isSafeInteger(valor)
 
 /**
- * `consumir(regras)`: `regras` = `[{ rota, tipo: 'ip' | 'email', valor, limite? }]` (limite
+ * `consumir(regras)`: `regras` = `[{ rota, tipo: 'ip' | 'email' | 'conta', valor, limite? }]` (limite
  * padrão: `LIMITES[rota][tipo]`), em ordem. Devolve `{ excedida: null, contagens }` ou
  * `{ excedida: { indice, regra, contagem, pttl } }` (índice a partir de 0). Resposta do
  * script fora do formato lança. `limpar(rota, tipo, valor)` apaga a chave.
  */
 export function criarLimitador({ redis, prefixo, segredo }) {
   function chave(rota, tipo, valor) {
-    const normalizado = tipo === 'email' ? normalizarEmail(valor) : normalizarIp(valor)
+    const normalizado = tipo === 'email' ? normalizarEmail(valor) : tipo === 'conta' ? String(valor) : normalizarIp(valor)
     const hmac = createHmac('sha256', segredo).update(`${tipo}:${normalizado}`, 'utf8').digest('hex')
     return `${prefixo}:limite:${rota}:${tipo}:${hmac}`
   }

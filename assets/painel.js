@@ -3,6 +3,15 @@
 // connect-src da CSP (#57). Fora do mapa (Pages, homologação, 127.0.0.1) o painel volta ao login sem pintar nada.
 const ORIGENS_API = Object.freeze({ 'http://localhost:4200': 'http://localhost:4200' });
 const SESSAO_TIMEOUT_MS = 15000;
+const MSG_RESUMO_FALHA = 'Não foi possível carregar o resumo agora.';
+
+// 429 { erro: 'muitas_tentativas', esperaSegundos } (CIT-78; resumo na CIT-73): minutos arredondados para cima; corpo
+// fora do formato, "alguns minutos". Cópia de assets/login.js e assets/definir-senha.js: as três mudam juntas.
+function mensagemLimite(espera) {
+  if (!Number.isInteger(espera) || espera < 1 || espera > 3600) return 'Muitas tentativas. Tente de novo em alguns minutos.';
+  const minutos = Math.max(1, Math.ceil(espera / 60));
+  return `Muitas tentativas. Tente de novo em ${minutos} ${minutos === 1 ? 'minuto' : 'minutos'}.`;
+}
 
 function origemApi() {
   return Object.prototype.hasOwnProperty.call(ORIGENS_API, location.origin) ? ORIGENS_API[location.origin] : null;
@@ -91,7 +100,8 @@ async function chamarApi(caminho, opcoes) {
   try {
     const r = await fetch(`${origem}${caminho}`, { ...opcoes, credentials: 'include', cache: 'no-store', signal: controlador.signal });
     status = r.status;
-    dados = status === 200 ? await r.json().catch(() => null) : null;
+    // O corpo só é lido no 200 e no 429 (espera do limite).
+    dados = status === 200 || status === 429 ? await r.json().catch(() => null) : null;
   } catch {
     status = 0;
   } finally {
@@ -312,6 +322,7 @@ async function carregarResumo() {
   btn.disabled = false;
   if (status === 200 && resumoValido(dados)) {
     document.getElementById('resumoErro').hidden = true;
+    document.getElementById('resumoErroMsg').textContent = MSG_RESUMO_FALHA;
     pintarResumo(dados);
     return;
   }
@@ -320,6 +331,7 @@ async function carregarResumo() {
     location.replace('login.html');
     return;
   }
+  document.getElementById('resumoErroMsg').textContent = status === 429 ? mensagemLimite(dados?.esperaSegundos) : MSG_RESUMO_FALHA;
   document.getElementById('resumoErro').hidden = false;
 }
 

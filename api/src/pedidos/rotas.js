@@ -10,6 +10,7 @@ import { LIMITES } from '../precos/tabela.js'
 import { buscarStatusPorToken } from './repositorio.js'
 import { AVISO_FATURA_PENDENTE, criarServicoPedidos } from './servico.js'
 import { hashDoToken, tokenValido } from './token.js'
+import { urlFaturaSegura } from './fatura.js'
 
 function objetoFechado(properties, required = Object.keys(properties)) {
   return { type: 'object', additionalProperties: false, required, properties }
@@ -109,21 +110,8 @@ const respostasStatus = {
   404: respostaErro
 }
 
-// Mesma regra de `urlFaturaSegura` do checkout: `https:`, host exato do Asaas, sem porta
-// nem credenciais. null se a URL não passa.
-const HOSTS_FATURA = ['www.asaas.com', 'sandbox.asaas.com']
-export function urlFaturaSegura(url) {
-  if (typeof url !== 'string') return null
-  let u
-  try {
-    u = new URL(url)
-  } catch {
-    return null
-  }
-  if (u.protocol !== 'https:' || !HOSTS_FATURA.includes(u.hostname) || u.port !== '' || u.username !== '' ||
-      u.password !== '') return null
-  return u.href
-}
+// `urlFaturaSegura` em `fatura.js` (CIT-73), reexportada para quem a importa daqui.
+export { urlFaturaSegura }
 
 // Lista branca (ADR 0016): etapa, domínio novo e as URLs das faturas em aberto, nunca com
 // fatura retida. Sem id, nome, e-mail, domínio, valores nem datas.

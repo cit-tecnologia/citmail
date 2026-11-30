@@ -278,18 +278,33 @@ export default async function rotasPainel(app, {
 
   // CIT-73: `cliente_id` vem do banco pela conta da sessão (o `clienteId` gravado na sessão
   // não é usado). Query recusada (400): não há como pedir dados de outro cliente.
+  // Limite por conta (`LIMITES.resumo`) depois da sessão e antes do banco e do Asaas: o 429
+  // não consulta nada; limitador fora → 503 (fail closed).
   app.get('/painel/resumo', {
     preHandler: exigirSessao,
     schema: {
       querystring: { type: 'object', additionalProperties: false, properties: {} },
-      response: { 200: respostaResumo, 401: respostaErro, 503: respostaErro }
+      response: { 200: respostaResumo, 401: respostaErro, 429: resposta429, 503: respostaErro }
     }
   }, async (request, reply) => {
+    const { conta } = request.sessaoPainel
+    if (!limitador?.pronto()) return indisponivel(reply)
+    let consumo
+    try {
+      consumo = await limitador.consumir([{ rota: 'resumo', tipo: 'conta', valor: conta.id }])
+    } catch (erro) {
+      request.log.error({ codigo: erro.code ?? erro.name }, 'falha no limitador de tentativas')
+      return indisponivel(reply)
+    }
+    if (consumo.excedida) {
+      request.log.warn({ rota: 'resumo', tipo: 'conta' }, 'limite de tentativas excedido')
+      return responderLimite(reply, consumo.excedida.pttl)
+    }
     try {
       return await montarResumo({
         banco: app.banco,
         asaas,
-        conta: request.sessaoPainel.conta,
+        conta,
         log: request.log,
         faturaTimeoutMs
       })
