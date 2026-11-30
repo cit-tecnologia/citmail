@@ -17,7 +17,11 @@ export const LIMITES = {
   // CIT-73: cargas do resumo por conta da sessão. Cada carga faz até 8 chamadas ao Asaas
   // (4 assinaturas × 2 status): 60 por janela dão no máximo ~32 chamadas por minuto por conta,
   // na cota da mesma chave do checkout e do webhook (ADR 0013, item 4).
-  resumo: { conta: 60 }
+  resumo: { conta: 60 },
+  // CIT-86: cargas da lista de faturas por conta da sessão. Cada carga faz até 8 chamadas ao
+  // Asaas (uma por assinatura, inclusive canceladas): 15 por janela dão no máximo 120
+  // chamadas por conta (8 por minuto) (ADR 0013, item 4).
+  faturas: { conta: 15 }
 }
 
 // KEYS: chaves em ordem; ARGV: o limite de cada chave e, por último, a janela em ms. Para
@@ -94,7 +98,7 @@ export function segundosDeEspera(pttl) {
   return Math.min(JANELA_MS / 1000, Math.max(1, Math.ceil(pttl / 1000)))
 }
 
-// Schema da resposta 429 das rotas limitadas (login, senha e resumo).
+// Schema da resposta 429 das rotas limitadas (login, senha, resumo e faturas).
 export const resposta429 = {
   type: 'object',
   additionalProperties: false,
@@ -134,6 +138,33 @@ export async function consumirNaRota({ limitador, request, reply, rota, email })
   }
   if (resultado.excedida?.regra.tipo === 'ip') {
     request.log.warn({ rota, tipo: 'ip' }, 'limite de tentativas excedido')
+    responderLimite(reply, resultado.excedida.pttl)
+    return null
+  }
+  return resultado
+}
+
+/**
+ * Consome a vaga da conta da sessão na `rota` (resumo e faturas do painel). Limitador
+ * ausente ou fora → 503 `sessao_indisponivel` (fail closed; erro com log só do código);
+ * estouro → 429 e log `warn`. Devolve null quando já respondeu; senão o resultado de
+ * `consumir`.
+ */
+export async function consumirPorConta({ limitador, request, reply, rota, contaId }) {
+  if (!limitador?.pronto()) {
+    reply.code(503).send({ erro: 'sessao_indisponivel' })
+    return null
+  }
+  let resultado
+  try {
+    resultado = await limitador.consumir([{ rota, tipo: 'conta', valor: contaId }])
+  } catch (erro) {
+    request.log.error({ codigo: erro.code ?? erro.name }, 'falha no limitador de tentativas')
+    reply.code(503).send({ erro: 'sessao_indisponivel' })
+    return null
+  }
+  if (resultado.excedida) {
+    request.log.warn({ rota, tipo: 'conta' }, 'limite de tentativas excedido')
     responderLimite(reply, resultado.excedida.pttl)
     return null
   }
