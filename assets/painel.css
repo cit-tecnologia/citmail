@@ -340,3 +340,60 @@ body.sessao-pendente .app { display: none; }
 @media(max-width:768px) {
   .resumo-grid { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* ── CIT-86: faturas (Financeiro) ── */
+/* Grade no desktop (cabeçalho visível, rótulos só para leitor de tela); cartões abaixo de 768 px, com rótulos. */
+.faturas-nota { font-size: .9375rem; color: var(--cit-text-secondary); margin-bottom: var(--cit-space-4); }
+.faturas-lista { list-style: none; display: flex; flex-direction: column; gap: var(--cit-space-3); margin-bottom: var(--cit-space-4); }
+.faturas-cabecalho, .fatura-item {
+  display: grid;
+  grid-template-columns: minmax(5.5rem, .8fr) minmax(0, 1.6fr) minmax(5.5rem, .9fr) minmax(5.5rem, .8fr) minmax(0, 1.1fr) minmax(0, 1.3fr);
+  align-items: center; gap: var(--cit-space-3);
+}
+.faturas-cabecalho {
+  padding: 0 var(--cit-space-5) var(--cit-space-2);
+  font-size: .75rem; font-weight: 600; letter-spacing: var(--cit-tracking-eyebrow); text-transform: uppercase;
+  color: var(--cit-text-secondary);
+}
+.fatura-item {
+  background: var(--cit-bg-base);
+  border: 1px solid var(--cit-border-color); border-radius: var(--cit-radius-lg);
+  box-shadow: var(--cit-shadow-sm);
+  padding: var(--cit-space-4) var(--cit-space-5);
+  font-size: .9375rem; color: var(--cit-text-primary);
+}
+.fatura-campo { min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: var(--cit-space-1); overflow-wrap: anywhere; }
+.fatura-rotulo {
+  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+  overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
+}
+.fatura-valor[data-campo="valor"] { font-weight: 600; white-space: nowrap; }
+.fatura-status {
+  display: inline-block; overflow-wrap: normal; padding: 2px 10px; border-radius: var(--cit-radius-full);
+  font-size: .8125rem; font-weight: 600;
+  background: var(--cit-info-subtle); color: var(--cit-info-strong);
+}
+.fatura-status.is-paga { background: var(--cit-success-subtle); color: var(--cit-success-strong); }
+.fatura-status.is-vencida { background: var(--cit-error-subtle); color: var(--cit-error-strong); }
+.fatura-status.is-estornada { background: var(--cit-bg-muted); color: var(--cit-text-secondary); }
+.fatura-status.is-em_processamento { background: var(--cit-warning-subtle); color: var(--cit-warning-strong); }
+.fatura-pago-em { font-size: .8125rem; color: var(--cit-text-secondary); }
+.fatura-acoes { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--cit-space-2); min-width: 0; }
+.fatura-acao { height: auto; min-height: 36px; padding: 0 var(--cit-space-3); }
+.fatura-pagar { background: var(--cit-primary); color: white; }
+.fatura-pagar:hover { background: var(--cit-primary-hover); }
+.fatura-boleto, .fatura-comprovante { background: var(--cit-bg-base); color: var(--cit-primary); border-color: var(--cit-border-color); }
+.fatura-boleto:hover, .fatura-comprovante:hover { background: var(--cit-bg-muted); }
+.faturas-nota a, #faturasExcesso a { color: inherit; font-weight: 600; text-decoration: underline; }
+@media(max-width:768px) {
+  .faturas-cabecalho { display: none !important; }
+  .fatura-item { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--cit-space-3) var(--cit-space-4); padding: var(--cit-space-4); }
+  .fatura-rotulo {
+    position: static; width: auto; height: auto; margin: 0; overflow: visible; clip: auto; white-space: normal;
+    font-size: .75rem; font-weight: 600; color: var(--cit-text-secondary);
+  }
+  .fatura-campo:nth-child(2) { grid-column: 1 / -1; order: -1; }
+  .fatura-acoes { grid-column: 1 / -1; justify-content: flex-start; }
+  .fatura-acoes:empty { display: none; }
+  .fatura-acao { min-height: 44px; flex: 1 1 auto; }
+}

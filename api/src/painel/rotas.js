@@ -7,7 +7,8 @@
 // banco → Argon2. O 429 sai antes do banco e do hash.
 import { registrarAuditoria } from '../auditoria/servico.js'
 import { buscarContaParaLogin, buscarContaPorId } from '../contas/repositorio.js'
-import { consumirNaRota, EMAIL_ASCII, LIMITES, responderLimite, resposta429 } from './limitador.js'
+import { DESCRICOES_FATURA, ESTADOS_FATURA, montarFaturas } from './faturas.js'
+import { consumirNaRota, consumirPorConta, EMAIL_ASCII, LIMITES, responderLimite, resposta429 } from './limitador.js'
 import { HASH_FALSO, hashPadrao } from './senha.js'
 import { CHAVES_ADDON, ESTADOS_RESUMO, FATURA_TIMEOUT_MS, montarResumo, PLANOS_SKYBOX } from './resumo.js'
 
@@ -68,6 +69,27 @@ const respostaResumo = objetoFechado({
     status: { type: 'string', enum: ['pendente', 'vencida'] }
   }, ['disponivel'])
 })
+
+// Faturas do painel (CIT-86): sem ids do Asaas; datas `AAAA-MM-DD`; links opcionais.
+const DATA_FATURA = { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$' }
+const respostaFaturas = objetoFechado({
+  faturas: {
+    type: 'array',
+    items: objetoFechado({
+      emissao: DATA_FATURA,
+      descricao: { type: 'string', enum: DESCRICOES_FATURA },
+      valor_centavos: { type: 'integer', minimum: 0 },
+      vencimento: DATA_FATURA,
+      estado: { type: 'string', enum: ESTADOS_FATURA },
+      pago_em: DATA_FATURA,
+      pagar_url: { type: 'string' },
+      boleto_url: { type: 'string' },
+      comprovante_url: { type: 'string' }
+    }, ['emissao', 'descricao', 'valor_centavos', 'vencimento', 'estado'])
+  },
+  ha_mais_antigas: { type: 'boolean' },
+  excesso: { type: 'boolean', enum: [true] }
+}, ['faturas', 'ha_mais_antigas'])
 
 // Sessão amarrada à senha (CIT-71): epoch ms de `senha_definida_em`, ou null.
 function epochDaSenha(conta) {
@@ -288,18 +310,7 @@ export default async function rotasPainel(app, {
     }
   }, async (request, reply) => {
     const { conta } = request.sessaoPainel
-    if (!limitador?.pronto()) return indisponivel(reply)
-    let consumo
-    try {
-      consumo = await limitador.consumir([{ rota: 'resumo', tipo: 'conta', valor: conta.id }])
-    } catch (erro) {
-      request.log.error({ codigo: erro.code ?? erro.name }, 'falha no limitador de tentativas')
-      return indisponivel(reply)
-    }
-    if (consumo.excedida) {
-      request.log.warn({ rota: 'resumo', tipo: 'conta' }, 'limite de tentativas excedido')
-      return responderLimite(reply, consumo.excedida.pttl)
-    }
+    if (!(await consumirPorConta({ limitador, request, reply, rota: 'resumo', contaId: conta.id }))) return reply
     try {
       return await montarResumo({
         banco: app.banco,
@@ -312,5 +323,29 @@ export default async function rotasPainel(app, {
       request.log.error({ codigo: erro.code ?? erro.name }, 'falha ao montar o resumo do painel')
       return reply.code(503).send({ erro: 'resumo_indisponivel' })
     }
+  })
+
+  // CIT-86: faturas do cliente da conta da sessão (`cliente_id` do banco), por assinatura.
+  // Sem parâmetro (query → 400). Ordem: sessão → limite por conta (`LIMITES.faturas`; 429
+  // sem banco nem Asaas) → banco → Asaas. Asaas indisponível ou falha do banco → 503
+  // `faturas_indisponiveis`; excesso de assinaturas → 200 com `excesso: true`.
+  app.get('/painel/faturas', {
+    preHandler: exigirSessao,
+    schema: {
+      querystring: { type: 'object', additionalProperties: false, properties: {} },
+      response: { 200: respostaFaturas, 401: respostaErro, 429: resposta429, 503: respostaErro }
+    }
+  }, async (request, reply) => {
+    const { conta } = request.sessaoPainel
+    if (!(await consumirPorConta({ limitador, request, reply, rota: 'faturas', contaId: conta.id }))) return reply
+    let corpo
+    try {
+      corpo = await montarFaturas({ banco: app.banco, asaas, conta, log: request.log, faturaTimeoutMs })
+    } catch (erro) {
+      request.log.error({ codigo: erro.code ?? erro.name }, 'falha ao listar as faturas do painel')
+      return reply.code(503).send({ erro: 'faturas_indisponiveis' })
+    }
+    if (!corpo) return reply.code(503).send({ erro: 'faturas_indisponiveis' })
+    return corpo
   })
 }

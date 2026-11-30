@@ -99,7 +99,7 @@ Recorrência no Asaas. Um pedido tem a assinatura das contas e, se houver domín
 - **Atributos:** `pedido_id`, `cliente_id`, `tipo` (`contas` ou `dominios`), `ciclo`, `valor_centavos` (atualizado por E3-H6), `estado` (`ativa`, `cancelamento_solicitado`, `cancelada`), `url_primeira_fatura`.
 - **Cancelamento (E5-H10):** `cancelamento_protocolo` (único), `cancelamento_motivo`, `cancelamento_solicitado_em`, `encerra_em` (fim do ciclo pago), `cancelada_em`, `reembolso_centavos` (E3-H7, pos-mvp).
 - **Relações:** pertence a 1 pedido e a 1 cliente.
-- **Regras:** faturas não são gravadas aqui; o painel as lê do Asaas: a próxima fatura do dashboard, por assinatura ativa dos pedidos pagos do cliente, sem cache (CIT-73; premissa P9 do ADR 0014); a lista e o link da fatura ficam para a E5-H8. A assinatura nasce `ativa` na criação do pedido, antes do pagamento: quem soma o serviço do cliente filtra também pelo estado pago do pedido (CIT-73). Só uma solicitação de cancelamento aberta por conta (E5-H10).
+- **Regras:** faturas não são gravadas aqui; o painel as lê do Asaas: a próxima fatura do dashboard, por assinatura ativa dos pedidos pagos do cliente, sem cache (CIT-73; premissa P9 do ADR 0014); a lista das faturas e os links (pagar, boleto, comprovante), por assinatura `ativa`, `cancelamento_solicitado` ou `cancelada` de pedidos pagos ou `cancelado` (este sem link) e sem `fatura_retida`, com `aguardando_pagamento` fora (paga-se por `pedido.html`), também sem cache (E5-H8, CIT-86; premissa P10 do ADR 0014). A assinatura nasce `ativa` na criação do pedido, antes do pagamento: quem soma o serviço do cliente filtra também pelo estado pago do pedido (CIT-73). Só uma solicitação de cancelamento aberta por conta (E5-H10).
 
 ## Entidade: conta do titular
 

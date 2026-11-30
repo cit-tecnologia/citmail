@@ -9,7 +9,7 @@
   <link rel="apple-touch-icon" sizes="180x180" href="assets/brand/apple-touch-icon.png" />
   <link rel="stylesheet" href="assets/fonts.css" />
   <link rel="stylesheet" href="assets/tokens.css" />
-  <link rel="stylesheet" href="assets/painel.css?v=3" />
+  <link rel="stylesheet" href="assets/painel.css?v=4" />
 </head>
 <body class="sessao-pendente">
 
@@ -28,6 +28,9 @@
     <div class="nav-section-label">Principal</div>
     <a class="nav-item active" data-section="dashboard">
       <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#layout-dashboard"></use></svg> Dashboard
+    </a>
+    <a class="nav-item" data-section="financeiro">
+      <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#receipt"></use></svg> Financeiro
     </a>
   </nav>
 
@@ -122,6 +125,29 @@
       </div>
     </section>
 
+    <!-- ===================== FINANCEIRO (CIT-86) ===================== -->
+    <section class="section" id="sec-financeiro">
+      <h1 class="sr-only">Financeiro</h1>
+      <p class="faturas-nota" id="faturasCarregando" role="status" hidden>Carregando faturas…</p>
+      <div class="alert alert-error" id="faturasIndisponivel" role="alert" hidden>
+        <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#circle-x"></use></svg>
+        <span class="alerta-corpo">
+          <span id="faturasErroMsg">Não foi possível consultar as faturas agora.</span>
+          <button type="button" class="btn btn-primary" id="faturasTentar"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#refresh-cw"></use></svg> Tentar novamente</button>
+        </span>
+      </div>
+      <div class="alert alert-blue" id="faturasExcesso" hidden>
+        <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#info"></use></svg>
+        <span class="alerta-corpo"><span>Não foi possível listar suas faturas aqui. <a href="mailto:comercial@citmail.com.br">Fale com o suporte</a>.</span></span>
+      </div>
+      <p class="faturas-nota" id="faturasVazia" hidden>Nenhuma fatura até agora.</p>
+      <div class="faturas-cabecalho" id="faturasCabecalho" aria-hidden="true" hidden>
+        <span>Emissão</span><span>Descrição</span><span>Valor</span><span>Vencimento</span><span>Estado</span><span></span>
+      </div>
+      <ul class="faturas-lista" id="faturasLista" hidden></ul>
+      <p class="faturas-nota" id="faturasMaisAntigas" hidden>Há faturas mais antigas; fale com o suporte.</p>
+    </section>
+
   </main>
 </div>
 
@@ -139,6 +165,6 @@
 <!-- TOAST CONTAINER -->
 <div class="toast-wrap" id="toastWrap"></div>
 
-<script src="assets/painel.js?v=6"></script>
+<script src="assets/painel.js?v=8"></script>
 </body>
 </html>

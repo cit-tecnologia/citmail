@@ -1,4 +1,4 @@
-// Leitura do resumo do painel (CIT-73, ADR 0008). Só `SELECT` (grants atuais do papel da
+// Leituras do painel (ADR 0008): resumo (CIT-73) e faturas (CIT-86). Só `SELECT` (grants atuais do papel da
 // aplicação). Pedidos somados: do cliente, em estado pago e com assinatura `contas` ativa
 // do mesmo cliente (a assinatura nasce `ativa` antes do pagamento: o filtro de estado é
 // necessário). Assinaturas e domínios vêm em subselects `json_agg` por pedido, sem `JOIN`
@@ -26,6 +26,31 @@ export async function listarPedidosDoResumo(executor, clienteId) {
                      WHERE a.pedido_id = p.id AND a.cliente_id = $1 AND a.tipo = 'contas' AND a.estado = 'ativa')
       ORDER BY p.criado_em, p.id`,
     [clienteId, ESTADOS]
+  )
+  return resultado.rows
+}
+
+// Faturas do painel (CIT-86): histórico por assinatura (`ativa`, `cancelamento_solicitado` e
+// `cancelada`, tipos `contas` e `dominios`) de pedidos do cliente em estado pago ou
+// `cancelado` (este só como histórico, sem link) e sem fatura retida. Assinatura
+// `cancelada` também é só histórico, sem link. Fora:
+// `aguardando_pagamento` (paga-se por `pedido.html`, ADR 0016), `criando` e
+// `falhou_na_criacao`. Assinatura e pedido com `cliente_id = $1`.
+const ESTADOS_FATURAS = [...ESTADOS_PAGOS, 'cancelado']
+
+export async function listarAssinaturasDasFaturas(executor, clienteId) {
+  const resultado = await executor.query(
+    `SELECT a.asaas_assinatura_id, a.tipo, a.ciclo, a.estado, p.estado AS pedido_estado
+       FROM assinatura a
+       JOIN pedido p ON p.id = a.pedido_id
+      WHERE a.cliente_id = $1
+        AND p.cliente_id = $1
+        AND p.estado = ANY($2::text[])
+        AND p.fatura_retida = false
+        AND a.estado IN ('ativa', 'cancelamento_solicitado', 'cancelada')
+        AND a.tipo IN ('contas', 'dominios')
+      ORDER BY a.criado_em, a.id`,
+    [clienteId, ESTADOS_FATURAS]
   )
   return resultado.rows
 }

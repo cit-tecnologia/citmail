@@ -6,6 +6,7 @@
 // Sem dado pessoal no log: só códigos.
 import { ROTULOS_ADDONS, ROTULOS_CONTAS, ROTULOS_SKYBOX } from '../pedidos/estados.js'
 import { urlFaturaSegura } from '../pedidos/fatura.js'
+import { consultarEmParalelo } from './asaas-paralelo.js'
 import { listarPedidosDoResumo } from './repositorio.js'
 
 export const ESTADOS_RESUMO = ['ativa', 'em_ativacao', 'dominio_pendente', 'suspensa', 'sem_servico']
@@ -105,33 +106,21 @@ function proximaFatura(cobrancas) {
 }
 
 async function faturaDoResumo({ pedidos, asaas, log, faturaTimeoutMs }) {
-  const indisponivel = (codigo) => {
-    log.warn({ codigo }, 'fatura indisponível')
-    return { disponivel: false }
-  }
-  if (!asaas) return indisponivel('sem_adaptador')
   const ids = pedidos
     .flatMap((p) => (Array.isArray(p.assinaturas) ? p.assinaturas : []))
     .filter((a) => a?.tipo === 'contas' || a?.tipo === 'dominios')
     .map((a) => a.asaas_assinatura_id)
-  if (ids.length > TETO_ASSINATURAS) return indisponivel('excesso_assinaturas')
-
-  // Prazo comum e abort na 1ª falha: as chamadas pendentes não continuam.
-  const controlador = new AbortController()
-  const prazo = setTimeout(() => controlador.abort(), faturaTimeoutMs)
-  try {
-    const listas = await Promise.all(ids.map((id) =>
-      asaas.proximaCobranca(id, { signal: controlador.signal }).catch((erro) => {
-        controlador.abort()
-        throw erro
-      })
-    ))
-    return proximaFatura(listas.flat())
-  } catch (erro) {
-    return indisponivel(erro?.tipo ?? erro?.name ?? 'desconhecido')
-  } finally {
-    clearTimeout(prazo)
+  const consulta = await consultarEmParalelo({
+    ids,
+    consultar: asaas && ((id, opcoes) => asaas.proximaCobranca(id, opcoes)),
+    teto: TETO_ASSINATURAS,
+    timeoutMs: faturaTimeoutMs
+  })
+  if (consulta.codigo) {
+    log.warn({ codigo: consulta.codigo }, 'fatura indisponível')
+    return { disponivel: false }
   }
+  return proximaFatura(consulta.resultados.flat())
 }
 
 /**

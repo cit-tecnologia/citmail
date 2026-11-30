@@ -344,7 +344,8 @@ export async function semearContaPainel(pool, { email, senha, estado = 'ativa' }
  * Resumo do painel (CIT-73): semeia um `pedido` do cliente (superusuário), com `itens`
  * (jsonb, gravado como veio: aceita item fora do formato), `dominios` (`[{ nome, tipo =
  * 'novo', papel = 'extra', registroExpiraEm }]`) e `assinaturas` (`[{ tipo, asaasId,
- * estado = 'ativa', url, clienteId }]`; `clienteId` padrão o do pedido). `criadoEm` fixa a
+ * estado = 'ativa', url, clienteId, ciclo }]`; `clienteId` padrão o do pedido; `ciclo`
+ * padrão `anual` em `dominios` e `mensal` em `contas`; CIT-86). `criadoEm` fixa a
  * ordem entre pedidos. Devolve `{ pedidoId }`.
  */
 export async function semearPedidoPainel(admin, {
@@ -367,11 +368,14 @@ export async function semearPedidoPainel(admin, {
       [pedido.id, nome, tipo, papel, registroExpiraEm],
     );
   }
-  for (const { tipo, asaasId, estado: estadoAssinatura = 'ativa', url = null, clienteId: dono = clienteId } of assinaturas) {
+  for (const {
+    tipo, asaasId, estado: estadoAssinatura = 'ativa', url = null, clienteId: dono = clienteId,
+    ciclo = tipo === 'dominios' ? 'anual' : 'mensal',
+  } of assinaturas) {
     await admin.query(
       `INSERT INTO assinatura (pedido_id, cliente_id, tipo, ciclo, valor_centavos, estado, asaas_assinatura_id, url_primeira_fatura)
        VALUES ($1, $2, $3, $4, 3200, $5, $6, $7)`,
-      [pedido.id, dono, tipo, tipo === 'dominios' ? 'anual' : 'mensal', estadoAssinatura, asaasId, url],
+      [pedido.id, dono, tipo, ciclo, estadoAssinatura, asaasId, url],
     );
   }
   return { pedidoId: pedido.id };
