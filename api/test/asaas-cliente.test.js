@@ -410,3 +410,125 @@ test('CIT-73: proximaCobranca com 500 vira ErroAsaas http_5xx', async () => {
   const erro = await erroDe(adaptador().proximaCobranca('sub_stub_1'));
   assert.equal(erro.tipo, 'http_5xx');
 });
+
+// CIT-86: faturas da assinatura (GET /subscriptions/{id}/payments?limit=100).
+const COBRANCA_COMPLETA = {
+  status: 'RECEIVED',
+  value: 129.9,
+  dateCreated: '2026-10-10',
+  dueDate: '2026-11-10',
+  paymentDate: '2026-11-08',
+  invoiceUrl: 'https://www.asaas.com/i/stub1',
+  bankSlipUrl: 'https://www.asaas.com/b/pdf/stub1',
+  transactionReceiptUrl: 'https://www.asaas.com/comprovantes/stub1'
+};
+
+test('CIT-86: listarFaturas pede limit=100 e devolve as cobranças validadas, sem as removidas, com temMais', async () => {
+  stub.semearCobranca({ assinaturaId: 'sub_stub_c', id: 'pay_stub_1', ...COBRANCA_COMPLETA });
+  stub.semearCobranca({
+    assinaturaId: 'sub_stub_c', id: 'pay_stub_2', status: 'PENDING', value: 79, dateCreated: '2026-11-10', dueDate: '2027-01-15'
+  });
+  stub.semearCobranca({ assinaturaId: 'sub_stub_c', id: 'pay_stub_3', ...COBRANCA_COMPLETA, deleted: true });
+  stub.semearCobranca({ assinaturaId: 'sub_stub_c', id: 'pay_stub_4', ...COBRANCA_COMPLETA, subscription: null });
+  stub.semearCobranca({ assinaturaId: 'sub_stub_outra', id: 'pay_stub_5', ...COBRANCA_COMPLETA });
+  stub.definirTemMais('sub_stub_c', true);
+  assert.deepStrictEqual(await adaptador().listarFaturas('sub_stub_c'), {
+    itens: [
+      {
+        id: 'pay_stub_1', subscription: 'sub_stub_c', status: 'RECEIVED', valorCentavos: 12990, emissao: '2026-10-10',
+        vencimento: '2026-11-10', pagoEm: '2026-11-08', invoiceUrl: 'https://www.asaas.com/i/stub1',
+        bankSlipUrl: 'https://www.asaas.com/b/pdf/stub1', transactionReceiptUrl: 'https://www.asaas.com/comprovantes/stub1'
+      },
+      {
+        id: 'pay_stub_2', subscription: 'sub_stub_c', status: 'PENDING', valorCentavos: 7900, emissao: '2026-11-10',
+        vencimento: '2027-01-15', pagoEm: null, invoiceUrl: null, bankSlipUrl: null, transactionReceiptUrl: null
+      },
+      {
+        id: 'pay_stub_4', subscription: null, status: 'RECEIVED', valorCentavos: 12990, emissao: '2026-10-10',
+        vencimento: '2026-11-10', pagoEm: '2026-11-08', invoiceUrl: 'https://www.asaas.com/i/stub1',
+        bankSlipUrl: 'https://www.asaas.com/b/pdf/stub1', transactionReceiptUrl: 'https://www.asaas.com/comprovantes/stub1'
+      }
+    ],
+    temMais: true
+  });
+  const [chamada] = stub.chamadasDe(ROTA_COBRANCAS);
+  assert.equal(chamada.caminho, '/subscriptions/sub_stub_c/payments');
+  assert.deepEqual(chamada.query, { limit: '100' });
+});
+
+test('CIT-86: listarFaturas sem cobrança devolve lista vazia; hasMore ausente vale false', async () => {
+  assert.deepStrictEqual(await adaptador().listarFaturas('sub_stub_c'), { itens: [], temMais: false });
+  stub.definir(ROTA_COBRANCAS, { corpo: { data: [] } });
+  assert.deepStrictEqual(await adaptador().listarFaturas('sub_stub_c'), { itens: [], temMais: false });
+});
+
+test('CIT-86: listarFaturas troca por null as URLs que não são https', async () => {
+  stub.definir(ROTA_COBRANCAS, {
+    corpo: {
+      data: [{
+        ...COBRANCA_COMPLETA, id: 'pay_stub_1', subscription: 'sub_stub_c',
+        invoiceUrl: 'http://www.asaas.com/i/stub1', bankSlipUrl: 'javascript:alert(1)', transactionReceiptUrl: 42
+      }]
+    }
+  });
+  const { itens: [item] } = await adaptador().listarFaturas('sub_stub_c');
+  assert.equal(item.invoiceUrl, null);
+  assert.equal(item.bankSlipUrl, null);
+  assert.equal(item.transactionReceiptUrl, null);
+});
+
+for (const [rotulo, mudanca] of [
+  ['valor em texto', { value: '129.90' }],
+  ['valor negativo', { value: -1 }],
+  ['valor nulo', { value: null }],
+  ['vencimento fora do formato', { dueDate: '10/12/2026' }],
+  ['sem vencimento', { dueDate: undefined }],
+  ['emissão com hora', { dateCreated: '2026-10-10 10:00:00' }],
+  ['sem emissão', { dateCreated: undefined }],
+  ['pagamento fora do formato', { paymentDate: '08/11/2026' }],
+  ['status fora do padrão', { status: 'received' }],
+  ['sem status', { status: undefined }],
+  ['id fora do padrão', { id: '../x' }],
+  ['subscription fora do padrão', { subscription: 'sub/../x' }]
+]) {
+  test(`CIT-86: listarFaturas com ${rotulo} vira ErroAsaas resposta_invalida`, async () => {
+    stub.definir(ROTA_COBRANCAS, { corpo: { data: [{ ...COBRANCA_COMPLETA, id: 'pay_stub_1', subscription: 'sub_stub_c', ...mudanca }] } });
+    const erro = await erroDe(adaptador().listarFaturas('sub_stub_c'));
+    assert.equal(erro.tipo, 'resposta_invalida');
+  });
+}
+
+for (const [rotulo, corpo] of [
+  ['hasMore em texto', { data: [], hasMore: 'true' }],
+  ['sem data', { hasMore: false }],
+  ['item nulo', { data: [null] }]
+]) {
+  test(`CIT-86: listarFaturas com ${rotulo} vira ErroAsaas resposta_invalida`, async () => {
+    stub.definir(ROTA_COBRANCAS, { corpo });
+    const erro = await erroDe(adaptador().listarFaturas('sub_stub_c'));
+    assert.equal(erro.tipo, 'resposta_invalida');
+  });
+}
+
+test('CIT-86: listarFaturas recusa id fora do padrão sem chamar o Asaas', async () => {
+  const erro = await erroDe(adaptador().listarFaturas('../customers'));
+  assert.equal(erro.tipo, 'resposta_invalida');
+  assert.deepEqual(stub.rotulos(), []);
+});
+
+test('CIT-86: listarFaturas é abortada pelo signal do chamador', async () => {
+  stub.definir(ROTA_COBRANCAS, { semResposta: true });
+  const controlador = new AbortController();
+  const promessa = adaptador({ timeoutMs: 20000 }).listarFaturas('sub_stub_c', { signal: controlador.signal });
+  await stub.esperarChamada(ROTA_COBRANCAS);
+  controlador.abort();
+  const erro = await erroDe(promessa);
+  assert.equal(erro.tipo, 'timeout');
+});
+
+test('CIT-86: listarFaturas com 404 vira ErroAsaas http_4xx, sem o corpo do Asaas', async () => {
+  stub.definir(ROTA_COBRANCAS, { status: 404 });
+  const erro = await erroDe(adaptador().listarFaturas('sub_stub_c'));
+  assert.equal(erro.tipo, 'http_4xx');
+  assert.ok(!erro.message.includes(MARCADOR_CORPO));
+});

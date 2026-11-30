@@ -1,7 +1,7 @@
 // Adaptador HTTP da API v3 do Asaas (ADR 0014, D4; CIT-61). Injetável em
 // `construirApp(config, { asaas })`; os testes usam só um stub local.
 // Erros saem como `ErroAsaas` com `tipo` e `status`, nunca com corpo ou mensagem do
-// Asaas. Premissas P1–P9 do ADR 0014, a confirmar no sandbox (#57).
+// Asaas. Premissas P1–P10 do ADR 0014, a confirmar no sandbox (#57).
 
 const ID = /^[A-Za-z0-9_]{1,64}$/
 const STATUS_PAGAMENTO = /^[A-Z_]{1,64}$/
@@ -219,6 +219,41 @@ export function criarClienteAsaas({ baseUrl, apiKey, timeoutMs, fetch = globalTh
         })
       }))
       return listas.flat()
+    },
+
+    // Faturas da assinatura (painel, CIT-86): `GET /subscriptions/{id}/payments?limit=100`,
+    // sem as removidas. Devolve `{ itens: [{ id, subscription, status, valorCentavos, emissao,
+    // vencimento, pagoEm, invoiceUrl, bankSlipUrl, transactionReceiptUrl }], temMais }`. URL
+    // que não é https vira null; o resto fora do formato → `resposta_invalida`. O descarte
+    // por `subscription` (diferente, null ou ausente) fica no chamador. Premissa P10.
+    async listarFaturas(assinaturaId, { signal } = {}) {
+      const id = idValido(assinaturaId)
+      const corpo = await chamar('GET', `/subscriptions/${id}/payments?${new URLSearchParams({ limit: '100' })}`, { signal })
+      const itens = ativos(corpo).map((item) => {
+        if (typeof item !== 'object' || item === null) throw new ErroAsaas('resposta_invalida')
+        const { subscription, status, value, dateCreated, dueDate, paymentDate } = item
+        if (typeof status !== 'string' || !STATUS_PAGAMENTO.test(status)) throw new ErroAsaas('resposta_invalida')
+        if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) throw new ErroAsaas('resposta_invalida')
+        if (typeof dateCreated !== 'string' || !DATA.test(dateCreated)) throw new ErroAsaas('resposta_invalida')
+        if (typeof dueDate !== 'string' || !DATA.test(dueDate)) throw new ErroAsaas('resposta_invalida')
+        if (paymentDate != null && (typeof paymentDate !== 'string' || !DATA.test(paymentDate))) {
+          throw new ErroAsaas('resposta_invalida')
+        }
+        return {
+          id: idValido(item.id),
+          subscription: subscription == null ? null : idValido(subscription),
+          status,
+          valorCentavos: Math.round(value * 100),
+          emissao: dateCreated,
+          vencimento: dueDate,
+          pagoEm: paymentDate ?? null,
+          invoiceUrl: urlHttps(item.invoiceUrl),
+          bankSlipUrl: urlHttps(item.bankSlipUrl),
+          transactionReceiptUrl: urlHttps(item.transactionReceiptUrl)
+        }
+      })
+      if (corpo.hasMore !== undefined && typeof corpo.hasMore !== 'boolean') throw new ErroAsaas('resposta_invalida')
+      return { itens, temMais: corpo.hasMore === true }
     },
 
     // DELETE /subscriptions/{id}: remove a assinatura e as cobranças pendentes (P5).

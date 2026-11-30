@@ -50,6 +50,7 @@ export async function criarStubAsaas() {
   let assinaturas = [];
   let pagamentos = [];
   let cobrancas = [];
+  const temMais = new Map();
   let sequencia = 0;
   let esperas = [];
 
@@ -106,9 +107,14 @@ export async function criarStubAsaas() {
     }
     const payments = caminho.match(/^\/subscriptions\/([^/]+)\/payments$/);
     if (metodo === 'GET' && payments) {
-      // Com cobrança semeada (CIT-73), a lista é a dela, filtrada por `?status=`; sem
-      // cobrança, a resposta de antes (só a `invoiceUrl`), usada pelos pedidos.
-      const semeadas = cobrancas.filter((c) => c.subscription === payments[1]);
+      // Com `?limit=` (faturas do painel, CIT-86), só a lista semeada (`{ data: [] }` se não
+      // houver), com `hasMore`. Sem `?limit=`: com cobrança semeada (CIT-73), a lista é a dela,
+      // filtrada por `?status=`; sem cobrança, a resposta de antes (só a `invoiceUrl`), usada
+      // pelos pedidos. A assinatura dona da cobrança não vai na resposta (só o `subscription`).
+      const semeadas = cobrancas.filter((c) => c.assinaturaId === payments[1]).map(({ assinaturaId, ...c }) => c);
+      if (query.limit !== undefined) {
+        return { status: 200, corpo: { data: semeadas, hasMore: temMais.get(payments[1]) ?? false } };
+      }
       if (semeadas.length > 0) {
         return { status: 200, corpo: { data: semeadas.filter((c) => query.status === undefined || c.status === query.status) } };
       }
@@ -226,18 +232,26 @@ export async function criarStubAsaas() {
     },
     /**
      * Cobrança de uma assinatura (CIT-73, para o `GET /subscriptions/{id}/payments`);
-     * `value` em reais, `dueDate` em `AAAA-MM-DD`.
+     * `value` em reais, datas em `AAAA-MM-DD`. CIT-86: `subscription` é o campo devolvido e
+     * vale `assinaturaId` por padrão; `null` ou `undefined` explícitos (ausente) são
+     * possíveis. Campos opcionais não informados ficam fora da resposta; `id` opcional
+     * (padrão `pay_stub_<n>`).
      */
-    semearCobranca({ assinaturaId, status, value, dueDate, deleted }) {
+    semearCobranca(cobranca) {
+      const { assinaturaId, id, deleted, ...campos } = cobranca;
       sequencia += 1;
+      const subscription = Object.hasOwn(cobranca, 'subscription') ? cobranca.subscription : assinaturaId;
       cobrancas.push({
-        id: `pay_stub_${sequencia}`,
-        subscription: assinaturaId,
-        status,
-        value,
-        dueDate,
+        assinaturaId,
+        id: id ?? `pay_stub_${sequencia}`,
+        ...Object.fromEntries(Object.entries(campos).filter(([, valor]) => valor !== undefined)),
+        ...(subscription === undefined ? {} : { subscription }),
         ...(deleted ? { deleted: true } : {})
       });
+    },
+    /** `hasMore` da lista de faturas (`?limit=`) da assinatura (CIT-86); padrão false. */
+    definirTemMais(assinaturaId, valor) {
+      temMais.set(assinaturaId, valor);
     },
     /** Esquece chamadas, comportamentos e estado, entre cenários. */
     limpar() {
@@ -249,6 +263,7 @@ export async function criarStubAsaas() {
       assinaturas = [];
       pagamentos = [];
       cobrancas = [];
+      temMais.clear();
     },
     async fechar() {
       for (const timer of timers) clearTimeout(timer);
