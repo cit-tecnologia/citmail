@@ -99,7 +99,7 @@ function appExtra({ asaas, painel = {}, config = {} } = {}) {
     pool: teste.pool,
     logStream: captura.stream,
     asaas,
-    painel: { sessoes: ctx.sessoes, limitador: ctx.limitador, ...painel },
+    painel: { sessoes: ctx.sessoes, limitador: ctx.limitador, trava: ctx.trava, ...painel },
   });
   extras.push(app);
   capturas.push(captura);
@@ -147,7 +147,7 @@ before(async () => {
   teste = await construirAppTeste({
     sobrescritasConfig: CONFIG,
     asaas,
-    painel: { sessoes: ctx.sessoes, limitador: ctx.limitador },
+    painel: { sessoes: ctx.sessoes, limitador: ctx.limitador, trava: ctx.trava },
   });
   contaA = await semearContaPainel(teste.pool, { email: EMAIL_A, senha: SENHA });
   contaB = await semearContaPainel(teste.pool, { email: EMAIL_B, senha: SENHA });

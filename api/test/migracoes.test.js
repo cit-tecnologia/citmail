@@ -80,8 +80,8 @@ test('CIT-69 CA2: a migração do token cria token_hash nulável, único, com CH
   );
   assert.equal(tem, true, 'o papel da aplicação grava o hash');
 
-  // As 4 últimas: solicitação de senha (CIT-71), tarefa de domínio, envio de e-mail e o token.
-  await aplicarMigracoes(url, 'down', 4);
+  // As 5 últimas: dados cadastrais (CIT-87), solicitação de senha (CIT-71), tarefa de domínio, envio de e-mail e o token.
+  await aplicarMigracoes(url, 'down', 5);
   assert.equal((await consultar(url, COLUNA_TOKEN)).length, 0, 'o down remove token_hash');
 
   await aplicarMigracoes(url, 'up', Infinity);
@@ -108,6 +108,8 @@ test('CIT-71 CA9: down da solicitação de senha com linha → P0001; vazio, des
       [contaId],
     );
 
+    // Os dados cadastrais (CIT-87) vêm depois e descem sem guarda.
+    await aplicarMigracoes(url, 'down', 1);
     await assert.rejects(aplicarMigracoes(url, 'down', 1), (erro) => erro.code === 'P0001' || /down recusado/.test(erro.message));
     assert.equal((await cliente.query("SELECT to_regclass('solicitacao_senha') AS t")).rows[0].t, 'solicitacao_senha');
 

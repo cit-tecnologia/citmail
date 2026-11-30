@@ -22,6 +22,7 @@ import { criarConexaoProdutor, criarConexaoWorker } from '../src/fila/conexao.js
 import { gerarHashSenha } from '../src/painel/senha.js';
 import { criarSessoes } from '../src/painel/sessoes.js';
 import { criarLimitador } from '../src/painel/limitador.js';
+import { criarTrava } from '../src/painel/trava.js';
 import { criarFilas } from '../src/fila/filas.js';
 import { criarWorkers } from '../src/fila/worker.js';
 import { criarEnvioTelegram } from '../src/alertas/telegram.js';
@@ -168,7 +169,7 @@ export function criarConfigTeste(sobrescritas = {}) {
  * - `asaas` e `pedidos` (CIT-61): adaptador do Asaas injetado e opções do serviço
  *   de pedidos (`agora`, `versaoTabela`, `prazoPedidoMs`, `prazoCriandoMs`),
  *   repassados a `construirApp`.
- * - `painel` (CIT-70): `{ sessoes, limitador, agora, hash, auditoria }`, repassado a `construirApp`.
+ * - `painel` (CIT-70): `{ sessoes, limitador, trava, agora, hash, auditoria }`, repassado a `construirApp`.
  *
  * Devolve `{ app, pool, captura, fechar }`; `fechar()` encerra o app, o pool
  * (quando criado aqui) e remove o banco temporário (quando criado aqui).
@@ -394,11 +395,11 @@ async function apagarPorPadrao(redis, padrao) {
 }
 
 /**
- * Sessões e limitador de tentativas (CIT-78, segredo `SEGREDO_LIMITE_TESTE`) sobre o Redis
- * de teste com prefixo único (`teste-sessao-<pid>-<n>`), relógio e gancho opcionais.
- * `limparLimites()` apaga as chaves `<prefixo>:limite:*` (todo `inject` sai de 127.0.0.1:
- * os contadores por IP acumulam entre os casos). `fechar()` apaga as chaves do prefixo e
- * fecha a conexão.
+ * Sessões, limitador de tentativas (CIT-78, segredo `SEGREDO_LIMITE_TESTE`) e trava dos dados
+ * cadastrais (CIT-87) sobre o Redis de teste com prefixo único (`teste-sessao-<pid>-<n>`),
+ * relógio e gancho opcionais. `limparLimites()` apaga as chaves `<prefixo>:limite:*` (todo
+ * `inject` sai de 127.0.0.1: os contadores por IP acumulam entre os casos) e `limparTravas()`,
+ * as `<prefixo>:trava:*`. `fechar()` apaga as chaves do prefixo e fecha a conexão.
  */
 export function criarSessoesTeste({ agora, antesDeRenovar, url = urlRedisTeste() } = {}) {
   const prefixo = `teste-sessao-${process.pid}-${contadorSessoes++}`;
@@ -406,16 +407,21 @@ export function criarSessoesTeste({ agora, antesDeRenovar, url = urlRedisTeste()
   redis.on('error', () => {});
   const sessoes = criarSessoes({ redis, prefixo, agora, antesDeRenovar });
   const limitador = criarLimitador({ redis, prefixo, segredo: SEGREDO_LIMITE_TESTE });
+  const trava = criarTrava({ redis, prefixo });
   return {
     prefixo,
     redis,
     sessoes,
     limitador,
+    trava,
     async pronta() {
       if (redis.status !== 'ready') await new Promise((resolve) => redis.once('ready', resolve));
     },
     async limparLimites() {
       await apagarPorPadrao(redis, `${prefixo}:limite:*`);
+    },
+    async limparTravas() {
+      await apagarPorPadrao(redis, `${prefixo}:trava:*`);
     },
     async fechar() {
       try {

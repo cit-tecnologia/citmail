@@ -7,6 +7,7 @@
 // banco → Argon2. O 429 sai antes do banco e do hash.
 import { registrarAuditoria } from '../auditoria/servico.js'
 import { buscarContaParaLogin, buscarContaPorId } from '../contas/repositorio.js'
+import { alterarDados, DADOS_TIMEOUT_MS, lerDados } from './dados.js'
 import { DESCRICOES_FATURA, ESTADOS_FATURA, montarFaturas } from './faturas.js'
 import { consumirNaRota, consumirPorConta, EMAIL_ASCII, LIMITES, responderLimite, resposta429 } from './limitador.js'
 import { HASH_FALSO, hashPadrao } from './senha.js'
@@ -91,6 +92,18 @@ const respostaFaturas = objetoFechado({
   excesso: { type: 'boolean', enum: [true] }
 }, ['faturas', 'ha_mais_antigas'])
 
+// Dados cadastrais (CIT-87): corpo fechado, só nome e telefone (texto sem caractere de
+// controle ou invisível); a regra de cada campo fica em `contato.js`.
+const textoDados = (maxLength) => ({ type: 'string', minLength: 1, maxLength, pattern: '^\\P{C}*$' })
+const corpoDados = objetoFechado({ nome: textoDados(200), telefone: textoDados(20) })
+const respostaDados = objetoFechado({
+  nome: { type: 'string' },
+  telefone: { type: 'string' },
+  email: { type: 'string' },
+  documento: { type: 'string' },
+  tipo_pessoa: { type: 'string', enum: ['fisica', 'juridica'] }
+})
+
 // Sessão amarrada à senha (CIT-71): epoch ms de `senha_definida_em`, ou null.
 function epochDaSenha(conta) {
   return conta.senha_definida_em ? conta.senha_definida_em.getTime() : null
@@ -141,7 +154,8 @@ export function criarExigirSessao({ sessoes, banco }) {
 }
 
 export default async function rotasPainel(app, {
-  origens, sessoes, limitador, hash = hashPadrao, auditoria, asaas, faturaTimeoutMs = FATURA_TIMEOUT_MS
+  origens, sessoes, limitador, trava, hash = hashPadrao, auditoria, asaas, faturaTimeoutMs = FATURA_TIMEOUT_MS,
+  auditoriaTransacional = registrarAuditoria, dadosTimeoutMs = DADOS_TIMEOUT_MS
 }) {
   const registrar = auditoria ?? ((dados) => registrarAuditoria(app.banco, dados))
 
@@ -347,5 +361,50 @@ export default async function rotasPainel(app, {
     }
     if (!corpo) return reply.code(503).send({ erro: 'faturas_indisponiveis' })
     return corpo
+  })
+
+  // CIT-87: dados cadastrais do cliente da conta da sessão (`cliente_id` do banco). Sem
+  // parâmetro (query → 400) e sem limitador (só banco, como `/sessao`); banco fora → 503.
+  app.get('/painel/dados', {
+    preHandler: exigirSessao,
+    schema: {
+      querystring: { type: 'object', additionalProperties: false, properties: {} },
+      response: { 200: respostaDados, 401: respostaErro, 503: respostaErro }
+    }
+  }, async (request, reply) => {
+    try {
+      return await lerDados({ banco: app.banco, conta: request.sessaoPainel.conta })
+    } catch (erro) {
+      request.log.error({ codigo: erro.code ?? erro.name }, 'falha ao ler os dados cadastrais')
+      return reply.code(503).send({ erro: 'dados_indisponiveis' })
+    }
+  })
+
+  // CIT-87: alteração do nome e do telefone. POST (o CORS só libera GET e POST). Ordem:
+  // `Origin` (403 antes do corpo) → schema → sessão → limite por conta (`LIMITES.dados`; 429
+  // sem banco, trava nem Asaas) → `alterarDados` (leitura, validação, trava, Asaas, banco).
+  app.post('/painel/dados', {
+    onRequest: exigirOrigem,
+    preHandler: exigirSessao,
+    schema: {
+      body: corpoDados,
+      response: { 200: respostaDados, 401: respostaErro, 403: respostaErro, 409: respostaErro, 429: resposta429, 503: respostaErro }
+    }
+  }, async (request, reply) => {
+    const { conta } = request.sessaoPainel
+    if (!(await consumirPorConta({ limitador, request, reply, rota: 'dados', contaId: conta.id }))) return reply
+    const { status, corpo } = await alterarDados({
+      banco: app.banco,
+      asaas,
+      trava,
+      auditoria: auditoriaTransacional,
+      conta,
+      corpo: request.body,
+      ip: request.ip,
+      requestId: request.id,
+      log: request.log,
+      timeoutMs: dadosTimeoutMs
+    })
+    return reply.code(status).send(corpo)
   })
 }

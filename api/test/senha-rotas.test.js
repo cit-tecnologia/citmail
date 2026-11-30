@@ -52,6 +52,7 @@ before(async () => {
     painel: {
       sessoes,
       limitador: sessoesTeste.limitador,
+      trava: sessoesTeste.trava,
       filas: filasTeste.filas,
       hash: {
         verificar: verificarSenha,
@@ -435,7 +436,7 @@ test('CA8: Redis em porta fechada → 503 sessao_indisponivel em até 3 s, sem b
     comBanco: false,
     pool: banco.app,
     sobrescritasConfig: configPainel,
-    painel: { sessoes: fora.sessoes, limitador: fora.limitador, filas: filasTeste.filas, hash: { verificar: verificarSenha, gerar: () => { estado.hashes++ } } }
+    painel: { sessoes: fora.sessoes, limitador: fora.limitador, trava: fora.trava, filas: filasTeste.filas, hash: { verificar: verificarSenha, gerar: () => { estado.hashes++ } } }
   })
   t.after(() => semRedis.fechar())
   await semearContaPainel(banco.admin, { email: EMAIL, senha: SENHA_ANTIGA })

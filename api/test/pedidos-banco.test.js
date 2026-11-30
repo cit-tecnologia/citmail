@@ -4,7 +4,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { Pool } from 'pg';
+import { Client, Pool } from 'pg';
 import { criarBancoTemporario, removerBancoTemporario, aplicarMigracoes } from './auxiliares.js';
 
 let banco;
@@ -347,9 +347,9 @@ test('CA7: o papel <banco>_aplicacao insere exatamente as colunas que o serviço
   }
 });
 
-const ATUALIZAVEIS = ['cliente.asaas_cliente_id', 'cliente.asaas_contato_confere', 'pedido.estado', 'pedido.falha_motivo', 'pedido.criando_desde', 'pedido.fatura_retida', 'pedido.dominio_pago_em', 'pedido.token_hash', 'pedido.dominio_registrado_em', 'pedido_dominio.registrado_em', 'pedido_dominio.registro_expira_em'];
+const ATUALIZAVEIS = ['cliente.nome', 'cliente.telefone', 'cliente.asaas_cliente_id', 'cliente.asaas_contato_confere', 'pedido.estado', 'pedido.falha_motivo', 'pedido.criando_desde', 'pedido.fatura_retida', 'pedido.dominio_pago_em', 'pedido.token_hash', 'pedido.dominio_registrado_em', 'pedido_dominio.registrado_em', 'pedido_dominio.registro_expira_em'];
 
-test('CA7: o papel <banco>_aplicacao atualiza só as colunas do fluxo de criação, do pagamento (CIT-64) e do registro de domínio (CIT-77)', async () => {
+test('CA7: o papel <banco>_aplicacao atualiza só as colunas do fluxo de criação, do pagamento (CIT-64), do registro de domínio (CIT-77) e dos dados cadastrais (CIT-87)', async () => {
   for (const [tabela, colunas] of Object.entries(COLUNAS)) {
     for (const coluna of colunas) {
       const esperado = ATUALIZAVEIS.includes(`${tabela}.${coluna}`);
@@ -378,6 +378,30 @@ test('CA7: asaas_contato_confere nasce false, é NOT NULL e o papel <banco>_apli
   );
   assert.equal(await privilegioDeColuna('cliente', 'asaas_contato_confere', 'UPDATE'), true);
   assert.equal(await privilegioDeColuna('cliente', 'asaas_contato_confere', 'INSERT'), false);
+});
+
+test('CIT-87 CA3: o papel <banco>_aplicacao atualiza nome e telefone do cliente, nunca email, documento nem tipo_pessoa; o down revoga', { tag: '@CIT-87' }, async () => {
+  for (const coluna of ['nome', 'telefone']) assert.equal(await privilegioDeColuna('cliente', coluna, 'UPDATE'), true, coluna);
+  for (const coluna of ['email', 'documento', 'tipo_pessoa']) assert.equal(await privilegioDeColuna('cliente', coluna, 'UPDATE'), false, coluna);
+  const { nomeBanco, url } = await criarBancoTemporario();
+  try {
+    await aplicarMigracoes(url);
+    await aplicarMigracoes(url, 'down', 1);
+    const cliente = new Client({ connectionString: url });
+    await cliente.connect();
+    try {
+      for (const coluna of ['nome', 'telefone']) {
+        const { rows } = await cliente.query(
+          'SELECT has_column_privilege($1, $2, $3, $4) AS ok', [`${nomeBanco}_aplicacao`, 'cliente', coluna, 'UPDATE']
+        );
+        assert.equal(rows[0].ok, false, `após o down, ${coluna}`);
+      }
+    } finally {
+      await cliente.end();
+    }
+  } finally {
+    await removerBancoTemporario(nomeBanco);
+  }
 });
 
 test('CA7: o papel <banco>_aplicacao não atualiza pedido.total_centavos nem pedido.contato_email', async () => {
@@ -422,10 +446,10 @@ test('CA7: o down com registros é recusado com P0001 e as tabelas continuam', a
         `INSERT INTO cliente (tipo_pessoa, documento, nome, email, telefone)
          VALUES ('fisica', '52998224725', 'Fulana de Teste', 'fulana@exemplo.test', '11999990000')`
       );
-      // `1795458432080_pedidos` é a 7ª migração a partir da última (depois dela vêm o aceite, CIT-62, o webhook,
-      // CIT-64, o token, CIT-69, o e-mail, CIT-65, a tarefa de domínio, CIT-77, e a solicitação de senha, CIT-71,
-      // que desfazem sem erro com `pedido` vazio): o down de 7 passos chega a ela.
-      await assert.rejects(aplicarMigracoes(url, 'down', 7), /pedidos com registros: down recusado/);
+      // `1795458432080_pedidos` é a 8ª migração a partir da última (depois dela vêm o aceite, CIT-62, o webhook,
+      // CIT-64, o token, CIT-69, o e-mail, CIT-65, a tarefa de domínio, CIT-77, a solicitação de senha, CIT-71,
+      // e os dados cadastrais, CIT-87, que desfazem sem erro com `pedido` vazio): o down de 8 passos chega a ela.
+      await assert.rejects(aplicarMigracoes(url, 'down', 8), /pedidos com registros: down recusado/);
       const { rows } = await pool.query("SELECT to_regclass('cliente') AS cliente, to_regclass('assinatura') AS assinatura");
       assert.notEqual(rows[0].cliente, null);
       assert.notEqual(rows[0].assinatura, null);
@@ -441,7 +465,7 @@ test('CA7: o down com as tabelas vazias remove as 4 tabelas e o up seguinte as r
   const { nomeBanco, url } = await criarBancoTemporario();
   try {
     await aplicarMigracoes(url);
-    await aplicarMigracoes(url, 'down', 7);
+    await aplicarMigracoes(url, 'down', 8);
     const pool = new Pool({ connectionString: url, max: 2 });
     try {
       const sem = await pool.query(
@@ -592,7 +616,7 @@ test('CA6: o down do aceite com um pedido é recusado (P0001) e as colunas conti
       [clienteId, randomUUID()]
     );
 
-    await assert.rejects(aplicarMigracoes(url, 'down', 6), (erro) => {
+    await assert.rejects(aplicarMigracoes(url, 'down', 7), (erro) => {
       assert.match(erro.message, /pedidos com aceite: down recusado/);
       assert.equal(erro.code, 'P0001');
       return true;
@@ -611,7 +635,7 @@ test('CA6: o aceite sobe e desce em banco vazio, e o up seguinte o recria', asyn
         WHERE table_name = 'pedido' AND column_name IN ('aceite_em', 'versao_termos', 'versao_privacidade', 'ip_aceite')`
     )).rows[0].n;
     assert.equal(await contarColunas(), 4);
-    await aplicarMigracoes(url, 'down', 6);
+    await aplicarMigracoes(url, 'down', 7);
     assert.equal(await contarColunas(), 0);
     await aplicarMigracoes(url, 'up', 1);
     assert.equal(await contarColunas(), 4);

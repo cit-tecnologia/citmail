@@ -21,7 +21,10 @@ export const LIMITES = {
   // CIT-86: cargas da lista de faturas por conta da sessão. Cada carga faz até 8 chamadas ao
   // Asaas (uma por assinatura, inclusive canceladas): 15 por janela dão no máximo 120
   // chamadas por conta (8 por minuto) (ADR 0013, item 4).
-  faturas: { conta: 15 }
+  faturas: { conta: 15 },
+  // CIT-87: alterações dos dados cadastrais por conta da sessão. Cada uma faz até 2 chamadas
+  // ao Asaas (GET e PUT do cliente) (ADR 0013, item 4).
+  dados: { conta: 10 }
 }
 
 // KEYS: chaves em ordem; ARGV: o limite de cada chave e, por último, a janela em ms. Para
@@ -98,7 +101,7 @@ export function segundosDeEspera(pttl) {
   return Math.min(JANELA_MS / 1000, Math.max(1, Math.ceil(pttl / 1000)))
 }
 
-// Schema da resposta 429 das rotas limitadas (login, senha, resumo e faturas).
+// Schema da resposta 429 das rotas limitadas (login, senha, resumo, faturas e dados).
 export const resposta429 = {
   type: 'object',
   additionalProperties: false,
@@ -145,7 +148,7 @@ export async function consumirNaRota({ limitador, request, reply, rota, email })
 }
 
 /**
- * Consome a vaga da conta da sessão na `rota` (resumo e faturas do painel). Limitador
+ * Consome a vaga da conta da sessão na `rota` (resumo, faturas e dados do painel). Limitador
  * ausente ou fora → 503 `sessao_indisponivel` (fail closed; erro com log só do código);
  * estouro → 429 e log `warn`. Devolve null quando já respondeu; senão o resultado de
  * `consumir`.

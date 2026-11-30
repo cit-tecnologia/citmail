@@ -18,6 +18,7 @@ import rotasPainel from './painel/rotas.js'
 import rotasSenha from './painel/rotas-senha.js'
 import { criarSessoes } from './painel/sessoes.js'
 import { criarLimitador } from './painel/limitador.js'
+import { criarTrava } from './painel/trava.js'
 
 // ADR 0003: toda rota que recebe corpo declara `schema.body`. Exceções, se
 // houver, entram aqui como 'MÉTODO /caminho' com o motivo ao lado.
@@ -45,7 +46,10 @@ function construirValidador(externos, opcoesAjv) {
 // prazo comum das consultas ao Asaas do resumo e das faturas, CIT-86; padrão 5000),
 // `hash` (`{ verificar, gerar }`) e `auditoria` (função no lugar de `registrarAuditoria`);
 // da senha por link (CIT-71): `filas` (de quem as criou), `antesDeConsumir` e
-// `auditoriaSenha` (`(cliente, dados)`, no lugar de `registrarAuditoria` na transação).
+// `auditoriaSenha` (`(cliente, dados)`, no lugar de `registrarAuditoria` na transação);
+// dos dados cadastrais (CIT-87): `trava` (de `criarTrava`, de quem a criou), `dadosTimeoutMs`
+// (prazo único das chamadas ao Asaas; padrão 8000) e `auditoriaTransacional` (`(executor,
+// dados)`, no lugar de `registrarAuditoria` na transação).
 export function construirApp(config, { pool, logStream, filas, asaas, pedidos, painel = {} } = {}) {
   const origens = config?.corsOrigens
   if (!Array.isArray(origens) || origens.length === 0 || origens.some((o) => !o || o.includes('*'))) {
@@ -140,16 +144,20 @@ export function construirApp(config, { pool, logStream, filas, asaas, pedidos, p
   // conexão de produtor das sessões (falha rápida).
   // Limitador de tentativas (CIT-78, ADR 0013): na mesma conexão; sem ele, as rotas de login
   // e de senha respondem 503. Sem `painelLimiteSegredo` (config montada à mão): aleatório fora
-  // de produção e erro nela. `painel.sessoes` injetado exige `painel.limitador` (o app só cria
-  // o limitador junto das sessões).
+  // de produção e erro nela. `painel.sessoes` injetado exige `painel.limitador` e, desde a
+  // CIT-87, `painel.trava` (o app só cria os dois junto das sessões).
   if (config.painelHabilitado ?? config.nodeEnv !== 'production') {
     if (painel.sessoes && !painel.limitador) {
       throw new Error('painel.limitador obrigatório com painel.sessoes injetado (CIT-78)')
+    }
+    if (painel.sessoes && !painel.trava) {
+      throw new Error('painel.trava obrigatória com painel.sessoes injetado (CIT-87)')
     }
     app.register(cookie)
     let sessoes = painel.sessoes
     let filasPainel = painel.filas
     let limitador = painel.limitador
+    let trava = painel.trava
     if (!limitador && !config.painelLimiteSegredo && config.nodeEnv === 'production') {
       throw new Error('PAINEL_LIMITE_SEGREDO não definida')
     }
@@ -166,6 +174,8 @@ export function construirApp(config, { pool, logStream, filas, asaas, pedidos, p
         }
         limitador = criarLimitador({ redis, prefixo: config.filaPrefixo ?? 'citmail', segredo })
       }
+      // Trava dos dados cadastrais (CIT-87): mesma conexão, chaves `<prefixo>:trava:dados:*`.
+      trava ??= criarTrava({ redis, prefixo: config.filaPrefixo ?? 'citmail' })
       const filasProprias = filasPainel ? null : criarFilas({
         conexao: redis,
         prefixo: config.filaPrefixo ?? 'citmail',
@@ -188,10 +198,13 @@ export function construirApp(config, { pool, logStream, filas, asaas, pedidos, p
       origens: origensPainel,
       sessoes,
       limitador,
+      trava,
       hash: painel.hash,
       auditoria: painel.auditoria,
       asaas: adaptador,
-      faturaTimeoutMs: painel.faturaTimeoutMs
+      faturaTimeoutMs: painel.faturaTimeoutMs,
+      auditoriaTransacional: painel.auditoriaTransacional,
+      dadosTimeoutMs: painel.dadosTimeoutMs
     })
     app.register(rotasSenha, {
       prefix: '/api',
