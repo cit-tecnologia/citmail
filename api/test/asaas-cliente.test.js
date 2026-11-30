@@ -335,3 +335,78 @@ test('CA9: buscarPagamento com id diferente do consultado na resposta vira ErroA
   const erro = await erroDe(adaptador().buscarPagamento('pay_1'));
   assert.equal(erro.tipo, 'resposta_invalida');
 });
+
+// CIT-73: próxima cobrança do painel (GET /subscriptions/{id}/payments?status=...).
+const ROTA_COBRANCAS = 'GET /subscriptions/{id}/payments';
+
+test('CIT-73: proximaCobranca consulta OVERDUE e PENDING e devolve só as em aberto, em centavos', async () => {
+  stub.semearCobranca({ assinaturaId: 'sub_stub_1', status: 'PENDING', value: 32, dueDate: '2026-12-10' });
+  stub.semearCobranca({ assinaturaId: 'sub_stub_1', status: 'OVERDUE', value: 79.9, dueDate: '2026-11-20' });
+  stub.semearCobranca({ assinaturaId: 'sub_stub_1', status: 'RECEIVED', value: 10, dueDate: '2026-10-10' });
+  stub.semearCobranca({ assinaturaId: 'sub_stub_1', status: 'PENDING', value: 5, dueDate: '2026-12-01', deleted: true });
+  stub.semearCobranca({ assinaturaId: 'sub_stub_2', status: 'PENDING', value: 1, dueDate: '2026-12-01' });
+  const cobrancas = await adaptador().proximaCobranca('sub_stub_1');
+  assert.deepEqual(cobrancas, [
+    { valorCentavos: 7990, vencimento: '2026-11-20', status: 'OVERDUE' },
+    { valorCentavos: 3200, vencimento: '2026-12-10', status: 'PENDING' }
+  ]);
+  assert.deepEqual(stub.chamadasDe(ROTA_COBRANCAS).map((c) => [c.caminho, c.query.status]).sort(), [
+    ['/subscriptions/sub_stub_1/payments', 'OVERDUE'],
+    ['/subscriptions/sub_stub_1/payments', 'PENDING']
+  ]);
+});
+
+test('CIT-73: proximaCobranca filtra também no cliente quando o Asaas ignora o status (P9) e não expõe a invoiceUrl', async () => {
+  stub.definir(ROTA_COBRANCAS, {
+    corpo: {
+      data: [
+        { status: 'PENDING', value: 32, dueDate: '2026-12-10', invoiceUrl: 'https://sandbox.asaas.com/i/stub1' },
+        { status: 'RECEIVED', value: 32, dueDate: '2026-11-10' },
+        { invoiceUrl: 'https://sandbox.asaas.com/i/stub2' }
+      ]
+    }
+  });
+  assert.deepEqual(await adaptador().proximaCobranca('sub_stub_1'), [
+    { valorCentavos: 3200, vencimento: '2026-12-10', status: 'PENDING' }
+  ]);
+});
+
+test('CIT-73: proximaCobranca sem cobrança em aberto devolve lista vazia', async () => {
+  assert.deepEqual(await adaptador().proximaCobranca('sub_stub_1'), []);
+});
+
+for (const [rotulo, cobranca] of [
+  ['valor em texto', { status: 'PENDING', value: '32.00', dueDate: '2026-12-10' }],
+  ['valor negativo', { status: 'PENDING', value: -1, dueDate: '2026-12-10' }],
+  ['sem valor', { status: 'OVERDUE', dueDate: '2026-12-10' }],
+  ['data fora do formato', { status: 'PENDING', value: 32, dueDate: '10/12/2026' }],
+  ['sem data', { status: 'OVERDUE', value: 32 }]
+]) {
+  test(`CIT-73: proximaCobranca com ${rotulo} vira ErroAsaas resposta_invalida`, async () => {
+    stub.definir(ROTA_COBRANCAS, { corpo: { data: [cobranca] } });
+    const erro = await erroDe(adaptador().proximaCobranca('sub_stub_1'));
+    assert.equal(erro.tipo, 'resposta_invalida');
+  });
+}
+
+test('CIT-73: proximaCobranca recusa id fora do padrão sem chamar o Asaas', async () => {
+  const erro = await erroDe(adaptador().proximaCobranca('../customers'));
+  assert.equal(erro.tipo, 'resposta_invalida');
+  assert.deepEqual(stub.rotulos(), []);
+});
+
+test('CIT-73: proximaCobranca é abortada pelo signal do chamador (timeout)', async () => {
+  stub.definir(ROTA_COBRANCAS, { semResposta: true });
+  const controlador = new AbortController();
+  const promessa = adaptador({ timeoutMs: 20000 }).proximaCobranca('sub_stub_1', { signal: controlador.signal });
+  await stub.esperarChamada(ROTA_COBRANCAS, 2);
+  controlador.abort();
+  const erro = await erroDe(promessa);
+  assert.equal(erro.tipo, 'timeout');
+});
+
+test('CIT-73: proximaCobranca com 500 vira ErroAsaas http_5xx', async () => {
+  stub.definir(ROTA_COBRANCAS, { status: 500 });
+  const erro = await erroDe(adaptador().proximaCobranca('sub_stub_1'));
+  assert.equal(erro.tipo, 'http_5xx');
+});

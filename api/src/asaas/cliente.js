@@ -1,11 +1,12 @@
 // Adaptador HTTP da API v3 do Asaas (ADR 0014, D4; CIT-61). Injetável em
 // `construirApp(config, { asaas })`; os testes usam só um stub local.
 // Erros saem como `ErroAsaas` com `tipo` e `status`, nunca com corpo ou mensagem do
-// Asaas. Premissas P1–P8 do ADR 0014, a confirmar no sandbox (#57).
+// Asaas. Premissas P1–P9 do ADR 0014, a confirmar no sandbox (#57).
 
 const ID = /^[A-Za-z0-9_]{1,64}$/
 const STATUS_PAGAMENTO = /^[A-Z_]{1,64}$/
 const DATA = /^\d{4}-\d{2}-\d{2}$/
+const STATUS_EM_ABERTO = ['OVERDUE', 'PENDING']
 const URL_FATURA_MAX = 2048
 const USER_AGENT = 'citmail-api'
 
@@ -200,6 +201,24 @@ export function criarClienteAsaas({ baseUrl, apiKey, timeoutMs, fetch = globalTh
         dueDate: dueDate ?? null,
         externalReference: externalReference ?? null
       }
+    },
+
+    // Cobranças em aberto da assinatura (painel, CIT-73): `GET /subscriptions/{id}/payments`
+    // com `?status=OVERDUE` e `?status=PENDING` (P9), filtradas também aqui pelo status pedido
+    // e sem as removidas. Devolve `[{ valorCentavos, vencimento, status }]` (sem `invoiceUrl`,
+    // E5-H8); valor ou data fora do formato → `resposta_invalida`.
+    async proximaCobranca(assinaturaId, { signal } = {}) {
+      const id = idValido(assinaturaId)
+      const listas = await Promise.all(STATUS_EM_ABERTO.map(async (status) => {
+        const corpo = await chamar('GET', `/subscriptions/${id}/payments?${new URLSearchParams({ status })}`, { signal })
+        return ativos(corpo).filter((item) => item?.status === status).map((item) => {
+          const { value, dueDate } = item
+          if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) throw new ErroAsaas('resposta_invalida')
+          if (typeof dueDate !== 'string' || !DATA.test(dueDate)) throw new ErroAsaas('resposta_invalida')
+          return { valorCentavos: Math.round(value * 100), vencimento: dueDate, status }
+        })
+      }))
+      return listas.flat()
     },
 
     // DELETE /subscriptions/{id}: remove a assinatura e as cobranças pendentes (P5).

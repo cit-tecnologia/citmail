@@ -31,8 +31,9 @@ function lerCorpo(request) {
 }
 
 /**
- * Comportamento de uma rota (objeto ou função `({ n, corpo, query }) => objeto | undefined`,
- * onde `n` é o nº da chamada àquela rota, a partir de 1):
+ * Comportamento de uma rota (objeto ou função `({ n, corpo, query, caminho }) => objeto |
+ * undefined`, onde `n` é o nº da chamada àquela rota, a partir de 1; `caminho` separa, por
+ * exemplo, uma assinatura da outra em `GET /subscriptions/{id}/payments`):
  * - `status` (+ `corpo`): responde isso sem aplicar efeito; erro sem `corpo` leva o marcador.
  * - `atrasoMs`: espera antes de processar e responder.
  * - `semResposta`: aceita a conexão e nunca responde (o cliente estoura o timeout).
@@ -48,6 +49,7 @@ export async function criarStubAsaas() {
   let clientes = [];
   let assinaturas = [];
   let pagamentos = [];
+  let cobrancas = [];
   let sequencia = 0;
   let esperas = [];
 
@@ -104,6 +106,12 @@ export async function criarStubAsaas() {
     }
     const payments = caminho.match(/^\/subscriptions\/([^/]+)\/payments$/);
     if (metodo === 'GET' && payments) {
+      // Com cobrança semeada (CIT-73), a lista é a dela, filtrada por `?status=`; sem
+      // cobrança, a resposta de antes (só a `invoiceUrl`), usada pelos pedidos.
+      const semeadas = cobrancas.filter((c) => c.subscription === payments[1]);
+      if (semeadas.length > 0) {
+        return { status: 200, corpo: { data: semeadas.filter((c) => query.status === undefined || c.status === query.status) } };
+      }
       const assinatura = assinaturas.find((a) => a.id === payments[1]);
       const urlFatura = `https://stub.test/f/${assinatura?.numero ?? 0}`;
       return { status: 200, corpo: { data: assinatura ? [{ invoiceUrl: urlFatura }] : [] } };
@@ -138,7 +146,7 @@ export async function criarStubAsaas() {
     esperas = esperas.filter((e) => !(e.rotulo === rotulo && e.n === n));
 
     const definido = comportamentos.get(rotulo);
-    const comportamento = (typeof definido === 'function' ? definido({ n, corpo, query }) : definido) ?? {};
+    const comportamento = (typeof definido === 'function' ? definido({ n, corpo, query, caminho }) : definido) ?? {};
 
     if (comportamento.semResposta) return;
     if (comportamento.criaESemResposta) {
@@ -216,6 +224,21 @@ export async function criarStubAsaas() {
     assinaturasVivas() {
       return assinaturas.filter((a) => a.deleted !== true).map((a) => a.id);
     },
+    /**
+     * Cobrança de uma assinatura (CIT-73, para o `GET /subscriptions/{id}/payments`);
+     * `value` em reais, `dueDate` em `AAAA-MM-DD`.
+     */
+    semearCobranca({ assinaturaId, status, value, dueDate, deleted }) {
+      sequencia += 1;
+      cobrancas.push({
+        id: `pay_stub_${sequencia}`,
+        subscription: assinaturaId,
+        status,
+        value,
+        dueDate,
+        ...(deleted ? { deleted: true } : {})
+      });
+    },
     /** Esquece chamadas, comportamentos e estado, entre cenários. */
     limpar() {
       chamadas.length = 0;
@@ -225,6 +248,7 @@ export async function criarStubAsaas() {
       clientes = [];
       assinaturas = [];
       pagamentos = [];
+      cobrancas = [];
     },
     async fechar() {
       for (const timer of timers) clearTimeout(timer);
