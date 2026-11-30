@@ -340,6 +340,43 @@ export async function semearContaPainel(pool, { email, senha, estado = 'ativa' }
   return { clienteId: cliente.rows[0].id, contaId: conta.rows[0].id, senhaHash };
 }
 
+/**
+ * Resumo do painel (CIT-73): semeia um `pedido` do cliente (superusuário), com `itens`
+ * (jsonb, gravado como veio: aceita item fora do formato), `dominios` (`[{ nome, tipo =
+ * 'novo', papel = 'extra', registroExpiraEm }]`) e `assinaturas` (`[{ tipo, asaasId,
+ * estado = 'ativa', url, clienteId }]`; `clienteId` padrão o do pedido). `criadoEm` fixa a
+ * ordem entre pedidos. Devolve `{ pedidoId }`.
+ */
+export async function semearPedidoPainel(admin, {
+  clienteId, estado = 'ativo', itens = { itens: [], avulsos: [] }, dominios = [], assinaturas = [], faturaRetida = false,
+  criadoEm = null,
+}) {
+  const { rows: [pedido] } = await admin.query(
+    `INSERT INTO pedido (cliente_id, chave_idempotencia, corpo_hash, estado, criando_desde, ciclo, itens, total_centavos,
+                         versao_tabela_precos, contato_nome, contato_email, contato_telefone, aceite_em, versao_termos,
+                         versao_privacidade, ip_aceite, fatura_retida, criado_em)
+     VALUES ($1, gen_random_uuid(), repeat('a', 64), $2, CASE WHEN $2 = 'criando' THEN now() END, 'mensal', $3::jsonb, 4990,
+             '2026-01-01.1', 'Titular Ficticio', 'titular@exemplo.com.br', '11999990000', now(), '0.1', 'p1', '127.0.0.1',
+             $4, COALESCE($5::timestamptz, now()))
+     RETURNING id`,
+    [clienteId, estado, JSON.stringify(itens), faturaRetida, criadoEm],
+  );
+  for (const { nome, tipo = 'novo', papel = 'extra', registroExpiraEm = null } of dominios) {
+    await admin.query(
+      'INSERT INTO pedido_dominio (pedido_id, nome, tipo, papel, registro_expira_em) VALUES ($1, $2, $3, $4, $5::date)',
+      [pedido.id, nome, tipo, papel, registroExpiraEm],
+    );
+  }
+  for (const { tipo, asaasId, estado: estadoAssinatura = 'ativa', url = null, clienteId: dono = clienteId } of assinaturas) {
+    await admin.query(
+      `INSERT INTO assinatura (pedido_id, cliente_id, tipo, ciclo, valor_centavos, estado, asaas_assinatura_id, url_primeira_fatura)
+       VALUES ($1, $2, $3, $4, 3200, $5, $6, $7)`,
+      [pedido.id, dono, tipo, tipo === 'dominios' ? 'anual' : 'mensal', estadoAssinatura, asaasId, url],
+    );
+  }
+  return { pedidoId: pedido.id };
+}
+
 // Segredo fixo do HMAC do limitador nos testes (CIT-78; fictício).
 export const SEGREDO_LIMITE_TESTE = Buffer.alloc(32, 7);
 

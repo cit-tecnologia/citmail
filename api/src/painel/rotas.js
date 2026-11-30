@@ -9,6 +9,7 @@ import { registrarAuditoria } from '../auditoria/servico.js'
 import { buscarContaParaLogin, buscarContaPorId } from '../contas/repositorio.js'
 import { consumirNaRota, EMAIL_ASCII, LIMITES, responderLimite, resposta429 } from './limitador.js'
 import { HASH_FALSO, hashPadrao } from './senha.js'
+import { CHAVES_ADDON, ESTADOS_RESUMO, FATURA_TIMEOUT_MS, montarResumo, PLANOS_SKYBOX } from './resumo.js'
 
 export const COOKIE_SESSAO = '__Host-citmail_sessao'
 // `__Host-`: `Secure`, `Path=/` e sem `Domain`. Sem `Max-Age`/`Expires`: cookie de sessão do navegador.
@@ -30,6 +31,43 @@ const corpoLogin = {
     senha: { type: 'string', minLength: 1, maxLength: 1024 }
   }
 }
+
+// Resumo do dashboard (CIT-73): sem parâmetro nem query; schema fechado em todos os níveis.
+const objetoFechado = (properties, required = Object.keys(properties)) =>
+  ({ type: 'object', additionalProperties: false, required, properties })
+const contaDoResumo = objetoFechado({
+  contratadas: { type: 'integer', minimum: 0 },
+  em_uso: { type: ['integer', 'null'], minimum: 0 }
+})
+const respostaResumo = objetoFechado({
+  estado: { type: 'string', enum: ESTADOS_RESUMO },
+  dominio: {
+    type: ['object', 'null'],
+    additionalProperties: false,
+    required: ['principal', 'extras', 'vencimento'],
+    properties: {
+      principal: { type: 'string' },
+      extras: { type: 'integer', minimum: 0 },
+      vencimento: { type: ['string', 'null'] },
+      fatura_dominio_url: { type: 'string' }
+    }
+  },
+  contas: objetoFechado({ '5gb': contaDoResumo, '25gb': contaDoResumo, '50gb': contaDoResumo }),
+  addons: {
+    type: 'array',
+    items: objetoFechado({
+      chave: { type: 'string', enum: CHAVES_ADDON },
+      quantidade: { type: 'integer', minimum: 1 },
+      plano: { type: 'string', enum: PLANOS_SKYBOX }
+    }, ['chave', 'quantidade'])
+  },
+  fatura: objetoFechado({
+    disponivel: { type: 'boolean' },
+    valor_centavos: { type: 'integer', minimum: 0 },
+    vencimento: { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$' },
+    status: { type: 'string', enum: ['pendente', 'vencida'] }
+  }, ['disponivel'])
+})
 
 // Sessão amarrada à senha (CIT-71): epoch ms de `senha_definida_em`, ou null.
 function epochDaSenha(conta) {
@@ -80,7 +118,9 @@ export function criarExigirSessao({ sessoes, banco }) {
   }
 }
 
-export default async function rotasPainel(app, { origens, sessoes, limitador, hash = hashPadrao, auditoria }) {
+export default async function rotasPainel(app, {
+  origens, sessoes, limitador, hash = hashPadrao, auditoria, asaas, faturaTimeoutMs = FATURA_TIMEOUT_MS
+}) {
   const registrar = auditoria ?? ((dados) => registrarAuditoria(app.banco, dados))
 
   app.addHook('onSend', async (request, reply) => {
@@ -234,5 +274,28 @@ export default async function rotasPainel(app, { origens, sessoes, limitador, ha
     }
   }, async (request) => {
     return { email: request.sessaoPainel.conta.email }
+  })
+
+  // CIT-73: `cliente_id` vem do banco pela conta da sessão (o `clienteId` gravado na sessão
+  // não é usado). Query recusada (400): não há como pedir dados de outro cliente.
+  app.get('/painel/resumo', {
+    preHandler: exigirSessao,
+    schema: {
+      querystring: { type: 'object', additionalProperties: false, properties: {} },
+      response: { 200: respostaResumo, 401: respostaErro, 503: respostaErro }
+    }
+  }, async (request, reply) => {
+    try {
+      return await montarResumo({
+        banco: app.banco,
+        asaas,
+        conta: request.sessaoPainel.conta,
+        log: request.log,
+        faturaTimeoutMs
+      })
+    } catch (erro) {
+      request.log.error({ codigo: erro.code ?? erro.name }, 'falha ao montar o resumo do painel')
+      return reply.code(503).send({ erro: 'resumo_indisponivel' })
+    }
   })
 }
