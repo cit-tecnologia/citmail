@@ -483,21 +483,12 @@ test.describe('CIT-86 painel: Financeiro (faturas)', { tag: '@CIT-86' }, () => {
       expect(html).toContain('id="sec-financeiro"');
     });
 
-    test('CA6 painel.html referencia painel.js?v=7 e painel.css?v=4', () => {
+    test('CA6 painel.html referencia painel.js?v=8 e painel.css?v=4', () => {
       const html = ler('painel.html');
-      expect(html).toContain('assets/painel.js?v=7"');
+      expect(html).toContain('assets/painel.js?v=8"');
       expect(html).toContain('assets/painel.css?v=4"');
     });
 
-    test('CA6 HOSTS_FATURA de assets/painel.js é igual ao de checkout.js, pedido.js e api/src/pedidos/fatura.js', () => {
-      const hosts = (/** @type {string} */ arquivo) => {
-        const m = /HOSTS_FATURA\s*=\s*(?:Object\.freeze\()?\s*(\[[^\]]*\])/.exec(ler(arquivo));
-        expect(m, `HOSTS_FATURA em ${arquivo}`).toBeTruthy();
-        return new Function(`return ${m?.[1]}`)();
-      };
-      const painel = hosts('assets/painel.js');
-      expect(painel).toEqual(['www.asaas.com', 'sandbox.asaas.com']);
-      for (const arquivo of ['assets/checkout.js', 'assets/pedido.js', 'api/src/pedidos/fatura.js']) expect(hosts(arquivo), arquivo).toEqual(painel);
-    });
+    // Paridade de HOSTS_FATURA e urlFaturaSegura (painel.js, checkout.js, pedido.js e a API): api/test/fatura-paridade.test.js.
   });
 });

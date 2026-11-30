@@ -32,14 +32,15 @@ export async function listarPedidosDoResumo(executor, clienteId) {
 
 // Faturas do painel (CIT-86): histórico por assinatura (`ativa`, `cancelamento_solicitado` e
 // `cancelada`, tipos `contas` e `dominios`) de pedidos do cliente em estado pago ou
-// `cancelado` (este só como histórico, sem link) e sem fatura retida. Fora:
+// `cancelado` (este só como histórico, sem link) e sem fatura retida. Assinatura
+// `cancelada` também é só histórico, sem link. Fora:
 // `aguardando_pagamento` (paga-se por `pedido.html`, ADR 0016), `criando` e
 // `falhou_na_criacao`. Assinatura e pedido com `cliente_id = $1`.
 const ESTADOS_FATURAS = [...ESTADOS_PAGOS, 'cancelado']
 
 export async function listarAssinaturasDasFaturas(executor, clienteId) {
   const resultado = await executor.query(
-    `SELECT a.asaas_assinatura_id, a.tipo, a.ciclo, p.estado AS pedido_estado
+    `SELECT a.asaas_assinatura_id, a.tipo, a.ciclo, a.estado, p.estado AS pedido_estado
        FROM assinatura a
        JOIN pedido p ON p.id = a.pedido_id
       WHERE a.cliente_id = $1

@@ -48,8 +48,8 @@ function faturaDoItem(item, assinatura) {
     estado
   }
   if (estado === 'paga' && item.pagoEm) fatura.pago_em = item.pagoEm
-  // Pedido cancelado: só histórico, sem link em estado nenhum.
-  if (assinatura.pedido_estado !== 'cancelado') {
+  // Pedido cancelado ou assinatura cancelada: só histórico, sem link em estado nenhum.
+  if (assinatura.pedido_estado !== 'cancelado' && assinatura.estado !== 'cancelada') {
     if (PAGAVEIS.has(estado)) {
       comLink(fatura, 'pagar_url', item.invoiceUrl)
       comLink(fatura, 'boleto_url', item.bankSlipUrl)
@@ -60,7 +60,9 @@ function faturaDoItem(item, assinatura) {
   return fatura
 }
 
-// Vencimento decrescente; no empate, id do Asaas decrescente (ordem estável).
+// Vencimento decrescente; no empate, id do Asaas decrescente (ordem estável). O desempate é
+// textual, não numérico (`pay_9` vem antes de `pay_10`): basta ser determinístico, porque o
+// id do Asaas não é necessariamente a ordem de criação.
 function maisRecentePrimeiro(a, b) {
   if (a.item.vencimento !== b.item.vencimento) return a.item.vencimento < b.item.vencimento ? 1 : -1
   return a.item.id < b.item.id ? 1 : a.item.id > b.item.id ? -1 : 0

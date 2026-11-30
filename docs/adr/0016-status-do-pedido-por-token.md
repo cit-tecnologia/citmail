@@ -62,3 +62,4 @@ Proposto (CIT-69), na posição conservadora; validar a posteriori com o respons
 
 - 2026-11-24: criação (CIT-69).
 - 2026-11-30: o resumo do painel (CIT-73, ADR 0008) aplica a mesma regra à fatura do domínio pendente (`url_primeira_fatura` da assinatura `dominios`, nunca com `fatura_retida`, só host do Asaas por `https:`), com o dono vindo da sessão em vez do token. A regra fica em `api/src/pedidos/fatura.js` (`urlFaturaSegura` e `HOSTS_FATURA`), reexportada por `pedidos/rotas.js`.
+- 2026-11-30: as faturas do painel (CIT-86, ADR 0008) aplicam a mesma regra a `invoiceUrl`, `bankSlipUrl` e `transactionReceiptUrl` no servidor (`api/src/painel/faturas.js`). `HOSTS_FATURA` e `urlFaturaSegura` também ficam copiados em `assets/painel.js` (lista das faturas e link do domínio do dashboard), com a paridade das cópias do front (`checkout.js`, `pedido.js` e `painel.js`) contra a API em `api/test/fatura-paridade.test.js`.

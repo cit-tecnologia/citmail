@@ -433,6 +433,24 @@ test('CIT-86 CA4: pedido de A cancelado → faturas aparecem sem link nenhum', T
   ]);
 });
 
+test('CIT-86 CA4: assinatura cancelada → faturas aparecem sem link nenhum, mesmo pendente', TAG, async () => {
+  await semearA({ assinaturas: [{ ...ASSINATURAS_A[0], estado: 'cancelada' }] });
+  stub.semearCobranca({ assinaturaId: 'sub_stub_c', ...COMPLETA, status: 'PENDING', dueDate: '2026-12-20' });
+  stub.semearCobranca({ assinaturaId: 'sub_stub_c', ...COMPLETA, status: 'RECEIVED' });
+  assert.deepStrictEqual((await faturasOk(cookieA)).faturas, [
+    { ...BASE, vencimento: '2026-12-20', estado: 'pendente' },
+    { ...BASE, estado: 'paga', pago_em: '2026-12-01' },
+  ]);
+});
+
+test('CIT-86 CA1: app sem adaptador e mais de 8 assinaturas → excesso vem antes de sem_adaptador', TAG, async () => {
+  const { app, captura } = appExtra();
+  await semearAssinaturas(9);
+  assert.deepStrictEqual(await faturasOk(cookieA, { app }), { ...VAZIA, excesso: true });
+  assert.deepEqual(avisos(captura).map((l) => l.codigo), ['excesso_assinaturas']);
+  assert.equal(stub.chamadas.length, 0);
+});
+
 test('CIT-86 CA4: query recusada (400), rota com id (404), sem cookie ou cookie inválido (401)', TAG, async () => {
   await semearA();
   cobrancasA();

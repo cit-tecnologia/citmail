@@ -144,7 +144,7 @@ async function carregarSessao() {
     document.body.classList.remove('sessao-pendente');
     carregarResumo();
     // bfcache: a seção Financeiro aberta na volta recarrega as faturas apagadas no pagehide.
-    if (document.getElementById('sec-financeiro').classList.contains('active')) carregarFaturas();
+    if (document.getElementById('sec-financeiro').classList.contains('active') && !faturasCarregadas) carregarFaturas();
     return;
   }
   if (status === 401) {
