@@ -1,7 +1,7 @@
 // Adaptador HTTP da API v3 do Asaas (ADR 0014, D4; CIT-61). Injetável em
 // `construirApp(config, { asaas })`; os testes usam só um stub local.
 // Erros saem como `ErroAsaas` com `tipo` e `status`, nunca com corpo ou mensagem do
-// Asaas. Premissas P1–P10 do ADR 0014, a confirmar no sandbox (#57).
+// Asaas. Premissas P1–P11 do ADR 0014, a confirmar no sandbox (#57).
 
 const ID = /^[A-Za-z0-9_]{1,64}$/
 const STATUS_PAGAMENTO = /^[A-Z_]{1,64}$/
@@ -9,6 +9,8 @@ const DATA = /^\d{4}-\d{2}-\d{2}$/
 const STATUS_EM_ABERTO = ['OVERDUE', 'PENDING']
 const URL_FATURA_MAX = 2048
 const USER_AGENT = 'citmail-api'
+// Verbo da atualização do cliente (painel, CIT-87; premissa P11, a confirmar no sandbox).
+export const METODO_ATUALIZAR_CLIENTE = 'PUT'
 
 export class ErroAsaas extends Error {
   constructor(tipo, status) {
@@ -140,6 +142,43 @@ export function criarClienteAsaas({ baseUrl, apiKey, timeoutMs, fetch = globalTh
         }
       })
       return idValido(corpo?.id)
+    },
+
+    // GET /customers/{id} (conferência antes da alteração pelo painel, CIT-87; P11) →
+    // `{ id, externalReference, notificationDisabled, deleted }`: `externalReference` texto
+    // ou null (ausente); `notificationDisabled` e `deleted` só são true se vierem true. 404 →
+    // `ErroAsaas('nao_encontrado', 404)`; `id` diferente do pedido ou tipo fora do formato →
+    // `resposta_invalida`. Nome, e-mail e telefone do Asaas não saem daqui.
+    async buscarClientePorId(clienteId, { signal } = {}) {
+      let corpo
+      try {
+        corpo = await chamar('GET', `/customers/${idValido(clienteId)}`, { signal })
+      } catch (err) {
+        if (err instanceof ErroAsaas && err.status === 404) throw new ErroAsaas('nao_encontrado', 404)
+        throw err
+      }
+      if (typeof corpo !== 'object' || corpo === null || corpo.id !== clienteId) throw new ErroAsaas('resposta_invalida')
+      const { externalReference } = corpo
+      if (externalReference != null && typeof externalReference !== 'string') throw new ErroAsaas('resposta_invalida')
+      return {
+        id: clienteId,
+        externalReference: externalReference ?? null,
+        notificationDisabled: corpo.notificationDisabled === true,
+        deleted: corpo.deleted === true
+      }
+    },
+
+    // `METODO_ATUALIZAR_CLIENTE /customers/{id}` (painel, CIT-87; P11): atualização parcial
+    // com `name` e o telefone pelo tamanho, 11 dígitos em `mobilePhone` e 10 em `phone`; o
+    // outro vai vazio (`''`) e é limpo. Sem `cpfCnpj` nem e-mail. Resposta com outro `id` →
+    // `resposta_invalida`; 4xx sai como `http_4xx` com o status.
+    async atualizarContatoCliente(clienteId, { nome, telefone }, { signal } = {}) {
+      const celular = telefone.length === 11
+      const corpo = await chamar(METODO_ATUALIZAR_CLIENTE, `/customers/${idValido(clienteId)}`, {
+        signal,
+        corpo: { name: nome, mobilePhone: celular ? telefone : '', phone: celular ? '' : telefone }
+      })
+      if (corpo?.id !== clienteId) throw new ErroAsaas('resposta_invalida')
     },
 
     // GET /subscriptions?externalReference= → ids de todas as não removidas, da mais
