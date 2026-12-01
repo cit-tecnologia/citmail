@@ -397,3 +397,42 @@ body.sessao-pendente .app { display: none; }
   .fatura-acoes:empty { display: none; }
   .fatura-acao { min-height: 44px; flex: 1 1 auto; }
 }
+
+/* ── CIT-87: dados cadastrais ── */
+/* Campos de largura total, empilhados, em qualquer largura; cartão limitado no desktop. */
+.dados-nota { font-size: .9375rem; color: var(--cit-text-secondary); margin-bottom: var(--cit-space-4); }
+.dados-card {
+  background: var(--cit-bg-base);
+  border: 1px solid var(--cit-border-color); border-radius: var(--cit-radius-lg);
+  box-shadow: var(--cit-shadow-sm);
+  padding: var(--cit-space-6);
+  max-width: 560px; min-width: 0;
+  display: flex; flex-direction: column; gap: var(--cit-space-6);
+}
+.dados-form { display: flex; flex-direction: column; gap: var(--cit-space-4); min-width: 0; }
+.dados-campo { display: flex; flex-direction: column; gap: var(--cit-space-1); min-width: 0; }
+.dados-campo label, .dados-item dt {
+  font-size: var(--cit-text-small); font-weight: 500; color: var(--cit-text-secondary);
+}
+.dados-campo input {
+  width: 100%; height: 44px; padding: 0 var(--cit-space-3);
+  border: 1px solid var(--cit-border-color-strong); border-radius: var(--cit-radius-sm);
+  font-family: var(--font-body); font-size: var(--cit-text-body); color: var(--cit-text-primary);
+  background: var(--cit-bg-base); outline: none;
+  transition: border-color var(--transition), box-shadow var(--transition);
+}
+.dados-campo input:focus { border-color: var(--cit-focus); box-shadow: var(--cit-focus-ring); }
+.dados-campo input[aria-invalid="true"] { border-color: var(--cit-error); }
+.dados-erro { font-size: var(--cit-text-small); color: var(--cit-error-strong); }
+.dados-salvar { align-self: flex-start; height: auto; min-height: 44px; }
+.dados-salvar:disabled { opacity: .7; cursor: not-allowed; }
+.dados-leitura {
+  display: flex; flex-direction: column; gap: var(--cit-space-3);
+  padding-top: var(--cit-space-4); border-top: 1px solid var(--cit-border-color);
+}
+.dados-item { display: flex; flex-direction: column; gap: var(--cit-space-1); min-width: 0; }
+.dados-item dd { font-size: var(--cit-text-body); color: var(--cit-text-primary); overflow-wrap: anywhere; }
+@media(max-width:768px) {
+  .dados-card { max-width: none; padding: var(--cit-space-4); }
+  .dados-salvar { align-self: stretch; }
+}

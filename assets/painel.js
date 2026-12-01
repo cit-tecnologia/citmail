@@ -36,6 +36,7 @@ if (!origem) location.replace('login.html');
 const SECTION_TITLES = {
   dashboard: 'Dashboard',
   financeiro: 'Financeiro',
+  dados: 'Dados cadastrais',
 };
 
 function navigate(id) {
@@ -47,6 +48,7 @@ function navigate(id) {
   if (navItem) navItem.classList.add('active');
   document.getElementById('topbarTitle').textContent = SECTION_TITLES[id] || id;
   if (id === 'financeiro' && !faturasCarregadas) carregarFaturas();
+  if (id === 'dados') abrirDados();
   closeSidebar();
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
@@ -109,6 +111,15 @@ function ocultarPainel() {
   document.getElementById('faturasTentar').disabled = false;
   limparFaturas();
   document.getElementById('faturasIndisponivel').hidden = true;
+  geracaoDados++;
+  consultandoDados = false;
+  enviandoDados = false;
+  dadosCarregados = false;
+  document.getElementById('dadosTentar').disabled = false;
+  document.getElementById('dadosSalvar').disabled = false;
+  ['dadosCarregando', 'dadosIndisponivel', 'dadosAviso'].forEach(id => { document.getElementById(id).hidden = true; });
+  // Formulário sujo fica (a volta do bfcache não o sobrescreve); limpo, é apagado como o resto.
+  if (!dadosSujo()) limparDados();
 }
 
 // setTimeout + abort (e não AbortSignal.timeout) para o page.clock dos testes controlar o prazo.
@@ -120,8 +131,8 @@ async function chamarApi(caminho, opcoes) {
   try {
     const r = await fetch(`${origem}${caminho}`, { ...opcoes, credentials: 'include', cache: 'no-store', signal: controlador.signal });
     status = r.status;
-    // O corpo só é lido no 200 e no 429 (espera do limite).
-    dados = status === 200 || status === 429 ? await r.json().catch(() => null) : null;
+    // O corpo só é lido no 200, no 400 e no 409 (código do erro) e no 429 (espera do limite).
+    dados = [200, 400, 409, 429].includes(status) ? await r.json().catch(() => null) : null;
   } catch {
     status = 0;
   } finally {
@@ -145,6 +156,7 @@ async function carregarSessao() {
     carregarResumo();
     // bfcache: a seção Financeiro aberta na volta recarrega as faturas apagadas no pagehide.
     if (document.getElementById('sec-financeiro').classList.contains('active') && !faturasCarregadas) carregarFaturas();
+    if (document.getElementById('sec-dados').classList.contains('active')) abrirDados();
     return;
   }
   if (status === 401) {
@@ -498,6 +510,180 @@ async function carregarFaturas() {
   erro.hidden = false;
 }
 
+/* ── DADOS CADASTRAIS (CIT-87) ── */
+const MSG_DADOS_FALHA = 'Não foi possível carregar seus dados agora.';
+const MSG_SALVAR_FALHA = 'Não foi possível salvar agora. Tente de novo.';
+const AVISOS_DADOS = Object.freeze({
+  cadastro_em_conferencia: 'Seu cadastro está em conferência.',
+  cadastro_anonimizado: 'Seu cadastro não pode mais ser alterado.',
+});
+// Mesmo conjunto de caracteres de api/src/painel/contato.js (letras, marcas, dígitos, espaço e .,'&/()-).
+const NOME_PERMITIDO = /^[\p{L}\p{M}\p{N} .,'&/()-]+$/u;
+// Invisíveis que passam como letra ou marca (CGJ e preenchimentos do hangul), recusados como na API.
+const NOME_INVISIVEIS = /[\u034F\u115F\u1160\u3164\uFFA0]/u;
+
+let geracaoDados = 0;
+let consultandoDados = false;
+let enviandoDados = false;
+let dadosCarregados = false;   // uma carga por exibição do painel; "Tentar novamente" recarrega
+let dadosBase = null;          // { nome, nomeCampo, telefoneCampo }: o que foi carregado (null = formulário vazio)
+
+// Cópia de maskPhone de assets/checkout.js.
+function maskPhone(v) {
+  const n = v.replace(/\D/g,'').slice(0,11);
+  if (n.length <= 10) return n.replace(/(\d{2})(\d{4})(\d{0,4})/,'($1) $2-$3');
+  return n.replace(/(\d{2})(\d{5})(\d{0,4})/,'($1) $2-$3');
+}
+
+function normalizarNome(nome) {
+  return nome.normalize('NFC').trim().replace(/\s+/g, ' ');
+}
+
+function dadosSujo() {
+  return dadosBase !== null && (document.getElementById('dadosNome').value !== dadosBase.nomeCampo
+    || document.getElementById('dadosTelefone').value !== dadosBase.telefoneCampo);
+}
+
+function erroDados(campo, mostrar) {
+  document.getElementById(`err-dados-${campo}`).hidden = !mostrar;
+  const input = document.getElementById(campo === 'nome' ? 'dadosNome' : 'dadosTelefone');
+  if (mostrar) input.setAttribute('aria-invalid', 'true');
+  else input.removeAttribute('aria-invalid');
+}
+
+// Apaga campos e leitura: a cópia do bfcache não guarda dados do cliente.
+function limparDados() {
+  dadosBase = null;
+  document.getElementById('dadosConteudo').hidden = true;
+  ['dadosNome', 'dadosTelefone'].forEach(id => { document.getElementById(id).value = ''; });
+  ['dadosEmail', 'dadosDocumento'].forEach(id => { document.getElementById(id).textContent = ''; });
+  erroDados('nome', false);
+  erroDados('telefone', false);
+}
+
+function dadosValidos(d) {
+  return !!d && typeof d === 'object' && ['nome', 'telefone', 'email', 'documento'].every(k => typeof d[k] === 'string');
+}
+
+// Tudo por value/textContent; o formulário fica limpo (igual ao carregado).
+function pintarDados(d) {
+  const nome = document.getElementById('dadosNome');
+  const telefone = document.getElementById('dadosTelefone');
+  nome.value = d.nome;
+  telefone.value = maskPhone(d.telefone);
+  dadosBase = { nome: d.nome, nomeCampo: nome.value, telefoneCampo: telefone.value };
+  document.getElementById('dadosEmail').textContent = d.email;
+  document.getElementById('dadosDocumentoRotulo').textContent = d.tipo_pessoa === 'juridica' ? 'CNPJ' : 'CPF';
+  document.getElementById('dadosDocumento').textContent = d.documento;
+  erroDados('nome', false);
+  erroDados('telefone', false);
+  document.getElementById('dadosConteudo').hidden = false;
+}
+
+// Ao abrir a seção: carrega uma vez por exibição; formulário sujo (volta do bfcache) fica como está.
+function abrirDados() {
+  if (dadosCarregados) return;
+  if (dadosSujo()) {
+    dadosCarregados = true;
+    return;
+  }
+  carregarDados();
+}
+
+// GET /api/painel/dados: 200 pinta o formulário; 401 volta ao login; demais respostas e rede, #dadosIndisponivel.
+// Resposta de geração antiga é descartada.
+async function carregarDados() {
+  if (consultandoDados) return;
+  consultandoDados = true;
+  dadosCarregados = true;
+  const geracao = ++geracaoDados;
+  const btn = document.getElementById('dadosTentar');
+  const erro = document.getElementById('dadosIndisponivel');
+  btn.disabled = true;
+  limparDados();
+  document.getElementById('dadosAviso').hidden = true;
+  document.getElementById('dadosCarregando').hidden = !erro.hidden;
+  const { status, dados } = await chamarApi('/api/painel/dados', { method: 'GET' });
+  if (geracao !== geracaoDados) return;
+  consultandoDados = false;
+  btn.disabled = false;
+  document.getElementById('dadosCarregando').hidden = true;
+  if (status === 200 && dadosValidos(dados)) {
+    erro.hidden = true;
+    document.getElementById('dadosErroMsg').textContent = MSG_DADOS_FALHA;
+    pintarDados(dados);
+    return;
+  }
+  if (status === 401) {
+    ocultarPainel();
+    location.replace('login.html');
+    return;
+  }
+  document.getElementById('dadosErroMsg').textContent = status === 429 ? mensagemLimite(dados?.esperaSegundos) : MSG_DADOS_FALHA;
+  erro.hidden = false;
+}
+
+// POST /api/painel/dados com { nome, telefone }. Validação local igual à da API: telefone sempre com 10 ou 11
+// dígitos; nome com 2 a 100 caracteres, 2 palavras com letra, caracteres permitidos e sem invisíveis só quando muda.
+async function salvarDados() {
+  if (enviandoDados || dadosBase === null) return;
+  const nome = normalizarNome(document.getElementById('dadosNome').value);
+  const telefone = document.getElementById('dadosTelefone').value.replace(/\D/g, '');
+  // O gravado pode não estar em NFC: compara normalizado, como a API.
+  const nomeMudou = nome !== normalizarNome(dadosBase.nome);
+  const nomeOk = !nomeMudou || ([...nome].length >= 2 && [...nome].length <= 100
+    && nome.split(' ').filter(p => /\p{L}/u.test(p)).length >= 2
+    && NOME_PERMITIDO.test(nome) && !NOME_INVISIVEIS.test(nome));
+  const telefoneOk = /^[0-9]{10,11}$/.test(telefone);
+  erroDados('nome', !nomeOk);
+  erroDados('telefone', !telefoneOk);
+  document.getElementById('dadosAviso').hidden = true;
+  if (!nomeOk || !telefoneOk) {
+    document.getElementById(nomeOk ? 'dadosTelefone' : 'dadosNome').focus();
+    return;
+  }
+
+  enviandoDados = true;
+  const geracao = ++geracaoDados;
+  const btn = document.getElementById('dadosSalvar');
+  btn.disabled = true;
+  const { status, dados } = await chamarApi('/api/painel/dados', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ nome, telefone }),
+  });
+  // Envio tardio (depois do pagehide ou de outra carga) não altera a tela.
+  if (geracao !== geracaoDados) return;
+  enviandoDados = false;
+  btn.disabled = false;
+  if (status === 200 && dadosValidos(dados)) {
+    pintarDados(dados);
+    showToast('Dados atualizados.', 'success');
+    return;
+  }
+  if (status === 401) {
+    ocultarPainel();
+    location.replace('login.html');
+    return;
+  }
+  const codigo = dados && typeof dados.erro === 'string' ? dados.erro : '';
+  if (status === 400 && Array.isArray(dados?.campos) && (dados.campos.includes('nome') || dados.campos.includes('telefone'))) {
+    erroDados('nome', dados.campos.includes('nome'));
+    erroDados('telefone', dados.campos.includes('telefone'));
+    return;
+  }
+  if (status === 409 && Object.prototype.hasOwnProperty.call(AVISOS_DADOS, codigo)) {
+    document.getElementById('dadosAvisoTexto').textContent = AVISOS_DADOS[codigo];
+    document.getElementById('dadosAviso').hidden = false;
+    return;
+  }
+  if (status === 409 && codigo === 'cadastro_em_alteracao') {
+    showToast('Já há uma alteração em andamento. Tente de novo em instantes.', 'info');
+    return;
+  }
+  showToast(status === 429 ? mensagemLimite(dados?.esperaSegundos) : MSG_SALVAR_FALHA, 'error');
+}
+
 // POST /api/painel/logout: 204 volta ao login; 403, 5xx ou rede mantêm o painel com um aviso.
 let saindo = false;
 async function sair() {
@@ -532,6 +718,12 @@ document.getElementById('btnSair').addEventListener('click', () => sair());
 document.getElementById('btnPainelTentar').addEventListener('click', () => carregarSessao());
 document.getElementById('btnResumoTentar').addEventListener('click', () => carregarResumo());
 document.getElementById('faturasTentar').addEventListener('click', () => carregarFaturas());
+document.getElementById('dadosTentar').addEventListener('click', () => carregarDados());
+document.getElementById('dadosTelefone').addEventListener('input', e => { e.target.value = maskPhone(e.target.value); });
+document.getElementById('formDados').addEventListener('submit', e => {
+  e.preventDefault();
+  salvarDados();
+});
 
 if (origem) {
   carregarSessao();

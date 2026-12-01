@@ -39,6 +39,7 @@ before(async () => {
     painel: {
       sessoes,
       limitador: ctx.limitador,
+      trava: ctx.trava,
       hash: {
         verificar(hash, senha) {
           estado.verificacoes++;
@@ -305,7 +306,7 @@ test('CA9: Redis fora do ar → 503 em até 3 s no login e na sessão (logout 20
     comBanco: false,
     pool: { query: async () => { consultas++; throw new Error('sem banco'); } },
     sobrescritasConfig: configPainel,
-    painel: { sessoes: fora.sessoes, limitador: fora.limitador, hash: { verificar: async () => { verificacoes++; return false; } } },
+    painel: { sessoes: fora.sessoes, limitador: fora.limitador, trava: fora.trava, hash: { verificar: async () => { verificacoes++; return false; } } },
   });
   t.after(async () => {
     await app.fechar();

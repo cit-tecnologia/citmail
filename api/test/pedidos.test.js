@@ -1778,3 +1778,15 @@ test('CA5: reenvio de pedido gravado depois que a versão vigente mudou devolve 
 
   assertRepeticao(reenvio, primeira);
 });
+
+// CIT-87: a NFC do nome é só do painel (`painel/contato.js`); o pedido grava o nome como veio.
+test('CIT-87: o pedido grava o nome em NFD como veio, sem NFC, no pedido e no cliente', { tag: '@CIT-87' }, async () => {
+  const nomeNfd = 'José de Teste';
+  const corpo = montarCorpo({ cliente: { nome: nomeNfd } });
+  const resposta = await enviar(corpo);
+  assert.equal(resposta.status, 201);
+  const pedido = await pedidoPorChave(corpo.chave_idempotencia);
+  assert.equal(pedido.contato_nome, nomeNfd);
+  const [cliente] = await linhas('SELECT nome FROM cliente WHERE id = $1', [pedido.cliente_id]);
+  assert.equal(cliente.nome, nomeNfd);
+});

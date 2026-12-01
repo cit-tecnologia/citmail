@@ -8,6 +8,7 @@ import http from 'node:http';
 export const MARCADOR_CORPO = 'CORPO-DO-STUB';
 
 function rotuloDaRota(metodo, caminho) {
+  if (/^\/customers\/[^/]+$/.test(caminho)) return `${metodo} /customers/{id}`;
   if (/^\/payments\/[^/]+$/.test(caminho)) return `${metodo} /payments/{id}`;
   if (/^\/subscriptions\/[^/]+\/payments$/.test(caminho)) return `${metodo} /subscriptions/{id}/payments`;
   if (/^\/subscriptions\/[^/]+$/.test(caminho)) return `${metodo} /subscriptions/{id}`;
@@ -129,6 +130,19 @@ export async function criarStubAsaas() {
         ? { status: 200, corpo: achado }
         : { status: 404, corpo: { errors: [{ description: MARCADOR_CORPO }] } };
     }
+    // Cliente por id (painel, CIT-87): o GET devolve o semeado (removido inclusive, com
+    // `deleted: true`); o PUT aplica `name`, `phone` e `mobilePhone` e devolve o cliente.
+    const porId = caminho.match(/^\/customers\/([^/]+)$/);
+    if (porId && (metodo === 'GET' || metodo === 'PUT')) {
+      const achado = clientes.find((c) => c.id === porId[1]);
+      if (!achado) return { status: 404, corpo: { errors: [{ description: MARCADOR_CORPO }] } };
+      if (metodo === 'PUT') {
+        for (const campo of ['name', 'phone', 'mobilePhone']) {
+          if (corpo?.[campo] !== undefined) achado[campo] = corpo[campo];
+        }
+      }
+      return { status: 200, corpo: { ...achado } };
+    }
     const remocao = caminho.match(/^\/subscriptions\/([^/]+)$/);
     if (metodo === 'DELETE' && remocao) {
       assinaturas = assinaturas.filter((a) => a.id !== remocao[1]);
@@ -196,15 +210,25 @@ export async function criarStubAsaas() {
     chamadasDe(rotulo) {
       return chamadas.filter((c) => c.rotulo === rotulo);
     },
-    /** Cliente já existente no Asaas (para o `GET /customers`). */
-    semearCliente({ id, documento, nome, email, deleted }) {
+    /**
+     * Cliente já existente no Asaas (para o `GET /customers` e, CIT-87, o `GET`/`PUT
+     * /customers/{id}`). `externalReference` e `notificationDisabled` opcionais (fora da
+     * resposta quando não informados).
+     */
+    semearCliente({ id, documento, nome, email, deleted, externalReference, notificationDisabled }) {
       clientes.push({
         id,
         cpfCnpj: documento,
         ...(nome === undefined ? {} : { name: nome }),
         ...(email === undefined ? {} : { email }),
+        ...(externalReference === undefined ? {} : { externalReference }),
+        ...(notificationDisabled === undefined ? {} : { notificationDisabled }),
         ...(deleted ? { deleted: true } : {})
       });
+    },
+    /** Cliente do stub por id (CIT-87), para conferir o efeito do `PUT`. */
+    cliente(id) {
+      return clientes.find((c) => c.id === id);
     },
     /** Assinatura já existente no Asaas (para o `GET /subscriptions`). */
     semearAssinatura({ id, externalReference, deleted, dateCreated }) {

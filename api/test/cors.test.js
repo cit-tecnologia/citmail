@@ -86,3 +86,37 @@ test('CA5: requisição sem Origin é atendida sem access-control-allow-origin',
   assert.equal(resposta.statusCode, 200);
   assert.equal(resposta.headers['access-control-allow-origin'], undefined);
 });
+
+// CIT-87: o POST de /api/painel/dados (JSON com credenciais) passa por preflight.
+const ORIGEM_PAINEL = 'http://localhost:4200';
+
+test('CIT-87 CA7: preflight de POST /api/painel/dados com origem de PAINEL_ORIGENS → 204 com allow-origin e allow-credentials', { tag: '@CIT-87' }, async (t) => {
+  const { app, fechar } = await construirAppTeste({ comBanco: false, sobrescritasConfig: { painelOrigens: [ORIGEM_PAINEL] } });
+  t.after(fechar);
+
+  const resposta = await app.inject({
+    method: 'OPTIONS',
+    url: '/api/painel/dados',
+    headers: { origin: ORIGEM_PAINEL, 'access-control-request-method': 'POST', 'access-control-request-headers': 'content-type' },
+  });
+
+  assert.equal(resposta.statusCode, 204);
+  assert.equal(resposta.headers['access-control-allow-origin'], ORIGEM_PAINEL);
+  assert.equal(resposta.headers['access-control-allow-credentials'], 'true');
+  assert.equal(resposta.headers['access-control-allow-methods'], 'GET, POST');
+});
+
+test('CIT-87 CA7: preflight de POST /api/painel/dados com origem estranha não traz allow-origin nem allow-credentials', { tag: '@CIT-87' }, async (t) => {
+  const { app, fechar } = await construirAppTeste({ comBanco: false, sobrescritasConfig: { painelOrigens: [ORIGEM_PAINEL] } });
+  t.after(fechar);
+
+  for (const origem of ['https://outra-origem.example', ORIGEM_PERMITIDA]) {
+    const resposta = await app.inject({
+      method: 'OPTIONS',
+      url: '/api/painel/dados',
+      headers: { origin: origem, 'access-control-request-method': 'POST', 'access-control-request-headers': 'content-type' },
+    });
+    assert.equal(resposta.headers['access-control-allow-origin'], undefined, origem);
+    assert.equal(resposta.headers['access-control-allow-credentials'], undefined, origem);
+  }
+});

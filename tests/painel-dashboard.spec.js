@@ -322,12 +322,13 @@ test.describe('CIT-73 painel: resumo do dashboard', { tag: '@CIT-73' }, () => {
   });
 
   test.describe('CA3 — menu só com o Dashboard', () => {
-    test('CA3 o menu tem dois itens (dashboard e financeiro) e duas seções, sem [data-ir-para], "Em breve" nem .empty-state', async ({ page, erros }) => {
+    test('CA3 o menu tem três itens (dashboard, financeiro e dados) e três seções, sem [data-ir-para], "Em breve" nem .empty-state', async ({ page, erros }) => {
       await abrir(page);
-      await expect(page.locator('.nav-item')).toHaveCount(2);
+      await expect(page.locator('.nav-item')).toHaveCount(3);
       await expect(page.locator('.nav-item[data-section="dashboard"]')).toHaveCount(1);
       await expect(page.locator('.nav-item[data-section="financeiro"]')).toHaveCount(1);
-      await expect(page.locator('.section')).toHaveCount(2);
+      await expect(page.locator('.nav-item[data-section="dados"]')).toHaveCount(1);
+      await expect(page.locator('.section')).toHaveCount(3);
       await expect(page.locator('[data-ir-para]')).toHaveCount(0);
       await expect(page.locator('.nav-section-label')).toHaveCount(1);
       await expect(page.locator('.empty-state')).toHaveCount(0);
@@ -389,10 +390,10 @@ test.describe('CIT-73 painel: resumo do dashboard', { tag: '@CIT-73' }, () => {
   });
 
   test.describe('CA6 — regressão', () => {
-    test('CA6 painel.html referencia painel.js?v=8 e painel.css?v=4', () => {
+    test('CA6 painel.html referencia painel.js?v=10 e painel.css?v=5', () => {
       const html = ler('painel.html');
-      expect(html).toContain('assets/painel.js?v=8"');
-      expect(html).toContain('assets/painel.css?v=4"');
+      expect(html).toContain('assets/painel.js?v=10"');
+      expect(html).toContain('assets/painel.css?v=5"');
     });
 
     test('CA6 ROTULOS_PAINEL de assets/painel.js é igual aos rótulos de api/src/pedidos/estados.js', () => {

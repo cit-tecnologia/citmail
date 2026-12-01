@@ -99,6 +99,7 @@ before(async () => {
     painel: {
       sessoes,
       limitador,
+      trava: sessoesTeste.trava,
       filas: filasTeste.filas,
       hash: hashEspiao,
       auditoria(dados) {
@@ -594,7 +595,7 @@ test('CA7: limitador que rejeita, que devolve formato invÃ¡lido ou fora do ar â†
     comBanco: false,
     pool: poolEspiao(banco.app),
     sobrescritasConfig: configPainel,
-    painel: { sessoes: sessoesTeste.sessoes, limitador: falso, filas: filasTeste.filas, hash: hashEspiao }
+    painel: { sessoes: sessoesTeste.sessoes, limitador: falso, trava: sessoesTeste.trava, filas: filasTeste.filas, hash: hashEspiao }
   })
   t.after(() => app.fechar())
   const chamadas = [

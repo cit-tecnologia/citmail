@@ -1015,3 +1015,14 @@ test('CIT-78 CA9: construirApp com painel.sessoes injetado sem painel.limitador 
     criarConfigTeste({ nodeEnv: 'test', painelHabilitado: false }), { pool: { query: async () => ({ rows: [] }) }, painel: { sessoes } },
   ));
 });
+
+test('CIT-87: construirApp com painel.sessoes e painel.limitador injetados sem painel.trava lança erro de configuração', { tag: '@CIT-87' }, () => {
+  const painel = { sessoes: { pronto: () => true }, limitador: { pronto: () => true } };
+  assert.throws(
+    () => construirApp(criarConfigTeste({ nodeEnv: 'test' }), { pool: { query: async () => ({ rows: [] }) }, painel }),
+    { message: 'painel.trava obrigatória com painel.sessoes injetado (CIT-87)' },
+  );
+  assert.doesNotThrow(() => construirApp(
+    criarConfigTeste({ nodeEnv: 'test', painelHabilitado: false }), { pool: { query: async () => ({ rows: [] }) }, painel },
+  ));
+});

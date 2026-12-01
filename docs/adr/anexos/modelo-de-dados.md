@@ -50,6 +50,7 @@ Quem compra. Espelha o cliente do Asaas.
 - **Relações:** tem N pedidos; tem 0 ou 1 conta do titular.
 - **Regras:** novo pedido com o mesmo documento reaproveita o cliente (E3-H2). Nome e telefone mudam pelo painel (E5-H9); e-mail e documento não. Dado pessoal: nunca vai para payload de evento nem para log.
 - **Implementado (CIT-61, [ADR 0014](../0014-criacao-do-pedido-no-asaas.md)):** `documento` normalizado (sem máscara, maiúsculas; CNPJ alfanumérico aceito) e `tipo_pessoa` derivado dele. O cliente reaproveitado (pelo banco ou pelo Asaas) **não é atualizado** pelo pedido: o contato de cada compra fica no pedido (`contato_*`). `asaas_cliente_id` só é gravado se ainda for nulo.
+- **Implementado (CIT-87, E5-H9, [ADR 0014](../0014-criacao-do-pedido-no-asaas.md) emenda da decisão 4):** `nome` e `telefone` mudam pelo painel (`POST /api/painel/dados`), no banco (o papel da aplicação ganhou `UPDATE (nome, telefone)`, migração `cliente-dados-cadastrais`) e no cliente do Asaas, só com o cadastro do Asaas criado por este sistema e `asaas_contato_confere` verdadeiro; `email`, `documento` e `tipo_pessoa` seguem sem UPDATE. A alteração vai para a auditoria (`cadastro_alterado`, alvo `cliente`, só a lista dos campos). O pedido continua sem atualizar o cliente.
 
 ## Entidade: pedido
 

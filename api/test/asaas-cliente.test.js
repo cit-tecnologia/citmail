@@ -532,3 +532,94 @@ test('CIT-86: listarFaturas com 404 vira ErroAsaas http_4xx, sem o corpo do Asaa
   assert.equal(erro.tipo, 'http_4xx');
   assert.ok(!erro.message.includes(MARCADOR_CORPO));
 });
+
+// ---------------------------------------------------------------------------
+// CIT-87: leitura e atualização do cliente por id (painel, dados cadastrais; P11).
+// ---------------------------------------------------------------------------
+
+const TAG_87 = { tag: '@CIT-87' };
+
+test('CIT-87: buscarClientePorId chama GET /customers/{id} e devolve só id, externalReference, notificationDisabled e deleted', TAG_87, async () => {
+  stub.semearCliente({
+    id: 'cus_stub_1', documento: '12345678909', nome: 'Maria da Silva', email: 'titular@exemplo.com.br',
+    externalReference: 'cliente:abc', notificationDisabled: true,
+  });
+  assert.deepEqual(await adaptador().buscarClientePorId('cus_stub_1'), {
+    id: 'cus_stub_1', externalReference: 'cliente:abc', notificationDisabled: true, deleted: false,
+  });
+  assert.deepEqual(stub.rotulos(), ['GET /customers/{id}']);
+  assert.equal(stub.chamadas[0].caminho, '/customers/cus_stub_1');
+});
+
+test('CIT-87: buscarClientePorId com campos ausentes devolve externalReference null e notificationDisabled false; removido sai com deleted true', TAG_87, async () => {
+  stub.semearCliente({ id: 'cus_sem_campos', documento: '12345678909' });
+  stub.semearCliente({ id: 'cus_removido', documento: '52998224725', deleted: true, notificationDisabled: true });
+  assert.deepEqual(await adaptador().buscarClientePorId('cus_sem_campos'), {
+    id: 'cus_sem_campos', externalReference: null, notificationDisabled: false, deleted: false,
+  });
+  assert.equal((await adaptador().buscarClientePorId('cus_removido')).deleted, true);
+});
+
+test('CIT-87: buscarClientePorId com 404 vira nao_encontrado; outro id ou tipo fora do formato, resposta_invalida', TAG_87, async () => {
+  let erro = await erroDe(adaptador().buscarClientePorId('cus_inexistente'));
+  assert.ok(erro instanceof ErroAsaas);
+  assert.equal(erro.tipo, 'nao_encontrado');
+  assert.equal(erro.status, 404);
+  assert.ok(!erro.message.includes(MARCADOR_CORPO));
+
+  stub.definir('GET /customers/{id}', { status: 200, corpo: { id: 'cus_outro', externalReference: 'cliente:abc' } });
+  erro = await erroDe(adaptador().buscarClientePorId('cus_stub_1'));
+  assert.equal(erro.tipo, 'resposta_invalida');
+
+  stub.definir('GET /customers/{id}', { status: 200, corpo: { id: 'cus_stub_1', externalReference: 42 } });
+  erro = await erroDe(adaptador().buscarClientePorId('cus_stub_1'));
+  assert.equal(erro.tipo, 'resposta_invalida');
+});
+
+test('CIT-87: buscarClientePorId recusa id fora do padrão sem chamar o Asaas', TAG_87, async () => {
+  const erro = await erroDe(adaptador().buscarClientePorId('../payments'));
+  assert.equal(erro.tipo, 'resposta_invalida');
+  assert.equal(stub.chamadas.length, 0);
+});
+
+test('CIT-87: atualizarContatoCliente com 11 dígitos envia PUT com name, mobilePhone e phone vazio, sem cpfCnpj nem e-mail', TAG_87, async () => {
+  stub.semearCliente({ id: 'cus_stub_1', documento: '12345678909', nome: 'Maria da Silva' });
+  await adaptador().atualizarContatoCliente('cus_stub_1', { nome: 'Maria Souza Lima', telefone: '11987654321' });
+  assert.deepEqual(stub.rotulos(), ['PUT /customers/{id}']);
+  assert.deepEqual(stub.chamadas[0].corpo, { name: 'Maria Souza Lima', mobilePhone: '11987654321', phone: '' });
+  assert.equal(stub.cliente('cus_stub_1').name, 'Maria Souza Lima');
+});
+
+test('CIT-87: atualizarContatoCliente com 10 dígitos envia phone e mobilePhone vazio', TAG_87, async () => {
+  stub.semearCliente({ id: 'cus_stub_1', documento: '12345678909' });
+  await adaptador().atualizarContatoCliente('cus_stub_1', { nome: 'Maria da Silva', telefone: '1133334444' });
+  assert.deepEqual(stub.chamadas[0].corpo, { name: 'Maria da Silva', mobilePhone: '', phone: '1133334444' });
+});
+
+test('CIT-87: atualizarContatoCliente com 400 vira http_4xx 400 sem o corpo do Asaas; 404 vira http_4xx 404', TAG_87, async () => {
+  stub.semearCliente({ id: 'cus_stub_1', documento: '12345678909' });
+  stub.definir('PUT /customers/{id}', { status: 400 });
+  let erro = await erroDe(adaptador().atualizarContatoCliente('cus_stub_1', { nome: 'Maria da Silva', telefone: '1133334444' }));
+  assert.equal(erro.tipo, 'http_4xx');
+  assert.equal(erro.status, 400);
+  assert.ok(!erro.message.includes(MARCADOR_CORPO));
+  stub.definir('PUT /customers/{id}', undefined);
+  erro = await erroDe(adaptador().atualizarContatoCliente('cus_inexistente', { nome: 'Maria da Silva', telefone: '1133334444' }));
+  assert.equal(erro.status, 404);
+});
+
+test('CIT-87: atualizarContatoCliente com resposta de outro id vira resposta_invalida', TAG_87, async () => {
+  stub.definir('PUT /customers/{id}', { status: 200, corpo: { id: 'cus_outro' } });
+  const erro = await erroDe(adaptador().atualizarContatoCliente('cus_stub_1', { nome: 'Maria da Silva', telefone: '1133334444' }));
+  assert.equal(erro.tipo, 'resposta_invalida');
+});
+
+test('CIT-87: o signal do chamador aborta buscarClientePorId e atualizarContatoCliente como timeout', TAG_87, async () => {
+  stub.definir('GET /customers/{id}', { semResposta: true });
+  stub.definir('PUT /customers/{id}', { semResposta: true });
+  const a = adaptador({ timeoutMs: 5000 });
+  let erro = await erroDe(a.buscarClientePorId('cus_stub_1', { signal: AbortSignal.timeout(50) }));
+  assert.equal(erro.tipo, 'timeout');
+  erro = await erroDe(a.atualizarContatoCliente('cus_stub_1', { nome: 'Maria da Silva', telefone: '1133334444' }, { signal: AbortSignal.timeout(50) }));
+  assert.equal(erro.tipo, 'timeout');
+});

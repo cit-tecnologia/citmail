@@ -9,7 +9,7 @@
   <link rel="apple-touch-icon" sizes="180x180" href="assets/brand/apple-touch-icon.png" />
   <link rel="stylesheet" href="assets/fonts.css" />
   <link rel="stylesheet" href="assets/tokens.css" />
-  <link rel="stylesheet" href="assets/painel.css?v=4" />
+  <link rel="stylesheet" href="assets/painel.css?v=5" />
 </head>
 <body class="sessao-pendente">
 
@@ -31,6 +31,9 @@
     </a>
     <a class="nav-item" data-section="financeiro">
       <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#receipt"></use></svg> Financeiro
+    </a>
+    <a class="nav-item" data-section="dados">
+      <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#user"></use></svg> Dados cadastrais
     </a>
   </nav>
 
@@ -148,6 +151,42 @@
       <p class="faturas-nota" id="faturasMaisAntigas" hidden>Há faturas mais antigas; fale com o suporte.</p>
     </section>
 
+    <!-- ===================== DADOS CADASTRAIS (CIT-87) ===================== -->
+    <section class="section" id="sec-dados">
+      <h1 class="sr-only">Dados cadastrais</h1>
+      <p class="dados-nota" id="dadosCarregando" role="status" hidden>Carregando seus dados…</p>
+      <div class="alert alert-error" id="dadosIndisponivel" role="alert" hidden>
+        <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#circle-x"></use></svg>
+        <span class="alerta-corpo">
+          <span id="dadosErroMsg">Não foi possível carregar seus dados agora.</span>
+          <button type="button" class="btn btn-primary" id="dadosTentar"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#refresh-cw"></use></svg> Tentar novamente</button>
+        </span>
+      </div>
+      <div class="alert alert-blue" id="dadosAviso" role="status" hidden>
+        <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#info"></use></svg>
+        <span class="alerta-corpo"><span><span id="dadosAvisoTexto"></span> <a href="mailto:comercial@citmail.com.br">Fale com o suporte</a>.</span></span>
+      </div>
+      <div class="dados-card" id="dadosConteudo" hidden>
+        <form class="dados-form" id="formDados" novalidate>
+          <div class="dados-campo">
+            <label for="dadosNome">Nome completo</label>
+            <input type="text" id="dadosNome" name="nome" autocomplete="name" maxlength="100" aria-describedby="err-dados-nome">
+            <p class="dados-erro" id="err-dados-nome" hidden>Informe nome e sobrenome.</p>
+          </div>
+          <div class="dados-campo">
+            <label for="dadosTelefone">Telefone</label>
+            <input type="tel" id="dadosTelefone" name="telefone" inputmode="tel" autocomplete="tel" maxlength="15" aria-describedby="err-dados-telefone">
+            <p class="dados-erro" id="err-dados-telefone" hidden>Telefone inválido.</p>
+          </div>
+          <button type="submit" class="btn btn-primary dados-salvar" id="dadosSalvar">Salvar</button>
+        </form>
+        <dl class="dados-leitura">
+          <div class="dados-item"><dt>E-mail</dt><dd id="dadosEmail"></dd></div>
+          <div class="dados-item"><dt id="dadosDocumentoRotulo">CPF</dt><dd id="dadosDocumento"></dd></div>
+        </dl>
+      </div>
+    </section>
+
   </main>
 </div>
 
@@ -165,6 +204,6 @@
 <!-- TOAST CONTAINER -->
 <div class="toast-wrap" id="toastWrap"></div>
 
-<script src="assets/painel.js?v=8"></script>
+<script src="assets/painel.js?v=10"></script>
 </body>
 </html>

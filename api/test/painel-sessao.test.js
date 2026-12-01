@@ -34,7 +34,7 @@ before(async () => {
   };
   teste = await construirAppTeste({
     sobrescritasConfig: { corsOrigens: [ORIGEM_PAINEL], painelOrigens: [ORIGEM_PAINEL] },
-    painel: { sessoes, limitador: ctx.limitador },
+    painel: { sessoes, limitador: ctx.limitador, trava: ctx.trava },
   });
   conta = await semearContaPainel(teste.pool, { email: EMAIL, senha: SENHA });
 });
