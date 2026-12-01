@@ -7,6 +7,7 @@ import { tarefaRegistroDominio } from '../dominios/consumidor-tarefa-registro.js
 import { emailCompraConfirmada } from '../email/consumidor-compra-confirmada.js'
 import { emailDefinicaoSenha } from '../email/consumidor-definicao-senha.js'
 import { handlersPadrao } from '../fila/worker.js'
+import { criarAlertaCancelamento } from '../painel/consumidor-alerta-cancelamento.js'
 import { senhaPrimeiroAcesso } from '../senhas/consumidor-primeiro-acesso.js'
 import { buscarEvento, marcarProcessado } from './repositorio.js'
 import { NOMES_EVENTOS } from './vocabulario.js'
@@ -31,14 +32,17 @@ export const consumidoresPadrao = Object.freeze({
  * Consumidores do processo: os padrão e, com `PAINEL_HABILITADO`, `senha_primeiro_acesso`
  * (CIT-71), que cria a solicitação de primeiro acesso a cada `conta_titular_criada`, e
  * `email_definicao_senha` (CIT-72), que pede o e-mail do link a cada
- * `definicao_senha_solicitada`. Desligada, nenhum dos dois.
+ * `definicao_senha_solicitada`; com a flag **e** `filas` (as do publicador),
+ * `alerta_cancelamento` (CIT-88), que avisa a equipe a cada `cancelamento_solicitado`.
+ * Desligada, nenhum deles.
  */
-export function consumidoresDoAmbiente({ painelHabilitado }) {
+export function consumidoresDoAmbiente({ painelHabilitado, filas }) {
   return painelHabilitado
     ? Object.freeze({
       ...consumidoresPadrao,
       senha_primeiro_acesso: senhaPrimeiroAcesso,
-      email_definicao_senha: emailDefinicaoSenha
+      email_definicao_senha: emailDefinicaoSenha,
+      ...(filas ? { alerta_cancelamento: criarAlertaCancelamento({ filas }) } : {})
     })
     : consumidoresPadrao
 }

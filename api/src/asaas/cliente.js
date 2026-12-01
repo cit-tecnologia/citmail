@@ -1,7 +1,7 @@
 // Adaptador HTTP da API v3 do Asaas (ADR 0014, D4; CIT-61). Injetável em
 // `construirApp(config, { asaas })`; os testes usam só um stub local.
 // Erros saem como `ErroAsaas` com `tipo` e `status`, nunca com corpo ou mensagem do
-// Asaas. Premissas P1–P11 do ADR 0014, a confirmar no sandbox (#57).
+// Asaas. Premissas P1–P12 do ADR 0014, a confirmar no sandbox (#57).
 
 const ID = /^[A-Za-z0-9_]{1,64}$/
 const STATUS_PAGAMENTO = /^[A-Z_]{1,64}$/
@@ -293,6 +293,19 @@ export function criarClienteAsaas({ baseUrl, apiKey, timeoutMs, fetch = globalTh
       })
       if (corpo.hasMore !== undefined && typeof corpo.hasMore !== 'boolean') throw new ErroAsaas('resposta_invalida')
       return { itens, temMais: corpo.hasMore === true }
+    },
+
+    // GET /subscriptions/{id} (cancelamento pelo painel, CIT-88; P12) → `{ proximoVencimento }`
+    // (`nextDueDate`, `AAAA-MM-DD`). Removida (`deleted: true`) ou `status` diferente de `ACTIVE`
+    // → `ErroAsaas('assinatura_inativa')`; `id` diferente do pedido ou data fora do formato →
+    // `resposta_invalida`; 404 sai como `http_4xx`.
+    async consultarAssinatura(assinaturaId, { signal } = {}) {
+      const id = idValido(assinaturaId)
+      const corpo = await chamar('GET', `/subscriptions/${id}`, { signal })
+      if (typeof corpo !== 'object' || corpo === null || corpo.id !== id) throw new ErroAsaas('resposta_invalida')
+      if (corpo.deleted === true || corpo.status !== 'ACTIVE') throw new ErroAsaas('assinatura_inativa')
+      if (typeof corpo.nextDueDate !== 'string' || !DATA.test(corpo.nextDueDate)) throw new ErroAsaas('resposta_invalida')
+      return { proximoVencimento: corpo.nextDueDate }
     },
 
     // DELETE /subscriptions/{id}: remove a assinatura e as cobranças pendentes (P5).
