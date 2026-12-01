@@ -96,6 +96,20 @@ const respostaFaturas = objetoFechado({
 // controle ou invisível); a regra de cada campo fica em `contato.js`.
 const textoDados = (maxLength) => ({ type: 'string', minLength: 1, maxLength, pattern: '^\\P{C}*$' })
 const corpoDados = objetoFechado({ nome: textoDados(200), telefone: textoDados(20) })
+// 400 do POST: o da regra (`dados_invalidos`, `campos` com 'nome' | 'telefone') ou o do schema
+// (`validacao`, `campos` com `{ campo, mensagem }` de `erros.js`; `json_invalido` sem `campos`).
+const resposta400Dados = objetoFechado({
+  erro: { type: 'string' },
+  campos: {
+    type: 'array',
+    items: {
+      anyOf: [
+        { type: 'string', enum: ['nome', 'telefone'] },
+        objetoFechado({ campo: { type: 'string' }, mensagem: { type: 'string' } })
+      ]
+    }
+  }
+}, ['erro'])
 const respostaDados = objetoFechado({
   nome: { type: 'string' },
   telefone: { type: 'string' },
@@ -388,7 +402,7 @@ export default async function rotasPainel(app, {
     preHandler: exigirSessao,
     schema: {
       body: corpoDados,
-      response: { 200: respostaDados, 401: respostaErro, 403: respostaErro, 409: respostaErro, 429: resposta429, 503: respostaErro }
+      response: { 200: respostaDados, 400: resposta400Dados, 401: respostaErro, 403: respostaErro, 409: respostaErro, 429: resposta429, 503: respostaErro }
     }
   }, async (request, reply) => {
     const { conta } = request.sessaoPainel

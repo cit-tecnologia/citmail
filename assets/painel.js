@@ -519,6 +519,8 @@ const AVISOS_DADOS = Object.freeze({
 });
 // Mesmo conjunto de caracteres de api/src/painel/contato.js (letras, marcas, dígitos, espaço e .,'&/()-).
 const NOME_PERMITIDO = /^[\p{L}\p{M}\p{N} .,'&/()-]+$/u;
+// Invisíveis que passam como letra ou marca (CGJ e preenchimentos do hangul), recusados como na API.
+const NOME_INVISIVEIS = /[\u034F\u115F\u1160\u3164\uFFA0]/u;
 
 let geracaoDados = 0;
 let consultandoDados = false;
@@ -622,13 +624,16 @@ async function carregarDados() {
 }
 
 // POST /api/painel/dados com { nome, telefone }. Validação local igual à da API: telefone sempre com 10 ou 11
-// dígitos; nome com 2 a 100 caracteres, nome e sobrenome e caracteres permitidos só quando muda.
+// dígitos; nome com 2 a 100 caracteres, 2 palavras com letra, caracteres permitidos e sem invisíveis só quando muda.
 async function salvarDados() {
   if (enviandoDados || dadosBase === null) return;
   const nome = normalizarNome(document.getElementById('dadosNome').value);
   const telefone = document.getElementById('dadosTelefone').value.replace(/\D/g, '');
-  const nomeMudou = nome !== dadosBase.nome;
-  const nomeOk = !nomeMudou || ([...nome].length >= 2 && [...nome].length <= 100 && nome.split(' ').length >= 2 && NOME_PERMITIDO.test(nome));
+  // O gravado pode não estar em NFC: compara normalizado, como a API.
+  const nomeMudou = nome !== normalizarNome(dadosBase.nome);
+  const nomeOk = !nomeMudou || ([...nome].length >= 2 && [...nome].length <= 100
+    && nome.split(' ').filter(p => /\p{L}/u.test(p)).length >= 2
+    && NOME_PERMITIDO.test(nome) && !NOME_INVISIVEIS.test(nome));
   const telefoneOk = /^[0-9]{10,11}$/.test(telefone);
   erroDados('nome', !nomeOk);
   erroDados('telefone', !telefoneOk);

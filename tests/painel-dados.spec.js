@@ -142,6 +142,30 @@ test.describe('CIT-87 painel: Dados cadastrais', { tag: '@CIT-87' }, () => {
       expect(estado.reqs.find(r => r.rota === 'dados:post')?.corpo).toEqual({ nome: 'Maria', telefone: '11987654321' });
       descartarPainel(erros);
     });
+
+    test('CA1 nome gravado fora de NFC (1 palavra) com só o telefone trocado envia sem erro de nome', async ({ page, erros }) => {
+      const estado = await abrirDados(page, { corpoDados: { ...DADOS_PADRAO, nome: 'Jose\u0301' } });
+      await page.locator('#dadosTelefone').fill('11987654321');
+      await page.locator('#dadosSalvar').click();
+      await expect(page.locator('#toastWrap .toast', { hasText: MSG_SALVO })).toBeVisible();
+      await expect(page.locator('#err-dados-nome')).toBeHidden();
+      expect(chamadas(estado, 'dados:post')).toBe(1);
+      descartarPainel(erros);
+    });
+  });
+
+  test.describe('CA2 — nome novo com uma só palavra de letras ou com invisível', () => {
+    for (const [rotulo, nome] of [['"Maria -"', 'Maria -'], ['preenchimento do hangul', 'Maria \u3164'], ['CGJ', 'Maria Si\u034Flva']]) {
+      test(`CA2 nome novo ${rotulo} mostra "Informe nome e sobrenome." e não envia`, async ({ page, erros }) => {
+        const estado = await abrirDados(page);
+        await page.locator('#dadosNome').fill(nome);
+        await page.locator('#dadosSalvar').click();
+        await expect(page.locator('#err-dados-nome')).toHaveText('Informe nome e sobrenome.');
+        await page.waitForTimeout(300);
+        expect(chamadas(estado, 'dados:post')).toBe(0);
+        descartarPainel(erros);
+      });
+    }
   });
 
   test.describe('CA2 — telefone e nome inválidos', () => {
@@ -472,9 +496,9 @@ test.describe('CIT-87 painel: Dados cadastrais', { tag: '@CIT-87' }, () => {
   });
 
   test.describe('CA7 — regressão', () => {
-    test('CA7 painel.html referencia painel.js?v=9 e painel.css?v=5', () => {
+    test('CA7 painel.html referencia painel.js?v=10 e painel.css?v=5', () => {
       const html = ler('painel.html');
-      expect(html).toContain('assets/painel.js?v=9"');
+      expect(html).toContain('assets/painel.js?v=10"');
       expect(html).toContain('assets/painel.css?v=5"');
     });
 

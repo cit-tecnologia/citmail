@@ -10,6 +10,8 @@ import { nomeNovoValido, normalizarNome, normalizarTelefone, telefoneValido } fr
 export const DADOS_TIMEOUT_MS = 8000
 // Folga da trava sobre o prazo do Asaas: cobre a transação curta do fim.
 const FOLGA_TRAVA_MS = 5000
+// Prazo de cada comando da transação curta, menor que a folga da trava.
+const STATEMENT_TIMEOUT_MS = 3000
 
 /**
  * CPF: `***.456.789-**` (só os 6 dígitos do meio). CNPJ (numérico ou alfanumérico) inteiro e
@@ -88,18 +90,21 @@ async function atualizarNoAsaas({ asaas, cliente, novo, signal, log }) {
 }
 
 // Compare-and-set: só grava se a linha ainda tem os valores lidos, segue conferida e não foi
-// anonimizada. 0 linhas → 409 sem auditoria. Falha do banco ou da auditoria → 503.
+// anonimizada, com o mesmo cliente do Asaas. 0 linhas → 409 sem auditoria. Falha do banco ou da auditoria → 503.
 async function gravar({ banco, auditoria, cliente, novo, campos, conta, ip, requestId, log }) {
   let conexao
   let erroDaConexao
   try {
     conexao = await banco.connect()
     await conexao.query('BEGIN')
+    // Abaixo da folga da trava: a transação termina antes de a trava vencer.
+    await conexao.query(`SET LOCAL statement_timeout = ${STATEMENT_TIMEOUT_MS}`)
     const { rowCount } = await conexao.query(
       `UPDATE cliente SET nome = $2, telefone = $3
-        WHERE id = $1 AND nome = $4 AND telefone = $5 AND asaas_contato_confere AND anonimizado_em IS NULL
+        WHERE id = $1 AND nome = $4 AND telefone = $5 AND asaas_cliente_id = $6
+          AND asaas_contato_confere AND anonimizado_em IS NULL
         RETURNING id`,
-      [cliente.id, novo.nome, novo.telefone, cliente.nome, cliente.telefone]
+      [cliente.id, novo.nome, novo.telefone, cliente.nome, cliente.telefone, cliente.asaas_cliente_id]
     )
     if (rowCount !== 1) {
       await conexao.query('ROLLBACK')
@@ -138,29 +143,46 @@ async function gravar({ banco, auditoria, cliente, novo, campos, conta, ip, requ
  * schema (`{ nome, telefone }`). Devolve `{ status, corpo }`. `auditoria(executor, dados)` é
  * chamada com a conexão da transação. A trava é liberada em todo desfecho que a adquiriu.
  */
-export async function alterarDados({ banco, asaas, trava, auditoria, conta, corpo, ip, requestId, log, timeoutMs }) {
+// Leitura e decisão sobre o cliente lido: anonimizado ou sem conferência → 409; nome igual ao
+// gravado depois de normalizar (o gravado pode não estar em NFC) fica como está e não é
+// validado; inválido → 400. Devolve `{ recusa }` ou `{ cliente, novo, campos }`.
+async function avaliar({ banco, conta, corpo, log }) {
   let cliente
   try {
     cliente = await lerCliente(banco, conta.cliente_id)
   } catch (erro) {
     log.error({ codigo: erro?.code ?? erro?.name }, 'falha ao ler os dados cadastrais')
-    return dadosIndisponiveis()
+    return { recusa: dadosIndisponiveis() }
   }
-  if (cliente.anonimizado_em) return resposta(409, { erro: 'cadastro_anonimizado' })
+  if (cliente.anonimizado_em) return { recusa: resposta(409, { erro: 'cadastro_anonimizado' }) }
   if (!cliente.asaas_contato_confere || !cliente.asaas_cliente_id) {
     log.info({ codigo: 'cadastro_nao_conferido' }, 'cadastro do asaas em conferência')
-    return emConferencia()
+    return { recusa: emConferencia() }
   }
 
-  const novo = { nome: normalizarNome(corpo.nome), telefone: normalizarTelefone(corpo.telefone) }
+  const nome = normalizarNome(corpo.nome)
+  const nomeMudou = nome !== normalizarNome(cliente.nome)
+  const novo = { nome: nomeMudou ? nome : cliente.nome, telefone: normalizarTelefone(corpo.telefone) }
   const campos = []
-  if (novo.nome !== cliente.nome) campos.push('nome')
+  if (nomeMudou) campos.push('nome')
   if (novo.telefone !== cliente.telefone) campos.push('telefone')
   const invalidos = []
-  if (campos.includes('nome') && !nomeNovoValido(novo.nome)) invalidos.push('nome')
+  if (nomeMudou && !nomeNovoValido(novo.nome)) invalidos.push('nome')
   if (!telefoneValido(novo.telefone)) invalidos.push('telefone')
-  if (invalidos.length > 0) return resposta(400, { erro: 'dados_invalidos', campos: invalidos })
-  if (campos.length === 0) return resposta(200, corpoDados(cliente, conta.email))
+  if (invalidos.length > 0) return { recusa: resposta(400, { erro: 'dados_invalidos', campos: invalidos }) }
+  if (campos.length === 0) return { recusa: resposta(200, corpoDados(cliente, conta.email)) }
+  return { cliente, novo, campos }
+}
+
+/**
+ * Alteração de `POST /api/painel/dados`. `conta` é a da sessão; `corpo` já passou pelo
+ * schema (`{ nome, telefone }`). Devolve `{ status, corpo }`. `auditoria(executor, dados)` é
+ * chamada com a conexão da transação. O cliente é lido antes da trava (respostas rápidas sem
+ * Redis) e relido depois dela, antes do Asaas. A trava é liberada em todo desfecho que a adquiriu.
+ */
+export async function alterarDados({ banco, asaas, trava, auditoria, conta, corpo, ip, requestId, log, timeoutMs }) {
+  const previa = await avaliar({ banco, conta, corpo, log })
+  if (previa.recusa) return previa.recusa
   if (!asaas) {
     log.warn({ codigo: 'sem_adaptador' }, 'asaas indisponível nos dados')
     return asaasIndisponivel()
@@ -169,7 +191,7 @@ export async function alterarDados({ banco, asaas, trava, auditoria, conta, corp
   if (!trava?.pronto()) return resposta(503, { erro: 'sessao_indisponivel' })
   let token
   try {
-    token = await trava.adquirir(cliente.id, timeoutMs + FOLGA_TRAVA_MS)
+    token = await trava.adquirir(previa.cliente.id, timeoutMs + FOLGA_TRAVA_MS)
   } catch (erro) {
     log.error({ codigo: erro?.code ?? erro?.name }, 'falha na trava dos dados cadastrais')
     return resposta(503, { erro: 'sessao_indisponivel' })
@@ -177,6 +199,10 @@ export async function alterarDados({ banco, asaas, trava, auditoria, conta, corp
   if (!token) return emAlteracao()
 
   try {
+    // Relida sob a trava: outra alteração pode ter terminado entre a 1ª leitura e a aquisição.
+    const atual = await avaliar({ banco, conta, corpo, log })
+    if (atual.recusa) return atual.recusa
+    const { cliente, novo, campos } = atual
     const signal = AbortSignal.timeout(timeoutMs)
     const recusa = await conferirNoAsaas({ asaas, cliente, signal, log }) ??
       await atualizarNoAsaas({ asaas, cliente, novo, signal, log }) ??
@@ -185,7 +211,7 @@ export async function alterarDados({ banco, asaas, trava, auditoria, conta, corp
     return resposta(200, corpoDados({ ...cliente, ...novo }, conta.email))
   } finally {
     try {
-      await trava.liberar(cliente.id, token)
+      await trava.liberar(previa.cliente.id, token)
     } catch (erro) {
       // A trava vence sozinha pelo TTL.
       log.warn({ codigo: erro?.code ?? erro?.name }, 'falha ao liberar a trava dos dados cadastrais')

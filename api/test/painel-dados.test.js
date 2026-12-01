@@ -221,17 +221,32 @@ test('CIT-87 CA1: nome antigo de 1 palavra com só o telefone trocado → 200', 
 });
 
 test('CIT-87 CA1: nome novo inválido → 400 campos nome, sem Asaas; caractere invisível → 400 do schema', TAG, async () => {
-  for (const nome of ['Maria', 'M', `Maria ${'a'.repeat(95)}`, 'Maria 😀 Silva', 'Maria # Silva']) {
+  const invisiveis = ['\u034F', '\u115F', '\u1160', '\u3164', '\uFFA0'].map((c) => `Maria Si${c}lva`);
+  for (const nome of ['Maria', 'M', `Maria ${'a'.repeat(95)}`, 'Maria 😀 Silva', 'Maria # Silva', 'Maria -', 'Maria 12', ...invisiveis]) {
+    await ctx.limparLimites();
     await erro(await salvar(cookieA, { nome, telefone: '1133334444' }), 400, { erro: 'dados_invalidos', campos: ['nome'] });
   }
   const invisivel = await salvar(cookieA, { nome: 'Maria​Silva Lima', telefone: '1133334444' });
   assert.equal(invisivel.statusCode, 400);
   assert.equal(invisivel.json().erro, 'validacao');
+  assert.equal(typeof invisivel.json().campos[0].campo, 'string', 'o 400 do schema mantém { campo, mensagem }');
   await erro(
     await salvar(cookieA, { nome: 'Maria', telefone: '1234' }), 400, { erro: 'dados_invalidos', campos: ['nome', 'telefone'] },
   );
   assert.equal(stub.chamadas.length, 0);
   assert.deepEqual(await clienteA(), INTACTO_A);
+});
+
+test('CIT-87 CA1/CA4: nome gravado fora de NFC (1 palavra) com só o telefone trocado → 200, nome não regravado e auditoria só do telefone', TAG, async () => {
+  const nfd = 'Jose\u0301';
+  await teste.pool.query('UPDATE cliente SET nome = $2 WHERE id = $1', [contaA.clienteId, nfd]);
+  const resposta = await salvar(cookieA, { nome: nfd.normalize('NFC'), telefone: '11987654321' });
+  assert.equal(resposta.statusCode, 200, resposta.body);
+  assert.equal(resposta.json().nome, nfd);
+  assert.deepStrictEqual(stub.chamadasDe(PUT_ID)[0].corpo, { name: nfd, mobilePhone: '11987654321', phone: '' });
+  const { rows: [linha] } = await teste.pool.query('SELECT nome FROM cliente WHERE id = $1', [contaA.clienteId]);
+  assert.equal(linha.nome, nfd, 'o nome gravado não muda');
+  assert.deepStrictEqual((await auditorias()).at(-1).detalhes, { campos: ['telefone'] });
 });
 
 test('CIT-87 CA1: nome com 100 caracteres passa; com 101, não', TAG, async () => {
@@ -455,6 +470,7 @@ test('CIT-87 CA6: 2 POSTs simultâneos → um 200 e um 409 em alteração, com 1
 for (const [descricao, sql] of [
   ['telefone alterado', "UPDATE cliente SET telefone = '1155556666' WHERE id = $1"],
   ['conferência desligada', 'UPDATE cliente SET asaas_contato_confere = false WHERE id = $1'],
+  ['cliente do Asaas trocado', "UPDATE cliente SET asaas_cliente_id = 'cus_stub_9' WHERE id = $1"],
 ]) {
   test(`CIT-87 CA6: ${descricao} durante o PUT → compare-and-set sem linha, 409 em alteração, sem auditoria`, TAG, async () => {
     const antes = (await auditorias()).length;
@@ -474,6 +490,44 @@ for (const [descricao, sql] of [
     await semTrava();
   });
 }
+
+test('CIT-87 CA6: duas requisições sequenciais iguais do mesmo titular → a 2ª é 200 sem Asaas nem auditoria', TAG, async () => {
+  assert.equal((await salvar(cookieA, NOVO)).statusCode, 200);
+  const antes = (await auditorias()).length;
+  stub.limpar();
+  const segunda = await salvar(cookieA, NOVO);
+  assert.equal(segunda.statusCode, 200, segunda.body);
+  assert.deepStrictEqual(segunda.json(), CORPO_NOVO);
+  assert.equal(stub.chamadas.length, 0);
+  assert.equal((await auditorias()).length, antes);
+});
+
+test('CIT-87 CA6: o cliente é relido depois da trava; mudança entre a 1ª leitura e a trava vale antes do Asaas', TAG, async () => {
+  const antes = (await auditorias()).length;
+  for (const [sql, status, corpo] of [
+    // Outra alteração terminou com os mesmos valores: nada a fazer.
+    ["UPDATE cliente SET nome = 'Maria Souza Lima', telefone = '11987654321' WHERE id = $1", 200, CORPO_NOVO],
+    ['UPDATE cliente SET anonimizado_em = now() WHERE id = $1', 409, { erro: 'cadastro_anonimizado' }],
+    ['UPDATE cliente SET asaas_contato_confere = false WHERE id = $1', 409, { erro: 'cadastro_em_conferencia' }],
+  ]) {
+    await teste.pool.query(
+      `UPDATE cliente SET nome = 'Maria da Silva', telefone = '1133334444', asaas_contato_confere = true, anonimizado_em = NULL
+        WHERE id = $1`, [contaA.clienteId],
+    );
+    const trava = {
+      ...ctx.trava,
+      async adquirir(...args) {
+        await teste.pool.query(sql, [contaA.clienteId]);
+        return ctx.trava.adquirir(...args);
+      },
+    };
+    const { app } = appExtra({ painel: { trava } });
+    await erro(await salvar(cookieA, NOVO, { app }), status, corpo);
+    assert.equal(stub.chamadas.length, 0, sql);
+    await semTrava();
+  }
+  assert.equal((await auditorias()).length, antes);
+});
 
 test('CIT-87 CA6: resposta tardia do PUT → 503; o reenvio sem atraso converge com 200, banco e 1 auditoria', TAG, async () => {
   const antes = (await auditorias()).length;
