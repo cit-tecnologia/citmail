@@ -27,6 +27,8 @@ erDiagram
   CONTA_DO_TITULAR ||--o{ EVENTO : "origina"
   CONTA_DO_TITULAR ||--o{ AUDITORIA : "é autor ou alvo"
   CONTA_DO_TITULAR ||--o{ SOLICITACAO_SENHA : "pede (tabela auxiliar)"
+  CONTA_DO_TITULAR ||--o{ SOLICITACAO_CANCELAMENTO : "pede (tabela auxiliar)"
+  SOLICITACAO_CANCELAMENTO ||--o{ ASSINATURA : "encerra"
 ```
 
 | Relação | Cardinalidade | Origem |
@@ -40,6 +42,8 @@ erDiagram
 | evento → evento processado | 1 : N (um por consumidor) | ADR 0005, CIT-166 |
 | ator ou alvo → auditoria | 1 : N | E6-H7 |
 | conta do titular → solicitação de senha | 1 : N | E5-H2, E7-H3 (tabela auxiliar) |
+| conta do titular → solicitação de cancelamento | 1 : N (no máximo 1 aberta) | E5-H10 (tabela auxiliar, CIT-88) |
+| solicitação de cancelamento → assinatura | 1 : N (do mesmo cliente) | E5-H10 (CIT-88) |
 
 ## Entidade: cliente
 
@@ -98,9 +102,20 @@ Recorrência no Asaas. Um pedido tem a assinatura das contas e, se houver domín
 
 - **Chave:** `id`. Único: `asaas_assinatura_id`.
 - **Atributos:** `pedido_id`, `cliente_id`, `tipo` (`contas` ou `dominios`), `ciclo`, `valor_centavos` (atualizado por E3-H6), `estado` (`ativa`, `cancelamento_solicitado`, `cancelada`), `url_primeira_fatura`.
-- **Cancelamento (E5-H10):** `cancelamento_protocolo` (único), `cancelamento_motivo`, `cancelamento_solicitado_em`, `encerra_em` (fim do ciclo pago), `cancelada_em`, `reembolso_centavos` (E3-H7, pos-mvp).
+- **Cancelamento (E5-H10; implementado na CIT-88):** `solicitacao_cancelamento_id` (a solicitação, tabela auxiliar abaixo) e `encerra_em` (fim do ciclo pago desta assinatura), com FK composta `(solicitacao_cancelamento_id, cliente_id)` → `solicitacao_cancelamento (id, cliente_id)` (a assinatura só aponta para solicitação do mesmo cliente) e `CHECK`: em `cancelamento_solicitado`, as duas preenchidas; em `ativa`, as duas nulas; `cancelada` livre (efetivação). O papel `<banco>_aplicacao` ganhou `UPDATE` em `estado`, `solicitacao_cancelamento_id` e `encerra_em` (o grant não restringe as transições: ADR 0013, item 7). Previstos para a efetivação: `cancelada_em` e `reembolso_centavos` (E3-H7, pos-mvp).
 - **Relações:** pertence a 1 pedido e a 1 cliente.
-- **Regras:** faturas não são gravadas aqui; o painel as lê do Asaas: a próxima fatura do dashboard, por assinatura ativa dos pedidos pagos do cliente, sem cache (CIT-73; premissa P9 do ADR 0014); a lista das faturas e os links (pagar, boleto, comprovante), por assinatura `ativa`, `cancelamento_solicitado` ou `cancelada` de pedidos pagos ou `cancelado` (este sem link) e sem `fatura_retida`, com `aguardando_pagamento` fora (paga-se por `pedido.html`), também sem cache (E5-H8, CIT-86; premissa P10 do ADR 0014). A assinatura nasce `ativa` na criação do pedido, antes do pagamento: quem soma o serviço do cliente filtra também pelo estado pago do pedido (CIT-73). Só uma solicitação de cancelamento aberta por conta (E5-H10).
+- **Regras:** faturas não são gravadas aqui; o painel as lê do Asaas: a próxima fatura do dashboard, por assinatura ativa dos pedidos pagos do cliente, sem cache (CIT-73; premissa P9 do ADR 0014); a lista das faturas e os links (pagar, boleto, comprovante), por assinatura `ativa`, `cancelamento_solicitado` ou `cancelada` de pedidos pagos ou `cancelado` (este sem link) e sem `fatura_retida`, com `aguardando_pagamento` fora (paga-se por `pedido.html`), também sem cache (E5-H8, CIT-86; premissa P10 do ADR 0014). A assinatura nasce `ativa` na criação do pedido, antes do pagamento: quem soma o serviço do cliente filtra também pelo estado pago do pedido (CIT-73). Só uma solicitação de cancelamento aberta por conta (E5-H10, índice da tabela auxiliar). Assinatura em `cancelamento_solicitado` conta como serviço ativo no resumo do dashboard até a efetivação (CIT-88).
+
+### Tabela auxiliar: solicitação de cancelamento
+
+Pedido de cancelamento do serviço feito pelo titular no painel (E5-H10; CIT-88, [ADR 0008](../0008-sessao-do-painel-e-senhas.md)), na tabela `solicitacao_cancelamento`. Substitui as colunas `cancelamento_*` previstas em `assinatura`: uma solicitação cobre todas as assinaturas elegíveis da conta e dá o `solicitacaoId` do evento `cancelamento_solicitado`.
+
+- **Chave:** `id` UUID (é o `solicitacaoId`). Únicos: `protocolo` e `(id, cliente_id)` (alvo da FK composta de `assinatura`).
+- **Atributos:** `conta_titular_id` (FK), `cliente_id` (FK), `protocolo` (`CAN-AAAAMMDD-XXXXXXXX`, CHECK com o alfabeto Crockford), `motivo` (`preco`, `outro_provedor`, `encerrou_atividade`, `insatisfacao`, `problema_tecnico`, `outro`), `comentario` (texto livre do titular, 1 a 500 caracteres, obrigatório com `outro`), `solicitado_em` (`now()`), `encerra_em` (fim do ciclo pago das contas), `estado` (`aberta` ou `efetivada`, padrão `aberta`).
+- **Índice:** único parcial `solicitacao_cancelamento_aberta_idx` em `conta_titular_id` `WHERE estado = 'aberta'` (uma aberta por conta).
+- **Regras:** a solicitação não muda o pedido, a conta nem o Asaas; as assinaturas elegíveis vão a `cancelamento_solicitado` com a própria `encerra_em`, na mesma transação do evento e da auditoria. A efetivação (história própria) grava `efetivada` e as assinaturas `cancelada`. Desistência só pelo suporte.
+- **Dado pessoal:** `comentario` é texto livre do titular e fica só aqui (nunca em log, evento, alerta, auditoria nem resposta). **Entra na anonimização da E6-H3**: apagado (trocado por `null`) junto dos dados do cliente; motivo, datas e protocolo ficam.
+- **Grants:** o papel `<banco>_aplicacao` tem `SELECT` e `INSERT` só em `conta_titular_id`, `cliente_id`, `protocolo`, `motivo`, `comentario` e `encerra_em`; sem `UPDATE` (a efetivação fica fora) nem `DELETE`. O down da migração é recusado se houver solicitação, assinatura em `cancelamento_solicitado` ou auditoria `cancelamento_solicitado`.
 
 ## Entidade: conta do titular
 
@@ -165,10 +180,10 @@ Marca, por consumidor, o evento já tratado (consumidor idempotente, ADR 0005; C
 Trilha das ações críticas (E6-H7, ADR 0013). Tabela só de inclusão: o papel da aplicação (`<banco>_aplicacao`) tem só `INSERT` (sem `id` e `ocorrido_em`) e `SELECT`, e um trigger bloqueia `UPDATE`, `DELETE` e `TRUNCATE` (exceção: o papel `<banco>_retencao` altera só `ip`).
 
 - **Chave:** `id` sequencial (ordem de gravação).
-- **Atributos:** `ocorrido_em` (`clock_timestamp()`, instante do registro), `autor_tipo` (`cliente`, `sistema`, `equipe`), `autor_id` (chave interna, nunca e-mail), `acao` (`login`, `login_falhou`, `conta_bloqueada`, `caixa_criada`, `caixa_excluida`, `senha_trocada`, `cadastro_alterado`, `assinatura_cancelada`, `dados_excluidos`, `conta_suspensa`, `conta_reativada`, `dominio_registrado_manualmente`, `dados_titular_consultados`), `alvo_tipo` (`conta`, `caixa`, `cliente`, `pedido`, `assinatura`, `dominio`), `alvo_id`, `ip` (`inet`), `resultado` (`sucesso` ou `falha`), `request_id`, `detalhes` (JSON objeto, até 2048 bytes, sem senha nem token; chave proibida é recusada).
+- **Atributos:** `ocorrido_em` (`clock_timestamp()`, instante do registro), `autor_tipo` (`cliente`, `sistema`, `equipe`), `autor_id` (chave interna, nunca e-mail), `acao` (`login`, `login_falhou`, `conta_bloqueada`, `caixa_criada`, `caixa_excluida`, `senha_trocada`, `cadastro_alterado`, `assinatura_cancelada`, `dados_excluidos`, `conta_suspensa`, `conta_reativada`, `dominio_registrado_manualmente`, `dados_titular_consultados`, `cancelamento_solicitado`), `alvo_tipo` (`conta`, `caixa`, `cliente`, `pedido`, `assinatura`, `dominio`), `alvo_id`, `ip` (`inet`), `resultado` (`sucesso` ou `falha`), `request_id`, `detalhes` (JSON objeto, até 2048 bytes, sem senha nem token; chave proibida é recusada).
 - **Relações:** referencia conta do titular, caixa, cliente, pedido, assinatura ou domínio por `alvo_tipo` + `alvo_id`, sem chave estrangeira (o registro sobrevive à anonimização).
 - **Retenção (proposta, a confirmar):** `ip` em claro por 6 meses, depois pseudonimizado por truncamento (ex.: `/24`), não apagado; registro por 5 anos (ADR 0013). A exclusão de dados (E6-H3) não apaga a auditoria.
-- **Ações a mais:** registro e renovação manual de domínio pela equipe (E4-H4), `dominio_registrado_manualmente` (alvo `dominio`, o `pedido_dominio.id`); leitura dos dados do titular pela CLI (`npm run dominio -- mostrar`, CIT-77), `dados_titular_consultados` (alvo `cliente`). Pela CLI, autor `equipe` com o apelido do operador, IP fixo `127.0.0.1` e `usuarioSistema` (conta Unix) em `detalhes`.
+- **Ações a mais:** registro e renovação manual de domínio pela equipe (E4-H4), `dominio_registrado_manualmente` (alvo `dominio`, o `pedido_dominio.id`); leitura dos dados do titular pela CLI (`npm run dominio -- mostrar`, CIT-77), `dados_titular_consultados` (alvo `cliente`). Pela CLI, autor `equipe` com o apelido do operador, IP fixo `127.0.0.1` e `usuarioSistema` (conta Unix) em `detalhes`. Solicitação de cancelamento pelo painel (CIT-88), `cancelamento_solicitado` (autor `cliente` e alvo `conta`, com o id da conta; `detalhes: { protocolo, motivo }`, nunca o comentário).
 - **Nulos:** `autor_id` nulo só com autor `sistema` ou ação `login_falhou`; `alvo_id` nulo só em `login_falhou` (e-mail inexistente, sem identificar a conta); `ip` nulo só com autor `sistema`. Conferido por `CHECK` no banco.
 
 ## Estados do pedido
@@ -255,4 +270,5 @@ Transições:
 | 2026-11-23 | `conta_titular` e `pedido.dominio_pago_em` implementados; tabela auxiliar do evento bruto do webhook do Asaas. | CIT-64 |
 | 2026-11-24 | Tabela auxiliar `tarefa_dominio`; `pedido.dominio_registrado_em`, `pedido_dominio.registrado_em` e `registro_expira_em` implementados; ação de auditoria `dados_titular_consultados`; transição `aguardando_pagamento` com registro → `pago` no `pedido_pago`. | CIT-77 |
 | 2026-11-24 | Tabela auxiliar `solicitacao_senha` implementada; `UPDATE` de `senha_hash`, `senha_definida_em` e `estado` em `conta_titular` para o papel da aplicação. | CIT-71 |
+| 2026-12-01 | Tabela auxiliar `solicitacao_cancelamento` (no lugar das colunas `cancelamento_*` de `assinatura`), com o `comentario` na anonimização da E6-H3; `assinatura.solicitacao_cancelamento_id` e `encerra_em` com FK composta e CHECK; `UPDATE` de `estado`, `solicitacao_cancelamento_id` e `encerra_em` em `assinatura`; ação de auditoria `cancelamento_solicitado`. | CIT-88 |
 | a definir | Revisão prevista pela #48 (PoC Skymail): campos da caixa marcados "provisório (#48)", lista de add-ons do pedido. | #48 |
