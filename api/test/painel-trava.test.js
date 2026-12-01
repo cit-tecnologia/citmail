@@ -72,3 +72,28 @@ test('CIT-87: Redis fora → pronto() falso e adquirir rejeita', TAG, async (t) 
   assert.equal(fora.trava.pronto(), false);
   await assert.rejects(fora.trava.adquirir(CLIENTE, 1000));
 });
+
+// CIT-88: escopo por chamada (`dados`, o padrão, e `cancelamento`), independentes.
+const TAG_88 = { tag: '@CIT-88' };
+const chaveCancelamento = () => `${ctx.prefixo}:trava:cancelamento:${CLIENTE}`;
+
+test('CIT-88: escopo cancelamento grava a própria chave; dados e cancelamento não se bloqueiam', TAG_88, async () => {
+  const dados = await ctx.trava.adquirir(CLIENTE, 13000);
+  const cancelamento = await ctx.trava.adquirir(CLIENTE, 30000, 'cancelamento');
+  assert.match(cancelamento, /^[0-9a-f]{32}$/);
+  assert.equal(await ctx.redis.get(chave()), dados);
+  assert.equal(await ctx.redis.get(chaveCancelamento()), cancelamento);
+  const pttl = await ctx.redis.pttl(chaveCancelamento());
+  assert.ok(pttl > 29000 && pttl <= 30000, `pttl ${pttl}`);
+  assert.equal(await ctx.trava.adquirir(CLIENTE, 30000, 'cancelamento'), null);
+  assert.equal(await ctx.trava.liberar(CLIENTE, cancelamento), false, 'o token do cancelamento não libera a de dados');
+  assert.equal(await ctx.trava.liberar(CLIENTE, cancelamento, 'cancelamento'), true);
+  assert.equal(await ctx.redis.exists(chaveCancelamento()), 0);
+  assert.equal(await ctx.redis.get(chave()), dados);
+});
+
+test('CIT-88: escopo desconhecido → TypeError, sem gravar chave', TAG_88, async () => {
+  await assert.rejects(ctx.trava.adquirir(CLIENTE, 1000, 'outro'), TypeError);
+  await assert.rejects(ctx.trava.liberar(CLIENTE, 'f'.repeat(32), 'outro'), TypeError);
+  assert.deepEqual(await ctx.redis.keys(`${ctx.prefixo}:trava:*`), []);
+});

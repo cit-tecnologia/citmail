@@ -347,7 +347,9 @@ export async function semearContaPainel(pool, { email, senha, estado = 'ativa' }
  * 'novo', papel = 'extra', registroExpiraEm }]`) e `assinaturas` (`[{ tipo, asaasId,
  * estado = 'ativa', url, clienteId, ciclo }]`; `clienteId` padrão o do pedido; `ciclo`
  * padrão `anual` em `dominios` e `mensal` em `contas`; CIT-86). `criadoEm` fixa a
- * ordem entre pedidos. Devolve `{ pedidoId }`.
+ * ordem entre pedidos. Assinatura em `cancelamento_solicitado` (CIT-88) aponta para a
+ * solicitação aberta da conta do seu cliente (criada com protocolo de teste se não houver) e
+ * grava `encerra_em` (`encerraEm`, padrão hoje + 30); cliente sem conta → erro. Devolve `{ pedidoId }`.
  */
 export async function semearPedidoPainel(admin, {
   clienteId, estado = 'ativo', itens = { itens: [], avulsos: [] }, dominios = [], assinaturas = [], faturaRetida = false,
@@ -371,15 +373,38 @@ export async function semearPedidoPainel(admin, {
   }
   for (const {
     tipo, asaasId, estado: estadoAssinatura = 'ativa', url = null, clienteId: dono = clienteId,
-    ciclo = tipo === 'dominios' ? 'anual' : 'mensal',
+    ciclo = tipo === 'dominios' ? 'anual' : 'mensal', encerraEm = null,
   } of assinaturas) {
+    const solicitacaoId = estadoAssinatura === 'cancelamento_solicitado' ? await solicitacaoAbertaDe(admin, dono) : null;
     await admin.query(
-      `INSERT INTO assinatura (pedido_id, cliente_id, tipo, ciclo, valor_centavos, estado, asaas_assinatura_id, url_primeira_fatura)
-       VALUES ($1, $2, $3, $4, 3200, $5, $6, $7)`,
-      [pedido.id, dono, tipo, ciclo, estadoAssinatura, asaasId, url],
+      `INSERT INTO assinatura (pedido_id, cliente_id, tipo, ciclo, valor_centavos, estado, asaas_assinatura_id, url_primeira_fatura,
+                               solicitacao_cancelamento_id, encerra_em)
+       VALUES ($1, $2, $3, $4, 3200, $5, $6, $7, $8,
+               CASE WHEN $8::uuid IS NULL THEN NULL ELSE COALESCE($9::date, current_date + 30) END)`,
+      [pedido.id, dono, tipo, ciclo, estadoAssinatura, asaasId, url, solicitacaoId, encerraEm],
     );
   }
   return { pedidoId: pedido.id };
+}
+
+let contadorProtocolos = 0;
+
+// Solicitação de cancelamento aberta da conta do cliente (CIT-88): reaproveitada ou criada
+// com protocolo de teste (`CAN-20260101-TESTE<nnn>`, só dígitos e letras do Crockford).
+async function solicitacaoAbertaDe(admin, clienteId) {
+  const { rows: [conta] } = await admin.query('SELECT id FROM conta_titular WHERE cliente_id = $1', [clienteId]);
+  if (!conta) throw new Error('semearPedidoPainel: cancelamento_solicitado exige conta_titular do cliente');
+  const { rows: [aberta] } = await admin.query(
+    "SELECT id FROM solicitacao_cancelamento WHERE conta_titular_id = $1 AND estado = 'aberta'", [conta.id],
+  );
+  if (aberta) return aberta.id;
+  const sufixo = `TESTE${String(contadorProtocolos++ % 1000).padStart(3, '0')}`;
+  const { rows: [nova] } = await admin.query(
+    `INSERT INTO solicitacao_cancelamento (conta_titular_id, cliente_id, protocolo, motivo, encerra_em)
+     VALUES ($1, $2, $3, 'preco', current_date + 30) RETURNING id`,
+    [conta.id, clienteId, `CAN-20260101-${sufixo}`],
+  );
+  return nova.id;
 }
 
 // Segredo fixo do HMAC do limitador nos testes (CIT-78; fictício).

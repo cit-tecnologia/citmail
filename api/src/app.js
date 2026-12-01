@@ -49,7 +49,9 @@ function construirValidador(externos, opcoesAjv) {
 // `auditoriaSenha` (`(cliente, dados)`, no lugar de `registrarAuditoria` na transação);
 // dos dados cadastrais (CIT-87): `trava` (de `criarTrava`, de quem a criou), `dadosTimeoutMs`
 // (prazo único das chamadas ao Asaas; padrão 8000) e `auditoriaTransacional` (`(executor,
-// dados)`, no lugar de `registrarAuditoria` na transação).
+// dados)`, no lugar de `registrarAuditoria` na transação); do cancelamento (CIT-88):
+// `cancelamentoTimeoutMs` (prazo total das consultas ao Asaas; padrão 8000) e
+// `gerarSufixoProtocolo` (no lugar do sufixo aleatório do protocolo).
 export function construirApp(config, { pool, logStream, filas, asaas, pedidos, painel = {} } = {}) {
   const origens = config?.corsOrigens
   if (!Array.isArray(origens) || origens.length === 0 || origens.some((o) => !o || o.includes('*'))) {
@@ -174,7 +176,8 @@ export function construirApp(config, { pool, logStream, filas, asaas, pedidos, p
         }
         limitador = criarLimitador({ redis, prefixo: config.filaPrefixo ?? 'citmail', segredo })
       }
-      // Trava dos dados cadastrais (CIT-87): mesma conexão, chaves `<prefixo>:trava:dados:*`.
+      // Trava dos dados cadastrais (CIT-87) e do cancelamento (CIT-88): mesma conexão, chaves
+      // `<prefixo>:trava:<escopo>:*`.
       trava ??= criarTrava({ redis, prefixo: config.filaPrefixo ?? 'citmail' })
       const filasProprias = filasPainel ? null : criarFilas({
         conexao: redis,
@@ -204,7 +207,9 @@ export function construirApp(config, { pool, logStream, filas, asaas, pedidos, p
       asaas: adaptador,
       faturaTimeoutMs: painel.faturaTimeoutMs,
       auditoriaTransacional: painel.auditoriaTransacional,
-      dadosTimeoutMs: painel.dadosTimeoutMs
+      dadosTimeoutMs: painel.dadosTimeoutMs,
+      cancelamentoTimeoutMs: painel.cancelamentoTimeoutMs,
+      gerarSufixo: painel.gerarSufixoProtocolo
     })
     app.register(rotasSenha, {
       prefix: '/api',

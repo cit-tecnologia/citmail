@@ -7,6 +7,9 @@
 // banco → Argon2. O 429 sai antes do banco e do hash.
 import { registrarAuditoria } from '../auditoria/servico.js'
 import { buscarContaParaLogin, buscarContaPorId } from '../contas/repositorio.js'
+import {
+  CANCELAMENTO_TIMEOUT_MS, gerarSufixoProtocolo, lerCancelamento, MOTIVOS_CANCELAMENTO, solicitarCancelamento
+} from './cancelamento.js'
 import { alterarDados, DADOS_TIMEOUT_MS, lerDados } from './dados.js'
 import { DESCRICOES_FATURA, ESTADOS_FATURA, montarFaturas } from './faturas.js'
 import { consumirNaRota, consumirPorConta, EMAIL_ASCII, LIMITES, responderLimite, resposta429 } from './limitador.js'
@@ -118,6 +121,43 @@ const respostaDados = objetoFechado({
   tipo_pessoa: { type: 'string', enum: ['fisica', 'juridica'] }
 })
 
+// Cancelamento (CIT-88): corpo fechado; comentário opcional, até 500 caracteres, sem caractere
+// de controle ou invisível além da quebra de linha (`\n`).
+const corpoCancelamento = objetoFechado({
+  motivo: { type: 'string', enum: MOTIVOS_CANCELAMENTO },
+  comentario: { type: 'string', maxLength: 500, pattern: '^(?:\\P{C}|\\n)*$' }
+}, ['motivo'])
+const DATA_CANCELAMENTO = { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$' }
+const camposAberta = {
+  aberta: { type: 'boolean' },
+  protocolo: { type: 'string' },
+  solicitado_em: { type: 'string' },
+  encerra_em: DATA_CANCELAMENTO,
+  dominios_encerra_em: DATA_CANCELAMENTO,
+  motivo: { type: 'string', enum: MOTIVOS_CANCELAMENTO }
+}
+// GET: `{ aberta: false }` ou a aberta. 409 `cancelamento_ja_solicitado` leva o mesmo corpo.
+const respostaCancelamento = objetoFechado(camposAberta, ['aberta'])
+const resposta409Cancelamento = objetoFechado({ erro: { type: 'string' }, ...camposAberta }, ['erro'])
+const resposta201Cancelamento = objetoFechado({
+  protocolo: { type: 'string' },
+  encerra_em: DATA_CANCELAMENTO,
+  dominios_encerra_em: DATA_CANCELAMENTO
+}, ['protocolo', 'encerra_em'])
+// 400: o da regra (`dados_invalidos`, `campos: ['comentario']`) ou o do schema (`erros.js`).
+const resposta400Cancelamento = objetoFechado({
+  erro: { type: 'string' },
+  campos: {
+    type: 'array',
+    items: {
+      anyOf: [
+        { type: 'string', enum: ['comentario'] },
+        objetoFechado({ campo: { type: 'string' }, mensagem: { type: 'string' } })
+      ]
+    }
+  }
+}, ['erro'])
+
 // Sessão amarrada à senha (CIT-71): epoch ms de `senha_definida_em`, ou null.
 function epochDaSenha(conta) {
   return conta.senha_definida_em ? conta.senha_definida_em.getTime() : null
@@ -169,7 +209,8 @@ export function criarExigirSessao({ sessoes, banco }) {
 
 export default async function rotasPainel(app, {
   origens, sessoes, limitador, trava, hash = hashPadrao, auditoria, asaas, faturaTimeoutMs = FATURA_TIMEOUT_MS,
-  auditoriaTransacional = registrarAuditoria, dadosTimeoutMs = DADOS_TIMEOUT_MS
+  auditoriaTransacional = registrarAuditoria, dadosTimeoutMs = DADOS_TIMEOUT_MS,
+  cancelamentoTimeoutMs = CANCELAMENTO_TIMEOUT_MS, gerarSufixo = gerarSufixoProtocolo
 }) {
   const registrar = auditoria ?? ((dados) => registrarAuditoria(app.banco, dados))
 
@@ -418,6 +459,60 @@ export default async function rotasPainel(app, {
       requestId: request.id,
       log: request.log,
       timeoutMs: dadosTimeoutMs
+    })
+    return reply.code(status).send(corpo)
+  })
+
+  // CIT-88: solicitação de cancelamento aberta da conta da sessão. Sem parâmetro (query → 400)
+  // e sem limitador (só banco, como `/dados`); banco fora → 503.
+  app.get('/painel/cancelamento', {
+    preHandler: exigirSessao,
+    schema: {
+      querystring: { type: 'object', additionalProperties: false, properties: {} },
+      response: { 200: respostaCancelamento, 401: respostaErro, 503: respostaErro }
+    }
+  }, async (request, reply) => {
+    try {
+      return await lerCancelamento({ banco: app.banco, conta: request.sessaoPainel.conta })
+    } catch (erro) {
+      request.log.error({ codigo: erro.code ?? erro.name }, 'falha ao ler o cancelamento')
+      return reply.code(503).send({ erro: 'cancelamento_indisponivel' })
+    }
+  })
+
+  // CIT-88: solicitação de cancelamento. Ordem: `Origin` (403 antes do corpo) → schema →
+  // sessão → limite por conta (`LIMITES.cancelamento`; 429 sem banco, trava nem Asaas) →
+  // `solicitarCancelamento` (validação, leitura, trava, Asaas, transação).
+  app.post('/painel/cancelamento', {
+    onRequest: exigirOrigem,
+    preHandler: exigirSessao,
+    schema: {
+      body: corpoCancelamento,
+      response: {
+        201: resposta201Cancelamento,
+        400: resposta400Cancelamento,
+        401: respostaErro,
+        403: respostaErro,
+        409: resposta409Cancelamento,
+        429: resposta429,
+        503: respostaErro
+      }
+    }
+  }, async (request, reply) => {
+    const { conta } = request.sessaoPainel
+    if (!(await consumirPorConta({ limitador, request, reply, rota: 'cancelamento', contaId: conta.id }))) return reply
+    const { status, corpo } = await solicitarCancelamento({
+      banco: app.banco,
+      asaas,
+      trava,
+      auditoria: auditoriaTransacional,
+      conta,
+      corpo: request.body,
+      ip: request.ip,
+      requestId: request.id,
+      log: request.log,
+      timeoutMs: cancelamentoTimeoutMs,
+      gerarSufixo
     })
     return reply.code(status).send(corpo)
   })

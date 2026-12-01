@@ -623,3 +623,49 @@ test('CIT-87: o signal do chamador aborta buscarClientePorId e atualizarContatoC
   erro = await erroDe(a.atualizarContatoCliente('cus_stub_1', { nome: 'Maria da Silva', telefone: '1133334444' }, { signal: AbortSignal.timeout(50) }));
   assert.equal(erro.tipo, 'timeout');
 });
+
+// ---------------------------------------------------------------------------
+// CIT-88: consultarAssinatura (GET /subscriptions/{id}; premissa P12)
+// ---------------------------------------------------------------------------
+
+const TAG_88 = { tag: '@CIT-88' };
+
+test('CIT-88: consultarAssinatura devolve o nextDueDate da assinatura ativa', TAG_88, async () => {
+  stub.semearAssinatura({ id: 'sub_stub_contas', externalReference: 'pedido:x', nextDueDate: '2027-01-10' });
+  assert.deepStrictEqual(await adaptador().consultarAssinatura('sub_stub_contas'), { proximoVencimento: '2027-01-10' });
+  assert.deepEqual(stub.rotulos(), ['GET /subscriptions/{id}']);
+  assert.equal(stub.chamadas[0].caminho, '/subscriptions/sub_stub_contas');
+});
+
+test('CIT-88: consultarAssinatura com deleted: true ou status diferente de ACTIVE → assinatura_inativa', TAG_88, async () => {
+  stub.semearAssinatura({ id: 'sub_stub_removida', externalReference: 'pedido:x', nextDueDate: '2027-01-10', deleted: true });
+  stub.semearAssinatura({ id: 'sub_stub_inativa', externalReference: 'pedido:x', nextDueDate: '2027-01-10', status: 'INACTIVE' });
+  for (const id of ['sub_stub_removida', 'sub_stub_inativa']) {
+    const erro = await erroDe(adaptador().consultarAssinatura(id));
+    assert.ok(erro instanceof ErroAsaas);
+    assert.equal(erro.tipo, 'assinatura_inativa', id);
+  }
+});
+
+test('CIT-88: consultarAssinatura com data fora do formato, sem data ou outro id → resposta_invalida; 404 → http_4xx', TAG_88, async () => {
+  stub.semearAssinatura({ id: 'sub_stub_sem_data', externalReference: 'pedido:x' });
+  stub.semearAssinatura({ id: 'sub_stub_data_ruim', externalReference: 'pedido:x', nextDueDate: '10/01/2027' });
+  for (const id of ['sub_stub_sem_data', 'sub_stub_data_ruim']) {
+    assert.equal((await erroDe(adaptador().consultarAssinatura(id))).tipo, 'resposta_invalida', id);
+  }
+  stub.definir('GET /subscriptions/{id}', { status: 200, corpo: { id: 'sub_outra', status: 'ACTIVE', nextDueDate: '2027-01-10' } });
+  assert.equal((await erroDe(adaptador().consultarAssinatura('sub_stub_sem_data'))).tipo, 'resposta_invalida');
+  stub.definir('GET /subscriptions/{id}', undefined);
+  const erro = await erroDe(adaptador().consultarAssinatura('sub_inexistente'));
+  assert.equal(erro.tipo, 'http_4xx');
+  assert.equal(erro.status, 404);
+  assert.ok(!erro.message.includes(MARCADOR_CORPO));
+});
+
+test('CIT-88: consultarAssinatura recusa id fora do padrão sem chamar o Asaas; o signal aborta como timeout', TAG_88, async () => {
+  assert.equal((await erroDe(adaptador().consultarAssinatura('../x'))).tipo, 'resposta_invalida');
+  assert.equal(stub.chamadas.length, 0);
+  stub.definir('GET /subscriptions/{id}', { semResposta: true });
+  const erro = await erroDe(adaptador({ timeoutMs: 5000 }).consultarAssinatura('sub_stub_1', { signal: AbortSignal.timeout(50) }));
+  assert.equal(erro.tipo, 'timeout');
+});

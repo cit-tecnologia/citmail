@@ -144,6 +144,21 @@ export async function criarStubAsaas() {
       return { status: 200, corpo: { ...achado } };
     }
     const remocao = caminho.match(/^\/subscriptions\/([^/]+)$/);
+    // Assinatura por id (cancelamento, CIT-88): `status` (padrão `ACTIVE`), `nextDueDate` e
+    // `deleted` da semeada; inexistente → 404.
+    if (metodo === 'GET' && remocao) {
+      const achada = assinaturas.find((a) => a.id === remocao[1]);
+      if (!achada) return { status: 404, corpo: { errors: [{ description: MARCADOR_CORPO }] } };
+      return {
+        status: 200,
+        corpo: {
+          id: achada.id,
+          status: achada.status ?? 'ACTIVE',
+          ...(achada.nextDueDate === undefined ? {} : { nextDueDate: achada.nextDueDate }),
+          ...(achada.deleted ? { deleted: true } : {}),
+        },
+      };
+    }
     if (metodo === 'DELETE' && remocao) {
       assinaturas = assinaturas.filter((a) => a.id !== remocao[1]);
       return { status: 200, corpo: { deleted: true, id: remocao[1] } };
@@ -230,14 +245,19 @@ export async function criarStubAsaas() {
     cliente(id) {
       return clientes.find((c) => c.id === id);
     },
-    /** Assinatura já existente no Asaas (para o `GET /subscriptions`). */
-    semearAssinatura({ id, externalReference, deleted, dateCreated }) {
+    /**
+     * Assinatura já existente no Asaas (para o `GET /subscriptions` e, CIT-88, o `GET
+     * /subscriptions/{id}`, com `nextDueDate` e `status` opcionais).
+     */
+    semearAssinatura({ id, externalReference, deleted, dateCreated, nextDueDate, status }) {
       sequencia += 1;
       assinaturas.push({
         id,
         externalReference,
         numero: sequencia,
         ...(dateCreated ? { dateCreated } : {}),
+        ...(nextDueDate === undefined ? {} : { nextDueDate }),
+        ...(status === undefined ? {} : { status }),
         ...(deleted ? { deleted: true } : {})
       });
     },

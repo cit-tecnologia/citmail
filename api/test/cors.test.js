@@ -120,3 +120,26 @@ test('CIT-87 CA7: preflight de POST /api/painel/dados com origem estranha não t
     assert.equal(resposta.headers['access-control-allow-credentials'], undefined, origem);
   }
 });
+
+// CIT-88: o POST de /api/painel/cancelamento também passa por preflight.
+test('CIT-88 CA6: preflight de POST /api/painel/cancelamento com origem de PAINEL_ORIGENS → 204 com credenciais; origem estranha sem allow-origin', { tag: '@CIT-88' }, async (t) => {
+  const { app, fechar } = await construirAppTeste({ comBanco: false, sobrescritasConfig: { painelOrigens: [ORIGEM_PAINEL] } });
+  t.after(fechar);
+
+  const preflight = (origem) => app.inject({
+    method: 'OPTIONS',
+    url: '/api/painel/cancelamento',
+    headers: { origin: origem, 'access-control-request-method': 'POST', 'access-control-request-headers': 'content-type' },
+  });
+
+  const resposta = await preflight(ORIGEM_PAINEL);
+  assert.equal(resposta.statusCode, 204);
+  assert.equal(resposta.headers['access-control-allow-origin'], ORIGEM_PAINEL);
+  assert.equal(resposta.headers['access-control-allow-credentials'], 'true');
+  assert.equal(resposta.headers['access-control-allow-methods'], 'GET, POST');
+  for (const origem of ['https://outra-origem.example', ORIGEM_PERMITIDA]) {
+    const negada = await preflight(origem);
+    assert.equal(negada.headers['access-control-allow-origin'], undefined, origem);
+    assert.equal(negada.headers['access-control-allow-credentials'], undefined, origem);
+  }
+});

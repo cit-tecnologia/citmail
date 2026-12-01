@@ -469,3 +469,42 @@ test('CA2: sem token/chatId, o alerta de domínio só loga os campos validados e
   assert.equal(linha.pedido, UUID_FICTICIO);
   assert.ok(!captura.texto().includes('fulano@exemplo.test'));
 });
+
+// CIT-88: alerta `cancelamento` (solicitação de cancelamento pelo titular), só com ids, protocolo e data.
+const PROTOCOLO_FICTICIO = 'CAN-20261201-7K3M9QX2';
+const UUID_CONTA = '00000000-0000-4000-8000-000000000088';
+
+test('CIT-88: montarTextoAlerta do cancelamento é exato; protocolo, data ou ids fora do formato viram -', { tag: '@CIT-88' }, () => {
+  assert.equal(
+    montarTextoAlerta({
+      tipo: 'cancelamento', solicitacaoId: UUID_FICTICIO, contaId: UUID_CONTA, protocolo: PROTOCOLO_FICTICIO, encerraEm: '2026-12-10',
+    }),
+    `Cancelamento solicitado: protocolo=${PROTOCOLO_FICTICIO} solicitacao=${UUID_FICTICIO} conta=${UUID_CONTA} encerra=2026-12-10`,
+  );
+  assert.equal(
+    montarTextoAlerta({
+      tipo: 'cancelamento', solicitacaoId: 'x', contaId: 'fulano@exemplo.test', protocolo: 'CAN-2026-ILOU', encerraEm: '10/12/2026',
+    }),
+    'Cancelamento solicitado: protocolo=- solicitacao=- conta=- encerra=-',
+  );
+  assert.equal(montarTextoAlerta({ tipo: 'cancelamento' }), 'Cancelamento solicitado: protocolo=- solicitacao=- conta=- encerra=-');
+});
+
+test('CIT-88: sem token/chatId, o alerta de cancelamento só loga os campos validados', { tag: '@CIT-88' }, async () => {
+  const captura = criarCapturaDeLog();
+  const log = criarLogger({ level: 'info', stream: captura.stream });
+  const fetchFalso = criarFetchFalso(async () => ({ ok: true, status: 200 }));
+  const enviarAlerta = criarEnvioTelegram({ token: undefined, chatId: undefined, fetch: fetchFalso, log });
+
+  await enviarAlerta({
+    tipo: 'cancelamento', solicitacaoId: UUID_FICTICIO, contaId: UUID_CONTA, protocolo: 'texto livre', encerraEm: '2026-12-10',
+  });
+
+  assert.equal(fetchFalso.chamadas.length, 0);
+  const { tipo, protocolo, solicitacao, conta, encerra } = captura.linhas().find((l) => l.msg === 'alerta sem telegram');
+  assert.deepStrictEqual(
+    { tipo, protocolo, solicitacao, conta, encerra },
+    { tipo: 'cancelamento', protocolo: '-', solicitacao: UUID_FICTICIO, conta: UUID_CONTA, encerra: '2026-12-10' },
+  );
+  assert.ok(!captura.texto().includes('texto livre'));
+});
