@@ -37,6 +37,7 @@ const SECTION_TITLES = {
   dashboard: 'Dashboard',
   financeiro: 'Financeiro',
   dados: 'Dados cadastrais',
+  cancelamento: 'Cancelamento',
 };
 
 function navigate(id) {
@@ -49,6 +50,7 @@ function navigate(id) {
   document.getElementById('topbarTitle').textContent = SECTION_TITLES[id] || id;
   if (id === 'financeiro' && !faturasCarregadas) carregarFaturas();
   if (id === 'dados') abrirDados();
+  if (id === 'cancelamento') abrirCancelamento();
   closeSidebar();
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
@@ -120,6 +122,16 @@ function ocultarPainel() {
   ['dadosCarregando', 'dadosIndisponivel', 'dadosAviso'].forEach(id => { document.getElementById(id).hidden = true; });
   // Formulário sujo fica (a volta do bfcache não o sobrescreve); limpo, é apagado como o resto.
   if (!dadosSujo()) limparDados();
+  geracaoCancelamento++;
+  consultandoCancelamento = false;
+  enviandoCancelamento = false;
+  cancelamentoCarregado = false;
+  document.getElementById('cancelamento-tentar').disabled = false;
+  document.getElementById('cancelamento-confirmar').disabled = false;
+  ['cancelamento-carregando', 'cancelamento-indisponivel', 'cancelamento-aviso'].forEach(id => { document.getElementById(id).hidden = true; });
+  limparCancelamentoAberto();
+  // Mesma regra dos dados: formulário preenchido fica (a volta do bfcache não o apaga); vazio, a seção é apagada.
+  if (!cancelamentoSujo()) limparCancelamento();
 }
 
 // setTimeout + abort (e não AbortSignal.timeout) para o page.clock dos testes controlar o prazo.
@@ -131,8 +143,8 @@ async function chamarApi(caminho, opcoes) {
   try {
     const r = await fetch(`${origem}${caminho}`, { ...opcoes, credentials: 'include', cache: 'no-store', signal: controlador.signal });
     status = r.status;
-    // O corpo só é lido no 200, no 400 e no 409 (código do erro) e no 429 (espera do limite).
-    dados = [200, 400, 409, 429].includes(status) ? await r.json().catch(() => null) : null;
+    // O corpo só é lido no 200 e no 201, no 400 e no 409 (código do erro) e no 429 (espera do limite).
+    dados = [200, 201, 400, 409, 429].includes(status) ? await r.json().catch(() => null) : null;
   } catch {
     status = 0;
   } finally {
@@ -157,6 +169,7 @@ async function carregarSessao() {
     // bfcache: a seção Financeiro aberta na volta recarrega as faturas apagadas no pagehide.
     if (document.getElementById('sec-financeiro').classList.contains('active') && !faturasCarregadas) carregarFaturas();
     if (document.getElementById('sec-dados').classList.contains('active')) abrirDados();
+    if (document.getElementById('sec-cancelamento').classList.contains('active')) abrirCancelamento();
     return;
   }
   if (status === 401) {
@@ -684,6 +697,210 @@ async function salvarDados() {
   showToast(status === 429 ? mensagemLimite(dados?.esperaSegundos) : MSG_SALVAR_FALHA, 'error');
 }
 
+/* ── CANCELAMENTO (CIT-88) ── */
+const MSG_CANCELAMENTO_FALHA = 'Não foi possível consultar o cancelamento agora.';
+const MSG_SOLICITAR_FALHA = 'Não foi possível solicitar agora. Tente de novo ou fale com o suporte.';
+const MOTIVOS_CANCELAMENTO = Object.freeze({
+  preco: 'Preço',
+  outro_provedor: 'Mudança para outro provedor',
+  encerrou_atividade: 'Encerramento da atividade',
+  insatisfacao: 'Insatisfação com o serviço',
+  problema_tecnico: 'Problema técnico',
+  outro: 'Outro motivo',
+});
+
+let geracaoCancelamento = 0;
+let consultandoCancelamento = false;
+let enviandoCancelamento = false;
+let cancelamentoCarregado = false;   // uma carga por exibição do painel; "Tentar novamente" recarrega
+
+function cancelamentoSujo() {
+  return document.getElementById('cancelamento-motivo').value !== ''
+    || document.getElementById('cancelamento-comentario').value !== '';
+}
+
+function erroCancelamento(campo, mostrar) {
+  document.getElementById(`err-cancelamento-${campo}`).hidden = !mostrar;
+  const el = document.getElementById(`cancelamento-${campo}`);
+  if (mostrar) el.setAttribute('aria-invalid', 'true');
+  else el.removeAttribute('aria-invalid');
+}
+
+function atualizarContador() {
+  document.getElementById('cancelamento-contador').textContent = `${document.getElementById('cancelamento-comentario').value.length}/500`;
+}
+
+// Mostra uma etapa do cartão (form, confirmacao ou aberto) e esconde as outras.
+function etapaCancelamento(etapa) {
+  document.getElementById('cancelamento-form').hidden = etapa !== 'form';
+  document.getElementById('cancelamento-confirmacao').hidden = etapa !== 'confirmacao';
+  document.getElementById('cancelamento-aberto').hidden = etapa !== 'aberto';
+  document.getElementById('cancelamento-conteudo').hidden = false;
+}
+
+function avisoCancelamento(texto, comSuporte) {
+  document.getElementById('cancelamento-aviso-texto').textContent = texto;
+  document.getElementById('cancelamento-aviso-suporte').hidden = !comSuporte;
+  document.getElementById('cancelamento-aviso').hidden = false;
+}
+
+// Apaga protocolo e datas: a cópia do bfcache não guarda dados do cliente.
+function limparCancelamentoAberto() {
+  ['cancelamento-protocolo', 'cancelamento-encerra-em', 'cancelamento-dominios'].forEach(id => {
+    document.getElementById(id).textContent = '';
+  });
+  document.getElementById('cancelamento-dominios').hidden = true;
+  document.getElementById('cancelamento-aberto').hidden = true;
+}
+
+// Volta o formulário ao início (etapa 1 vazia) e esconde o cartão.
+function limparCancelamento() {
+  document.getElementById('cancelamento-motivo').value = '';
+  document.getElementById('cancelamento-comentario').value = '';
+  document.getElementById('cancelamento-resumo-motivo').textContent = '';
+  atualizarContador();
+  erroCancelamento('motivo', false);
+  erroCancelamento('comentario', false);
+  limparCancelamentoAberto();
+  document.getElementById('cancelamento-form').hidden = false;
+  document.getElementById('cancelamento-confirmacao').hidden = true;
+  document.getElementById('cancelamento-conteudo').hidden = true;
+}
+
+// { protocolo, encerra_em, dominios_encerra_em? } do GET, do 201 ou do 409; fora do formato → false (nada pintado).
+function pintarCancelamentoAberto(d) {
+  const encerra = d && typeof d === 'object' ? formatarData(d.encerra_em) : null;
+  if (!encerra || typeof d.protocolo !== 'string' || d.protocolo === '') return false;
+  limparCancelamento();
+  document.getElementById('cancelamento-protocolo').textContent = d.protocolo;
+  document.getElementById('cancelamento-encerra-em').textContent = encerra;
+  const dominios = formatarData(d.dominios_encerra_em);
+  definirTexto('cancelamento-dominios', dominios ? `Domínios: ativos até ${dominios}` : '');
+  document.getElementById('cancelamento-aviso').hidden = true;
+  etapaCancelamento('aberto');
+  return true;
+}
+
+// Ao abrir a seção: carrega uma vez por exibição; formulário preenchido (volta do bfcache) fica como está.
+function abrirCancelamento() {
+  if (cancelamentoCarregado) return;
+  if (cancelamentoSujo()) {
+    cancelamentoCarregado = true;
+    return;
+  }
+  carregarCancelamento();
+}
+
+// GET /api/painel/cancelamento: 200 mostra a etapa 1 ou o estado aberto; 401 volta ao login; demais respostas e rede,
+// #cancelamento-indisponivel. Resposta de geração antiga é descartada.
+async function carregarCancelamento() {
+  if (consultandoCancelamento) return;
+  consultandoCancelamento = true;
+  cancelamentoCarregado = true;
+  const geracao = ++geracaoCancelamento;
+  const btn = document.getElementById('cancelamento-tentar');
+  const erro = document.getElementById('cancelamento-indisponivel');
+  btn.disabled = true;
+  limparCancelamento();
+  document.getElementById('cancelamento-aviso').hidden = true;
+  document.getElementById('cancelamento-carregando').hidden = !erro.hidden;
+  const { status, dados } = await chamarApi('/api/painel/cancelamento', { method: 'GET' });
+  if (geracao !== geracaoCancelamento) return;
+  consultandoCancelamento = false;
+  btn.disabled = false;
+  document.getElementById('cancelamento-carregando').hidden = true;
+  if (status === 200 && dados && (dados.aberta === false || (dados.aberta === true && pintarCancelamentoAberto(dados)))) {
+    erro.hidden = true;
+    document.getElementById('cancelamento-erro-msg').textContent = MSG_CANCELAMENTO_FALHA;
+    if (dados.aberta === false) etapaCancelamento('form');
+    return;
+  }
+  if (status === 401) {
+    ocultarPainel();
+    location.replace('login.html');
+    return;
+  }
+  document.getElementById('cancelamento-erro-msg').textContent = status === 429 ? mensagemLimite(dados?.esperaSegundos) : MSG_CANCELAMENTO_FALHA;
+  erro.hidden = false;
+}
+
+// Etapa 1 → 2: motivo obrigatório; comentário obrigatório (sem contar espaços) em "Outro motivo".
+function continuarCancelamento() {
+  const motivo = document.getElementById('cancelamento-motivo').value;
+  const motivoOk = Object.prototype.hasOwnProperty.call(MOTIVOS_CANCELAMENTO, motivo);
+  const comentarioOk = motivo !== 'outro' || document.getElementById('cancelamento-comentario').value.trim() !== '';
+  erroCancelamento('motivo', !motivoOk);
+  erroCancelamento('comentario', motivoOk && !comentarioOk);
+  if (!motivoOk || !comentarioOk) {
+    document.getElementById(motivoOk ? 'cancelamento-comentario' : 'cancelamento-motivo').focus();
+    return;
+  }
+  document.getElementById('cancelamento-resumo-motivo').textContent = MOTIVOS_CANCELAMENTO[motivo];
+  etapaCancelamento('confirmacao');
+  document.getElementById('cancelamento-confirmacao-titulo').focus();
+}
+
+function voltarCancelamento() {
+  etapaCancelamento('form');
+  document.getElementById('cancelamento-motivo').focus();
+}
+
+// POST /api/painel/cancelamento com { motivo, comentario? } (comentário vazio não vai; \r\n vira \n). Em toda falha
+// o formulário fica com o que foi preenchido.
+async function confirmarCancelamento() {
+  if (enviandoCancelamento) return;
+  const motivo = document.getElementById('cancelamento-motivo').value;
+  const comentario = document.getElementById('cancelamento-comentario').value.replace(/\r\n?/g, '\n');
+  const corpo = comentario.trim() === '' ? { motivo } : { motivo, comentario };
+
+  enviandoCancelamento = true;
+  const geracao = ++geracaoCancelamento;
+  const btn = document.getElementById('cancelamento-confirmar');
+  btn.disabled = true;
+  document.getElementById('cancelamento-aviso').hidden = true;
+  const { status, dados } = await chamarApi('/api/painel/cancelamento', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(corpo),
+  });
+  // Envio tardio (depois do pagehide ou de outra carga) não altera a tela.
+  if (geracao !== geracaoCancelamento) return;
+  enviandoCancelamento = false;
+  btn.disabled = false;
+  const codigo = dados && typeof dados.erro === 'string' ? dados.erro : '';
+  if (status === 201 || (status === 409 && codigo === 'cancelamento_ja_solicitado')) {
+    // Corpo fora do formato: a solicitação existe; o GET a mostra.
+    if (!pintarCancelamentoAberto(dados)) carregarCancelamento();
+    return;
+  }
+  if (status === 401) {
+    ocultarPainel();
+    location.replace('login.html');
+    return;
+  }
+  const campos = status === 400 && Array.isArray(dados?.campos) ? dados.campos.filter(c => c === 'motivo' || c === 'comentario') : [];
+  if (campos.length > 0) {
+    etapaCancelamento('form');
+    erroCancelamento('motivo', campos.includes('motivo'));
+    erroCancelamento('comentario', campos.includes('comentario'));
+    document.getElementById(`cancelamento-${campos[0]}`).focus();
+    return;
+  }
+  if (status === 409 && codigo === 'cancelamento_em_andamento') {
+    showToast('Já há uma solicitação em andamento. Tente de novo em instantes.', 'info');
+    return;
+  }
+  if (status === 409 && codigo === 'sem_servico_ativo') {
+    avisoCancelamento('Não há serviço ativo para cancelar.', false);
+    return;
+  }
+  if (status === 429) {
+    avisoCancelamento(mensagemLimite(dados?.esperaSegundos), false);
+    return;
+  }
+  avisoCancelamento(MSG_SOLICITAR_FALHA, true);
+}
+
 // POST /api/painel/logout: 204 volta ao login; 403, 5xx ou rede mantêm o painel com um aviso.
 let saindo = false;
 async function sair() {
@@ -724,6 +941,14 @@ document.getElementById('formDados').addEventListener('submit', e => {
   e.preventDefault();
   salvarDados();
 });
+document.getElementById('cancelamento-tentar').addEventListener('click', () => carregarCancelamento());
+document.getElementById('cancelamento-comentario').addEventListener('input', () => atualizarContador());
+document.getElementById('cancelamento-form').addEventListener('submit', e => {
+  e.preventDefault();
+  continuarCancelamento();
+});
+document.getElementById('cancelamento-voltar').addEventListener('click', () => voltarCancelamento());
+document.getElementById('cancelamento-confirmar').addEventListener('click', () => confirmarCancelamento());
 
 if (origem) {
   carregarSessao();

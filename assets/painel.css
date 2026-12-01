@@ -436,3 +436,49 @@ body.sessao-pendente .app { display: none; }
   .dados-card { max-width: none; padding: var(--cit-space-4); }
   .dados-salvar { align-self: stretch; }
 }
+
+/* ── CIT-88: cancelamento ── */
+/* Duas etapas e o estado aberto no mesmo cartão; campos de largura total e botões de 44 px. */
+.cancelamento-nota { font-size: .9375rem; color: var(--cit-text-secondary); margin-bottom: var(--cit-space-4); }
+.cancelamento-card {
+  background: var(--cit-bg-base);
+  border: 1px solid var(--cit-border-color); border-radius: var(--cit-radius-lg);
+  box-shadow: var(--cit-shadow-sm);
+  padding: var(--cit-space-6);
+  max-width: 560px; min-width: 0;
+}
+.cancelamento-etapa { display: flex; flex-direction: column; gap: var(--cit-space-4); min-width: 0; }
+.cancelamento-titulo {
+  display: flex; align-items: center; gap: var(--cit-space-2);
+  font-size: 1.125rem; color: var(--cit-text-primary); outline: none;
+}
+.cancelamento-titulo .icon { color: var(--cit-success); flex-shrink: 0; }
+.cancelamento-texto { font-size: var(--cit-text-body); color: var(--cit-text-primary); overflow-wrap: anywhere; }
+.cancelamento-protocolo { font-family: var(--cit-font-mono); overflow-wrap: anywhere; }
+.cancelamento-nota-final { font-size: var(--cit-text-small); color: var(--cit-text-secondary); overflow-wrap: anywhere; }
+.cancelamento-nota-final a, #cancelamento-aviso a { color: inherit; font-weight: 600; text-decoration: underline; overflow-wrap: anywhere; }
+.cancelamento-campo { display: flex; flex-direction: column; gap: var(--cit-space-1); min-width: 0; }
+.cancelamento-campo label { font-size: var(--cit-text-small); font-weight: 500; color: var(--cit-text-secondary); }
+.cancelamento-dica { font-weight: 400; }
+.cancelamento-campo select, .cancelamento-campo textarea {
+  width: 100%; min-height: 44px; padding: 0 var(--cit-space-3);
+  border: 1px solid var(--cit-border-color-strong); border-radius: var(--cit-radius-sm);
+  font-family: var(--font-body); font-size: var(--cit-text-body); color: var(--cit-text-primary);
+  background: var(--cit-bg-base); outline: none;
+  transition: border-color var(--transition), box-shadow var(--transition);
+}
+.cancelamento-campo textarea { padding: var(--cit-space-2) var(--cit-space-3); resize: vertical; line-height: var(--cit-leading-normal); }
+.cancelamento-campo select:focus, .cancelamento-campo textarea:focus { border-color: var(--cit-focus); box-shadow: var(--cit-focus-ring); }
+.cancelamento-campo [aria-invalid="true"] { border-color: var(--cit-error); }
+.cancelamento-contador { align-self: flex-end; font-size: .8125rem; color: var(--cit-text-secondary); }
+.cancelamento-erro { font-size: var(--cit-text-small); color: var(--cit-error-strong); }
+.cancelamento-acoes { display: flex; flex-wrap: wrap; gap: var(--cit-space-3); }
+.cancelamento-botao { height: auto; min-height: 44px; }
+.cancelamento-botao:disabled { opacity: .7; cursor: not-allowed; }
+.cancelamento-voltar { background: var(--cit-bg-base); color: var(--cit-primary); border-color: var(--cit-border-color); }
+.cancelamento-voltar:hover { background: var(--cit-bg-muted); }
+@media(max-width:768px) {
+  .cancelamento-card { max-width: none; padding: var(--cit-space-4); }
+  .cancelamento-acoes { flex-direction: column-reverse; }
+  .cancelamento-botao { width: 100%; white-space: normal; }
+}
