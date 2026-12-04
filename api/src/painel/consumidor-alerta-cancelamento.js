@@ -26,8 +26,9 @@ export function criarAlertaCancelamento({ filas }) {
       if (typeof protocolo !== 'string' || !PROTOCOLO.test(protocolo)) throw new UnrecoverableError('protocolo inválido')
       if (typeof encerraEm !== 'string' || !DATA.test(encerraEm)) throw new UnrecoverableError('encerraEm inválido')
       const { rowCount } = await cliente.query(
-        'SELECT 1 FROM solicitacao_cancelamento WHERE id = $1 AND conta_titular_id = $2 AND protocolo = $3',
-        [solicitacaoId, contaId, protocolo]
+        `SELECT 1 FROM solicitacao_cancelamento
+          WHERE id = $1 AND conta_titular_id = $2 AND protocolo = $3 AND encerra_em = $4::date`,
+        [solicitacaoId, contaId, protocolo, encerraEm]
       )
       if (rowCount !== 1) throw new UnrecoverableError('solicitação de cancelamento inexistente')
       await comPrazo(filas.alertas.add('cancelamento',

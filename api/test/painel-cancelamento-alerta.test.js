@@ -130,6 +130,7 @@ test('CIT-88 CA3: agregado, payload ou solicitação divergentes → Unrecoverab
     ['solicitacaoId inválido', { contaId: semeado.contaId, payload: { ...base, solicitacaoId: 'x' } }],
     ['protocolo fora do formato', { contaId: semeado.contaId, payload: { ...base, protocolo: 'CAN-1' } }],
     ['data fora do formato', { contaId: semeado.contaId, payload: { ...base, encerraEm: '10/12/2026' } }],
+    ['data divergente da solicitação', { contaId: semeado.contaId, payload: { ...base, encerraEm: '2026-12-11' } }],
     ['solicitação inexistente', { contaId: semeado.contaId, payload: { ...base, solicitacaoId: randomUUID() } }],
     ['solicitação de outra conta', { contaId: outraConta, payload: { ...base, contaId: outraConta } }],
   ];

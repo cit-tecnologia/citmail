@@ -1,6 +1,8 @@
 /* Estilos de painel.html, fora do HTML para a CSP não precisar de 'unsafe-inline' em style-src (CIT-152). */
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 :root {
+  /* Largura máxima dos cartões de formulário do painel (dados cadastrais e cancelamento). */
+  --painel-cartao-form-max: 560px;
   /* Aliases legados -> tokens do Brandbook CIT (assets/tokens.css). */
   --brand-900: var(--cit-navy-500);
   --brand-800: var(--cit-navy-600);
@@ -406,7 +408,7 @@ body.sessao-pendente .app { display: none; }
   border: 1px solid var(--cit-border-color); border-radius: var(--cit-radius-lg);
   box-shadow: var(--cit-shadow-sm);
   padding: var(--cit-space-6);
-  max-width: 560px; min-width: 0;
+  max-width: var(--painel-cartao-form-max); min-width: 0;
   display: flex; flex-direction: column; gap: var(--cit-space-6);
 }
 .dados-form { display: flex; flex-direction: column; gap: var(--cit-space-4); min-width: 0; }
@@ -445,7 +447,7 @@ body.sessao-pendente .app { display: none; }
   border: 1px solid var(--cit-border-color); border-radius: var(--cit-radius-lg);
   box-shadow: var(--cit-shadow-sm);
   padding: var(--cit-space-6);
-  max-width: 560px; min-width: 0;
+  max-width: var(--painel-cartao-form-max); min-width: 0;
 }
 .cancelamento-etapa { display: flex; flex-direction: column; gap: var(--cit-space-4); min-width: 0; }
 .cancelamento-titulo {

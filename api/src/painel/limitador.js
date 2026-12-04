@@ -25,8 +25,9 @@ export const LIMITES = {
   // CIT-87: alterações dos dados cadastrais por conta da sessão. Cada uma faz até 2 chamadas
   // ao Asaas (GET e PUT do cliente) (ADR 0013, item 4).
   dados: { conta: 10 },
-  // CIT-88: solicitações de cancelamento por conta da sessão. Cada uma faz até 16 chamadas ao
-  // Asaas (2 por assinatura na 1ª rodada e 1 na 2ª, até 8 assinaturas) (ADR 0013, item 4).
+  // CIT-88: solicitações de cancelamento por conta da sessão. Cada uma faz até 24 chamadas ao
+  // Asaas: 8 × 2 na 1ª rodada (OVERDUE e PENDING por assinatura) + 8 × 1 na 2ª (`GET
+  // /subscriptions/{id}`), com até 8 assinaturas (ADR 0013, item 4).
   cancelamento: { conta: 5 }
 }
 

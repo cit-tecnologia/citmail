@@ -865,6 +865,17 @@ async function confirmarCancelamento() {
   });
   // Envio tardio (depois do pagehide ou de outra carga) não altera a tela.
   if (geracao !== geracaoCancelamento) return;
+  if (status === 0) {
+    // Sem resposta (rede ou prazo): a solicitação pode ter sido gravada. Confere pelo GET sem apagar o formulário;
+    // aberta → estado aberto; senão, o aviso de falha abaixo.
+    const lida = await chamarApi('/api/painel/cancelamento', { method: 'GET' });
+    if (geracao !== geracaoCancelamento) return;
+    if (lida.status === 200 && lida.dados?.aberta === true && pintarCancelamentoAberto(lida.dados)) {
+      enviandoCancelamento = false;
+      btn.disabled = false;
+      return;
+    }
+  }
   enviandoCancelamento = false;
   btn.disabled = false;
   const codigo = dados && typeof dados.erro === 'string' ? dados.erro : '';
@@ -878,7 +889,10 @@ async function confirmarCancelamento() {
     location.replace('login.html');
     return;
   }
-  const campos = status === 400 && Array.isArray(dados?.campos) ? dados.campos.filter(c => c === 'motivo' || c === 'comentario') : [];
+  // 400 da regra (`['comentario']`) ou do schema (`[{ campo, mensagem }]`).
+  const campos = status === 400 && Array.isArray(dados?.campos)
+    ? dados.campos.map(c => (typeof c === 'string' ? c : c?.campo)).filter(c => c === 'motivo' || c === 'comentario')
+    : [];
   if (campos.length > 0) {
     etapaCancelamento('form');
     erroCancelamento('motivo', campos.includes('motivo'));

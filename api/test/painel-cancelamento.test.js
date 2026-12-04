@@ -512,7 +512,7 @@ test('CIT-88 CA2: escopos separados: a trava dados não bloqueia o cancelamento,
   assert.equal(await ctx.redis.get(chaveTrava('cancelamento', contaB.clienteId)), 'token-cancelamento');
 });
 
-test('CIT-88 CA2: corrida pelo índice (INSERT sem commit noutra conexão) → 409 cancelamento_ja_solicitado com a existente, assinaturas intactas', TAG, async () => {
+test('CIT-88 CA2: corrida pelo índice (INSERT sem commit noutra conexão) → 409 cancelamento_ja_solicitado com a existente (ou 503 pelo lock_timeout), assinaturas intactas', TAG, async () => {
   await semearServicoA();
   stub.definir(COBRANCAS, { atrasoMs: 100 });
   const outra = await teste.pool.connect();
@@ -523,6 +523,7 @@ test('CIT-88 CA2: corrida pelo índice (INSERT sem commit noutra conexão) → 4
        VALUES ($1, $2, 'CAN-20261201-CCCCCCCC', 'preco', current_date)`,
       [contaA.contaId, contaA.clienteId],
     );
+    const desde = teste.captura.linhas().length;
     const pendente = solicitar(cookieA, { motivo: 'preco' });
     // O POST espera no índice (dentro do `lock_timeout` de 1 s): só então a outra confirma.
     let esperando = false;
@@ -537,17 +538,92 @@ test('CIT-88 CA2: corrida pelo índice (INSERT sem commit noutra conexão) → 4
     assert.ok(esperando, 'o INSERT do POST esperou no índice');
     await outra.query('COMMIT');
     const resposta = await pendente;
-    assert.equal(resposta.statusCode, 409, resposta.body);
-    const corpo = resposta.json();
-    assert.equal(corpo.erro, 'cancelamento_ja_solicitado');
-    assert.equal(corpo.protocolo, 'CAN-20261201-CCCCCCCC');
-    assert.equal(corpo.aberta, true);
+    const codigos = teste.captura.linhas().slice(desde).map((l) => l.codigo);
+    if (resposta.statusCode === 503) {
+      // Commit depois do `lock_timeout` (máquina lenta): aceito só com o 55P03 no log, nunca com o 23505.
+      assert.deepStrictEqual(resposta.json(), { erro: 'cancelamento_indisponivel' });
+      assert.ok(codigos.includes('55P03'), JSON.stringify(codigos));
+    } else {
+      assert.equal(resposta.statusCode, 409, resposta.body);
+      const corpo = resposta.json();
+      assert.equal(corpo.erro, 'cancelamento_ja_solicitado');
+      assert.equal(corpo.protocolo, 'CAN-20261201-CCCCCCCC');
+      assert.equal(corpo.aberta, true);
+      assert.ok(codigos.includes('solicitacao_concorrente'), JSON.stringify(codigos));
+    }
   } finally {
     outra.release();
   }
   assert.equal((await solicitacoes()).length, 1);
   assert.equal((await eventos()).length, 0);
   for (const assinatura of await assinaturas()) assert.equal(assinatura.estado, 'ativa');
+  await semTrava();
+});
+
+test('CIT-88 CA1: 1ª rodada que termina depois do prazo → 503 sem a 2ª rodada (prazo_esgotado), nada gravado', TAG, async () => {
+  await semearServicoA();
+  let segunda = 0;
+  // Adaptador que ignora o abort: a 1ª rodada só volta depois do prazo, sem cobrança em aberto.
+  const asaas = {
+    async proximaCobranca() {
+      await esperar(T_CURTO + 50);
+      return [];
+    },
+    async consultarAssinatura() {
+      segunda += 1;
+      return { proximoVencimento: dia(30) };
+    },
+  };
+  const { app, captura } = appExtra({ asaas, painel: { cancelamentoTimeoutMs: T_CURTO } });
+  await erro(await solicitar(cookieA, { motivo: 'preco' }, { app }), 503, { erro: 'asaas_indisponivel' });
+  assert.equal(segunda, 0);
+  assert.ok(captura.linhas().some((l) => l.codigo === 'prazo_esgotado'));
+  await nadaGravado();
+  await semTrava();
+});
+
+test('CIT-88 CA2: assinatura alterada entre o SELECT e o UPDATE da transação → rowCount diferente, 409 cancelamento_em_andamento, nada gravado', TAG, async () => {
+  await semearServicoA();
+  let alterou = false;
+  // Pool que, antes do INSERT da solicitação, cancela uma assinatura por fora (já depois do SELECT).
+  const pool = {
+    query: (...argumentos) => teste.pool.query(...argumentos),
+    async connect() {
+      const conexao = await teste.pool.connect();
+      const query = conexao.query;
+      const release = conexao.release;
+      conexao.query = async function (texto, ...resto) {
+        if (!alterou && typeof texto === 'string' && texto.includes('INSERT INTO solicitacao_cancelamento')) {
+          alterou = true;
+          await teste.pool.query("UPDATE assinatura SET estado = 'cancelada' WHERE asaas_assinatura_id = 'sub_stub_dominios'");
+        }
+        return query.call(conexao, texto, ...resto);
+      };
+      conexao.release = function (...argumentos) {
+        conexao.query = query;
+        conexao.release = release;
+        return release.apply(conexao, argumentos);
+      };
+      return conexao;
+    },
+  };
+  const captura = criarCapturaDeLog();
+  const app = construirApp(criarConfigTeste(CONFIG), {
+    pool,
+    logStream: captura.stream,
+    asaas: adaptador(),
+    painel: { sessoes: ctx.sessoes, limitador: ctx.limitador, trava: ctx.trava },
+  });
+  extras.push(app);
+  await erro(await solicitar(cookieA, { motivo: 'preco' }, { app }), 409, { erro: 'cancelamento_em_andamento' });
+  assert.equal(alterou, true);
+  assert.ok(captura.linhas().some((l) => l.codigo === 'cas_sem_linha'));
+  assert.equal((await solicitacoes()).length, 0);
+  assert.equal((await eventos()).length, 0);
+  assert.equal((await auditorias()).length, 0);
+  assert.deepEqual((await assinaturas()).map((a) => [a.tipo, a.estado, a.solicitacao_cancelamento_id]), [
+    ['contas', 'ativa', null], ['dominios', 'cancelada', null],
+  ]);
   await semTrava();
 });
 

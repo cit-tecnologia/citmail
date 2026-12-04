@@ -17,16 +17,22 @@ export const MOTIVOS_CANCELAMENTO = [
 export const CANCELAMENTO_TIMEOUT_MS = 8000
 // Uma consulta por assinatura em cada rodada: acima disso, 503 sem chamada.
 export const TETO_ASSINATURAS_CANCELAMENTO = 8
-// Transação de até 8 comandos, cada um com até 1,5 s no servidor (espera por trava em até
-// 1 s) e até 2 s no cliente (`query_timeout` do pool), mais até 2 s para a conexão: pior caso
-// 2 + 8 × 2 = 18 s. TTL da trava = prazo do Asaas + 18 s + 4 s de folga (30 s no padrão).
+// Tudo o que roda sob a trava, no pior caso (cada consulta até 2 s no cliente, `query_timeout`
+// do pool, e cada conexão do pool até 2 s, `connectionTimeoutMillis`):
+// - releitura: 2 consultas pelo pool, cada uma com a sua conexão: 2 × (2 + 2) = 8 s;
+// - transação: até 8 comandos, cada um com até 1,5 s no servidor (espera por trava em até 1 s)
+//   e até 2 s no cliente, mais a conexão: 2 + 8 × 2 = 18 s;
+// - leitura da aberta depois do ROLLBACK, na mesma conexão: 2 s.
+// TTL da trava = prazo do Asaas + 8 + 18 + 2 + 4 s de folga (40 s no padrão).
 const STATEMENT_TIMEOUT_MS = 1500
 const LOCK_TIMEOUT_MS = 1000
+const PIOR_CASO_LEITURA_MS = 8000
 const PIOR_CASO_TRANSACAO_MS = 18000
+const PIOR_CASO_LEITURA_FINAL_MS = 2000
 const FOLGA_TRAVA_MS = 4000
 
 export function travaCancelamentoMs(timeoutMs) {
-  return timeoutMs + PIOR_CASO_TRANSACAO_MS + FOLGA_TRAVA_MS
+  return timeoutMs + PIOR_CASO_LEITURA_MS + PIOR_CASO_TRANSACAO_MS + PIOR_CASO_LEITURA_FINAL_MS + FOLGA_TRAVA_MS
 }
 
 const CROCKFORD = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'
@@ -129,7 +135,7 @@ async function basesNoAsaas({ asaas, elegiveis, timeoutMs, log }) {
   const ids = elegiveis.map((a) => a.asaas_assinatura_id)
   const primeira = await consultarEmParalelo({
     ids,
-    consultar: asaas && ((id, opcoes) => asaas.proximaCobranca(id, opcoes)),
+    consultar: (id, opcoes) => asaas.proximaCobranca(id, opcoes),
     teto: TETO_ASSINATURAS_CANCELAMENTO,
     timeoutMs
   })
@@ -179,7 +185,8 @@ async function gravar({ banco, auditoria, conta, elegiveis, bases, motivo, comen
     )
     if (estado.aberta) {
       await conexao.query('ROLLBACK')
-      const aberta = await lerAberta(banco, conta)
+      // Na mesma conexão: o pool não segura duas por requisição.
+      const aberta = await lerAberta(conexao, conta)
       return aberta ? jaSolicitado(aberta) : emAndamento()
     }
     if (estado.ids.length !== ids.length || estado.ids.some((id, i) => id !== ids[i])) {
@@ -252,10 +259,11 @@ async function gravar({ banco, auditoria, conta, elegiveis, bases, motivo, comen
       }
     }
     // Corrida pelo índice parcial (outra solicitação aberta confirmada antes): 409 com a existente.
-    if (erro?.code === '23505' && erro.constraint === 'solicitacao_cancelamento_aberta_idx') {
+    // Releitura na mesma conexão (com o ROLLBACK feito); conexão em estado incerto → 503.
+    if (erro?.code === '23505' && erro.constraint === 'solicitacao_cancelamento_aberta_idx' && !erroDaConexao) {
       log.warn({ codigo: 'solicitacao_concorrente' }, 'solicitação de cancelamento concorrente')
       try {
-        const aberta = await lerAberta(banco, conta)
+        const aberta = await lerAberta(conexao, conta)
         return aberta ? jaSolicitado(aberta) : emAndamento()
       } catch (erroLeitura) {
         log.error({ codigo: erroLeitura?.code ?? erroLeitura?.name }, 'falha ao ler o cancelamento')
