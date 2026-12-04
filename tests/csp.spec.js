@@ -256,7 +256,7 @@ test.describe('CSP — landing e checkout', { tag: '@CIT-49' }, () => {
 // CIT-70: login e painel só existem por inteiro no modo API (http://localhost:4200, com /api/painel/* mockado por
 // tests/painel-mock.js); no modo local o formulário fica oculto e o painel redireciona para o login.
 // CIT-73: menu sem [data-ir-para]. CIT-86: o menu ganhou Financeiro (a lista vem do mock de /faturas). CIT-87: e Dados cadastrais (GET e POST mockados).
-const SECTION_TITLES_PAINEL = { dashboard: 'Dashboard', financeiro: 'Financeiro', dados: 'Dados cadastrais' };
+const SECTION_TITLES_PAINEL = { dashboard: 'Dashboard', financeiro: 'Financeiro', dados: 'Dados cadastrais', cancelamento: 'Cancelamento' };
 /** Percorre os fluxos do login por clique, exceto o login válido (fica de fora porque zera window.__csp ao
  * navegar — ver CA3 "login + redirecionamento"). Exige o modo API (baseURL = BASE_API). Devolve o estado do mock. */
 async function percorrerLogin(page, estado) {
@@ -316,11 +316,18 @@ async function percorrerPainel(page, testInfo) {
     await expect(page.locator(`#sec-${secao}`)).toHaveClass(/active/);
     await expect(page.locator('#topbarTitle')).toHaveText(SECTION_TITLES_PAINEL[secao]);
   }
-  // CIT-87: a última seção é Dados cadastrais; um envio do formulário (mock 200) também não pode gerar violação
+  // CIT-87: um envio do formulário de Dados cadastrais (mock 200) também não pode gerar violação
+  await irParaSecao(page, 'dados', testInfo);
   await page.locator('#dadosNome').fill('Maria Souza Lima');
   await page.locator('#dadosTelefone').fill('11987654321');
   await page.locator('#dadosSalvar').click();
   await expect(page.locator('#toastWrap .toast', { hasText: 'Dados atualizados.' })).toBeVisible();
+  // CIT-88: a última seção é Cancelamento; as duas etapas e a confirmação (mock 201) também não geram violação
+  await irParaSecao(page, 'cancelamento', testInfo);
+  await page.locator('#cancelamento-motivo').selectOption('preco');
+  await page.locator('#cancelamento-continuar').click();
+  await page.locator('#cancelamento-confirmar').click();
+  await expect(page.locator('#cancelamento-aberto')).toBeVisible();
   return estado;
 }
 
