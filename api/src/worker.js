@@ -3,7 +3,8 @@
 // `WEBHOOK_ASAAS_HABILITADO`, o enfileirador e o handler do webhook do Asaas (CIT-64), e
 // o enfileirador e o handler do e-mail transacional (CIT-65) e o laço das tarefas de
 // domínio (CIT-77), em todos os ambientes; com `PAINEL_HABILITADO`, o consumidor do primeiro
-// acesso e o job do "esqueci a senha" (CIT-71) e o consumidor do e-mail do link (CIT-72).
+// acesso e o job do "esqueci a senha" (CIT-71), o consumidor do e-mail do link (CIT-72) e o
+// do alerta de cancelamento (CIT-88).
 // Sem CORS; o token do Telegram só existe aqui (menor privilégio).
 import { carregarConfigWorker } from './config.js'
 import { criarLogger } from './log.js'
@@ -48,7 +49,8 @@ const conexaoProdutor = criarConexaoProdutor(config.redisUrl)
 const filasPublicador = criarFilas({ conexao: conexaoProdutor, ...opcoesFilas })
 
 // O publicador e os handlers usam o mesmo registro: consumidor sem handler iria a `failed`.
-const consumidores = consumidoresDoAmbiente({ painelHabilitado: config.painelHabilitado })
+// O alerta do cancelamento (CIT-88) enfileira pelas filas do publicador (falha rápida).
+const consumidores = consumidoresDoAmbiente({ painelHabilitado: config.painelHabilitado, filas: filasPublicador })
 const handlersConsumidores = criarHandlersDeConsumidores({ pool, consumidores })
 // "Esqueci a senha" (CIT-71): alerta da última tentativa pelas filas do publicador (falha rápida).
 const handlersSenha = criarHandlersSenha({ pool, filas: filasPublicador, painelHabilitado: config.painelHabilitado })

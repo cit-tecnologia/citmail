@@ -1,12 +1,15 @@
 // Alertas pelo Telegram (ADR 0011): job esgotado (CIT-56), resultado do webhook do
 // Asaas (`tipo: 'webhook'`, CIT-64), e-mail parado (`tipo: 'email_parado'`, CIT-65) e
-// tarefa de domínio (`tipo: 'dominio'`, CIT-77). O texto leva só ids e códigos, nunca dado
-// pessoal (nem o nome do domínio: o detalhe é pela CLI `npm run dominio`).
+// tarefa de domínio (`tipo: 'dominio'`, CIT-77) e cancelamento solicitado (`tipo:
+// 'cancelamento'`, CIT-88). O texto leva só ids e códigos, nunca dado pessoal (nem o nome do
+// domínio: o detalhe é pela CLI `npm run dominio`; nem o motivo ou o comentário do cancelamento).
 // O token vai na URL: nunca entra em log nem no erro lançado (erro novo, sem `cause`,
 // porque a `cause` do `fetch` pode repetir a URL).
 
 const UUID_ESTRITO = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 const CODIGO = /^[a-z][a-z0-9_]{0,47}$/
+const PROTOCOLO = /^CAN-[0-9]{8}-[0-9A-HJKMNP-TV-Z]{8}$/
+const DATA = /^\d{4}-\d{2}-\d{2}$/
 const LIMITE_MS = 10000
 
 export class ErroTelegram extends Error {
@@ -26,6 +29,10 @@ export function codigoSeguro(codigo) {
   return typeof codigo === 'string' && CODIGO.test(codigo) ? codigo : '-'
 }
 
+// Protocolo do cancelamento e data `AAAA-MM-DD` (CIT-88); fora do formato viram `-`.
+const protocoloSeguro = (protocolo) => typeof protocolo === 'string' && PROTOCOLO.test(protocolo) ? protocolo : '-'
+const dataSegura = (data) => typeof data === 'string' && DATA.test(data) ? data : '-'
+
 // Códigos do alerta de tarefa de domínio (CIT-77); outro vira `-`.
 const CODIGOS_DOMINIO = new Set([
   'tarefa_registro', 'tarefa_registro_contas_pendentes', 'lembrete_registro', 'renovacao_paga', 'renovacao_pendente'
@@ -35,12 +42,18 @@ function codigoDominioSeguro(codigo) {
   return CODIGOS_DOMINIO.has(codigo) ? codigo : '-'
 }
 
-// Quatro formatos: `{ jobId, job, pedidoId }` (job esgotado),
+// Cinco formatos: `{ jobId, job, pedidoId }` (job esgotado),
 // `{ tipo: 'webhook', codigo, brutoId, pedidoId }` (webhook do Asaas),
-// `{ tipo: 'email_parado', envioId }` (e-mail pendente há mais de `EMAIL_PARADO_HORAS`) e
-// `{ tipo: 'dominio', codigo, tarefaId, pedidoId }` (tarefa de registro ou renovação),
-// com os ids validados.
+// `{ tipo: 'email_parado', envioId }` (e-mail pendente há mais de `EMAIL_PARADO_HORAS`),
+// `{ tipo: 'dominio', codigo, tarefaId, pedidoId }` (tarefa de registro ou renovação) e
+// `{ tipo: 'cancelamento', solicitacaoId, contaId, protocolo, encerraEm }` (cancelamento
+// solicitado pelo titular), com os ids validados.
 export function montarTextoAlerta(dados = {}) {
+  if (dados.tipo === 'cancelamento') {
+    return `Cancelamento solicitado: protocolo=${protocoloSeguro(dados.protocolo)} ` +
+      `solicitacao=${pedidoSeguro(dados.solicitacaoId)} conta=${pedidoSeguro(dados.contaId)} ` +
+      `encerra=${dataSegura(dados.encerraEm)}`
+  }
   if (dados.tipo === 'dominio') {
     return `Domínio: codigo=${codigoDominioSeguro(dados.codigo)} tarefa=${pedidoSeguro(dados.tarefaId)} ` +
       `pedido=${pedidoSeguro(dados.pedidoId)}`
@@ -58,6 +71,15 @@ export function montarTextoAlerta(dados = {}) {
 
 // Campos do log sem Telegram, com os mesmos ids validados do texto.
 function camposDoLog(dados) {
+  if (dados.tipo === 'cancelamento') {
+    return {
+      tipo: 'cancelamento',
+      protocolo: protocoloSeguro(dados.protocolo),
+      solicitacao: pedidoSeguro(dados.solicitacaoId),
+      conta: pedidoSeguro(dados.contaId),
+      encerra: dataSegura(dados.encerraEm)
+    }
+  }
   if (dados.tipo === 'dominio') {
     return {
       tipo: 'dominio',
@@ -81,7 +103,7 @@ function camposDoLog(dados) {
 }
 
 /**
- * Devolve `enviarAlerta(dados)`, com `dados` num dos quatro formatos de `montarTextoAlerta`.
+ * Devolve `enviarAlerta(dados)`, com `dados` num dos cinco formatos de `montarTextoAlerta`.
  * Sem token ou chat id (só fora de produção; o worker exige os dois em produção), o
  * alerta sai só no log.
  * Erro de rede ou status não 2xx: `warn` só com o nome do erro ou o status e lança

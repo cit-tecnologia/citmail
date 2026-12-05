@@ -114,7 +114,9 @@ export function criarWorkers({
             ? { envioId: pedidoSeguro(job.data?.envioId) }
             : job.data?.tipo === 'dominio'
               ? { tarefaId: pedidoSeguro(job.data?.tarefaId), pedidoId: pedidoSeguro(job.data?.pedidoId) }
-              : { jobId: job.data?.jobId }
+              : job.data?.tipo === 'cancelamento'
+                ? { solicitacaoId: pedidoSeguro(job.data?.solicitacaoId) }
+                : { jobId: job.data?.jobId }
         log.error(ids, 'alerta falhou')
       }
     } catch (err) {

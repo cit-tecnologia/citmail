@@ -24,7 +24,11 @@ export const LIMITES = {
   faturas: { conta: 15 },
   // CIT-87: alterações dos dados cadastrais por conta da sessão. Cada uma faz até 2 chamadas
   // ao Asaas (GET e PUT do cliente) (ADR 0013, item 4).
-  dados: { conta: 10 }
+  dados: { conta: 10 },
+  // CIT-88: solicitações de cancelamento por conta da sessão. Cada uma faz até 24 chamadas ao
+  // Asaas: 8 × 2 na 1ª rodada (OVERDUE e PENDING por assinatura) + 8 × 1 na 2ª (`GET
+  // /subscriptions/{id}`), com até 8 assinaturas (ADR 0013, item 4).
+  cancelamento: { conta: 5 }
 }
 
 // KEYS: chaves em ordem; ARGV: o limite de cada chave e, por último, a janela em ms. Para
@@ -148,7 +152,7 @@ export async function consumirNaRota({ limitador, request, reply, rota, email })
 }
 
 /**
- * Consome a vaga da conta da sessão na `rota` (resumo, faturas e dados do painel). Limitador
+ * Consome a vaga da conta da sessão na `rota` (resumo, faturas, dados e cancelamento do painel). Limitador
  * ausente ou fora → 503 `sessao_indisponivel` (fail closed; erro com log só do código);
  * estouro → 429 e log `warn`. Devolve null quando já respondeu; senão o resultado de
  * `consumir`.

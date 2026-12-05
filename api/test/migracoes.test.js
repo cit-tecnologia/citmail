@@ -80,8 +80,9 @@ test('CIT-69 CA2: a migração do token cria token_hash nulável, único, com CH
   );
   assert.equal(tem, true, 'o papel da aplicação grava o hash');
 
-  // As 5 últimas: dados cadastrais (CIT-87), solicitação de senha (CIT-71), tarefa de domínio, envio de e-mail e o token.
-  await aplicarMigracoes(url, 'down', 5);
+  // As 6 últimas: solicitação de cancelamento (CIT-88), dados cadastrais (CIT-87), solicitação de senha (CIT-71),
+  // tarefa de domínio, envio de e-mail e o token.
+  await aplicarMigracoes(url, 'down', 6);
   assert.equal((await consultar(url, COLUNA_TOKEN)).length, 0, 'o down remove token_hash');
 
   await aplicarMigracoes(url, 'up', Infinity);
@@ -108,8 +109,8 @@ test('CIT-71 CA9: down da solicitação de senha com linha → P0001; vazio, des
       [contaId],
     );
 
-    // Os dados cadastrais (CIT-87) vêm depois e descem sem guarda.
-    await aplicarMigracoes(url, 'down', 1);
+    // A solicitação de cancelamento (CIT-88), vazia, e os dados cadastrais (CIT-87) vêm depois e descem.
+    await aplicarMigracoes(url, 'down', 2);
     await assert.rejects(aplicarMigracoes(url, 'down', 1), (erro) => erro.code === 'P0001' || /down recusado/.test(erro.message));
     assert.equal((await cliente.query("SELECT to_regclass('solicitacao_senha') AS t")).rows[0].t, 'solicitacao_senha');
 
@@ -127,4 +128,73 @@ test('CIT-71 CA9: down da solicitação de senha com linha → P0001; vazio, des
   assert.equal(tem, false, 'o down revoga o UPDATE da senha');
   await aplicarMigracoes(url, 'up', Infinity);
   assert.equal((await consultar(url, "SELECT to_regclass('solicitacao_senha') AS t"))[0].t, 'solicitacao_senha');
+});
+
+test('CIT-88 CA6: grants do cancelamento; down com solicitação → P0001; vazio, desce (colunas, FK, tabela e ação somem) e sobe de novo', { tag: '@CIT-88' }, async (t) => {
+  const { nomeBanco, url } = await criarBancoTemporario();
+  t.after(() => removerBancoTemporario(nomeBanco));
+  await aplicarMigracoes(url, 'up', Infinity);
+  const papel = `${nomeBanco}_aplicacao`;
+  const privilegio = async (tabela, coluna, tipo) => (await consultar(
+    url, 'SELECT has_column_privilege($1, $2, $3, $4) AS tem', [papel, tabela, coluna, tipo],
+  ))[0].tem;
+
+  for (const coluna of ['estado', 'solicitacao_cancelamento_id', 'encerra_em']) {
+    assert.equal(await privilegio('assinatura', coluna, 'UPDATE'), true, `UPDATE assinatura.${coluna}`);
+  }
+  assert.equal(await privilegio('assinatura', 'valor_centavos', 'UPDATE'), false);
+  const colunas = (await consultar(
+    url, "SELECT column_name FROM information_schema.columns WHERE table_name = 'solicitacao_cancelamento'",
+  )).map((c) => c.column_name);
+  assert.equal(colunas.length, 9);
+  const inseriveis = ['conta_titular_id', 'cliente_id', 'protocolo', 'motivo', 'comentario', 'encerra_em'];
+  for (const coluna of colunas) {
+    assert.equal(await privilegio('solicitacao_cancelamento', coluna, 'UPDATE'), false, `UPDATE ${coluna}`);
+    assert.equal(await privilegio('solicitacao_cancelamento', coluna, 'SELECT'), true, `SELECT ${coluna}`);
+    assert.equal(await privilegio('solicitacao_cancelamento', coluna, 'INSERT'), inseriveis.includes(coluna), `INSERT ${coluna}`);
+  }
+  const [{ apaga }] = await consultar(url, 'SELECT has_table_privilege($1, $2, $3) AS apaga', [papel, 'solicitacao_cancelamento', 'DELETE']);
+  assert.equal(apaga, false);
+
+  const cliente = new Client({ connectionString: url });
+  await cliente.connect();
+  try {
+    const { rows: [{ id: clienteId }] } = await cliente.query(
+      `INSERT INTO cliente (tipo_pessoa, documento, nome, email, telefone)
+       VALUES ('fisica', '30000000988', 'Titular Ficticio', 'titular@exemplo.com.br', '11999990000') RETURNING id`,
+    );
+    const { rows: [{ id: contaId }] } = await cliente.query(
+      "INSERT INTO conta_titular (cliente_id, email) VALUES ($1, 'titular@exemplo.com.br') RETURNING id", [clienteId],
+    );
+    await cliente.query(
+      `INSERT INTO solicitacao_cancelamento (conta_titular_id, cliente_id, protocolo, motivo, encerra_em)
+       VALUES ($1, $2, 'CAN-20261201-7K3M9QX2', 'preco', current_date)`,
+      [contaId, clienteId],
+    );
+    await assert.rejects(aplicarMigracoes(url, 'down', 1), (erro) => erro.code === 'P0001' || /down recusado/.test(erro.message));
+    assert.equal((await cliente.query("SELECT to_regclass('solicitacao_cancelamento') AS t")).rows[0].t, 'solicitacao_cancelamento');
+    await cliente.query('DELETE FROM solicitacao_cancelamento');
+  } finally {
+    await cliente.end();
+  }
+
+  await aplicarMigracoes(url, 'down', 1);
+  assert.equal((await consultar(url, "SELECT to_regclass('solicitacao_cancelamento') AS t"))[0].t, null);
+  assert.equal((await consultar(
+    url,
+    `SELECT column_name FROM information_schema.columns
+      WHERE table_name = 'assinatura' AND column_name IN ('solicitacao_cancelamento_id', 'encerra_em')`,
+  )).length, 0);
+  assert.equal((await consultar(
+    url, "SELECT 1 FROM pg_constraint WHERE conname IN ('assinatura_solicitacao_cancelamento_fk', 'assinatura_cancelamento_check')",
+  )).length, 0);
+  const [{ definicao }] = await consultar(
+    url, "SELECT pg_get_constraintdef(oid) AS definicao FROM pg_constraint WHERE conname = 'auditoria_acao_check'",
+  );
+  assert.ok(!definicao.includes('cancelamento_solicitado'));
+  assert.equal(await privilegio('assinatura', 'estado', 'UPDATE'), false, 'o down revoga o UPDATE do estado');
+
+  await aplicarMigracoes(url, 'up', Infinity);
+  assert.equal((await consultar(url, "SELECT to_regclass('solicitacao_cancelamento') AS t"))[0].t, 'solicitacao_cancelamento');
+  assert.equal(await privilegio('assinatura', 'estado', 'UPDATE'), true);
 });

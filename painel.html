@@ -9,7 +9,7 @@
   <link rel="apple-touch-icon" sizes="180x180" href="assets/brand/apple-touch-icon.png" />
   <link rel="stylesheet" href="assets/fonts.css" />
   <link rel="stylesheet" href="assets/tokens.css" />
-  <link rel="stylesheet" href="assets/painel.css?v=5" />
+  <link rel="stylesheet" href="assets/painel.css?v=7" />
 </head>
 <body class="sessao-pendente">
 
@@ -34,6 +34,9 @@
     </a>
     <a class="nav-item" data-section="dados">
       <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#user"></use></svg> Dados cadastrais
+    </a>
+    <a class="nav-item" data-section="cancelamento">
+      <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#circle-x"></use></svg> Cancelamento
     </a>
   </nav>
 
@@ -187,6 +190,72 @@
       </div>
     </section>
 
+    <!-- ===================== CANCELAMENTO (CIT-88) ===================== -->
+    <section class="section" id="sec-cancelamento">
+      <h1 class="sr-only">Cancelamento</h1>
+      <p class="cancelamento-nota" id="cancelamento-carregando" role="status" hidden>Carregando…</p>
+      <div class="alert alert-error" id="cancelamento-indisponivel" role="alert" hidden>
+        <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#circle-x"></use></svg>
+        <span class="alerta-corpo">
+          <span id="cancelamento-erro-msg">Não foi possível consultar o cancelamento agora.</span>
+          <button type="button" class="btn btn-primary" id="cancelamento-tentar"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#refresh-cw"></use></svg> Tentar novamente</button>
+        </span>
+      </div>
+      <div class="alert alert-blue" id="cancelamento-aviso" role="status" hidden>
+        <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#info"></use></svg>
+        <span class="alerta-corpo">
+          <span id="cancelamento-aviso-texto"></span>
+          <a id="cancelamento-aviso-suporte" href="mailto:comercial@citmail.com.br" hidden>comercial@citmail.com.br</a>
+        </span>
+      </div>
+      <div class="cancelamento-card" id="cancelamento-conteudo" hidden>
+        <form class="cancelamento-etapa" id="cancelamento-form" novalidate>
+          <h2 class="cancelamento-titulo">Solicitar o cancelamento</h2>
+          <p class="cancelamento-texto">Seu serviço segue ativo até o fim do ciclo pago. Conte o motivo para continuar.</p>
+          <div class="cancelamento-campo">
+            <label for="cancelamento-motivo">Motivo</label>
+            <select id="cancelamento-motivo" name="motivo" aria-describedby="err-cancelamento-motivo">
+              <option value="">Selecione</option>
+              <option value="preco">Preço</option>
+              <option value="outro_provedor">Mudança para outro provedor</option>
+              <option value="encerrou_atividade">Encerramento da atividade</option>
+              <option value="insatisfacao">Insatisfação com o serviço</option>
+              <option value="problema_tecnico">Problema técnico</option>
+              <option value="outro">Outro motivo</option>
+            </select>
+            <p class="cancelamento-erro" id="err-cancelamento-motivo" hidden>Selecione o motivo.</p>
+          </div>
+          <div class="cancelamento-campo">
+            <label for="cancelamento-comentario">Comentário <span class="cancelamento-dica">(obrigatório em “Outro motivo”)</span></label>
+            <textarea id="cancelamento-comentario" name="comentario" rows="4" maxlength="500" aria-describedby="cancelamento-contador err-cancelamento-comentario"></textarea>
+            <p class="cancelamento-contador" id="cancelamento-contador">0/500</p>
+            <p class="cancelamento-erro" id="err-cancelamento-comentario" hidden>Conte o motivo em poucas palavras.</p>
+          </div>
+          <div class="cancelamento-acoes">
+            <button type="submit" class="btn btn-primary cancelamento-botao" id="cancelamento-continuar">Continuar</button>
+          </div>
+        </form>
+
+        <div class="cancelamento-etapa" id="cancelamento-confirmacao" hidden>
+          <h2 class="cancelamento-titulo" id="cancelamento-confirmacao-titulo" tabindex="-1">Confirme o cancelamento</h2>
+          <p class="cancelamento-texto">Motivo: <strong id="cancelamento-resumo-motivo"></strong></p>
+          <p class="cancelamento-texto">Seu serviço segue ativo até o fim do ciclo pago; a data aparece depois da confirmação.</p>
+          <div class="cancelamento-acoes">
+            <button type="button" class="btn cancelamento-botao cancelamento-voltar" id="cancelamento-voltar">Voltar</button>
+            <button type="button" class="btn btn-primary cancelamento-botao" id="cancelamento-confirmar">Confirmar o cancelamento</button>
+          </div>
+        </div>
+
+        <div class="cancelamento-etapa" id="cancelamento-aberto" hidden>
+          <h2 class="cancelamento-titulo"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#circle-check"></use></svg> Cancelamento solicitado</h2>
+          <p class="cancelamento-texto">Protocolo: <strong class="cancelamento-protocolo" id="cancelamento-protocolo"></strong></p>
+          <p class="cancelamento-texto">Recebemos sua solicitação: seu serviço segue ativo até <strong id="cancelamento-encerra-em"></strong>.</p>
+          <p class="cancelamento-texto" id="cancelamento-dominios" hidden></p>
+          <p class="cancelamento-nota-final">Para desistir, fale com o suporte: <a href="mailto:comercial@citmail.com.br">comercial@citmail.com.br</a>.</p>
+        </div>
+      </div>
+    </section>
+
   </main>
 </div>
 
@@ -204,6 +273,6 @@
 <!-- TOAST CONTAINER -->
 <div class="toast-wrap" id="toastWrap"></div>
 
-<script src="assets/painel.js?v=10"></script>
+<script src="assets/painel.js?v=12"></script>
 </body>
 </html>

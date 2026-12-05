@@ -5,7 +5,7 @@
 export const ACOES = Object.freeze([
   'login', 'login_falhou', 'conta_bloqueada', 'caixa_criada', 'caixa_excluida', 'senha_trocada',
   'cadastro_alterado', 'assinatura_cancelada', 'dados_excluidos', 'conta_suspensa', 'conta_reativada',
-  'dominio_registrado_manualmente', 'dados_titular_consultados'
+  'dominio_registrado_manualmente', 'dados_titular_consultados', 'cancelamento_solicitado'
 ])
 
 export const AUTORES = Object.freeze(['cliente', 'sistema', 'equipe'])
@@ -27,6 +27,8 @@ export const CHAVES_PROIBIDAS = Object.freeze([
   'cityname', 'additionalemails', 'municipalinscription', 'stateinscription', 'creditcard', 'creditcardtoken',
   // E-mail transacional (CIT-65).
   'to', 'from', 'replyto', 'destinatario', 'variaveis', 'html', 'text', 'subject', 'assunto', 'pass', 'smtpsenha',
+  // Cancelamento pelo painel (CIT-88): texto livre do titular.
+  'comentario',
   'ip', 'ip_origem', 'iporigem', 'ipcliente', 'ip_cliente', 'remoteaddress', 'remote_addr', 'x-forwarded-for',
   'xforwardedfor', 'forwarded', 'x-real-ip', 'ipaceite', 'ip_aceite'
 ])

@@ -37,6 +37,11 @@ export const CONTRA_SITE_PUBLICADO = !!process.env.CITMAIL_BASE_URL;
  * @property {number|'abort'} salvarDados  CIT-87: resposta de POST /api/painel/dados (200 devolve `corpoSalvar` ou, sem ele, o corpo enviado sobre `corpoDados`)
  * @property {any} [corpoSalvar]       CIT-87: corpo do POST (200 ou erro); omitido = corpo padrão do status
  * @property {number} [atrasoSalvar]   CIT-87: atraso (ms) da resposta de POST /dados (lido na chegada do pedido)
+ * @property {number|'abort'} cancelamento  CIT-88: resposta de GET /api/painel/cancelamento (padrão 200 com `corpoCancelamento`)
+ * @property {any} corpoCancelamento   CIT-88: corpo do 200 de GET /cancelamento (padrão: `{ aberta: false }`)
+ * @property {number} [atrasoCancelamento]  CIT-88: atraso (ms) das respostas de GET e POST /cancelamento (lido na chegada do pedido)
+ * @property {number|'abort'} solicitarCancelamento  CIT-88: resposta de POST /api/painel/cancelamento (padrão 201 com `corpoSolicitar`)
+ * @property {any} [corpoSolicitar]    CIT-88: corpo do POST (201 ou erro); omitido = `CANCELAMENTO_CRIADO` ou o corpo padrão do status
  * @property {{ rota: string, metodo: string, corpo: any }[]} reqs  requisições recebidas, em ordem
  */
 
@@ -49,6 +54,8 @@ const CORPO_ERRO = {
   faturas: { 401: { erro: 'sem_sessao' }, 503: { erro: 'faturas_indisponiveis' } },
   dados: { 401: { erro: 'sem_sessao' }, 503: { erro: 'dados_indisponiveis' } },
   salvarDados: { 400: { erro: 'dados_invalidos', campos: ['telefone'] }, 401: { erro: 'sem_sessao' }, 403: { erro: 'origem_recusada' }, 409: { erro: 'cadastro_em_conferencia' }, 503: { erro: 'asaas_indisponivel' } },
+  cancelamento: { 401: { erro: 'sem_sessao' }, 503: { erro: 'cancelamento_indisponivel' } },
+  solicitarCancelamento: { 400: { erro: 'dados_invalidos', campos: ['comentario'] }, 401: { erro: 'sem_sessao' }, 403: { erro: 'origem_recusada' }, 409: { erro: 'cancelamento_em_andamento' }, 503: { erro: 'asaas_indisponivel' } },
   validar: { 400: { erro: 'requisicao_invalida' }, 403: { erro: 'origem_recusada' }, 410: { erro: 'link_invalido' }, 503: { erro: 'sessao_indisponivel' } },
   definir: { 400: { erro: 'senha_fora_da_politica' }, 403: { erro: 'origem_recusada' }, 410: { erro: 'link_invalido' }, 503: { erro: 'sessao_indisponivel' } },
 };
@@ -78,6 +85,12 @@ export const DADOS_PADRAO = { nome: 'Maria da Silva', telefone: '1133334444', em
 /** CIT-87: titular PJ (CNPJ inteiro). */
 export const DADOS_PJ = { nome: 'CIT Tecnologia Ltda.', telefone: '11987654321', email: 'titular@exemplo.com.br', documento: '11.222.333/0001-81', tipo_pessoa: 'juridica' };
 
+/** CIT-88: corpo padrão do 201 de POST /api/painel/cancelamento (contas e domínios). */
+export const CANCELAMENTO_CRIADO = { protocolo: 'CAN-20261201-ABCD1234', encerra_em: '2026-12-09', dominios_encerra_em: '2027-11-15' };
+
+/** CIT-88: corpo de GET /cancelamento e do 409 cancelamento_ja_solicitado (solicitação aberta). */
+export const CANCELAMENTO_ABERTO = { aberta: true, ...CANCELAMENTO_CRIADO, solicitado_em: '2026-12-01T13:00:00.000Z', motivo: 'preco' };
+
 /**
  * @param {any} route @param {number|'abort'} status @param {any} [corpo]
  * @param {Pick<EstadoPainel, 'esperaSegundos'|'corpo429'>} [limite] CIT-78: dados do 429 (só usados com status 429)
@@ -104,7 +117,7 @@ function responder(route, status, corpo, limite) {
  */
 export async function mockarPainel(page, inicial = {}) {
   /** @type {EstadoPainel} */
-  const estado = { sessao: 401, login: 401, logout: 204, esqueci: 202, validar: 200, definir: 204, tipo: 'primeiro_acesso', email: EMAIL, esperaSegundos: 840, resumo: 200, corpoResumo: RESUMO_PADRAO, faturas: 200, corpoFaturas: FATURAS_PADRAO, dados: 200, corpoDados: DADOS_PADRAO, salvarDados: 200, reqs: [], ...inicial };
+  const estado = { sessao: 401, login: 401, logout: 204, esqueci: 202, validar: 200, definir: 204, tipo: 'primeiro_acesso', email: EMAIL, esperaSegundos: 840, resumo: 200, corpoResumo: RESUMO_PADRAO, faturas: 200, corpoFaturas: FATURAS_PADRAO, dados: 200, corpoDados: DADOS_PADRAO, salvarDados: 200, cancelamento: 200, corpoCancelamento: { aberta: false }, solicitarCancelamento: 201, reqs: [], ...inicial };
   // CIT-78: 429 em qualquer rota (login, esqueci, validar, definir); corpo e espera vêm do estado, lidos na hora da resposta
   const resp = (route, status, corpo) => responder(route, status, corpo, estado);
   const registrar = (rota, req) => {
@@ -154,6 +167,22 @@ export async function mockarPainel(page, inicial = {}) {
     if (status === 200) return resp(route, 200, corpo);
     return resp(route, status, CORPO_ERRO.dados[/** @type {number} */ (status)]);
   });
+  // CIT-88: GET e POST na mesma rota; o POST fica em estado.reqs como 'cancelamento:post' (corpo enviado)
+  await page.route('**/api/painel/cancelamento', async route => {
+    const req = route.request();
+    if (req.method() === 'POST') {
+      registrar('cancelamento:post', req);
+      const { solicitarCancelamento: status, corpoSolicitar, atrasoCancelamento: atraso } = estado;
+      if (atraso) await new Promise(resolve => setTimeout(resolve, atraso));
+      if (status === 201) return resp(route, 201, corpoSolicitar ?? CANCELAMENTO_CRIADO);
+      return resp(route, status, corpoSolicitar ?? CORPO_ERRO.solicitarCancelamento[/** @type {number} */ (status)]);
+    }
+    registrar('cancelamento', req);
+    const { cancelamento: status, corpoCancelamento: corpo, atrasoCancelamento: atraso } = estado;
+    if (atraso) await new Promise(resolve => setTimeout(resolve, atraso));
+    if (status === 200) return resp(route, 200, corpo);
+    return resp(route, status, CORPO_ERRO.cancelamento[/** @type {number} */ (status)]);
+  });
   await page.route('**/api/painel/login', route => {
     registrar('login', route.request());
     if (estado.login === 204) estado.sessao = 200;
@@ -181,7 +210,7 @@ export async function mockarPainel(page, inicial = {}) {
   return estado;
 }
 
-/** Quantas vezes a rota foi chamada. @param {EstadoPainel} estado @param {'sessao'|'resumo'|'faturas'|'dados'|'dados:post'|'login'|'logout'|'esqueci'|'validar'|'definir'} rota */
+/** Quantas vezes a rota foi chamada. @param {EstadoPainel} estado @param {'sessao'|'resumo'|'faturas'|'dados'|'dados:post'|'cancelamento'|'cancelamento:post'|'login'|'logout'|'esqueci'|'validar'|'definir'} rota */
 export const chamadas = (estado, rota) => estado.reqs.filter(r => r.rota === rota).length;
 
 /**
@@ -191,7 +220,7 @@ export const chamadas = (estado, rota) => estado.reqs.filter(r => r.rota === rot
  */
 export function descartarPainel(erros) {
   for (let i = erros.length - 1; i >= 0; i--) {
-    if (/\/api\/painel\/(sessao|resumo|faturas|dados|login|logout|senha\/(esqueci|validar|definir))$/.test(erros[i].split(' ').slice(1).join(' '))) erros.splice(i, 1);
+    if (/\/api\/painel\/(sessao|resumo|faturas|dados|cancelamento|login|logout|senha\/(esqueci|validar|definir))$/.test(erros[i].split(' ').slice(1).join(' '))) erros.splice(i, 1);
   }
 }
 

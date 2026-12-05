@@ -23,7 +23,9 @@ export const camposSensiveis = [
   // de outro contexto (ex.: `from`/`to` de um intervalo) também saem mascarados (ADR 0010).
   'to', 'from', 'replyTo', 'destinatario', 'variaveis', 'html', 'text', 'subject', 'assunto',
   // Senha do SMTP: `pass` no `auth` do `nodemailer` e `smtpSenha` na configuração do worker.
-  'pass', 'smtpSenha'
+  'pass', 'smtpSenha',
+  // Comentário livre da solicitação de cancelamento (CIT-88): só na tabela.
+  'comentario'
 ]
 
 export const caminhosMascarados = [

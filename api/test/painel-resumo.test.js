@@ -338,9 +338,6 @@ for (const [rotulo, semear] of [
   ['sem pedido', async () => {}],
   ['só pedido cancelado', () => semearA({ estado: 'cancelado' })],
   ['só pedido aguardando_pagamento', () => semearA({ estado: 'aguardando_pagamento' })],
-  ['assinatura contas em cancelamento_solicitado', () => semearA({
-    assinaturas: [{ ...ASSINATURAS_A[0], estado: 'cancelamento_solicitado' }, ASSINATURAS_A[1]],
-  })],
 ]) {
   test(`CIT-73 CA2: ${rotulo} → sem_servico, sem chamar o Asaas`, TAG, async () => {
     await semear();
@@ -351,6 +348,16 @@ for (const [rotulo, semear] of [
     assert.equal(stub.chamadas.length, 0);
   });
 }
+
+// CIT-88 CA5: com cancelamento solicitado, o serviço segue até o fim do ciclo pago.
+test('CIT-88 CA5: assinatura contas em cancelamento_solicitado → ativa, contas somadas e a próxima fatura', { tag: '@CIT-88' }, async () => {
+  await semearA({
+    assinaturas: [{ ...ASSINATURAS_A[0], estado: 'cancelamento_solicitado' }, ASSINATURAS_A[1]],
+  });
+  cobrancasA();
+  assert.deepStrictEqual(await resumoOk(cookieA), CORPO_A);
+  assert.deepEqual(idsConsultados(), ['sub_stub_a_contas', 'sub_stub_a_dominios']);
+});
 
 test('CIT-73 CA2: conta passada a suspensa com sessão aberta → 401 sem_sessao', TAG, async () => {
   const email = `suspensa-${contadorEmails++}@exemplo.com.br`;

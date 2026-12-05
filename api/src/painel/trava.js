@@ -1,8 +1,12 @@
-// Trava por cliente da alteração de dados cadastrais do painel (CIT-87, ADR 0008): uma
-// alteração por vez, sem transação aberta durante o Asaas (ADR 0014, decisão 5). Chave
-// `<prefixo>:trava:dados:<clienteId>` (fora de `limite:*`), `SET NX PX` com token aleatório;
-// a liberação só apaga a chave se o valor for o token de quem a adquiriu.
+// Trava por cliente das escritas do painel que passam pelo Asaas (ADR 0008): uma por vez em
+// cada escopo, sem transação aberta durante o Asaas (ADR 0014, decisão 5). Escopos: `dados`
+// (alteração dos dados cadastrais, CIT-87; o padrão) e `cancelamento` (solicitação de
+// cancelamento, CIT-88), independentes. Chave `<prefixo>:trava:<escopo>:<clienteId>` (fora de
+// `limite:*`), `SET NX PX` com token aleatório; a liberação só apaga a chave se o valor for o
+// token de quem a adquiriu.
 import { randomBytes } from 'node:crypto'
+
+const ESCOPOS = new Set(['dados', 'cancelamento'])
 
 // KEYS[1]: a chave da trava; ARGV[1]: o token. 1 se apagou, 0 se a trava é de outro (ou venceu).
 const SCRIPT_LIBERAR = `
@@ -13,25 +17,30 @@ return 0
 `
 
 /**
- * `adquirir(clienteId, ttlMs)` → token (texto) ou null se a trava já está ocupada.
- * `liberar(clienteId, token)` → true se apagou a própria trava. Erro do Redis propaga.
+ * `adquirir(clienteId, ttlMs, escopo = 'dados')` → token (texto) ou null se a trava já está
+ * ocupada. `liberar(clienteId, token, escopo = 'dados')` → true se apagou a própria trava.
+ * Escopo fora de `dados` e `cancelamento` → TypeError. Erro do Redis propaga.
  */
 export function criarTrava({ redis, prefixo }) {
-  const chave = (clienteId) => `${prefixo}:trava:dados:${clienteId}`
+  function chave(clienteId, escopo) {
+    if (!ESCOPOS.has(escopo)) throw new TypeError('trava: escopo inválido')
+    return `${prefixo}:trava:${escopo}:${clienteId}`
+  }
 
   return {
     pronto() {
       return redis.status === 'ready'
     },
 
-    async adquirir(clienteId, ttlMs) {
+    async adquirir(clienteId, ttlMs, escopo = 'dados') {
+      const alvo = chave(clienteId, escopo)
       const token = randomBytes(16).toString('hex')
-      const resposta = await redis.set(chave(clienteId), token, 'PX', ttlMs, 'NX')
+      const resposta = await redis.set(alvo, token, 'PX', ttlMs, 'NX')
       return resposta === 'OK' ? token : null
     },
 
-    async liberar(clienteId, token) {
-      return (await redis.eval(SCRIPT_LIBERAR, 1, chave(clienteId), token)) === 1
+    async liberar(clienteId, token, escopo = 'dados') {
+      return (await redis.eval(SCRIPT_LIBERAR, 1, chave(clienteId, escopo), token)) === 1
     }
   }
 }
