@@ -25,6 +25,7 @@ function selectDomainOpt(choice) {
   document.getElementById('step2Error').style.display = 'none';
   limparErroDominio('fDomNew', 'err-dom-new');
   limparErroDominio('fDomExist', 'err-dom-exist');
+  esquecerConsultaDominio();
   if (choice === 'new-br') document.getElementById('domNewTld').textContent = '.com.br';
   agendarOrcamento();
 }
@@ -38,6 +39,7 @@ function limparErroDominio(campoId, erroId) {
 
 function onDomNewInput() {
   limparErroDominio('fDomNew', 'err-dom-new');
+  esquecerConsultaDominio();
 }
 
 function onDomExistInput() {
@@ -91,10 +93,101 @@ function validarDominioPrincipal() {
   return null;
 }
 
-function goStep2Next() {
+async function goStep2Next() {
   const invalido = validarDominioPrincipal();
   if (invalido) { invalido.focus(); return; }
+  const origem = origemApi();
+  // Só o .com.br novo no modo API consulta a disponibilidade; o resto (e o modo local) segue direto.
+  if (domainChoice !== 'new-br' || !origem) { goStep(3); return; }
+  const nome = document.getElementById('fDomNew').value;   // já normalizado pela validação
+  if (resultadoDominio && resultadoDominio.nome === nome) { aplicarSituacaoDominio(nome, resultadoDominio.situacao); return; }
+  invalidarConsultaDominio();
+  const seq = ++seqDominio;
+  const controlador = new AbortController();
+  controladorDominio = controlador;
+  const btn = document.getElementById('btnStep2Next');
+  btn.disabled = true;
+  mostrarStatusDominio('Verificando disponibilidade…', false);
+  // setTimeout + abort (e não AbortSignal.timeout) para o page.clock dos testes controlar o prazo.
+  const prazo = setTimeout(() => controlador.abort(), DOMINIO_TIMEOUT_MS);
+  let situacao = null;
+  try {
+    const r = await fetch(`${origem}/api/dominios/disponibilidade?nome=${encodeURIComponent(nome)}`, {
+      credentials: 'omit',
+      signal: controlador.signal,
+    });
+    if (r.status === 200) {
+      const d = await r.json().catch(() => null);
+      if (d && d.dominio === `${nome}.com.br` && SITUACOES_DOMINIO.includes(d.situacao)) situacao = d.situacao;
+    }
+  } catch {
+    situacao = null;
+  } finally {
+    clearTimeout(prazo);
+  }
+  // Resposta antiga (nome editado, opção trocada) ou o cliente saiu do passo 2 durante a consulta: ignora.
+  if (seq !== seqDominio || currentStep !== 2) return;
+  controladorDominio = null;
+  btn.disabled = false;
+  if (situacao === 'ocupado' || situacao === 'disponivel') resultadoDominio = { nome, situacao };
+  aplicarSituacaoDominio(nome, situacao);
+}
+
+/* ---- DISPONIBILIDADE DO DOMÍNIO NOVO (GET /api/dominios/disponibilidade) — só no modo API ---- */
+const DOMINIO_TIMEOUT_MS = 8000;
+const SITUACOES_DOMINIO = ['disponivel', 'ocupado', 'indisponivel'];
+let seqDominio = 0;                 // só a resposta da consulta mais recente vale
+let controladorDominio = null;      // AbortController da consulta em voo
+let resultadoDominio = null;        // { nome, situacao: 'ocupado' | 'disponivel' } da última consulta concluída
+
+// Ocupado: fica no passo 2 com a opção de usar o domínio como existente. Disponível ou sem resposta conclusiva
+// (indisponível, 429, 503, rede, prazo): avança; o #avisoDominioNovo já diz que a equipe confirma o registro.
+function aplicarSituacaoDominio(nome, situacao) {
+  if (situacao === 'ocupado') { mostrarStatusDominio(`${nome}.com.br já está registrado.`, true); return; }
+  ocultarStatusDominio();
   goStep(3);
+}
+
+function mostrarStatusDominio(texto, ocupado) {
+  const st = document.getElementById('dominioStatus');
+  document.getElementById('dominioStatusTexto').textContent = texto;
+  st.classList.toggle('alert-box', ocupado);
+  st.classList.toggle('alert-warn', ocupado);
+  document.getElementById('usarExistenteBtn').classList.toggle('is-hidden', !ocupado);
+  st.classList.remove('is-hidden');
+}
+
+function ocultarStatusDominio() {
+  const st = document.getElementById('dominioStatus');
+  st.classList.add('is-hidden');
+  st.classList.remove('alert-box', 'alert-warn');
+  document.getElementById('dominioStatusTexto').textContent = '';
+  document.getElementById('usarExistenteBtn').classList.add('is-hidden');
+}
+
+// Descarta a consulta em voo (a resposta dela não será aplicada) e reabilita o Continuar. Devolve se havia uma.
+function invalidarConsultaDominio() {
+  seqDominio++;
+  if (!controladorDominio) return false;
+  controladorDominio.abort();
+  controladorDominio = null;
+  document.getElementById('btnStep2Next').disabled = false;
+  return true;
+}
+
+// Nome editado ou opção trocada: esquece o resultado guardado e oculta o status.
+function esquecerConsultaDominio() {
+  invalidarConsultaDominio();
+  resultadoDominio = null;
+  ocultarStatusDominio();
+}
+
+function usarDominioExistente() {
+  const dominio = `${normalizarDominioNovo(document.getElementById('fDomNew').value)}.com.br`;
+  selectDomainOpt('existing');
+  const campo = document.getElementById('fDomExist');
+  campo.value = dominio;
+  campo.focus();
 }
 
 // Nome completo do domínio principal (novo: "<rótulo>.com.br"; existente: o nome normalizado), para comparar com os extras.
@@ -482,6 +575,8 @@ const COLUNA_UNICA_MQ = '(max-width: 960px)';
 function goStep(n) {
   // Estado ambíguo do pedido: a revisão não sai do lugar (o reenvio usa o corpo guardado).
   if (pedidoAmbiguo && n !== 5) return;
+  // Sair do passo 2 durante a consulta de disponibilidade a descarta (voltar nunca leva ao passo 3 depois).
+  if (invalidarConsultaDominio()) ocultarStatusDominio();
   document.querySelectorAll('.step-panel').forEach(p => p.classList.remove('active'));
   document.getElementById('step' + n).classList.add('active');
   currentStep = n;
@@ -1345,6 +1440,7 @@ document.querySelectorAll('[data-dominio-opcao]').forEach(el => {
 document.getElementById('fDomNew').addEventListener('input', () => onDomNewInput());
 document.getElementById('fDomExist').addEventListener('input', () => onDomExistInput());
 document.getElementById('btnStep2Next').addEventListener('click', () => goStep2Next());
+document.getElementById('usarExistenteBtn').addEventListener('click', () => usarDominioExistente());
 document.querySelectorAll('[data-ir-passo]').forEach(el => {
   el.addEventListener('click', e => goStep(Number(e.currentTarget.dataset.irPasso)));
 });

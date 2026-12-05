@@ -386,6 +386,11 @@ input[type=radio], input[type=checkbox] { accent-color: var(--cit-primary); }
 /* Preço de tabela (riscado): sempre em <s data-preco-tabela>, em qualquer contêiner, inclusive dentro da cascata do resumo. */
 s[data-preco-tabela], .sum-disc s { color: var(--cit-error); text-decoration-line: line-through; font-weight: inherit; }
 .summary-divider { height: 1px; background: var(--cit-divider); margin: 12px 0; }
+/* ---- DISPONIBILIDADE DO DOMÍNIO NOVO (CIT-90) ---- */
+.dominio-status { font-size: var(--cit-text-small); line-height: 1.5; }
+.dominio-status:not(.alert-box) { color: var(--cit-text-muted); }
+.dominio-status.alert-box { flex-direction: column; align-items: flex-start; gap: var(--cit-space-2); margin-top: 0; overflow-wrap: anywhere; }
+.dominio-usar-existente { width: auto; max-width: 100%; min-height: 44px; height: auto; padding: var(--cit-space-2) var(--cit-space-4); font-size: .875rem; background: var(--cit-surface); }
 /* ---- ORÇAMENTO DA API — estado do resumo (CIT-176) ---- */
 .orcamento-estado { margin-top: var(--cit-space-3); }
 .orcamento-status { margin: 0; font-size: var(--cit-text-small); color: var(--cit-text-muted); }
