@@ -104,6 +104,8 @@ function lerCredenciaisAsaas(env, producao, obrigatorio) {
   return { asaasApiKey, asaasBaseUrl, asaasTimeoutMs }
 }
 
+// Pedidos (ADR 0014). `pedidosHabilitado` também decide, em `carregarConfig`, a exigência de
+// `REDIS_URL` e `PAINEL_LIMITE_SEGREDO` em produção (limitador da criação, CIT-233).
 function lerAsaas(env, nodeEnv, termosMinuta, privacidadeProvisoria) {
   const producao = nodeEnv === 'production'
   const pedidosHabilitado = lerBooleano(env, 'PEDIDOS_HABILITADO', !producao)
@@ -283,7 +285,8 @@ export function lerPainelUrlBase(env, nodeEnv) {
 
 /**
  * Segredo do HMAC das chaves do limitador de tentativas (CIT-78, ADR 0008; só a API lê, e
- * só com `PAINEL_HABILITADO` ou, desde a CIT-90, `DOMINIOS_HABILITADO`). base64url que decodifica para ao menos 32 bytes. Obrigatória
+ * só com `PAINEL_HABILITADO` ou, desde a CIT-90 e a CIT-233, `DOMINIOS_HABILITADO` ou
+ * `PEDIDOS_HABILITADO`). base64url que decodifica para ao menos 32 bytes. Obrigatória
  * em produção (dormente enquanto a flag for recusada lá). Fora dela, ausente: 32 bytes
  * aleatórios por partida, com `painelLimiteSegredoAleatorio` (o app loga `warn` fora de `test`).
  */
@@ -310,7 +313,8 @@ function lerDominios(env, nodeEnv, redisUrl) {
   return { dominiosHabilitado }
 }
 
-function lerPainel(env, nodeEnv, corsOrigens, dominiosHabilitado) {
+// `precisaSegredo`: domínios (CIT-90) ou pedidos (CIT-233) ligados também usam o limitador.
+function lerPainel(env, nodeEnv, corsOrigens, precisaSegredo) {
   const painelHabilitado = lerPainelHabilitado(env, nodeEnv)
   const painelOrigens = lerOrigens(env, 'PAINEL_ORIGENS')
   if (!painelOrigens.every((origem) => corsOrigens.includes(origem))) {
@@ -319,13 +323,14 @@ function lerPainel(env, nodeEnv, corsOrigens, dominiosHabilitado) {
   return {
     painelHabilitado,
     painelOrigens,
-    ...(painelHabilitado || dominiosHabilitado ? lerPainelLimiteSegredo(env, nodeEnv) : {})
+    ...(painelHabilitado || precisaSegredo ? lerPainelLimiteSegredo(env, nodeEnv) : {})
   }
 }
 
 // Configuração da API. `REDIS_URL` é opcional: sem ela não há fila, rota de exemplo de job
 // nem sessão do painel (503). Em produção, a API só usa o Redis com `DOMINIOS_HABILITADO`
-// (CIT-90; aí ela é obrigatória): o painel (CIT-70) fica recusado até a liberação dele em
+// (CIT-90) ou `PEDIDOS_HABILITADO` (CIT-233, limitador da criação de pedido); com qualquer
+// das duas, ela e `PAINEL_LIMITE_SEGREDO` são obrigatórias: o painel (CIT-70) fica recusado até a liberação dele em
 // produção; o webhook do Asaas (CIT-64) só grava no banco, e quem enfileira é o worker. Não lê Telegram. `termosMinuta` e
 // `privacidadeProvisoria` são injetáveis para os testes (padrão: as constantes de
 // pedidos/aceite.js).
@@ -352,6 +357,11 @@ export function carregarConfig(
 
   const fila = lerFila(env)
   const dominios = lerDominios(env, nodeEnv, fila.redisUrl)
+  const asaas = lerAsaas(env, nodeEnv, termosMinuta, privacidadeProvisoria)
+  // CIT-233: a criação de pedido usa o limitador (Redis e segredo), como os domínios.
+  if (asaas.pedidosHabilitado && nodeEnv === 'production' && !fila.redisUrl) {
+    throw new Error('REDIS_URL não definida')
+  }
 
   return {
     databaseUrl,
@@ -361,10 +371,10 @@ export function carregarConfig(
     logLevel: env.LOG_LEVEL || 'info',
     nodeEnv,
     ...fila,
-    ...lerAsaas(env, nodeEnv, termosMinuta, privacidadeProvisoria),
+    ...asaas,
     ...lerWebhook(env, nodeEnv),
     ...dominios,
-    ...lerPainel(env, nodeEnv, corsOrigens, dominios.dominiosHabilitado)
+    ...lerPainel(env, nodeEnv, corsOrigens, dominios.dominiosHabilitado || asaas.pedidosHabilitado)
   }
 }
 

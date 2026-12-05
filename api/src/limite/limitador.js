@@ -1,5 +1,5 @@
-// Limitador de tentativas (ADR 0013; CIT-78; genérico desde a CIT-90, usado pelo painel e pela
-// consulta de domínios): contadores de janela fixa no Redis, com a janela de cada regra
+// Limitador de tentativas (ADR 0013; CIT-78; genérico desde a CIT-90, usado pelo painel, pela
+// consulta de domínios e, desde a CIT-233, pela criação de pedido): contadores de janela fixa no Redis, com a janela de cada regra
 // (`LIMITES.<rota>.janelaMs`, padrão `JANELA_MS`), por IP, por e-mail, por conta (CIT-73, id
 // da conta da sessão) e global (CIT-90, um contador só para a rota), nas chaves
 // `<prefixo>:limite:<rota>:<ip|email|conta|global>:<hmac hex>`, com
@@ -34,7 +34,13 @@ export const LIMITES = {
   // CIT-90: consultas públicas de disponibilidade de domínio por IP e, somadas todas, um teto
   // global que protege a cota do RDAP de muitos IPs ao mesmo tempo; janela de 1 minuto
   // (ADR 0009 e ADR 0013, item 4).
-  dominio: { ip: 10, global: 300, janelaMs: 60_000 }
+  dominio: { ip: 10, global: 300, janelaMs: 60_000 },
+  // CIT-233: criações de pedido (`POST /api/pedidos`) por IP e um teto global, na janela padrão.
+  // Cada pedido faz até ~6 chamadas ao Asaas: o teto limita o pior caso a ~1800 por janela e
+  // exige ≥ 30 IPs para bloquear as vendas. As respostas 409/422 do serviço e os reenvios com a
+  // mesma chave também consomem a cota (o limitador fica antes do banco) (ADR 0013, item 4;
+  // ADR 0014).
+  pedido: { ip: 10, global: 300 }
 }
 
 // Janela da regra: a dela (`janelaMs`), a da rota em `LIMITES` ou a padrão.
@@ -115,8 +121,8 @@ export function segundosDeEspera(pttl, janelaMs = JANELA_MS) {
   return Math.min(janelaMs / 1000, Math.max(1, Math.ceil(pttl / 1000)))
 }
 
-// Schema da resposta 429 das rotas limitadas (login, senha, resumo, faturas, dados e
-// domínios). O máximo é o da maior janela (`JANELA_MS`).
+// Schema da resposta 429 das rotas limitadas (login, senha, resumo, faturas, dados,
+// domínios e pedidos). O máximo é o da maior janela (`JANELA_MS`).
 export const resposta429 = {
   type: 'object',
   additionalProperties: false,
@@ -163,7 +169,8 @@ export async function consumirNaRota({ limitador, request, reply, rota, email })
 }
 
 /**
- * Consome a vaga por IP da `rota` (CIT-90: consulta pública de domínios) e, se a rota tem
+ * Consome a vaga por IP da `rota` (CIT-90: consulta pública de domínios; CIT-233: criação de
+ * pedido) e, se a rota tem
  * `global` em `LIMITES`, a do teto global no mesmo EVAL, depois da do IP (IP já limitado não
  * gasta o teto). Limitador ausente, fora ou com erro → 503 `{ erro: erro503 }` (fail closed; o
  * erro com log só do código); estouro de qualquer das duas → 429 igual e log `warn` com o
