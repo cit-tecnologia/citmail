@@ -2,6 +2,12 @@
 // estes quatro campos. Nunca logar `request.body`, o `payment`/`customer`
 // inteiro nem o header `asaas-access-token`.
 
+const STATUS = /^[A-Z_]{1,64}$/
+
+function codigo(valor) {
+  return typeof valor === 'string' && STATUS.test(valor) ? valor : undefined
+}
+
 function texto(valor) {
   return typeof valor === 'string' ? valor : undefined
 }
@@ -11,7 +17,7 @@ export function resumoEventoAsaas(evento) {
   return {
     event: texto(evento?.event),
     paymentId: texto(pagamento?.id),
-    paymentStatus: texto(pagamento?.status),
-    billingType: texto(pagamento?.billingType)
+    paymentStatus: codigo(pagamento?.status),
+    billingType: codigo(pagamento?.billingType)
   }
 }
