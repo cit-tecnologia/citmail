@@ -37,7 +37,9 @@ export function travaAlteracaoMs(timeoutMs) {
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const TIPOS = Object.keys(CONTAS)
 const ADDONS_POR_CONTA = LIMITES.addonsPorConta
-const ESCOPO_TRAVA = 'cancelamento'
+// Escopo da trava por cliente, compartilhado com a solicitação de cancelamento (ADR 0008).
+export const ESCOPO_TRAVA = 'cancelamento'
+const REALERTA_HORAS = 24
 const TIPOS_ERRO_TRANSITORIO = new Set(['timeout', 'rede', 'http_5xx'])
 
 const resposta = (status, corpo) => ({ status, corpo })
@@ -55,7 +57,8 @@ const SQL_ESTADO = `
          (SELECT json_object_agg(q.tipo, q.quantidade) FROM assinatura_quantidade q
            WHERE q.assinatura_id = a.id) AS quantidades,
          (SELECT row_to_json(x) FROM (
-            SELECT id, assinatura_id, tipo, de, para, valor_anterior_centavos, valor_novo_centavos, geracao
+            SELECT id, assinatura_id, tipo, de, para, valor_anterior_centavos, valor_novo_centavos, geracao,
+                   alertado_em, autor_tipo, autor_id
               FROM assinatura_alteracao WHERE assinatura_id = a.id AND estado = 'pendente') x) AS pendente
     FROM assinatura a
     JOIN pedido p ON p.id = a.pedido_id
@@ -148,26 +151,44 @@ function validarEntrada({ clienteId, assinaturaId, tipo, quantidade, quantidadeE
   return campos
 }
 
-// Alerta imediato da alteração (`jobId` por geração) e `alertado_em`. Falha só vai ao log: a
-// linha `pendente` é o registro e a varredura realerta.
-async function alertar({ banco, filas, log }, alteracao, codigo) {
+const alertadaHaPouco = (alertadoEm) =>
+  alertadoEm != null && Date.now() - new Date(alertadoEm).getTime() < REALERTA_HORAS * 3600000
+
+/**
+ * Alerta `assinatura` de uma alteração, no máximo um a cada 24 h por alteração (o serviço, a
+ * reconciliação e a varredura do worker usam este). Alertada há menos de 24 h → nada. Senão,
+ * enfileira na geração seguinte (`jobId` `alerta-assinatura-<codigo>-<alteracaoId>-<geracao>`)
+ * e só então grava `geracao` e `alertado_em`, por compare-and-set (mesma geração, ainda
+ * `pendente`, sem alerta nas últimas 24 h). Fila fora → só log, nada gravado. Nunca lança.
+ * `alteracao`: `{ id, assinatura_id, geracao, alertado_em }`. Devolve true se marcou.
+ */
+export async function enfileirarAlertaAssinatura({ banco, filas, log }, alteracao, codigo) {
+  if (alertadaHaPouco(alteracao.alertado_em)) return false
+  const geracao = alteracao.geracao + 1
   try {
     await comPrazo(filas.alertas.add('assinatura',
       { tipo: 'assinatura', codigo, alteracaoId: alteracao.id, assinaturaId: alteracao.assinatura_id },
-      { jobId: `alerta-assinatura-${alteracao.id}-${alteracao.geracao}` }))
+      { jobId: `alerta-assinatura-${codigo}-${alteracao.id}-${geracao}` }))
   } catch (erro) {
-    log.error({ codigo, erro: erro?.name }, 'alerta da assinatura não enfileirado')
-    return
+    // Erro do ioredis traz host e porta: só o nome.
+    log.warn({ codigo, erro: erro?.name }, 'alerta da assinatura não enfileirado')
+    return false
   }
   try {
-    await banco.query(
-      "UPDATE assinatura_alteracao SET alertado_em = now() WHERE id = $1 AND geracao = $2 AND estado = 'pendente'",
-      [alteracao.id, alteracao.geracao]
+    const { rowCount } = await banco.query(
+      `UPDATE assinatura_alteracao SET geracao = $2, alertado_em = now()
+        WHERE id = $1 AND geracao = $3 AND estado = 'pendente'
+          AND (alertado_em IS NULL OR alertado_em < now() - make_interval(hours => $4))`,
+      [alteracao.id, geracao, alteracao.geracao, REALERTA_HORAS]
     )
+    return rowCount === 1
   } catch (erro) {
     log.warn({ codigo: erro?.code ?? erro?.name }, 'marca do alerta da assinatura não gravada')
+    return false
   }
 }
+
+const alertar = enfileirarAlertaAssinatura
 
 // `pendente → falhou` com o motivo. false se não gravou (a linha fica `pendente`).
 async function marcarFalhou(banco, alteracao, motivo, log) {
@@ -191,7 +212,7 @@ async function marcarFalhou(banco, alteracao, motivo, log) {
  * da alteração, e auditoria. Devolve `{ ok: true }` ou `{ codigo: 'cas_apos_asaas' |
  * 'banco_apos_asaas' }` (com ROLLBACK).
  */
-async function concluirAplicada({ banco, auditoria, alteracao, clienteId, itens, autor, ip, requestId, log }) {
+async function concluirAplicada({ banco, auditoria, alteracao, clienteId, itens, autor, ip, requestId, log, detalhesExtras = {} }) {
   const retrato = retratoDoPedido(itens)
   const materializar = { ...retrato.contas, [alteracao.tipo]: alteracao.de }
   const tipos = Object.keys(materializar)
@@ -240,7 +261,8 @@ async function concluirAplicada({ banco, auditoria, alteracao, clienteId, itens,
         de: alteracao.de,
         para: alteracao.para,
         valor_anterior_centavos: alteracao.valor_anterior_centavos,
-        valor_novo_centavos: alteracao.valor_novo_centavos
+        valor_novo_centavos: alteracao.valor_novo_centavos,
+        ...detalhesExtras
       }
     })
     const fim = await conexao.query('COMMIT')
@@ -265,13 +287,16 @@ async function concluirAplicada({ banco, auditoria, alteracao, clienteId, itens,
 /**
  * Reconciliação de uma alteração `pendente` (D14; usada pela chamada e pela varredura do
  * worker). `alteracao`: `{ id, assinatura_id, tipo, de, para, valor_anterior_centavos,
- * valor_novo_centavos, geracao, cliente_id, asaas_assinatura_id, itens }`. Consulta o valor no
- * Asaas: o novo → conclui `aplicada` (auditoria com autor `sistema`); o anterior → `falhou`
+ * valor_novo_centavos, geracao, alertado_em, autor_tipo, autor_id, cliente_id, asaas_assinatura_id,
+ * itens }`. Consulta o valor no Asaas: o novo → conclui `aplicada` (auditoria com autor
+ * `sistema`, o id da alteração e o autor original nos detalhes); o anterior → `falhou`
  * (`nao_aplicada`); outro → continua `pendente` com alerta `valor_desconhecido`; assinatura
- * removida ou inativa (ou 404) → `pendente` com alerta `assinatura_inativa`; falha transitória
- * ou resposta inválida → `pendente`, sem alerta (só a regra de idade da varredura). Nunca lança.
+ * removida ou inativa (ou 404) → `pendente` com alerta `assinatura_inativa` (alertas no máximo
+ * um a cada 24 h, `enfileirarAlertaAssinatura`); falha transitória ou resposta inválida →
+ * `pendente`, sem alerta (só a regra de idade da varredura). Falha do banco ao concluir →
+ * `pendente` com `bancoFalhou`. Nunca lança.
  *
- * @returns {Promise<{ estado: 'aplicada' | 'falhou' | 'pendente', asaasFalhou?: boolean }>}
+ * @returns {Promise<{ estado: 'aplicada' | 'falhou' | 'pendente', asaasFalhou?: boolean, bancoFalhou?: boolean }>}
  */
 export async function reconciliarAlteracao({
   executor, asaas, alteracao, signal, filas, log, auditoria = registrarAuditoria
@@ -300,12 +325,17 @@ export async function reconciliarAlteracao({
       autor: { tipo: 'sistema', id: null },
       ip: null,
       requestId: null,
-      log
+      log,
+      detalhesExtras: {
+        alteracao_id: alteracao.id, autor_original_tipo: alteracao.autor_tipo, autor_original_id: alteracao.autor_id
+      }
     })
-    return { estado: concluida.ok ? 'aplicada' : 'pendente' }
+    if (concluida.ok) return { estado: 'aplicada' }
+    return concluida.codigo === 'banco_apos_asaas' ? { estado: 'pendente', bancoFalhou: true } : { estado: 'pendente' }
   }
   if (valorCentavos === alteracao.valor_anterior_centavos) {
-    return { estado: (await marcarFalhou(executor, alteracao, 'nao_aplicada', log)) ? 'falhou' : 'pendente' }
+    if (await marcarFalhou(executor, alteracao, 'nao_aplicada', log)) return { estado: 'falhou' }
+    return { estado: 'pendente', bancoFalhou: true }
   }
   log.warn({ codigo: 'valor_desconhecido' }, 'reconciliação da assinatura com valor desconhecido')
   await alertar(contexto, alteracao, 'valor_desconhecido')
@@ -343,10 +373,13 @@ export function criarServicoAssinaturas({
     }
     if (!estado) return { recusa: resposta(404, { erro: 'assinatura_inexistente' }) }
     if (estado.pendente) {
-      const { estado: final, asaasFalhou } = await reconciliarAlteracao({
+      const { estado: final, asaasFalhou, bancoFalhou } = await reconciliarAlteracao({
         executor: banco, asaas, alteracao: alteracaoDoEstado(estado), signal: AbortSignal.timeout(timeoutMs), filas, log, auditoria
       })
-      if (final === 'pendente') return { recusa: asaasFalhou ? asaasIndisponivel() : pendenteExistente() }
+      if (final === 'pendente') {
+        if (bancoFalhou) return { recusa: indisponivel() }
+        return { recusa: asaasFalhou ? asaasIndisponivel() : pendenteExistente() }
+      }
       try {
         estado = await lerEstado(banco, entrada.assinaturaId, entrada.clienteId)
       } catch (erro) {
@@ -368,7 +401,7 @@ export function criarServicoAssinaturas({
         `INSERT INTO assinatura_alteracao (assinatura_id, tipo, de, para, valor_anterior_centavos, valor_novo_centavos,
                                            versao_tabela, autor_tipo, autor_id)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-         RETURNING id, assinatura_id, tipo, de, para, valor_anterior_centavos, valor_novo_centavos, geracao`,
+         RETURNING id, assinatura_id, tipo, de, para, valor_anterior_centavos, valor_novo_centavos, geracao, alertado_em`,
         [estado.id, entrada.tipo, plano.de, plano.para, plano.valorAnterior, plano.valorNovo, VERSAO,
           entrada.autor.tipo, entrada.autor.id]
       )

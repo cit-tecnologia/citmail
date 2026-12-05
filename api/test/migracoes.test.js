@@ -219,7 +219,7 @@ test('CIT-83 CA9: grants e CHECKs da quantidade e da alteração; down com alter
     assinatura_alteracao: {
       insert: ['assinatura_id', 'tipo', 'de', 'para', 'valor_anterior_centavos', 'valor_novo_centavos', 'versao_tabela',
         'autor_tipo', 'autor_id'],
-      update: ['estado', 'falha_motivo', 'concluida_em', 'alertado_em', 'geracao'],
+      update: ['estado', 'falha_motivo', 'concluida_em', 'alertado_em', 'geracao', 'tentado_em'],
     },
   };
   for (const [tabela, { insert, update }] of Object.entries(GRANTS)) {

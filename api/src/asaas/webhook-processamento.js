@@ -49,12 +49,14 @@ async function enfileirarAlerta({ filas, log }, { codigo, brutoId, pedidoId }) {
 
 // Valor do pagamento aceito (CIT-83, D20): o atual da assinatura ou, depois de uma alteração da
 // quantidade de contas, o novo da pendente, um anterior aplicado na janela de um ciclo ou o do
-// retrato do pedido. Outro valor é `valor_divergente`.
+// retrato do pedido (só enquanto não houver alteração aplicada: depois, o retrato é o anterior da
+// 1ª aplicada e vale só na janela dela). Outro valor é `valor_divergente`.
 async function valorAceito(pool, assinatura, valorCentavos) {
   if (valorCentavos === assinatura.valor_centavos) return true
   const valores = await buscarValoresDaAssinatura(pool, assinatura.id)
   if (!valores) return false
   if (valores.pendentes.includes(valorCentavos) || valores.anteriores.includes(valorCentavos)) return true
+  if (valores.tem_aplicada) return false
   try {
     const plano = planosDeAssinatura(valores).find((p) => p.tipo === assinatura.tipo)
     return plano?.valorCentavos === valorCentavos

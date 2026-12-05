@@ -15,7 +15,9 @@ CREATE TABLE assinatura_quantidade (
 );
 
 -- `versao_tabela`: versão da tabela de preços do recálculo. `geracao` e `alertado_em`: alerta da
--- pendente antiga, uma vez por geração (varredura do worker). `concluida_em` nula só em `pendente`.
+-- alerta da alteração, no máximo um a cada 24 h (uma geração por alerta). `tentado_em`: última
+-- reconciliação pela varredura do worker (as tentadas há pouco saem do lote). `concluida_em` nula
+-- só em `pendente`.
 CREATE TABLE assinatura_alteracao (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   assinatura_id uuid NOT NULL REFERENCES assinatura (id),
@@ -32,6 +34,7 @@ CREATE TABLE assinatura_alteracao (
   criado_em timestamptz NOT NULL DEFAULT now(),
   concluida_em timestamptz,
   alertado_em timestamptz,
+  tentado_em timestamptz,
   geracao integer NOT NULL DEFAULT 0 CHECK (geracao >= 0),
   CHECK (de <> para),
   CHECK ((estado = 'pendente') = (concluida_em IS NULL))
@@ -68,7 +71,7 @@ BEGIN
     papel
   );
   EXECUTE format(
-    'GRANT UPDATE (estado, falha_motivo, concluida_em, alertado_em, geracao) ON assinatura_alteracao TO %I',
+    'GRANT UPDATE (estado, falha_motivo, concluida_em, alertado_em, geracao, tentado_em) ON assinatura_alteracao TO %I',
     papel
   );
   EXECUTE format('GRANT UPDATE (valor_centavos) ON assinatura TO %I', papel);

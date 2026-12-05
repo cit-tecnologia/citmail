@@ -56,14 +56,14 @@ function ciclo(opcoes = {}) {
 }
 
 // Pedido `ativo` com 5 GB × 4 (4000) e uma pendente 4 → 5 (4750) criada há `recuo`.
-async function semearPendente(recuo, { alertadoHa = null } = {}) {
+async function semearPendente(recuo, { alertadoHa = null, sub = SUB } = {}) {
   const orcamento = calcularOrcamento({ ciclo: 'mensal', contas: { '5gb': 4 } });
   const { assinaturaIds } = await semearPedidoPainel(admin, {
     clienteId: conta.clienteId,
     itens: { itens: orcamento.itens, avulsos: [] },
-    assinaturas: [{ tipo: 'contas', asaasId: SUB, valorCentavos: 4000 }],
+    assinaturas: [{ tipo: 'contas', asaasId: sub, valorCentavos: 4000 }],
   });
-  stub.semearAssinatura({ id: SUB, externalReference: 'pedido:x', nextDueDate: '2027-01-10', value: 40 });
+  stub.semearAssinatura({ id: sub, externalReference: 'pedido:x', nextDueDate: '2027-01-10', value: 40 });
   const { rows: [linha] } = await admin.query(
     `INSERT INTO assinatura_alteracao (assinatura_id, tipo, de, para, valor_anterior_centavos, valor_novo_centavos,
                                        versao_tabela, autor_tipo, autor_id, criado_em, alertado_em)
@@ -153,7 +153,7 @@ test('CIT-83 CA10: não resolvida e mais velha que alertaMin → 1 alerta penden
   assert.deepStrictEqual(filas.estado.alertas, [{
     name: 'assinatura',
     data: { tipo: 'assinatura', codigo: 'pendente_antiga', alteracaoId, assinaturaId },
-    opts: { jobId: `alerta-assinatura-${alteracaoId}-1` },
+    opts: { jobId: `alerta-assinatura-pendente_antiga-${alteracaoId}-1` },
   }]);
   let linha = await alteracao(alteracaoId);
   assert.equal(linha.geracao, 1);
@@ -165,7 +165,7 @@ test('CIT-83 CA10: não resolvida e mais velha que alertaMin → 1 alerta penden
 
   await admin.query("UPDATE assinatura_alteracao SET alertado_em = now() - interval '25 hours' WHERE id = $1", [alteracaoId]);
   assert.equal((await ciclo()).alertadas, 1);
-  assert.equal(filas.estado.alertas.at(-1).opts.jobId, `alerta-assinatura-${alteracaoId}-2`);
+  assert.equal(filas.estado.alertas.at(-1).opts.jobId, `alerta-assinatura-pendente_antiga-${alteracaoId}-2`);
   linha = await alteracao(alteracaoId);
   assert.equal(linha.geracao, 2);
 });
@@ -202,4 +202,65 @@ test('CIT-83: o laço do worker roda um ciclo ao iniciar e o close() espera o ci
   await laco.close();
   assert.equal(resultado.falhas, 1);
   assert.deepStrictEqual(await alteracao(alteracaoId).then((a) => [a.estado, a.falha_motivo]), ['falhou', 'nao_aplicada']);
+});
+
+test('CIT-83 CA10: com o Asaas em 33,00, o alerta imediato vale 24 h; o pendente_antiga só dispara depois delas', TAG, async () => {
+  const { alteracaoId } = await semearPendente('20 minutes');
+  stub.assinatura(SUB).value = 33;
+  await ciclo();
+  assert.deepStrictEqual(filas.estado.alertas.map((a) => a.opts.jobId), [`alerta-assinatura-valor_desconhecido-${alteracaoId}-1`]);
+  const marcada = await alteracao(alteracaoId);
+  assert.equal(marcada.geracao, 1);
+
+  // Retentada no mesmo dia (tentado_em vencido): sem alerta novo e sem regravar alertado_em.
+  await admin.query("UPDATE assinatura_alteracao SET tentado_em = now() - interval '1 hour' WHERE id = $1", [alteracaoId]);
+  await ciclo();
+  assert.equal(filas.estado.alertas.length, 1);
+  assert.equal((await alteracao(alteracaoId)).alertado_em.getTime(), marcada.alertado_em.getTime());
+
+  await admin.query(
+    "UPDATE assinatura_alteracao SET alertado_em = now() - interval '25 hours', tentado_em = now() WHERE id = $1", [alteracaoId],
+  );
+  const resultado = await ciclo();
+  assert.equal(resultado.alertadas, 1);
+  assert.equal(filas.estado.alertas.at(-1).opts.jobId, `alerta-assinatura-pendente_antiga-${alteracaoId}-2`);
+  assert.equal((await alteracao(alteracaoId)).geracao, 2);
+});
+
+test('CIT-83: a pendente tentada há menos de retentativaMs sai do lote; a seguinte é tentada', TAG, async () => {
+  const presa = await semearPendente('30 minutes', { sub: 'sub_stub_presa' });
+  const outra = await semearPendente('10 minutes', { sub: 'sub_stub_outra' });
+  stub.definir(GET, { status: 500 });
+  await ciclo({ lote: 1 });
+  assert.deepStrictEqual(stub.chamadas.map((c) => c.caminho), ['/subscriptions/sub_stub_presa']);
+  await ciclo({ lote: 1 });
+  assert.deepStrictEqual(stub.chamadas.map((c) => c.caminho), ['/subscriptions/sub_stub_presa', '/subscriptions/sub_stub_outra']);
+  await ciclo({ lote: 1 });
+  assert.equal(stub.chamadas.length, 2, 'as duas tentadas há pouco: nenhuma no lote');
+  for (const { alteracaoId } of [presa, outra]) assert.equal((await alteracao(alteracaoId)).estado, 'pendente');
+});
+
+test('CIT-83: erro num item da varredura não derruba os outros', TAG, async () => {
+  const primeira = await semearPendente('5 minutes');
+  const segunda = await semearPendente('4 minutes', { sub: 'sub_stub_segunda' });
+  stub.assinatura(SUB).value = 47.5;
+  stub.assinatura('sub_stub_segunda').value = 47.5;
+  // O 1º `tentado_em` lança (banco fora para aquele item); o 2º item segue.
+  let falhou = false;
+  const pool = {
+    query: (sql, parametros) => {
+      if (!falhou && sql.includes('SET tentado_em')) {
+        falhou = true;
+        return Promise.reject(Object.assign(new Error('banco fora'), { code: '57014' }));
+      }
+      return poolApp.query(sql, parametros);
+    },
+    connect: () => poolApp.connect(),
+  };
+  const resultado = await ciclo({ pool });
+  assert.equal(resultado.aplicadas, 1);
+  assert.equal((await alteracao(primeira.alteracaoId)).estado, 'pendente');
+  assert.equal((await alteracao(segunda.alteracaoId)).estado, 'aplicada');
+  assert.ok(captura.linhas().some((l) => l.msg === 'reconciliação de uma assinatura falhou'));
+  assert.equal(await ctx.redis.exists(`${ctx.prefixo}:trava:cancelamento:${conta.clienteId}`), 0, 'trava liberada');
 });

@@ -108,7 +108,8 @@ export async function buscarAssinaturaPorAsaasId(executor, asaasAssinaturaId) {
 
 // Valores aceitos no pagamento além do atual (CIT-83, D20): o novo da alteração `pendente`, os
 // anteriores das `aplicada` concluídas na janela de um ciclo (35 dias no mensal, 370 no anual) e
-// o retrato do pedido (`ciclo`, `itens`, `total_centavos`, para `planosDeAssinatura`).
+// o retrato do pedido (`ciclo`, `itens`, `total_centavos`, para `planosDeAssinatura`), com
+// `tem_aplicada` (com alguma `aplicada`, o retrato deixa de valer: o anterior dela já o cobre).
 export async function buscarValoresDaAssinatura(executor, assinaturaId) {
   const resultado = await executor.query(
     `SELECT p.ciclo, p.itens, p.total_centavos,
@@ -117,7 +118,9 @@ export async function buscarValoresDaAssinatura(executor, assinaturaId) {
             ARRAY(SELECT x.valor_anterior_centavos FROM assinatura_alteracao x
                    WHERE x.assinatura_id = a.id AND x.estado = 'aplicada'
                      AND x.concluida_em > now() - make_interval(days => CASE WHEN a.ciclo = 'anual' THEN 370 ELSE 35 END))
-              AS anteriores
+              AS anteriores,
+            EXISTS (SELECT 1 FROM assinatura_alteracao x WHERE x.assinatura_id = a.id AND x.estado = 'aplicada')
+              AS tem_aplicada
        FROM assinatura a JOIN pedido p ON p.id = a.pedido_id
       WHERE a.id = $1`,
     [assinaturaId]

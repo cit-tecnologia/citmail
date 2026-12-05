@@ -323,7 +323,7 @@ async function conferirPendente(assinaturaId, codigo, valor) {
   assert.deepStrictEqual(filas.estado.alertas, [{
     name: 'assinatura',
     data: { tipo: 'assinatura', codigo, alteracaoId: alteracao.id, assinaturaId },
-    opts: { jobId: `alerta-assinatura-${alteracao.id}-0` },
+    opts: { jobId: `alerta-assinatura-${codigo}-${alteracao.id}-1` },
   }]);
   assert.equal((await auditorias()).length, 0);
   await semTrava();
@@ -518,7 +518,10 @@ test('CIT-83 CA10: pendente com o Asaas já no valor novo → aplicada (auditori
   const [auditoria] = await auditorias();
   assert.equal(auditoria.autor_tipo, 'sistema');
   assert.equal(auditoria.autor_id, null);
-  assert.deepStrictEqual(auditoria.detalhes, { tipo: '5gb', de: 4, para: 5, valor_anterior_centavos: 4000, valor_novo_centavos: 4750 });
+  assert.deepStrictEqual(auditoria.detalhes, {
+    tipo: '5gb', de: 4, para: 5, valor_anterior_centavos: 4000, valor_novo_centavos: 4750,
+    alteracao_id: pendenteId, autor_original_tipo: 'cliente', autor_original_id: contaA.contaId,
+  });
   await semTrava();
 });
 
@@ -549,7 +552,9 @@ test('CIT-83 CA10: pendente com valor desconhecido, GET 500 ou assinatura removi
     assert.deepStrictEqual((await alteracoes(assinaturaId)).map((a) => [a.id, a.estado]), [[pendenteId, 'pendente']]);
     assert.equal(await valorDaAssinatura(assinaturaId), valor);
     assert.deepStrictEqual(filas.estado.alertas.map((a) => a.data.codigo), alertas);
-    for (const alerta of filas.estado.alertas) assert.equal(alerta.opts.jobId, `alerta-assinatura-${pendenteId}-0`);
+    for (const alerta of filas.estado.alertas) {
+      assert.equal(alerta.opts.jobId, `alerta-assinatura-${alerta.data.codigo}-${pendenteId}-1`);
+    }
     await semTrava();
   }
 });
@@ -571,4 +576,34 @@ test('CIT-83: auditoria real com IP do cliente; a pendente concorrente pelo índ
   const resposta = await servico({ banco, auditoria: registrarAuditoria }).alterarQuantidadeContas(entrada(assinaturaId));
   assert.deepStrictEqual(resposta, { status: 409, corpo: { erro: 'alteracao_pendente' } });
   assert.equal(stub.chamadasDe(PUT).length, 0);
+});
+
+test('CIT-83 CA10: 2ª chamada com o valor ainda desconhecido não realerta nem regrava alertado_em', TAG, async () => {
+  const { assinaturaId } = await semear({ contas: { '5gb': 4 } });
+  const pendenteId = await semearPendente(assinaturaId);
+  stub.assinatura(SUB).value = 33;
+  const chamar = () => servico().alterarQuantidadeContas(entrada(assinaturaId, { tipo: '5gb', quantidade: 5, quantidadeEsperada: 4 }));
+  assert.deepStrictEqual(await chamar(), { status: 409, corpo: { erro: 'alteracao_pendente' } });
+  const [primeira] = await alteracoes(assinaturaId);
+  assert.equal(primeira.geracao, 1);
+  assert.ok(primeira.alertado_em instanceof Date);
+
+  assert.deepStrictEqual(await chamar(), { status: 409, corpo: { erro: 'alteracao_pendente' } });
+  const [segunda] = await alteracoes(assinaturaId);
+  assert.equal(segunda.geracao, 1);
+  assert.equal(segunda.alertado_em.getTime(), primeira.alertado_em.getTime(), 'alertado_em não é regravado');
+  assert.deepStrictEqual(filas.estado.alertas.map((a) => a.opts.jobId), [`alerta-assinatura-valor_desconhecido-${pendenteId}-1`]);
+});
+
+test('CIT-83 CA10: falha do banco ao concluir a pendente reconciliada → 503 alteracao_indisponivel, continua pendente', TAG, async () => {
+  const { assinaturaId, valor } = await semear({ contas: { '5gb': 4 } });
+  const pendenteId = await semearPendente(assinaturaId);
+  stub.assinatura(SUB).value = 47.5;
+  const auditoria = async () => { throw new Error('auditoria fora'); };
+  const resposta = await servico({ auditoria }).alterarQuantidadeContas(entrada(assinaturaId, { tipo: '5gb', quantidade: 6, quantidadeEsperada: 4 }));
+  assert.deepStrictEqual(resposta, { status: 503, corpo: { erro: 'alteracao_indisponivel' } });
+  assert.deepStrictEqual((await alteracoes(assinaturaId)).map((a) => [a.id, a.estado]), [[pendenteId, 'pendente']]);
+  assert.equal(await valorDaAssinatura(assinaturaId), valor);
+  assert.equal(stub.chamadasDe(PUT).length, 0);
+  await semTrava();
 });
