@@ -1,7 +1,7 @@
 // Adaptador HTTP da API v3 do Asaas (ADR 0014, D4; CIT-61). Injetável em
 // `construirApp(config, { asaas })`; os testes usam só um stub local.
 // Erros saem como `ErroAsaas` com `tipo` e `status`, nunca com corpo ou mensagem do
-// Asaas. Premissas P1–P12 do ADR 0014, a confirmar no sandbox (#57).
+// Asaas. Premissas P1–P13 do ADR 0014, a confirmar no sandbox (#57).
 
 const ID = /^[A-Za-z0-9_]{1,64}$/
 const STATUS_PAGAMENTO = /^[A-Z_]{1,64}$/
@@ -11,6 +11,8 @@ const URL_FATURA_MAX = 2048
 const USER_AGENT = 'citmail-api'
 // Verbo da atualização do cliente (painel, CIT-87; premissa P11, a confirmar no sandbox).
 export const METODO_ATUALIZAR_CLIENTE = 'PUT'
+// Verbo da atualização do valor da assinatura (CIT-83; premissa P13, a confirmar no sandbox).
+export const METODO_ATUALIZAR_ASSINATURA = 'PUT'
 
 export class ErroAsaas extends Error {
   constructor(tipo, status) {
@@ -35,6 +37,12 @@ function idValido(valor) {
 function ativos(corpo) {
   if (!Array.isArray(corpo?.data)) throw new ErroAsaas('resposta_invalida')
   return corpo.data.filter((item) => item?.deleted !== true)
+}
+
+// `value` do Asaas (reais) em centavos: número finito ≥ 0, senão `resposta_invalida`.
+function valorEmCentavos(value) {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) throw new ErroAsaas('resposta_invalida')
+  return Math.round(value * 100)
 }
 
 function primeiroAtivo(corpo) {
@@ -295,15 +303,31 @@ export function criarClienteAsaas({ baseUrl, apiKey, timeoutMs, fetch = globalTh
       return { itens, temMais: corpo.hasMore === true }
     },
 
-    // GET /subscriptions/{id} (cancelamento pelo painel, CIT-88; P12) → `{ proximoVencimento }`
-    // (`nextDueDate`, `AAAA-MM-DD`). Removida (`deleted: true`) ou `status` diferente de `ACTIVE`
-    // → `ErroAsaas('assinatura_inativa')`; `id` diferente do pedido ou data fora do formato →
-    // `resposta_invalida`; 404 sai como `http_4xx`.
+    // GET /subscriptions/{id} (cancelamento pelo painel, CIT-88; P12) → `{ proximoVencimento,
+    // valorCentavos }` (`nextDueDate`, `AAAA-MM-DD`; `value` em centavos, CIT-83, P13). Removida
+    // (`deleted: true`) ou `status` diferente de `ACTIVE` → `ErroAsaas('assinatura_inativa')`; `id`
+    // diferente do pedido, data ou valor fora do formato → `resposta_invalida`; 404 sai como `http_4xx`.
     async consultarAssinatura(assinaturaId, { signal } = {}) {
       const id = idValido(assinaturaId)
       const corpo = await chamar('GET', `/subscriptions/${id}`, { signal })
       if (typeof corpo !== 'object' || corpo === null || corpo.id !== id) throw new ErroAsaas('resposta_invalida')
       if (corpo.deleted === true || corpo.status !== 'ACTIVE') throw new ErroAsaas('assinatura_inativa')
+      if (typeof corpo.nextDueDate !== 'string' || !DATA.test(corpo.nextDueDate)) throw new ErroAsaas('resposta_invalida')
+      return { proximoVencimento: corpo.nextDueDate, valorCentavos: valorEmCentavos(corpo.value) }
+    },
+
+    // `METODO_ATUALIZAR_ASSINATURA /subscriptions/{id}` (quantidade de contas, CIT-83; P13): corpo
+    // `{ value, updatePendingPayments: false }` (a cobrança já gerada mantém o valor). Resposta
+    // conferida: mesmo `id`, mesmo valor em centavos e `nextDueDate` `AAAA-MM-DD`, senão
+    // `resposta_invalida`. Devolve `{ proximoVencimento }`; 4xx sai como `http_4xx` com o status.
+    async atualizarValorAssinatura(assinaturaId, valorCentavos, { signal } = {}) {
+      const id = idValido(assinaturaId)
+      const corpo = await chamar(METODO_ATUALIZAR_ASSINATURA, `/subscriptions/${id}`, {
+        signal,
+        corpo: { value: centavosParaReais(valorCentavos), updatePendingPayments: false }
+      })
+      if (typeof corpo !== 'object' || corpo === null || corpo.id !== id) throw new ErroAsaas('resposta_invalida')
+      if (valorEmCentavos(corpo.value) !== valorCentavos) throw new ErroAsaas('resposta_invalida')
       if (typeof corpo.nextDueDate !== 'string' || !DATA.test(corpo.nextDueDate)) throw new ErroAsaas('resposta_invalida')
       return { proximoVencimento: corpo.nextDueDate }
     },
