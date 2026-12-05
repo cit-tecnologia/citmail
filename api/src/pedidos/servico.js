@@ -506,8 +506,10 @@ export function criarServicoPedidos({
       }
     }
 
-    // IP inválido só com proxy mal configurado: erro de infraestrutura, não do cliente.
-    // Sem IP não há prova do aceite; nada é gravado. O log não traz o valor.
+    // Defesa em profundidade: a rota já recusa o IP inválido antes do limitador (mesmo 500),
+    // e o que ela aceita este `normalizarIp` também aceita. Só com proxy mal configurado:
+    // erro de infraestrutura, não do cliente. Sem IP não há prova do aceite; nada é gravado.
+    // O log não traz o valor.
     const ipAceite = normalizarIp(ip)
     if (!ipAceite) {
       log.warn('ip inválido')

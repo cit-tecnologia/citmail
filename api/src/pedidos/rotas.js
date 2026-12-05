@@ -2,9 +2,12 @@
 // Registrada só com `PEDIDOS_HABILITADO` (app.js). O corpo é o do orçamento com
 // `dominio.nome`, mais `dominios_extras`, `cliente`, `chave_idempotencia`,
 // `versao_tabela`, `total_exibido_centavos` e `aceite` (CIT-62); todo objeto é fechado
-// (campo de cartão → 400).
+// (campo de cartão → 400). Limite por IP e teto global (CIT-233, `LIMITES.pedido` do
+// limitador): o 400 do schema não consome; sem limitador ou com o Redis fora → 503
+// `pedido_indisponivel` (falha fechada); estouro → 429.
 // POST /api/pedidos/status (ADR 0016; CIT-69): consulta pelo token de acompanhamento, só
 // com o pool; responde mesmo sem adaptador do Asaas (fora do 503).
+import { consumirPorIp, normalizarIp, resposta429 } from '../limite/limitador.js'
 import { criarCorpoOrcamento } from '../precos/rotas.js'
 import { LIMITES } from '../precos/tabela.js'
 import { buscarStatusPorToken } from './repositorio.js'
@@ -78,6 +81,7 @@ const respostas = {
     versao_privacidade: tipoTexto
   }, ['erro']),
   422: respostaErro,
+  429: resposta429,
   502: respostaAsaas,
   503: respostaErro,
   504: respostaAsaas
@@ -141,7 +145,8 @@ export default async function rotasPedidos(app, opcoes) {
   })
 
   const {
-    asaas, asaasTimeoutMs, agora, versaoTabela, versaoTermos, versaoPrivacidade, prazoPedidoMs, prazoCriandoMs
+    asaas, asaasTimeoutMs, agora, versaoTabela, versaoTermos, versaoPrivacidade, prazoPedidoMs, prazoCriandoMs,
+    limitador
   } = opcoes
   // Sem adaptador (fora de produção, sem chave): 503 sem tocar no banco.
   const servico = asaas
@@ -152,6 +157,17 @@ export default async function rotasPedidos(app, opcoes) {
 
   app.post('/pedidos', { schema: { body: corpoPedido, response: respostas } }, async (request, reply) => {
     if (!servico) return reply.code(503).send({ erro: 'asaas_nao_configurado' })
+    // IP inválido antes do limitador, pelo critério dele (`normalizarIp` do limitador lança; sem
+    // tratar aqui viraria 503): o mesmo 500 do serviço (ADR 0014, decisão 11), sem o valor no log.
+    try {
+      normalizarIp(request.ip)
+    } catch {
+      request.log.warn('ip inválido')
+      return reply.code(500).send({ erro: 'interno', requestId: request.id })
+    }
+    if (!(await consumirPorIp({ limitador, request, reply, rota: 'pedido', erro503: 'pedido_indisponivel' }))) {
+      return reply
+    }
     // IP do aceite: `request.ip` (trustProxy só no loopback), nunca um header lido à mão.
     const { status, corpo } = await servico.criarPedido(request.body, {
       log: request.log, requestId: request.id, ip: request.ip

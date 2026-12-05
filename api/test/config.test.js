@@ -232,6 +232,9 @@ const AMBIENTE_ASAAS = {
   PEDIDOS_HABILITADO: 'true',
   ASAAS_API_KEY: 'CHAVE-FICTICIA-ASAAS',
   ASAAS_BASE_URL: 'https://api.asaas.com/v3',
+  // CIT-233: com pedidos ligados, produção exige Redis e o segredo do limitador.
+  REDIS_URL: 'redis://127.0.0.1:6379',
+  PAINEL_LIMITE_SEGREDO: Buffer.alloc(32, 9).toString('base64url'),
 };
 
 test('CA16: PEDIDOS_HABILITADO ausente é false em produção e true fora dela', () => {
@@ -937,9 +940,9 @@ test('CIT-78 CA9: lerPainelLimiteSegredo sem a variável fora de produção → 
   }
 });
 
-test('CIT-78 CA9: carregarConfig só lê PAINEL_LIMITE_SEGREDO com o painel (ou, CIT-90, os domínios) ligado', { tag: '@CIT-78' }, () => {
+test('CIT-78 CA9: carregarConfig só lê PAINEL_LIMITE_SEGREDO com o painel (ou, CIT-90, os domínios; CIT-233, os pedidos) ligado', { tag: '@CIT-78' }, () => {
   const desligado = carregarConfig({
-    ...AMBIENTE_BASE, PAINEL_HABILITADO: 'false', DOMINIOS_HABILITADO: 'false', PAINEL_LIMITE_SEGREDO: 'invalida',
+    ...AMBIENTE_BASE, PAINEL_HABILITADO: 'false', DOMINIOS_HABILITADO: 'false', PEDIDOS_HABILITADO: 'false', PAINEL_LIMITE_SEGREDO: 'invalida',
   });
   assert.ok(!Object.hasOwn(desligado, 'painelLimiteSegredo'));
   assert.ok(!Object.hasOwn(carregarConfig(AMBIENTE_PRODUCAO), 'painelLimiteSegredo'));
@@ -1093,4 +1096,29 @@ test('CIT-90 CA-A6: com dominios.limitador injetado (painel desligado ou com ses
     assert.equal(await contarClientes(sonda), antes);
     await app.close();
   }
+});
+
+// CIT-233 CA8: a rota de pedidos usa o limitador do painel, então produção com pedidos ligados exige Redis e o segredo.
+test('CIT-233 CA8: produção com PEDIDOS_HABILITADO=true e sem REDIS_URL lança "REDIS_URL não definida"', { tag: '@CIT-233' }, () => {
+  const { REDIS_URL: _descartada, ...semRedis } = AMBIENTE_ASAAS;
+  assert.throws(
+    () => carregarConfig({ ...AMBIENTE_PRODUCAO, ...semRedis }, { termosMinuta: false, privacidadeProvisoria: false }),
+    { message: 'REDIS_URL não definida' },
+  );
+});
+
+test('CIT-233 CA8: produção com PEDIDOS_HABILITADO=true, REDIS_URL e sem PAINEL_LIMITE_SEGREDO lança "PAINEL_LIMITE_SEGREDO não definida"', { tag: '@CIT-233' }, () => {
+  const { PAINEL_LIMITE_SEGREDO: _descartado, ...semSegredo } = AMBIENTE_ASAAS;
+  assert.throws(
+    () => carregarConfig({ ...AMBIENTE_PRODUCAO, ...semSegredo }, { termosMinuta: false, privacidadeProvisoria: false }),
+    { message: 'PAINEL_LIMITE_SEGREDO não definida' },
+  );
+});
+
+test('CIT-233 CA8: com painel e domínios desligados e pedidos ligado fora de produção, o segredo do limitador é lido (aleatório se ausente)', { tag: '@CIT-233' }, () => {
+  const config = carregarConfig({
+    ...AMBIENTE_BASE, NODE_ENV: 'development', PAINEL_HABILITADO: 'false', DOMINIOS_HABILITADO: 'false', PEDIDOS_HABILITADO: 'true',
+  });
+  assert.equal(config.painelLimiteSegredo.length, 32);
+  assert.equal(config.painelLimiteSegredoAleatorio, true);
 });

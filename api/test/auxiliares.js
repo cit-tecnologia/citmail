@@ -156,6 +156,12 @@ export function criarConfigTeste(sobrescritas = {}) {
   };
 }
 
+// Limitador que nunca limita (CIT-233): padrão de `pedidos.limitador` em `construirAppTeste`.
+export const limitadorPermissivo = {
+  pronto: () => true,
+  consumir: async () => ({ excedida: null, contagens: [] }),
+};
+
 /**
  * Monta um app de teste completo.
  *
@@ -169,6 +175,9 @@ export function criarConfigTeste(sobrescritas = {}) {
  * - `asaas` e `pedidos` (CIT-61): adaptador do Asaas injetado e opções do serviço
  *   de pedidos (`agora`, `versaoTabela`, `prazoPedidoMs`, `prazoCriandoMs`),
  *   repassados a `construirApp`.
+ *   `pedidos.limitador` (CIT-233) ausente, `null` ou `undefined` vira o
+ *   `limitadorPermissivo`; para testar a rota sem limitador (503), usar
+ *   `construirApp` direto.
  * - `painel` (CIT-70): `{ sessoes, limitador, trava, agora, hash, auditoria }`, repassado a `construirApp`.
  * - `dominios` (CIT-90): `{ limitador, rdap, cache }`, repassado a `construirApp`.
  *
@@ -194,7 +203,12 @@ export async function construirAppTeste(opcoes = {}) {
     ...sobrescritasConfig,
   });
 
-  const app = construirApp(config, { pool, logStream: captura.stream, filas, asaas, pedidos, painel, dominios });
+  // CIT-233: limitador permissivo só em `pedidos.limitador` (painel e domínios inalterados) quando
+  // o chamador não passa um; as specs de limite usam o real.
+  const pedidosComLimitador = { ...pedidos, limitador: pedidos?.limitador ?? limitadorPermissivo };
+  const app = construirApp(config, {
+    pool, logStream: captura.stream, filas, asaas, pedidos: pedidosComLimitador, painel, dominios,
+  });
 
   return {
     app,
