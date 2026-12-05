@@ -11,7 +11,7 @@ import { calcularOrcamento } from '../src/precos/servico.js';
 import { VERSAO } from '../src/precos/tabela.js';
 import { tipoPessoa } from '../src/pedidos/documento.js';
 import { VERSAO_PRIVACIDADE, VERSAO_TERMOS } from '../src/pedidos/aceite.js';
-import { construirAppTeste, criarCapturaDeLog, criarConfigTeste } from './auxiliares.js';
+import { construirAppTeste, criarCapturaDeLog, criarConfigTeste, limitadorPermissivo } from './auxiliares.js';
 import { criarStubAsaas, MARCADOR_CORPO } from './stub-asaas.js';
 
 const CHAVE_API = 'CHAVE-FICTICIA-ASAAS';
@@ -64,7 +64,7 @@ function appExtra({ pedidos, timeoutMs = 1000 }) {
     pool: ambiente.pool,
     logStream: captura.stream,
     asaas: adaptador(timeoutMs),
-    pedidos: { agora: () => AGORA, ...pedidos },
+    pedidos: { agora: () => AGORA, limitador: limitadorPermissivo, ...pedidos },
   });
   appsExtras.push(app);
   return { app, captura };

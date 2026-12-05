@@ -175,6 +175,11 @@ export function criarConfigTeste(sobrescritas = {}) {
  * Devolve `{ app, pool, captura, fechar }`; `fechar()` encerra o app, o pool
  * (quando criado aqui) e remove o banco temporário (quando criado aqui).
  */
+export const limitadorPermissivo = {
+  pronto: () => true,
+  consumir: async () => ({ excedida: null, contagens: [] }),
+};
+
 export async function construirAppTeste(opcoes = {}) {
   const { comBanco = true, sobrescritasConfig = {}, pool: poolFornecido, filas, asaas, pedidos, painel, dominios } = opcoes;
 
@@ -194,7 +199,12 @@ export async function construirAppTeste(opcoes = {}) {
     ...sobrescritasConfig,
   });
 
-  const app = construirApp(config, { pool, logStream: captura.stream, filas, asaas, pedidos, painel, dominios });
+  // CIT-233: limitador permissivo só em `pedidos.limitador` (painel e domínios inalterados) quando
+  // o chamador não passa um; as specs de limite usam o real.
+  const pedidosComLimitador = { ...pedidos, limitador: pedidos?.limitador ?? limitadorPermissivo };
+  const app = construirApp(config, {
+    pool, logStream: captura.stream, filas, asaas, pedidos: pedidosComLimitador, painel, dominios,
+  });
 
   return {
     app,
