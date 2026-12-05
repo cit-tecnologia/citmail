@@ -9,6 +9,7 @@ import vm from 'node:vm';
 import * as api from '../src/pedidos/dominio.js';
 
 const CODIGO = readFileSync(new URL('../../assets/checkout.js', import.meta.url), 'utf8');
+const CODIGO_LANDING = readFileSync(new URL('../../assets/landing.js', import.meta.url), 'utf8');
 const FUNCOES = ['normalizarDominioNovo', 'normalizarDominioExistente', 'dominioNovoValido', 'dominioExistenteValido'];
 
 function extrair(codigo, nome) {
@@ -73,6 +74,33 @@ for (const [nome, de, para] of MUTACOES) {
   test(`CA11: mutação do texto-fonte do checkout (${nome}) quebra a paridade`, () => {
     const mutado = CODIGO.replace(de, para);
     assert.notEqual(mutado, CODIGO, 'a substituição precisa casar com o texto de checkout.js');
+    assert.throws(() => comparar(carregar(mutado)), assert.AssertionError);
+  });
+}
+
+// CIT-90, CA-A8: a landing tem a própria cópia das 4 funções.
+test('CA-A8: as 4 funções de domínio da landing e da API decidem igual para ~40 nomes', () => {
+  comparar(carregar(CODIGO_LANDING));
+});
+
+test('CA-A8: a extração acha as 4 funções na landing', () => {
+  const front = carregar(CODIGO_LANDING);
+  for (const nome of FUNCOES) assert.equal(typeof front[nome], 'function', nome);
+});
+
+test('CA-A8: a extração falha com mensagem clara se uma função some da landing', () => {
+  const semFuncao = CODIGO_LANDING.replace('function dominioNovoValido(', 'function outraCoisa(');
+  assert.throws(() => carregar(semFuncao), /dominioNovoValido não encontrada/);
+});
+
+// Na landing o normalizador do existente fica logo antes de `dominioNovoValido`.
+const MUTACOES_LANDING = MUTACOES.map(([nome, de, para]) => (nome.startsWith('www. no normalizador do existente')
+  ? [nome, "replace(/^www\\./, '').replace(/\\.$/, '');\n}\nfunction dominioNovoValido", "replace(/\\.$/, '');\n}\nfunction dominioNovoValido"]
+  : [nome, de, para]));
+for (const [nome, de, para] of MUTACOES_LANDING) {
+  test(`CA-A8: mutação do texto-fonte da landing (${nome}) quebra a paridade`, () => {
+    const mutado = CODIGO_LANDING.replace(de, para);
+    assert.notEqual(mutado, CODIGO_LANDING, 'a substituição precisa casar com o texto de landing.js');
     assert.throws(() => comparar(carregar(mutado)), assert.AssertionError);
   });
 }

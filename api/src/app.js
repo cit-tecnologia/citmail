@@ -17,8 +17,11 @@ import { criarFilas } from './fila/filas.js'
 import rotasPainel from './painel/rotas.js'
 import rotasSenha from './painel/rotas-senha.js'
 import { criarSessoes } from './painel/sessoes.js'
-import { criarLimitador } from './painel/limitador.js'
+import { criarLimitador } from './limite/limitador.js'
 import { criarTrava } from './painel/trava.js'
+import rotasDisponibilidade from './dominios/rotas-disponibilidade.js'
+import { criarConsultaRdap } from './dominios/rdap.js'
+import { criarCacheDisponibilidade } from './dominios/cache-disponibilidade.js'
 
 // ADR 0003: toda rota que recebe corpo declara `schema.body`. Exceções, se
 // houver, entram aqui como 'MÉTODO /caminho' com o motivo ao lado.
@@ -52,7 +55,10 @@ function construirValidador(externos, opcoesAjv) {
 // dados)`, no lugar de `registrarAuditoria` na transação); do cancelamento (CIT-88):
 // `cancelamentoTimeoutMs` (prazo total das consultas ao Asaas; padrão 8000) e
 // `gerarSufixoProtocolo` (no lugar do sufixo aleatório do protocolo).
-export function construirApp(config, { pool, logStream, filas, asaas, pedidos, painel = {} } = {}) {
+// `dominios` (CIT-90, testes): `limitador` (de `criarLimitador`, de quem o criou; com ele o
+// app não cria conexão para os domínios), `rdap` (`{ consultar }`, no lugar de
+// `criarConsultaRdap`) e `cache` (`{ ler, gravar }`, no lugar de `criarCacheDisponibilidade`).
+export function construirApp(config, { pool, logStream, filas, asaas, pedidos, painel = {}, dominios = {} } = {}) {
   const origens = config?.corsOrigens
   if (!Array.isArray(origens) || origens.length === 0 || origens.some((o) => !o || o.includes('*'))) {
     throw new Error('CORS_ORIGENS inválida: informe a lista exata de origens permitidas')
@@ -139,16 +145,54 @@ export function construirApp(config, { pool, logStream, filas, asaas, pedidos, p
   if (config.webhookAsaasHabilitado ?? config.nodeEnv !== 'production') {
     app.register(rotasWebhookAsaas, { prefix: '/api', token: config.asaasWebhookToken })
   }
+  // Conexão Redis da API e limitador de tentativas (CIT-78, ADR 0013; antes do painel desde a
+  // CIT-90, por ser comum ao painel e à consulta de domínios). A conexão só nasce com
+  // `REDIS_URL` e se alguém precisa dela sem injeção: o painel sem `painel.sessoes` ou os
+  // domínios sem limitador injetado (`dominios.limitador` ou `painel.limitador`). O limitador
+  // é um só para as duas rotas. Sem `painelLimiteSegredo` (config montada à mão): aleatório
+  // fora de produção e erro nela. Objetos injetados são de quem os criou (o app não os fecha);
+  // quem cria a conexão registra o único `onClose` que a fecha, depois das filas próprias do
+  // painel.
+  const prefixo = config.filaPrefixo ?? 'citmail'
+  const painelHabilitado = config.painelHabilitado ?? config.nodeEnv !== 'production'
+  const dominiosHabilitado = config.dominiosHabilitado ?? config.nodeEnv !== 'production'
+  let limitador = painel.limitador ?? dominios.limitador
+  const precisaConexao = (painelHabilitado && !painel.sessoes) || (dominiosHabilitado && !limitador)
+  if ((painelHabilitado || dominiosHabilitado) && !limitador && !config.painelLimiteSegredo &&
+      config.nodeEnv === 'production') {
+    throw new Error('PAINEL_LIMITE_SEGREDO não definida')
+  }
+  let redis
+  let filasProprias = null
+  if (precisaConexao && config.redisUrl) {
+    redis = criarConexaoProdutor(config.redisUrl)
+    // Só o código: a mensagem pode trazer host e porta.
+    redis.on('error', (erro) => app.log.warn({ codigo: erro.code ?? 'desconhecido' }, 'erro na conexão Redis da API'))
+    if (!limitador) {
+      let segredo = config.painelLimiteSegredo
+      if (!segredo || config.painelLimiteSegredoAleatorio) {
+        segredo ??= randomBytes(32)
+        if (config.nodeEnv !== 'test') app.log.warn('segredo do limitador aleatório')
+      }
+      limitador = criarLimitador({ redis, prefixo, segredo })
+    }
+    app.addHook('onClose', async () => {
+      try {
+        await filasProprias?.close()
+      } finally {
+        redis.disconnect()
+      }
+    })
+  }
+
   // ADR 0008 (CIT-70): mesmo padrão; desligada, as rotas não são registradas (404). Sem
   // `REDIS_URL`, login e sessão respondem 503 e o logout, 204. Em produção, `carregarConfig`
   // recusa a flag ligada até a liberação do painel lá (CIT-57 e decisão do responsável).
   // Senha por link (CIT-71): mesma flag; o "esqueci" enfileira na fila `jobs` pela mesma
-  // conexão de produtor das sessões (falha rápida).
-  // Limitador de tentativas (CIT-78, ADR 0013): na mesma conexão; sem ele, as rotas de login
-  // e de senha respondem 503. Sem `painelLimiteSegredo` (config montada à mão): aleatório fora
-  // de produção e erro nela. `painel.sessoes` injetado exige `painel.limitador` e, desde a
+  // conexão de produtor das sessões (falha rápida). Sem limitador, as rotas de login e de
+  // senha respondem 503. `painel.sessoes` injetado exige `painel.limitador` e, desde a
   // CIT-87, `painel.trava` (o app só cria os dois junto das sessões).
-  if (config.painelHabilitado ?? config.nodeEnv !== 'production') {
+  if (painelHabilitado) {
     if (painel.sessoes && !painel.limitador) {
       throw new Error('painel.limitador obrigatório com painel.sessoes injetado (CIT-78)')
     }
@@ -158,42 +202,20 @@ export function construirApp(config, { pool, logStream, filas, asaas, pedidos, p
     app.register(cookie)
     let sessoes = painel.sessoes
     let filasPainel = painel.filas
-    let limitador = painel.limitador
     let trava = painel.trava
-    if (!limitador && !config.painelLimiteSegredo && config.nodeEnv === 'production') {
-      throw new Error('PAINEL_LIMITE_SEGREDO não definida')
-    }
-    if (!sessoes && config.redisUrl) {
-      const redis = criarConexaoProdutor(config.redisUrl)
-      // Só o código: a mensagem pode trazer host e porta.
-      redis.on('error', (erro) => app.log.warn({ codigo: erro.code ?? 'desconhecido' }, 'erro na conexão de sessões'))
-      sessoes = criarSessoes({ redis, prefixo: config.filaPrefixo ?? 'citmail', agora: painel.agora })
-      if (!limitador) {
-        let segredo = config.painelLimiteSegredo
-        if (!segredo || config.painelLimiteSegredoAleatorio) {
-          segredo ??= randomBytes(32)
-          if (config.nodeEnv !== 'test') app.log.warn('segredo do limitador aleatório')
-        }
-        limitador = criarLimitador({ redis, prefixo: config.filaPrefixo ?? 'citmail', segredo })
-      }
+    if (!sessoes && redis) {
+      sessoes = criarSessoes({ redis, prefixo, agora: painel.agora })
       // Trava dos dados cadastrais (CIT-87) e do cancelamento (CIT-88): mesma conexão, chaves
       // `<prefixo>:trava:<escopo>:*`.
-      trava ??= criarTrava({ redis, prefixo: config.filaPrefixo ?? 'citmail' })
-      const filasProprias = filasPainel ? null : criarFilas({
+      trava ??= criarTrava({ redis, prefixo })
+      filasProprias = filasPainel ? null : criarFilas({
         conexao: redis,
-        prefixo: config.filaPrefixo ?? 'citmail',
+        prefixo,
         tentativas: config.filaTentativas,
         backoffMs: config.filaBackoffMs,
         log: app.log
       })
       filasPainel ??= filasProprias
-      app.addHook('onClose', async () => {
-        try {
-          await filasProprias?.close()
-        } finally {
-          redis.disconnect()
-        }
-      })
     }
     const origensPainel = config.painelOrigens ?? []
     app.register(rotasPainel, {
@@ -220,6 +242,17 @@ export function construirApp(config, { pool, logStream, filas, asaas, pedidos, p
       hash: painel.hash,
       antesDeConsumir: painel.antesDeConsumir,
       auditoria: painel.auditoriaSenha
+    })
+  }
+  // ADR 0009 (CIT-90): consulta de disponibilidade de domínio. Desligada, a rota não é
+  // registrada (404). Sem limitador (sem `REDIS_URL`, só fora de produção; `carregarConfig`
+  // a exige lá), responde 503 `consulta_indisponivel`. O cache usa a conexão do app.
+  if (dominiosHabilitado) {
+    app.register(rotasDisponibilidade, {
+      prefix: '/api',
+      limitador,
+      rdap: dominios.rdap ?? criarConsultaRdap(),
+      cache: dominios.cache ?? (redis ? criarCacheDisponibilidade({ redis, prefixo, log: app.log }) : undefined)
     })
   }
   // A guarda de produção vem antes de qualquer fila: lá a rota de exemplo não existe,

@@ -8,7 +8,7 @@ import { construirApp } from '../src/app.js';
 import { criarClienteAsaas } from '../src/asaas/cliente.js';
 import { hashDoId } from '../src/painel/sessoes.js';
 import { CHAVES_ADDON, PLANOS_SKYBOX } from '../src/painel/resumo.js';
-import { LIMITES } from '../src/painel/limitador.js';
+import { LIMITES } from '../src/limite/limitador.js';
 import { ADDONS } from '../src/precos/tabela.js';
 import { criarServicoAssinaturas } from '../src/assinaturas/quantidade.js';
 import { criarLogger } from '../src/log.js';

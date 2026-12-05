@@ -12,7 +12,7 @@ import {
 } from './cancelamento.js'
 import { alterarDados, DADOS_TIMEOUT_MS, lerDados } from './dados.js'
 import { DESCRICOES_FATURA, ESTADOS_FATURA, montarFaturas } from './faturas.js'
-import { consumirNaRota, consumirPorConta, EMAIL_ASCII, LIMITES, responderLimite, resposta429 } from './limitador.js'
+import { consumirNaRota, consumirPorConta, EMAIL_ASCII, LIMITES, responderLimite, resposta429 } from '../limite/limitador.js'
 import { HASH_FALSO, hashPadrao } from './senha.js'
 import { CHAVES_ADDON, ESTADOS_RESUMO, FATURA_TIMEOUT_MS, montarResumo, PLANOS_SKYBOX } from './resumo.js'
 

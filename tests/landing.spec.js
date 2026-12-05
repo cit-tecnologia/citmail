@@ -71,9 +71,9 @@ const PAINEL_ITENS = [
 ];
 const CARD50_STORAGE = '50 GB por caixa · IMAP/POP3/SMTP · Webmail';
 const BUSCA_H2 = 'Consulte o domínio da sua empresa';
-const BUSCA_P = 'Digite o nome da empresa e veja se o domínio parece livre. A disponibilidade é confirmada na contratação.';
-const BUSCA_LIVRE = 'empresaficticia50.com.br parece disponível. A confirmação é feita na contratação.';
-const BUSCA_OCUPADO = 'citmail.com.br parece já estar registrado. Tente outro nome ou extensão.';
+const BUSCA_P = 'Digite o nome da empresa e consulte a disponibilidade do domínio .com.br. O registro é confirmado na contratação.';
+// CIT-90: no modo local (127.0.0.1, sem API) a busca não consulta nem simula; o resultado é só este aviso neutro.
+const BUSCA_NEUTRO = 'Confirmamos a disponibilidade do domínio na contratação.';
 const MARKETPLACE_SUBTITULO = 'E-mail Registrado e Microsoft 365 sob consulta, contratados junto com o e-mail.';
 const FEATURE_DESCRICOES = {
   0: 'Use o domínio que a empresa já tem ou peça o registro de um novo na contratação. Configuramos DNS, MX, SPF, DKIM e DMARC.',
@@ -208,15 +208,13 @@ test.describe('landing — recursos e domínio', { tag: '@CIT-15' }, () => {
     await expect(prefixo.locator('svg')).toHaveCount(0);
   });
 
-  test('chip .com foi removido e o .com.br continua ativo', async ({ page, erros }) => {
+  test('CA-L7 só o chip .com.br existe e continua ativo', { tag: '@CIT-90' }, async ({ page, erros }) => {
     await page.goto('index.html');
-    await expect(page.locator('.tld-chip[data-tld=".com"]')).toHaveCount(0);
-    // guarda de regressão: os demais chips continuam presentes e o .com.br segue selecionado
+    await expect(page.locator('.tld-chip')).toHaveCount(1);
     await expect(page.locator('.tld-chip[data-tld=".com.br"]')).toHaveClass(/active/);
-    await expect(page.locator('.tld-chip[data-tld=".net.br"]')).toHaveCount(1);
-    await expect(page.locator('.tld-chip[data-tld=".org.br"]')).toHaveCount(1);
-    await expect(page.locator('.tld-chip[data-tld=".adv.br"]')).toHaveCount(1);
-    await expect(page.locator('.tld-chip[data-tld=".med.br"]')).toHaveCount(1);
+    for (const tld of ['.com', '.net.br', '.org.br', '.adv.br', '.med.br']) {
+      await expect(page.locator(`.tld-chip[data-tld="${tld}"]`)).toHaveCount(0);
+    }
   });
 });
 
@@ -971,21 +969,14 @@ test.describe('landing — CIT-50: promessas do lançamento', { tag: '@CIT-50' }
     await expect(page.locator('#domain-search .domain-search-inner > p').first()).toHaveText(BUSCA_P);
   });
 
-  test('busca por domínio fictício mostra "parece disponível" com o link Contratar', async ({ page, erros }) => {
+  test('CA-L6 busca no modo local mostra só o aviso neutro, sem simular livre nem ocupado', { tag: '@CIT-90' }, async ({ page, erros }) => {
     await page.goto('index.html');
-    await page.locator('#domainInput').fill('empresaficticia50');
-    await page.locator('#domainCheckBtn').click();
-    const livre = page.locator('#domainResult .domain-available');
-    await expect(livre).toContainText(BUSCA_LIVRE);
-    await expect(livre.locator('a')).toHaveText('Contratar →');
-    await expect(livre.locator('a')).toHaveAttribute('href', '#pricing');
-  });
-
-  test('busca por "citmail" mostra "parece já estar registrado"', async ({ page, erros }) => {
-    await page.goto('index.html');
-    await page.locator('#domainInput').fill('citmail');
-    await page.locator('#domainCheckBtn').click();
-    await expect(page.locator('#domainResult .domain-taken')).toContainText(BUSCA_OCUPADO);
+    for (const nome of ['empresaficticia50', 'citmail']) {
+      await page.locator('#domainInput').fill(nome);
+      await page.locator('#domainCheckBtn').click();
+      await expect(page.locator('#domainResult .domain-neutro')).toContainText(BUSCA_NEUTRO);
+      await expect(page.locator('#domainResult .domain-available, #domainResult .domain-taken')).toHaveCount(0);
+    }
   });
 });
 
@@ -1115,7 +1106,7 @@ test.describe('landing — CIT-50: rodapé e links', { tag: '@CIT-50' }, () => {
 
     await page.locator('#domainInput').fill('empresaficticia50');
     await page.locator('#domainCheckBtn').click();
-    await expect(page.locator('#domainResult .domain-available')).toBeVisible();
+    await expect(page.locator('#domainResult .domain-neutro')).toBeVisible();
     await semHrefVazio(page, 'depois da busca de domínio');
   });
 

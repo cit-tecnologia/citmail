@@ -106,6 +106,11 @@ async function abrir(page, o = {}) {
     if (!['localhost', '127.0.0.1'].includes(u.hostname) && /asaas|evil\.example/.test(u.hostname)) externas.push(req.url());
   });
   await page.route('**/viacep.com.br/**', route => route.fulfill({ json: { erro: true } }));
+  // CIT-90: consulta de disponibilidade do passo 2 (domínio novo); aqui sempre livre
+  await page.route('**/api/dominios/disponibilidade?**', route => {
+    const nome = new URL(route.request().url()).searchParams.get('nome');
+    return json(route, 200, { dominio: `${nome}.com.br`, situacao: 'disponivel' });
+  });
   await page.route('**/api/orcamento', route => {
     const corpo = route.request().postDataJSON();
     orcamentos.push(corpo);
@@ -141,8 +146,9 @@ async function chegarRevisao(page, o = {}) {
     await page.locator('#fDomExist').fill('minhaempresa.com.br');
   }
   await page.locator('#btnStep2Next').click();
-  if (extras.length) await page.evaluate(n => addonChange('extraDom', n), extras.length);
+  // CIT-90: com domínio novo, o avanço espera a consulta de disponibilidade (mockada em `abrir`)
   await expect(page.locator('#step3')).toHaveClass(/active/);
+  if (extras.length) await page.evaluate(n => addonChange('extraDom', n), extras.length);
   // o orçamento pedido pelas mudanças acima pode refazer o passo 3: espera confirmar antes de preencher os extras
   if (relogio) await page.clock.runFor(400);
   await expect(page.locator('#orderSummary')).toHaveAttribute('data-total-confirmado', /^\d+$/);
@@ -915,10 +921,10 @@ test.describe('checkout-pedido — CA15: paridade das versões e dos recursos', 
     expect(ler('../termos.html')).toMatch(new RegExp(`id="termosVersao"[^>]*>Versão ${versao}\\b`));
   });
 
-  test('CA15 checkout.html referencia checkout.js?v=10, checkout.css?v=6 e precos.js?v=26', async () => {
+  test('CA15 checkout.html referencia checkout.js?v=12, checkout.css?v=7 e precos.js?v=26', async () => {
     const html = ler('../checkout.html');
-    expect(html).toContain('assets/checkout.js?v=10');
-    expect(html).toContain('assets/checkout.css?v=6');
+    expect(html).toContain('assets/checkout.js?v=12');
+    expect(html).toContain('assets/checkout.css?v=7');
     expect(html).toContain('assets/precos.js?v=26');
   });
 

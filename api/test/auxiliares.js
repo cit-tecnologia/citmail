@@ -21,7 +21,7 @@ import { criarLogger } from '../src/log.js';
 import { criarConexaoProdutor, criarConexaoWorker } from '../src/fila/conexao.js';
 import { gerarHashSenha } from '../src/painel/senha.js';
 import { criarSessoes } from '../src/painel/sessoes.js';
-import { criarLimitador } from '../src/painel/limitador.js';
+import { criarLimitador } from '../src/limite/limitador.js';
 import { criarTrava } from '../src/painel/trava.js';
 import { criarFilas } from '../src/fila/filas.js';
 import { criarWorkers } from '../src/fila/worker.js';
@@ -170,12 +170,13 @@ export function criarConfigTeste(sobrescritas = {}) {
  *   de pedidos (`agora`, `versaoTabela`, `prazoPedidoMs`, `prazoCriandoMs`),
  *   repassados a `construirApp`.
  * - `painel` (CIT-70): `{ sessoes, limitador, trava, agora, hash, auditoria }`, repassado a `construirApp`.
+ * - `dominios` (CIT-90): `{ limitador, rdap, cache }`, repassado a `construirApp`.
  *
  * Devolve `{ app, pool, captura, fechar }`; `fechar()` encerra o app, o pool
  * (quando criado aqui) e remove o banco temporário (quando criado aqui).
  */
 export async function construirAppTeste(opcoes = {}) {
-  const { comBanco = true, sobrescritasConfig = {}, pool: poolFornecido, filas, asaas, pedidos, painel } = opcoes;
+  const { comBanco = true, sobrescritasConfig = {}, pool: poolFornecido, filas, asaas, pedidos, painel, dominios } = opcoes;
 
   let nomeBanco;
   let url;
@@ -193,7 +194,7 @@ export async function construirAppTeste(opcoes = {}) {
     ...sobrescritasConfig,
   });
 
-  const app = construirApp(config, { pool, logStream: captura.stream, filas, asaas, pedidos, painel });
+  const app = construirApp(config, { pool, logStream: captura.stream, filas, asaas, pedidos, painel, dominios });
 
   return {
     app,
