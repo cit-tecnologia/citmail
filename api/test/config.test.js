@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { Redis } from 'ioredis';
 import {
   carregarConfig, carregarConfigBanco, carregarConfigFila, carregarConfigWorker, lerPainelLimiteSegredo, lerPainelUrlBase,
 } from '../src/config.js';
@@ -936,8 +937,10 @@ test('CIT-78 CA9: lerPainelLimiteSegredo sem a variável fora de produção → 
   }
 });
 
-test('CIT-78 CA9: carregarConfig só lê PAINEL_LIMITE_SEGREDO com o painel ligado', { tag: '@CIT-78' }, () => {
-  const desligado = carregarConfig({ ...AMBIENTE_BASE, PAINEL_HABILITADO: 'false', PAINEL_LIMITE_SEGREDO: 'invalida' });
+test('CIT-78 CA9: carregarConfig só lê PAINEL_LIMITE_SEGREDO com o painel (ou, CIT-90, os domínios) ligado', { tag: '@CIT-78' }, () => {
+  const desligado = carregarConfig({
+    ...AMBIENTE_BASE, PAINEL_HABILITADO: 'false', DOMINIOS_HABILITADO: 'false', PAINEL_LIMITE_SEGREDO: 'invalida',
+  });
   assert.ok(!Object.hasOwn(desligado, 'painelLimiteSegredo'));
   assert.ok(!Object.hasOwn(carregarConfig(AMBIENTE_PRODUCAO), 'painelLimiteSegredo'));
   assert.throws(() => carregarConfig({ ...AMBIENTE_BASE, PAINEL_LIMITE_SEGREDO: 'invalida' }), { message: SEGREDO_INVALIDO });
@@ -1025,4 +1028,91 @@ test('CIT-87: construirApp com painel.sessoes e painel.limitador injetados sem p
   assert.doesNotThrow(() => construirApp(
     criarConfigTeste({ nodeEnv: 'test', painelHabilitado: false }), { pool: { query: async () => ({ rows: [] }) }, painel },
   ));
+});
+
+// CIT-90 (CA-A6): flag da consulta de disponibilidade de domínio e conexão Redis comum ao
+// painel e aos domínios (um único `onClose` fecha a conexão que o app criou).
+
+test('CIT-90 CA-A6: DOMINIOS_HABILITADO ausente é true fora de produção e false em produção; true aceito em produção com REDIS_URL', { tag: '@CIT-90' }, () => {
+  assert.equal(carregarConfig(AMBIENTE_BASE).dominiosHabilitado, true);
+  assert.equal(carregarConfig({ ...AMBIENTE_BASE, NODE_ENV: 'development', DOMINIOS_HABILITADO: '' }).dominiosHabilitado, true);
+  assert.equal(carregarConfig(AMBIENTE_PRODUCAO).dominiosHabilitado, false);
+  assert.equal(carregarConfig({ ...AMBIENTE_BASE, DOMINIOS_HABILITADO: 'false' }).dominiosHabilitado, false);
+  const producao = carregarConfig({
+    ...AMBIENTE_PRODUCAO, DOMINIOS_HABILITADO: 'true', REDIS_URL: 'redis://127.0.0.1:6379', PAINEL_LIMITE_SEGREDO: SEGREDO_32,
+  });
+  assert.equal(producao.dominiosHabilitado, true);
+  assert.equal(producao.painelHabilitado, false);
+  assert.ok(producao.painelLimiteSegredo.equals(Buffer.alloc(32, 9)));
+});
+
+test('CIT-90 CA-A6: DOMINIOS_HABILITADO inválida impede a subida citando a variável', { tag: '@CIT-90' }, () => {
+  for (const valor of ['sim', 'TRUE', '1', ' true']) {
+    assert.throws(
+      () => carregarConfig({ ...AMBIENTE_BASE, DOMINIOS_HABILITADO: valor }),
+      { message: 'DOMINIOS_HABILITADO inválida: use true ou false' },
+      valor,
+    );
+  }
+});
+
+test('CIT-90 CA-A6: produção com DOMINIOS_HABILITADO=true exige REDIS_URL e PAINEL_LIMITE_SEGREDO (painel desligado)', { tag: '@CIT-90' }, () => {
+  assert.throws(
+    () => carregarConfig({ ...AMBIENTE_PRODUCAO, DOMINIOS_HABILITADO: 'true', PAINEL_LIMITE_SEGREDO: SEGREDO_32 }),
+    { message: 'REDIS_URL não definida' },
+  );
+  assert.throws(
+    () => carregarConfig({ ...AMBIENTE_PRODUCAO, DOMINIOS_HABILITADO: 'true', REDIS_URL: 'redis://127.0.0.1:6379' }),
+    { message: 'PAINEL_LIMITE_SEGREDO não definida' },
+  );
+  // Fora de produção, sem REDIS_URL, a config sobe (a rota responde 503).
+  assert.equal(carregarConfig({ ...AMBIENTE_BASE, DOMINIOS_HABILITADO: 'true' }).redisUrl, undefined);
+});
+
+// Conexões abertas no Redis de teste, contadas por `CLIENT LIST` (a sonda conta uma).
+async function contarClientes(sonda) {
+  const lista = await sonda.call('CLIENT', 'LIST');
+  return lista.split('\n').filter((linha) => linha.trim()).length;
+}
+
+async function esperarClientes(sonda, esperado) {
+  const limite = Date.now() + 3000;
+  let atual = await contarClientes(sonda);
+  while (atual !== esperado && Date.now() < limite) {
+    await new Promise((resolver) => setTimeout(resolver, 20));
+    atual = await contarClientes(sonda);
+  }
+  return atual;
+}
+
+test('CIT-90 CA-A6: domínios ligados com painel desligado e REDIS_URL → o app cria uma conexão e o close a encerra', { tag: '@CIT-90' }, async (t) => {
+  const sonda = new Redis(urlRedisTeste());
+  t.after(() => sonda.disconnect());
+  const antes = await contarClientes(sonda);
+  const config = criarConfigTeste({ painelHabilitado: false, dominiosHabilitado: true, redisUrl: urlRedisTeste() });
+  // `filas` injetado: a rota de exemplo não abre a conexão dela.
+  const app = construirApp(config, { pool: { query: async () => ({ rows: [] }) }, filas: {} });
+  await app.ready();
+  assert.equal(await esperarClientes(sonda, antes + 1), antes + 1);
+  await app.close();
+  assert.equal(await esperarClientes(sonda, antes), antes);
+});
+
+test('CIT-90 CA-A6: com dominios.limitador injetado (painel desligado ou com sessões injetadas), nenhuma conexão é criada', { tag: '@CIT-90' }, async (t) => {
+  const sonda = new Redis(urlRedisTeste());
+  t.after(() => sonda.disconnect());
+  const antes = await contarClientes(sonda);
+  const limitador = { pronto: () => true };
+  const casos = [
+    [{ painelHabilitado: false }, { dominios: { limitador } }],
+    [{}, { dominios: { limitador }, painel: { sessoes: { pronto: () => true }, limitador, trava: {} } }],
+  ];
+  for (const [sobrescritas, injecao] of casos) {
+    const config = criarConfigTeste({ dominiosHabilitado: true, redisUrl: urlRedisTeste(), ...sobrescritas });
+    const app = construirApp(config, { pool: { query: async () => ({ rows: [] }) }, filas: {}, ...injecao });
+    await app.ready();
+    await new Promise((resolver) => setTimeout(resolver, 200));
+    assert.equal(await contarClientes(sonda), antes);
+    await app.close();
+  }
 });

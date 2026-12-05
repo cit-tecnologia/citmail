@@ -8,7 +8,7 @@
 import { comPrazo } from '../fila/prazo.js'
 import { JOB_SENHA_ESQUECI, OPCOES_JOB_ESQUECI } from '../senhas/job-esqueci.js'
 import { definirSenha, ErroAuditoriaSenha, validarToken } from '../senhas/servico.js'
-import { consumirNaRota, EMAIL_ASCII, resposta429 } from './limitador.js'
+import { consumirNaRota, EMAIL_ASCII, resposta429 } from '../limite/limitador.js'
 import { gerarHashSenha } from './senha.js'
 
 const respostaErro = {

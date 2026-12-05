@@ -9,7 +9,7 @@ import { createHmac, randomBytes } from 'node:crypto'
 import { registrarAuditoria } from '../src/auditoria/servico.js'
 import {
   criarLimitador, JANELA_MS, LIMITES, normalizarEmail, normalizarIp, segundosDeEspera
-} from '../src/painel/limitador.js'
+} from '../src/limite/limitador.js'
 import { gerarHashSenha, verificarSenha } from '../src/painel/senha.js'
 import { emitirToken } from '../src/senhas/servico.js'
 import {
@@ -545,6 +545,33 @@ test('CA5: funções puras: normalizarEmail, normalizarIp e segundos de espera',
   assert.equal(segundosDeEspera(1001), 2)
   assert.equal(segundosDeEspera(900000), 900)
   assert.equal(segundosDeEspera(0), 1)
+  // CIT-90: limitado à janela da regra.
+  assert.equal(segundosDeEspera(60000, 60000), 60)
+  assert.equal(segundosDeEspera(900000, 60000), 60)
+})
+
+test('CIT-90 CA-A7: janela por regra num único consumir: dominio (60 s) e login (15 min) com PTTL de cada uma', { tag: '@CIT-90' }, async () => {
+  assert.deepEqual(LIMITES.dominio, { ip: 10, janelaMs: 60_000 })
+  assert.equal(LIMITES.login.janelaMs, undefined)
+  const prefixo = `${sessoesTeste.prefixo}:janela`
+  const limitador = criarLimitador({ redis: sessoesTeste.redis, prefixo, segredo: SEGREDO_LIMITE_TESTE })
+  const ip = '203.0.113.132'
+  const regras = [{ rota: 'dominio', tipo: 'ip', valor: ip, limite: 2 }, { rota: 'login', tipo: 'ip', valor: ip }]
+  assert.deepEqual(await limitador.consumir(regras), { excedida: null, contagens: [1, 1] })
+  const pttlDominio = await sessoesTeste.redis.pttl(`${prefixo}:limite:dominio:ip:${hmac('ip', ip)}`)
+  const pttlLogin = await sessoesTeste.redis.pttl(`${prefixo}:limite:login:ip:${hmac('ip', ip)}`)
+  assert.ok(pttlDominio > 0 && pttlDominio <= 60_000, `PTTL dominio ${pttlDominio}`)
+  assert.ok(pttlLogin > 60_000 && pttlLogin <= JANELA_MS, `PTTL login ${pttlLogin}`)
+  await limitador.consumir(regras)
+  const estouro = await limitador.consumir(regras)
+  assert.equal(estouro.excedida.indice, 0)
+  assert.equal(estouro.excedida.janelaMs, 60_000)
+  assert.ok(estouro.excedida.pttl > 0 && estouro.excedida.pttl <= 60_000)
+  // `janelaMs` na regra tem prioridade sobre a da rota.
+  const propria = await limitador.consumir([{ rota: 'validar', tipo: 'ip', valor: ip, janelaMs: 5000 }])
+  assert.deepEqual(propria, { excedida: null, contagens: [1] })
+  const pttlPropria = await sessoesTeste.redis.pttl(`${prefixo}:limite:validar:ip:${hmac('ip', ip)}`)
+  assert.ok(pttlPropria > 0 && pttlPropria <= 5000, `PTTL validar ${pttlPropria}`)
 })
 
 // --------------------------------------------------------------------------- CA6

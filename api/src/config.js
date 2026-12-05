@@ -283,7 +283,7 @@ export function lerPainelUrlBase(env, nodeEnv) {
 
 /**
  * Segredo do HMAC das chaves do limitador de tentativas (CIT-78, ADR 0008; só a API lê, e
- * só com `PAINEL_HABILITADO`). base64url que decodifica para ao menos 32 bytes. Obrigatória
+ * só com `PAINEL_HABILITADO` ou, desde a CIT-90, `DOMINIOS_HABILITADO`). base64url que decodifica para ao menos 32 bytes. Obrigatória
  * em produção (dormente enquanto a flag for recusada lá). Fora dela, ausente: 32 bytes
  * aleatórios por partida, com `painelLimiteSegredoAleatorio` (o app loga `warn` fora de `test`).
  */
@@ -300,7 +300,17 @@ export function lerPainelLimiteSegredo(env, nodeEnv) {
   return { painelLimiteSegredo: segredo, painelLimiteSegredoAleatorio: false }
 }
 
-function lerPainel(env, nodeEnv, corsOrigens) {
+// Consulta de disponibilidade de domínio (CIT-90, ADR 0009): ligada por padrão fora de
+// produção, sem recusa lá. Ligada em produção, exige `REDIS_URL` (limitador e cache).
+function lerDominios(env, nodeEnv, redisUrl) {
+  const dominiosHabilitado = lerBooleano(env, 'DOMINIOS_HABILITADO', nodeEnv !== 'production')
+  if (dominiosHabilitado && nodeEnv === 'production' && !redisUrl) {
+    throw new Error('REDIS_URL não definida')
+  }
+  return { dominiosHabilitado }
+}
+
+function lerPainel(env, nodeEnv, corsOrigens, dominiosHabilitado) {
   const painelHabilitado = lerPainelHabilitado(env, nodeEnv)
   const painelOrigens = lerOrigens(env, 'PAINEL_ORIGENS')
   if (!painelOrigens.every((origem) => corsOrigens.includes(origem))) {
@@ -309,14 +319,14 @@ function lerPainel(env, nodeEnv, corsOrigens) {
   return {
     painelHabilitado,
     painelOrigens,
-    ...(painelHabilitado ? lerPainelLimiteSegredo(env, nodeEnv) : {})
+    ...(painelHabilitado || dominiosHabilitado ? lerPainelLimiteSegredo(env, nodeEnv) : {})
   }
 }
 
 // Configuração da API. `REDIS_URL` é opcional: sem ela não há fila, rota de exemplo de job
-// nem sessão do painel (503). A API ainda não usa o Redis em produção: o painel (CIT-70),
-// único uso lá, fica recusado até a liberação dele em produção; o webhook do Asaas (CIT-64)
-// só grava no banco, e quem enfileira é o worker. Não lê Telegram. `termosMinuta` e
+// nem sessão do painel (503). Em produção, a API só usa o Redis com `DOMINIOS_HABILITADO`
+// (CIT-90; aí ela é obrigatória): o painel (CIT-70) fica recusado até a liberação dele em
+// produção; o webhook do Asaas (CIT-64) só grava no banco, e quem enfileira é o worker. Não lê Telegram. `termosMinuta` e
 // `privacidadeProvisoria` são injetáveis para os testes (padrão: as constantes de
 // pedidos/aceite.js).
 export function carregarConfig(
@@ -340,6 +350,9 @@ export function carregarConfig(
     throw new Error('PORT inválida')
   }
 
+  const fila = lerFila(env)
+  const dominios = lerDominios(env, nodeEnv, fila.redisUrl)
+
   return {
     databaseUrl,
     host: env.HOST || '127.0.0.1',
@@ -347,10 +360,11 @@ export function carregarConfig(
     corsOrigens,
     logLevel: env.LOG_LEVEL || 'info',
     nodeEnv,
-    ...lerFila(env),
+    ...fila,
     ...lerAsaas(env, nodeEnv, termosMinuta, privacidadeProvisoria),
     ...lerWebhook(env, nodeEnv),
-    ...lerPainel(env, nodeEnv, corsOrigens)
+    ...dominios,
+    ...lerPainel(env, nodeEnv, corsOrigens, dominios.dominiosHabilitado)
   }
 }
 

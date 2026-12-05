@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { construirApp } from '../src/app.js';
 import { criarClienteAsaas } from '../src/asaas/cliente.js';
 import { hashDoId } from '../src/painel/sessoes.js';
-import { LIMITES } from '../src/painel/limitador.js';
+import { LIMITES } from '../src/limite/limitador.js';
 import {
   construirAppTeste, criarCapturaDeLog, criarConfigTeste, criarSessoesTeste, semearContaPainel, semearPedidoPainel,
 } from './auxiliares.js';
