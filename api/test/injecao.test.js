@@ -150,12 +150,13 @@ const ROTAS = [
     controle: 201,
     insere: 'pedido',
     montar: async () => ({ method: 'POST', url: '/api/pedidos', payload: corpoPedido() }),
-    campos: CAMPOS_PEDIDO.map((nome) => ({ nome })),
+    campos: CAMPOS_PEDIDO.map((nome) => (nome === 'cliente.nome' ? { nome, embutir: (p) => `Fulana ${p}` } : { nome })),
     // O serviço compara a versão com a vigente: texto diferente → 409 `total_divergente`.
     excecoes: { versao_tabela: { status: [409], erro: 'total_divergente' } },
   },
   {
     id: 'POST /api/pedidos/status',
+    soRecusa: 'token com padrão fixo: texto fora dele é sempre 404',
     controle: 200,
     montar: async () => ({ method: 'POST', url: '/api/pedidos/status', payload: { token: tokenStatus } }),
     campos: [{ nome: 'token' }],
@@ -164,6 +165,7 @@ const ROTAS = [
   },
   {
     id: 'POST /api/orcamento',
+    soRecusa: 'só enums: texto fora deles é sempre 400',
     controle: 200,
     montar: async () => ({
       method: 'POST', url: '/api/orcamento',
@@ -173,6 +175,7 @@ const ROTAS = [
   },
   {
     id: 'GET /api/dominios/disponibilidade',
+    soRecusa: 'nome de domínio só aceita rótulo a-z0-9 e hífen',
     controle: 200,
     montar: async () => ({ method: 'GET', url: '/api/dominios/disponibilidade', query: { nome: 'exemplo-ficticio.com.br' } }),
     campos: [{ nome: 'nome', onde: 'query' }],
@@ -194,10 +197,15 @@ const ROTAS = [
     campos: [
       'id', 'event', 'payment.id', 'payment.subscription', 'payment.externalReference', 'payment.status',
       'payment.billingType', 'payment.dueDate', 'payment.paymentDate',
-    ].map((nome) => ({ nome })),
+    ].map((nome) => {
+      if (nome === 'event') return { nome, embutir: (p) => `PAYMENT_${p}` };
+      if (nome === 'payment.externalReference') return { nome, embutir: (p) => `pedido:${p}` };
+      return { nome };
+    }),
   },
   {
     id: 'POST /api/painel/login',
+    soRecusa: 'credencial errada é 401 por contrato; sucesso é coberto pelo controle',
     controle: 204,
     montar: async () => ({
       method: 'POST', url: '/api/painel/login', headers: { origin: ORIGEM_PAINEL }, payload: { email: EMAIL_LOGIN, senha: SENHA },
@@ -211,6 +219,7 @@ const ROTAS = [
   },
   {
     id: 'POST /api/painel/logout',
+    soRecusa: 'sem campos de texto: só recusa de campo extra',
     controle: 204,
     // O logout apaga a sessão: cada chamada usa uma própria, para não derrubar a das outras rotas.
     montar: async () => ({
@@ -221,6 +230,7 @@ const ROTAS = [
   },
   {
     id: 'GET /api/painel/sessao',
+    soRecusa: 'só o cookie, que é opaco: texto fora do formato é 401',
     controle: 200,
     montar: async () => ({ method: 'GET', url: '/api/painel/sessao', ...painel() }),
     // Sem parâmetro: o único texto que entra é o cookie da sessão.
@@ -229,18 +239,21 @@ const ROTAS = [
   },
   {
     id: 'GET /api/painel/resumo',
+    soRecusa: 'sem parâmetros: só recusa',
     controle: 200,
     montar: async () => ({ method: 'GET', url: '/api/painel/resumo', ...painel() }),
     campos: [{ nome: 'parametro', onde: 'query', recusado: true }],
   },
   {
     id: 'GET /api/painel/faturas',
+    soRecusa: 'sem parâmetros: só recusa',
     controle: 200,
     montar: async () => ({ method: 'GET', url: '/api/painel/faturas', ...painel() }),
     campos: [{ nome: 'parametro', onde: 'query', recusado: true }],
   },
   {
     id: 'GET /api/painel/dados',
+    soRecusa: 'sem parâmetros: só recusa',
     controle: 200,
     montar: async () => ({ method: 'GET', url: '/api/painel/dados', ...painel() }),
     campos: [{ nome: 'parametro', onde: 'query', recusado: true }],
@@ -251,11 +264,16 @@ const ROTAS = [
     montar: async () => ({
       method: 'POST', url: '/api/painel/dados', ...painel(), payload: { nome: 'Maria Souza Lima', telefone: '11987654321' },
     }),
-    campos: [{ nome: 'nome' }, { nome: 'telefone' }],
+    // `NOME_PERMITIDO` (contato.js) recusa `<`, `=` e `;`: o payload só chega ao banco embutido em nome válido.
+    campos: [
+      { nome: 'nome', embutidos: ["Maria O'Brien-- Lima", "Robert'), DROP TABLE pedido -- Silva"] },
+      { nome: 'telefone' },
+    ],
     lerDepois: true,
   },
   {
     id: 'GET /api/painel/cancelamento',
+    soRecusa: 'sem parâmetros: só recusa',
     controle: 200,
     montar: async () => ({ method: 'GET', url: '/api/painel/cancelamento', ...painel() }),
     campos: [{ nome: 'parametro', onde: 'query', recusado: true }],
@@ -270,7 +288,7 @@ const ROTAS = [
         cookies: { [NOME_COOKIE]: conta.cookie }, payload: { motivo: 'preco', comentario: 'Comentario-ficticio-do-titular' },
       };
     },
-    campos: [{ nome: 'motivo' }, { nome: 'comentario' }],
+    campos: [{ nome: 'motivo' }, { nome: 'comentario', embutir: (p) => `Comentario ${p}` }],
   },
   {
     id: 'POST /api/painel/senha/esqueci',
@@ -278,10 +296,12 @@ const ROTAS = [
     montar: async () => ({
       method: 'POST', url: '/api/painel/senha/esqueci', headers: { origin: ORIGEM_PAINEL }, payload: { email: EMAIL_SENHA },
     }),
-    campos: [{ nome: 'email' }],
+    // E-mail ASCII sem espaço: o SQL entra sem espaços.
+    campos: [{ nome: 'email', embutidos: ["o'brien--@exemplo.com.br", "x';DROP@exemplo.com.br", '"><svg/onload=alert(1)>@exemplo.com.br'] }],
   },
   {
     id: 'POST /api/painel/senha/validar',
+    soRecusa: 'token com padrão fixo de 43 caracteres',
     controle: 200,
     montar: async () => ({
       method: 'POST', url: '/api/painel/senha/validar', headers: { origin: ORIGEM_PAINEL },
@@ -296,7 +316,7 @@ const ROTAS = [
       method: 'POST', url: '/api/painel/senha/definir', headers: { origin: ORIGEM_PAINEL },
       payload: { token: await novoTokenDeSenha(contaSenha.contaId), senha: SENHA_NOVA },
     }),
-    campos: [{ nome: 'token' }, { nome: 'senha' }],
+    campos: [{ nome: 'token' }, { nome: 'senha', embutir: (p) => `abcdefghij ${p}` }],
   },
 ];
 
@@ -330,7 +350,7 @@ function conferirResposta(resposta, { excecao, recusado }) {
   }
   const permitidos = excecao?.status ?? [];
   if (status >= 500) falhas.push(`status ${status} (5xx): ${resposta.body}`);
-  else if (status < 200 || status >= 500 || (status >= 300 && status < 400)) falhas.push(`status inesperado ${status}`);
+  else if (status < 200 || (status >= 300 && status < 400)) falhas.push(`status inesperado ${status}`);
   else if ([429, 401, 403, 409].includes(status) && !permitidos.includes(status)) {
     falhas.push(`status ${status} mascara o teste (limite, sessão, origem ou estado): ${resposta.body}`);
   }
@@ -425,6 +445,34 @@ for (const rota of ROTAS) {
         falhas.push(...doCampo.map((f) => `${onde}: ${f}`));
       }
     }
+
+    // Payload embutido em valor válido: é o que chega ao banco em campo de texto livre. Conta os 2xx.
+    let aceitos = 0;
+    for (const campo of rota.campos.filter((c) => c.embutir || c.embutidos)) {
+      const valores = campo.embutidos ?? PAYLOADS.slice(2).map(([, p]) => campo.embutir(p));
+      for (const valor of valores) {
+        const onde = `${campo.nome} <- embutido ${JSON.stringify(valor)}`;
+        const requisicao = await rota.montar();
+        aplicar(requisicao, campo, valor);
+        const resposta = await enviar(requisicao);
+        contar(rota, resposta);
+        if (resposta.statusCode >= 200 && resposta.statusCode < 300) aceitos += 1;
+        const doCampo = conferirResposta(resposta, { excecao: rota.excecoes?.[campo.nome] });
+        if (rota.lerDepois && resposta.statusCode === 200 && doCampo.length === 0) {
+          doCampo.push(...(await conferirLeitura(resposta, campo.nome, valor)));
+        }
+        doCampo.push(...logsGraves());
+        falhas.push(...doCampo.map((f) => `${onde}: ${f}`));
+        if (rota.lerDepois && campo.nome === 'nome' && resposta.statusCode !== 200) {
+          falhas.push(`${onde}: valor válido embutido deveria ser aceito (200), deu ${resposta.statusCode}: ${resposta.body}`);
+        }
+      }
+    }
+    const temEmbutido = rota.campos.some((c) => c.embutir || c.embutidos);
+    if (!rota.soRecusa) {
+      if (!temEmbutido) falhas.push('rota de texto livre sem campo com payload embutido: declare `embutir` ou `soRecusa` com o motivo');
+      else if (aceitos === 0) falhas.push('nenhum 2xx com payload embutido: o SQL/script nunca chegou ao banco');
+    }
     assert.deepEqual(falhas, []);
   });
 }
@@ -440,8 +488,8 @@ const eventoNovo = () => `evt_inj_${randomUUID()}`;
 
 test('CA2 webhook: caso controle com token válido responde 200', TAG, async () => {
   const resposta = await webhook({ id: eventoNovo(), event: 'PAYMENT_CONFIRMED' });
-  inserido.asaas_webhook_evento += 1;
   assert.equal(resposta.statusCode, 200, resposta.body);
+  inserido.asaas_webhook_evento += 1;
   assert.deepEqual(resposta.json(), { recebido: true });
 });
 
@@ -476,7 +524,7 @@ test('CA2 webhook: externalReference com SQL e script fica gravada como texto in
 });
 
 for (const [rotulo, caractere] of [['NUL', '\u0000'], ['BEL', '\u0007']]) {
-  test(`CA2 regressão: dominio.nome do pedido com ${rotulo} responde 400 validacao ou erro de domínio no formato de erros.js`, TAG, async () => {
+  test(`CA2 regressão: dominio.nome do pedido com ${rotulo} responde 400 no formato de erros.js`, TAG, async () => {
     const corpo = corpoPedido();
     corpo.dominio.nome = `exemplo${caractere}.com`;
     const resposta = await enviar({ method: 'POST', url: '/api/pedidos', payload: corpo });
@@ -505,6 +553,32 @@ for (const [rotulo, caractere] of [['NUL', '\u0000'], ['BEL', '\u0007']]) {
     assert.equal(inexistente.statusCode, 404);
     assert.deepEqual(comControle.json(), inexistente.json());
     assert.deepEqual(comControle.json(), { erro: 'nao_encontrado' });
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Cabeçalhos hostis
+// ---------------------------------------------------------------------------
+
+for (const [rotulo, valor] of PAYLOADS) {
+  test(`CA1 cabeçalho: user-agent com ${rotulo} no login nunca dá 5xx nem log de erro`, TAG, async () => {
+    logsGraves();
+    const requisicao = await ROTAS.find((r) => r.id === 'POST /api/painel/login').montar();
+    requisicao.headers = { ...requisicao.headers, 'user-agent': valor };
+    const resposta = await enviar(requisicao);
+    assert.deepEqual(conferirResposta(resposta, {}), []);
+    assert.deepEqual(logsGraves(), []);
+  });
+
+  test(`CA1 cabeçalho: asaas-access-token com ${rotulo} no webhook responde 401, nunca 5xx`, TAG, async () => {
+    logsGraves();
+    const resposta = await enviar({
+      method: 'POST', url: '/api/asaas/webhook', headers: { 'asaas-access-token': valor },
+      payload: { id: eventoNovo(), event: 'PAYMENT_CONFIRMED' },
+    });
+    assert.equal(resposta.statusCode, 401, resposta.body);
+    assert.deepEqual(resposta.json(), { erro: 'nao_autorizado' });
+    assert.deepEqual(logsGraves(), []);
   });
 }
 

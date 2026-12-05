@@ -165,15 +165,22 @@ test.describe('pedido — CA5: links de fatura', { tag: '@CIT-69' }, () => {
     });
   }
 
-  // CIT-92 CA4: variantes de esquema que a allowlist precisa recusar (caixa mista e data:).
+  // CIT-92 CA4: variantes de esquema que a allowlist precisa recusar. A URL válida do outro campo fica
+  // no mock e precisa aparecer (âncora positiva: a recusa vem da URL hostil, não de uma tela sem links).
   for (const [rotulo, url] of [
     ['esquema javascript: em caixa mista', 'JaVaScRiPt:alert(1)'],
     ['esquema data:', 'data:text/html,<script>alert(1)</script>'],
+    ['esquema javascript: com espaço inicial', ' javascript:alert(1)'],
+    ['esquema javascript: com tabulação no meio', 'java\tscript:alert(1)'],
   ]) {
-    for (const [campo, seletor] of [['faturaContasUrl', '#linkFaturaContas'], ['faturaDominioUrl', '#linkFaturaDominio']]) {
-      test(`CA4 ${campo} com ${rotulo}: nenhum link ativo`, { tag: '@CIT-92' }, async ({ page, erros }) => {
-        await abrir(page, { resposta: resposta('aguardando_confirmacao', { dominioNovo: true, [campo]: url }) });
+    for (const [campo, seletor, outroCampo, outroSeletor, outraUrl] of [
+      ['faturaContasUrl', '#linkFaturaContas', 'faturaDominioUrl', '#linkFaturaDominio', FATURA_DOMINIO],
+      ['faturaDominioUrl', '#linkFaturaDominio', 'faturaContasUrl', '#linkFaturaContas', FATURA_CONTAS],
+    ]) {
+      test(`CA4 ${campo} com ${rotulo}: nenhum link ativo e o outro link continua`, { tag: '@CIT-92' }, async ({ page, erros }) => {
+        await abrir(page, { resposta: resposta('aguardando_confirmacao', { dominioNovo: true, [campo]: url, [outroCampo]: outraUrl }) });
 
+        await expect(page.locator(outroSeletor)).toHaveAttribute('href', outraUrl);
         await expect(page.locator(seletor)).toBeHidden();
         await expect(page.locator('a[href^="javascript:" i], a[href^="data:" i]')).toHaveCount(0);
       });

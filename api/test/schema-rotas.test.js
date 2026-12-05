@@ -54,10 +54,12 @@ function tiposDe(schema) {
   return [schema.type].flat().filter(Boolean);
 }
 
-// Texto limitado: `maxLength`, `enum`, `const` ou `pattern` ancorado nas duas pontas.
+// Texto limitado: `maxLength`, `enum`, `const` ou `pattern` ancorado nas duas pontas e de tamanho finito
+// (sem `*`, `+` nem `{n,}`: `^\\P{C}*$` sozinho aceita texto de qualquer tamanho).
 function limitado(schema) {
+  const finito = (pattern) => !/[*+]|\{\d+,\}/.test(pattern);
   return schema.maxLength !== undefined || Array.isArray(schema.enum) || schema.const !== undefined ||
-    (typeof schema.pattern === 'string' && schema.pattern.startsWith('^') && schema.pattern.endsWith('$'));
+    (typeof schema.pattern === 'string' && schema.pattern.startsWith('^') && schema.pattern.endsWith('$') && finito(schema.pattern));
 }
 
 // Percorre o schema de entrada e devolve os problemas como `caminho: motivo`.
