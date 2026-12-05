@@ -7,10 +7,9 @@
 // `pedido_indisponivel` (falha fechada); estouro → 429.
 // POST /api/pedidos/status (ADR 0016; CIT-69): consulta pelo token de acompanhamento, só
 // com o pool; responde mesmo sem adaptador do Asaas (fora do 503).
-import { consumirPorIp, resposta429 } from '../limite/limitador.js'
+import { consumirPorIp, normalizarIp, resposta429 } from '../limite/limitador.js'
 import { criarCorpoOrcamento } from '../precos/rotas.js'
 import { LIMITES } from '../precos/tabela.js'
-import { normalizarIp } from './aceite.js'
 import { buscarStatusPorToken } from './repositorio.js'
 import { AVISO_FATURA_PENDENTE, criarServicoPedidos } from './servico.js'
 import { hashDoToken, tokenValido } from './token.js'
@@ -158,9 +157,11 @@ export default async function rotasPedidos(app, opcoes) {
 
   app.post('/pedidos', { schema: { body: corpoPedido, response: respostas } }, async (request, reply) => {
     if (!servico) return reply.code(503).send({ erro: 'asaas_nao_configurado' })
-    // IP inválido antes do limitador (que lançaria e viraria 503): o mesmo 500 do serviço
-    // (ADR 0014, decisão 11), sem o valor no log.
-    if (!normalizarIp(request.ip)) {
+    // IP inválido antes do limitador, pelo critério dele (`normalizarIp` do limitador lança; sem
+    // tratar aqui viraria 503): o mesmo 500 do serviço (ADR 0014, decisão 11), sem o valor no log.
+    try {
+      normalizarIp(request.ip)
+    } catch {
       request.log.warn('ip inválido')
       return reply.code(500).send({ erro: 'interno', requestId: request.id })
     }

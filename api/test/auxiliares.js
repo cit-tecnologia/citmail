@@ -156,6 +156,12 @@ export function criarConfigTeste(sobrescritas = {}) {
   };
 }
 
+// Limitador que nunca limita (CIT-233): padrão de `pedidos.limitador` em `construirAppTeste`.
+export const limitadorPermissivo = {
+  pronto: () => true,
+  consumir: async () => ({ excedida: null, contagens: [] }),
+};
+
 /**
  * Monta um app de teste completo.
  *
@@ -169,17 +175,15 @@ export function criarConfigTeste(sobrescritas = {}) {
  * - `asaas` e `pedidos` (CIT-61): adaptador do Asaas injetado e opções do serviço
  *   de pedidos (`agora`, `versaoTabela`, `prazoPedidoMs`, `prazoCriandoMs`),
  *   repassados a `construirApp`.
+ *   `pedidos.limitador` (CIT-233) ausente, `null` ou `undefined` vira o
+ *   `limitadorPermissivo`; para testar a rota sem limitador (503), usar
+ *   `construirApp` direto.
  * - `painel` (CIT-70): `{ sessoes, limitador, trava, agora, hash, auditoria }`, repassado a `construirApp`.
  * - `dominios` (CIT-90): `{ limitador, rdap, cache }`, repassado a `construirApp`.
  *
  * Devolve `{ app, pool, captura, fechar }`; `fechar()` encerra o app, o pool
  * (quando criado aqui) e remove o banco temporário (quando criado aqui).
  */
-export const limitadorPermissivo = {
-  pronto: () => true,
-  consumir: async () => ({ excedida: null, contagens: [] }),
-};
-
 export async function construirAppTeste(opcoes = {}) {
   const { comBanco = true, sobrescritasConfig = {}, pool: poolFornecido, filas, asaas, pedidos, painel, dominios } = opcoes;
 

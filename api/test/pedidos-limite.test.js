@@ -8,10 +8,11 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { createHmac } from 'node:crypto';
 import { Pool } from 'pg';
+import { Redis } from 'ioredis';
 import { construirApp } from '../src/app.js';
 import { criarClienteAsaas } from '../src/asaas/cliente.js';
 import { criarConexaoProdutor } from '../src/fila/conexao.js';
-import { criarLimitador, normalizarIp } from '../src/limite/limitador.js';
+import { criarLimitador, normalizarIp, prefixoIpv6De48 } from '../src/limite/limitador.js';
 import { calcularOrcamento } from '../src/precos/servico.js';
 import { VERSAO } from '../src/precos/tabela.js';
 import { tipoPessoa } from '../src/pedidos/documento.js';
@@ -27,6 +28,7 @@ const AGORA = new Date('2026-11-30T23:30:00-03:00');
 const IP = '203.0.113.10';
 const OUTRO_IP = '203.0.113.20';
 const LIMITE_IP = 10;
+const LIMITE_IP48 = 30;
 const LIMITE_GLOBAL = 300;
 const JANELA_MS = 15 * 60_000;
 const ROTA_PAGAMENTOS = 'GET /subscriptions/{id}/payments';
@@ -127,10 +129,10 @@ function adaptadorAsaas() {
 }
 
 // Chave Redis calculada como o limitador: HMAC-SHA256 do segredo sobre `<tipo>:<valor normalizado>`.
-function chaveDe(prefixo, tipo, valor) {
-  const normalizado = tipo === 'global' ? String(valor) : normalizarIp(valor);
+function chaveDe(prefixo, tipo, valor, rota = 'pedido') {
+  const normalizado = { global: String, ip48: prefixoIpv6De48 }[tipo]?.(valor) ?? normalizarIp(valor);
   const hmac = createHmac('sha256', SEGREDO_LIMITE_TESTE).update(`${tipo}:${normalizado}`, 'utf8').digest('hex');
-  return `${prefixo}:limite:pedido:${tipo}:${hmac}`;
+  return `${prefixo}:limite:${rota}:${tipo}:${hmac}`;
 }
 
 // `opcoes.limitador`: substitui o limitador real (`null` não é usado: "sem limitador" é o CA4 com construirApp direto).
@@ -295,6 +297,62 @@ test('CA3: IP já limitado responde 429 "ip" e não gasta o teto global', async 
 });
 
 // ---------------------------------------------------------------------------
+// CA3: prefixo IPv6 /48 (revisão de segurança: um bloco /48 não esgota o teto sozinho)
+// ---------------------------------------------------------------------------
+
+test('CA3: 3 /64 distintos do mesmo /48 esgotam os 30 do /48 e um 4º /64 responde 429 "ip48", sem chamar o Asaas', async (t) => {
+  const { enviar, redis, prefixo, avisosDeLimite } = await montar(t);
+  for (let rede = 1; rede <= LIMITE_IP48 / LIMITE_IP; rede++) {
+    for (let i = 1; i <= LIMITE_IP; i++) {
+      const resposta = await enviar({ ip: `2001:db8:1:${rede}::${i}` });
+      assert.equal(resposta.statusCode, 201, `/64 ${rede}, envio ${i}`);
+    }
+  }
+  const chamadasAntes = chamadasAoAsaas();
+
+  const resposta = await enviar({ ip: '2001:db8:1:ff::1' });
+
+  assert.equal(resposta.statusCode, 429);
+  assert.equal(resposta.json().erro, 'muitas_tentativas');
+  const aviso = avisosDeLimite().at(-1);
+  assert.equal(aviso.tipo, 'ip48');
+  assert.ok(!JSON.stringify(aviso).includes('2001:db8'), 'a linha do 429 não pode conter o IP');
+  assert.equal(chamadasAoAsaas(), chamadasAntes);
+  assert.deepEqual(await chaves(redis, `${prefixo}:limite:pedido:ip48:*`), [chaveDe(prefixo, 'ip48', '2001:db8:1::1')]);
+  assert.equal((await enviar({ ip: '2001:db8:2::1' })).statusCode, 201, 'outro /48 segue aceito');
+});
+
+test('CA3: IPv4 e IPv4 mapeado não ganham a regra "ip48" e seguem aceitos com um /48 esgotado', async (t) => {
+  const { enviar, redis, prefixo } = await montar(t);
+  const chave48 = chaveDe(prefixo, 'ip48', '2001:db8:3::1');
+  await redis.set(chave48, LIMITE_IP48);
+  await redis.pexpire(chave48, JANELA_MS);
+
+  assert.equal((await enviar({ ip: IP })).statusCode, 201);
+  assert.equal((await enviar({ ip: '::ffff:203.0.113.30' })).statusCode, 201);
+
+  assert.deepEqual(await chaves(redis, `${prefixo}:limite:pedido:ip48:*`), [chave48]);
+  assert.equal(await redis.get(chaveDe(prefixo, 'global', 'pedido')), '2');
+});
+
+test('CA3: IPv6 de /48 já limitado responde 429 "ip48" e não gasta o teto global', async (t) => {
+  const { enviar, redis, prefixo, avisosDeLimite } = await montar(t);
+  const chaveGlobal = chaveDe(prefixo, 'global', 'pedido');
+  await redis.set(chaveGlobal, 5);
+  await redis.pexpire(chaveGlobal, JANELA_MS);
+  const chave48 = chaveDe(prefixo, 'ip48', '2001:db8:4::1');
+  await redis.set(chave48, LIMITE_IP48);
+  await redis.pexpire(chave48, JANELA_MS);
+
+  const resposta = await enviar({ ip: '2001:db8:4:9::1' });
+
+  assert.equal(resposta.statusCode, 429);
+  assert.equal(avisosDeLimite().at(-1).tipo, 'ip48');
+  assert.equal(await redis.get(chaveGlobal), '5');
+  assert.equal(chamadasAoAsaas(), 0);
+});
+
+// ---------------------------------------------------------------------------
 // CA4: falha fechada
 // ---------------------------------------------------------------------------
 
@@ -415,70 +473,89 @@ test('CA6: POST /api/pedidos/status depois do 429 responde 404 (token inexistent
 // CA7: IP inválido (limitador real)
 // ---------------------------------------------------------------------------
 
-test('CA7: IP inválido responde 500 "interno" com requestId, sem 503, sem chave no Redis, sem Asaas nem pedido', async (t) => {
-  const { app, redis, prefixo, captura } = await montar(t);
-  const corpo = montarCorpo();
+const IPS_INVALIDOS = [
+  { nome: 'remoteAddress que não é IP', rede: { remoteAddress: 'nao-e-um-ip' }, valor: 'nao-e-um-ip' },
+  { nome: 'x-forwarded-for "lixo" vindo do loopback', rede: { remoteAddress: '127.0.0.1', headers: { 'x-forwarded-for': 'lixo' } }, valor: 'lixo' },
+];
 
-  const resposta = await app.inject({
-    method: 'POST', url: '/api/pedidos', payload: corpo, remoteAddress: 'nao-e-um-ip',
+for (const { nome, rede, valor } of IPS_INVALIDOS) {
+  test(`CA7 (${nome}): IP inválido responde 500 "interno" com requestId, sem 503, sem chave no Redis, sem Asaas nem pedido`, async (t) => {
+    const { app, redis, prefixo, captura } = await montar(t);
+    const corpo = montarCorpo();
+
+    const resposta = await app.inject({ method: 'POST', url: '/api/pedidos', payload: corpo, ...rede });
+
+    assert.equal(resposta.statusCode, 500);
+    const json = resposta.json();
+    assert.equal(json.erro, 'interno');
+    assert.equal(typeof json.requestId, 'string');
+    const linhas = captura.linhas();
+    const aviso = linhas.find((linha) => linha.msg === 'ip inválido');
+    assert.ok(aviso, 'deveria logar "ip inválido"');
+    assert.ok(!JSON.stringify(aviso).includes(valor), 'a linha "ip inválido" não pode conter o valor');
+    assert.ok(!linhas.some((linha) => linha.msg === 'falha no limitador de tentativas'), 'não pode ser falha do limitador');
+    assert.deepEqual(await chaves(redis, `${prefixo}:*`), []);
+    assert.equal(chamadasAoAsaas(), 0);
+    const { rows } = await pool.query('SELECT count(*)::int AS n FROM cliente WHERE documento = $1', [corpo.cliente.documento]);
+    assert.equal(rows[0].n, 0);
   });
-
-  assert.equal(resposta.statusCode, 500);
-  const json = resposta.json();
-  assert.equal(json.erro, 'interno');
-  assert.equal(typeof json.requestId, 'string');
-  const linhas = captura.linhas();
-  const aviso = linhas.find((linha) => linha.msg === 'ip inválido');
-  assert.ok(aviso, 'deveria logar "ip inválido"');
-  assert.ok(!JSON.stringify(aviso).includes('nao-e-um-ip'), 'a linha "ip inválido" não pode conter o valor');
-  assert.ok(!linhas.some((linha) => linha.msg === 'falha no limitador de tentativas'), 'não pode ser falha do limitador');
-  assert.deepEqual(await chaves(redis, `${prefixo}:*`), []);
-  assert.equal(chamadasAoAsaas(), 0);
-  const { rows } = await pool.query('SELECT count(*)::int AS n FROM cliente WHERE documento = $1', [corpo.cliente.documento]);
-  assert.equal(rows[0].n, 0);
-});
+}
 
 // ---------------------------------------------------------------------------
 // CA8: config e fiação
 // ---------------------------------------------------------------------------
 
-// Conexões ao Redis de teste vistas pelo servidor (CLIENT LIST), como em dominios-disponibilidade.test.js.
-async function contarClientes(admin) {
-  const lista = await admin.client('LIST');
-  return lista.split('\n').filter(Boolean).length;
-}
-
-async function esperarClientes(admin, esperado, mensagem) {
-  const limite = Date.now() + 3000;
-  let atual = await contarClientes(admin);
-  while (atual !== esperado && Date.now() < limite) {
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    atual = await contarClientes(admin);
-  }
-  assert.equal(atual, esperado, mensagem);
-}
-
-// Linha de base estável: o `disconnect()` das conexões dos testes anteriores só some do `CLIENT LIST`
-// do servidor um pouco depois; medir cedo demais inflaria a base e falharia `base + 1`.
-async function contarClientesEstavel(admin) {
-  let anterior = await contarClientes(admin);
-  let iguais = 0;
-  const limite = Date.now() + 5000;
-  while (iguais < 3 && Date.now() < limite) {
-    await new Promise((resolve) => setTimeout(resolve, 60));
-    const atual = await contarClientes(admin);
-    iguais = atual === anterior ? iguais + 1 : 0;
-    anterior = atual;
-  }
-  return anterior;
-}
-
-async function conectarAdmin(t) {
+// Cliente admin do teste (fora da contagem) para ler e limpar as chaves do prefixo do app; quem o
+// desconecta é o `t.after` de `construirAppReal`, depois da limpeza.
+async function conectarAdmin() {
   const admin = criarConexaoProdutor(urlRedisTeste());
   admin.on('error', () => {});
   await esperarPronto(admin);
-  t.after(() => admin.disconnect());
   return admin;
+}
+
+// Instâncias Redis do próprio app: espiona `connect` e `disconnect` (o admin e conexões de
+// outros processos ficam de fora), como em dominios-disponibilidade.test.js.
+function espiarConexoes(t, admin) {
+  const conectadas = new Set();
+  const desconectadas = new Set();
+  const connectOriginal = Redis.prototype.connect;
+  t.mock.method(Redis.prototype, 'connect', function (...args) {
+    if (this !== admin) conectadas.add(this);
+    return connectOriginal.apply(this, args);
+  });
+  const disconnectOriginal = Redis.prototype.disconnect;
+  t.mock.method(Redis.prototype, 'disconnect', function (...args) {
+    if (this !== admin) desconectadas.add(this);
+    return disconnectOriginal.apply(this, args);
+  });
+  return { conectadas, desconectadas };
+}
+
+async function esperarEncerrada(conexao) {
+  const limite = Date.now() + 3000;
+  while (conexao.status !== 'end' && Date.now() < limite) await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(conexao.status, 'end', 'app.close() deveria encerrar a conexão criada');
+}
+
+// App real com `filaPrefixo` único e segredo fixo do limitador. O `t.after` fecha o app, limpa o
+// prefixo e desconecta o admin.
+function construirAppReal(t, admin, config, dependencias) {
+  const prefixo = `teste-ped-${process.pid}-${contadorPrefixo++}`;
+  const app = construirApp(
+    criarConfigTeste({ filaPrefixo: prefixo, painelLimiteSegredo: SEGREDO_LIMITE_TESTE, asaasTimeoutMs: 1000, redisUrl: urlRedisTeste(), ...config }),
+    { pool, logStream: criarCapturaDeLog().stream, filas: {}, asaas: adaptadorAsaas(), ...dependencias },
+  );
+  let fechado = false;
+  t.after(async () => {
+    try {
+      if (!fechado) await app.close();
+      await apagarPrefixo(admin, prefixo);
+    } finally {
+      admin.disconnect();
+    }
+  });
+  return { app, prefixo, fechar: async () => { fechado = true; await app.close(); } };
 }
 
 // Chama a rota até o limitador interno ficar pronto (a conexão pode ainda estar subindo: 503 até lá).
@@ -495,64 +572,61 @@ async function enviarQuandoPronto(app, ip) {
 }
 
 test('CA8: com só pedidos ligado e REDIS_URL, o app abre uma conexão, a rota funciona e o close a encerra', async (t) => {
-  const admin = await conectarAdmin(t);
-  const base = await contarClientesEstavel(admin);
-  const app = construirApp(
-    criarConfigTeste({
-      pedidosHabilitado: true, painelHabilitado: false, dominiosHabilitado: false, redisUrl: urlRedisTeste(), asaasTimeoutMs: 1000,
-    }),
-    { pool, logStream: criarCapturaDeLog().stream, filas: {}, asaas: adaptadorAsaas(), pedidos: { agora: () => AGORA } },
-  );
-  let fechado = false;
-  t.after(async () => { if (!fechado) await app.close(); });
+  const admin = await conectarAdmin();
+  const { conectadas, desconectadas } = espiarConexoes(t, admin);
+  const { app, fechar } = construirAppReal(t, admin,
+    { pedidosHabilitado: true, painelHabilitado: false, dominiosHabilitado: false },
+    { pedidos: { agora: () => AGORA } });
   await app.ready();
-  await esperarClientes(admin, base + 1, 'o app deveria abrir exatamente uma conexão');
+  assert.equal(conectadas.size, 1, 'o app deveria abrir exatamente uma conexão');
+  const [conexao] = conectadas;
 
   const resposta = await enviarQuandoPronto(app, '203.0.113.50');
   assert.equal(resposta.statusCode, 201);
 
-  await app.close();
-  fechado = true;
-  await esperarClientes(admin, base, 'app.close() deveria encerrar a conexão criada');
+  await fechar();
+  assert.ok(desconectadas.has(conexao), 'app.close() deveria chamar disconnect na conexão criada');
+  await esperarEncerrada(conexao);
 });
 
 test('CA8: com painel, domínios e pedidos ligados, uma conexão e um limitador só servem as três rotas', async (t) => {
-  const admin = await conectarAdmin(t);
-  const base = await contarClientesEstavel(admin);
-  const app = construirApp(
-    criarConfigTeste({
-      pedidosHabilitado: true, painelHabilitado: true, dominiosHabilitado: true, redisUrl: urlRedisTeste(), asaasTimeoutMs: 1000,
-    }),
-    {
-      pool,
-      logStream: criarCapturaDeLog().stream,
-      filas: {},
-      asaas: adaptadorAsaas(),
-      pedidos: { agora: () => AGORA },
-      dominios: { rdap: { consultar: async () => ({ situacao: 'disponivel' }) } },
-    },
-  );
-  let fechado = false;
-  t.after(async () => { if (!fechado) await app.close(); });
+  const admin = await conectarAdmin();
+  const { conectadas, desconectadas } = espiarConexoes(t, admin);
+  const { app, prefixo, fechar } = construirAppReal(t, admin,
+    { pedidosHabilitado: true, painelHabilitado: true, dominiosHabilitado: true },
+    { pedidos: { agora: () => AGORA }, dominios: { rdap: { consultar: async () => ({ situacao: 'disponivel' }) } } });
   await app.ready();
-  await esperarClientes(admin, base + 1, 'as três rotas deveriam dividir uma só conexão');
+  assert.equal(conectadas.size, 1, 'as três rotas deveriam dividir uma só conexão');
+  const [conexao] = conectadas;
 
-  await app.close();
-  fechado = true;
-  await esperarClientes(admin, base, 'app.close() deveria encerrar a conexão criada');
+  // Um pedido e uma consulta de domínio: as chaves dos dois saem do mesmo limitador (prefixo e segredo).
+  assert.equal((await enviarQuandoPronto(app, '203.0.113.51')).statusCode, 201);
+  const consulta = await app.inject({
+    method: 'GET', url: '/api/dominios/disponibilidade?nome=exemplo-ficticio', remoteAddress: '203.0.113.52',
+  });
+  assert.equal(consulta.statusCode, 200);
+  assert.deepEqual(
+    (await chaves(admin, `${prefixo}:limite:pedido:*`)).sort(),
+    [chaveDe(prefixo, 'ip', '203.0.113.51'), chaveDe(prefixo, 'global', 'pedido')].sort(),
+  );
+  assert.deepEqual(
+    (await chaves(admin, `${prefixo}:limite:dominio:*`)).sort(),
+    [chaveDe(prefixo, 'ip', '203.0.113.52', 'dominio'), chaveDe(prefixo, 'global', 'dominio', 'dominio')].sort(),
+  );
+  assert.equal(conectadas.size, 1, 'as rotas não podem abrir outra conexão');
+
+  await fechar();
+  assert.ok(desconectadas.has(conexao), 'app.close() deveria chamar disconnect na conexão criada');
+  await esperarEncerrada(conexao);
 });
 
 test('CA8: com pedidos.limitador injetado e demais rotas desligadas o app não abre conexão', async (t) => {
-  const admin = await conectarAdmin(t);
+  const admin = await conectarAdmin();
+  const { conectadas } = espiarConexoes(t, admin);
   const limitador = { pronto: () => true, consumir: async () => ({ excedida: null, contagens: [] }) };
-  const base = await contarClientesEstavel(admin);
-  const app = construirApp(
-    criarConfigTeste({
-      pedidosHabilitado: true, painelHabilitado: false, dominiosHabilitado: false, redisUrl: urlRedisTeste(), asaasTimeoutMs: 1000,
-    }),
-    { pool, logStream: criarCapturaDeLog().stream, filas: {}, asaas: adaptadorAsaas(), pedidos: { agora: () => AGORA, limitador } },
-  );
-  t.after(() => app.close());
+  const { app } = construirAppReal(t, admin,
+    { pedidosHabilitado: true, painelHabilitado: false, dominiosHabilitado: false },
+    { pedidos: { agora: () => AGORA, limitador } });
   await app.ready();
 
   const resposta = await app.inject({
@@ -560,8 +634,7 @@ test('CA8: com pedidos.limitador injetado e demais rotas desligadas o app não a
   });
 
   assert.equal(resposta.statusCode, 201);
-  await new Promise((resolve) => setTimeout(resolve, 300));
-  assert.equal(await contarClientes(admin), base, 'com limitador injetado nenhuma conexão deveria ser criada');
+  assert.equal(conectadas.size, 0, 'com limitador injetado nenhuma conexão deveria ser criada');
 });
 
 test('CA8: o limitador permissivo em pedidos.limitador não vaza para os domínios (sem limitador próprio, a consulta responde 503)', async (t) => {

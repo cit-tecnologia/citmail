@@ -1,8 +1,9 @@
 // Limitador de tentativas (ADR 0013; CIT-78; genérico desde a CIT-90, usado pelo painel, pela
 // consulta de domínios e, desde a CIT-233, pela criação de pedido): contadores de janela fixa no Redis, com a janela de cada regra
 // (`LIMITES.<rota>.janelaMs`, padrão `JANELA_MS`), por IP, por e-mail, por conta (CIT-73, id
-// da conta da sessão) e global (CIT-90, um contador só para a rota), nas chaves
-// `<prefixo>:limite:<rota>:<ip|email|conta|global>:<hmac hex>`, com
+// da conta da sessão), por prefixo IPv6 /48 (CIT-233, só na criação de pedido) e global (CIT-90,
+// um contador só para a rota), nas chaves
+// `<prefixo>:limite:<rota>:<ip|ip48|email|conta|global>:<hmac hex>`, com
 // `hmac = HMAC-SHA256(segredo, '<tipo>:' + valor normalizado)`. Nunca e-mail ou IP em
 // claro no Redis nem no log. A vaga é reservada ao entrar (antes do banco e do Argon2):
 // o limite é exato também com tentativas concorrentes.
@@ -35,12 +36,13 @@ export const LIMITES = {
   // global que protege a cota do RDAP de muitos IPs ao mesmo tempo; janela de 1 minuto
   // (ADR 0009 e ADR 0013, item 4).
   dominio: { ip: 10, global: 300, janelaMs: 60_000 },
-  // CIT-233: criações de pedido (`POST /api/pedidos`) por IP e um teto global, na janela padrão.
-  // Cada pedido faz até ~6 chamadas ao Asaas: o teto limita o pior caso a ~1800 por janela e
-  // exige ≥ 30 IPs para bloquear as vendas. As respostas 409/422 do serviço e os reenvios com a
-  // mesma chave também consomem a cota (o limitador fica antes do banco) (ADR 0013, item 4;
-  // ADR 0014).
-  pedido: { ip: 10, global: 300 }
+  // CIT-233: criações de pedido (`POST /api/pedidos`) por IP, por prefixo IPv6 /48 (só IPv6 que
+  // não seja IPv4 mapeado: um bloco /48 tem 65536 /64 e esgotaria o teto sozinho) e um teto
+  // global, na janela padrão. Cada pedido faz até ~6 chamadas ao Asaas: o teto limita o pior caso
+  // a ~1800 por janela e exige ≥ 30 IPv4 ou /48 para bloquear as vendas. As respostas 409/422 do
+  // serviço e os reenvios com a mesma chave também consomem a cota (o limitador fica antes do
+  // banco) (ADR 0013, item 4; ADR 0014).
+  pedido: { ip: 10, ip48: 30, global: 300 }
 }
 
 // Janela da regra: a dela (`janelaMs`), a da rota em `LIMITES` ou a padrão.
@@ -116,6 +118,15 @@ export function normalizarIp(ip) {
   return hextetos.slice(0, 4).join(':')
 }
 
+/**
+ * Prefixo /48 do IP (3 primeiros hextetos do `normalizarIp`) ou null para IPv4 (inclusive o
+ * mapeado em IPv6). Entrada que `isIP` recusa lança, como em `normalizarIp`.
+ */
+export function prefixoIpv6De48(ip) {
+  const normalizado = normalizarIp(ip)
+  return normalizado.includes(':') ? normalizado.split(':').slice(0, 3).join(':') : null
+}
+
 // `Retry-After` e `esperaSegundos`: `max(1, ceil(pttl / 1000))`, no máximo a janela da regra.
 export function segundosDeEspera(pttl, janelaMs = JANELA_MS) {
   return Math.min(janelaMs / 1000, Math.max(1, Math.ceil(pttl / 1000)))
@@ -170,10 +181,10 @@ export async function consumirNaRota({ limitador, request, reply, rota, email })
 
 /**
  * Consome a vaga por IP da `rota` (CIT-90: consulta pública de domínios; CIT-233: criação de
- * pedido) e, se a rota tem
- * `global` em `LIMITES`, a do teto global no mesmo EVAL, depois da do IP (IP já limitado não
- * gasta o teto). Limitador ausente, fora ou com erro → 503 `{ erro: erro503 }` (fail closed; o
- * erro com log só do código); estouro de qualquer das duas → 429 igual e log `warn` com o
+ * pedido) e, no mesmo EVAL e nesta ordem, a do prefixo /48 (se a rota tem `ip48` em `LIMITES` e
+ * o IP é IPv6 não mapeado) e a do teto global (se tem `global`): IP ou /48 já limitado não gasta
+ * as regras seguintes. Limitador ausente, fora ou com erro → 503 `{ erro: erro503 }` (fail
+ * closed; o erro com log só do código); estouro de qualquer regra → 429 igual e log `warn` com o
  * tipo. Devolve null quando já respondeu; senão o resultado de `consumir`.
  */
 export async function consumirPorIp({ limitador, request, reply, rota, erro503 }) {
@@ -184,6 +195,9 @@ export async function consumirPorIp({ limitador, request, reply, rota, erro503 }
   let resultado
   try {
     const regras = [{ rota, tipo: 'ip', valor: request.ip }]
+    if (LIMITES[rota]?.ip48 !== undefined && prefixoIpv6De48(request.ip) !== null) {
+      regras.push({ rota, tipo: 'ip48', valor: request.ip })
+    }
     if (LIMITES[rota]?.global !== undefined) regras.push({ rota, tipo: 'global', valor: rota })
     resultado = await limitador.consumir(regras)
   } catch (erro) {
@@ -229,7 +243,8 @@ export async function consumirPorConta({ limitador, request, reply, rota, contaI
 const inteiro = (valor) => Number.isSafeInteger(valor)
 
 /**
- * `consumir(regras)`: `regras` = `[{ rota, tipo: 'ip' | 'email' | 'conta' | 'global', valor, limite?, janelaMs? }]`
+ * `consumir(regras)`: `regras` = `[{ rota, tipo: 'ip' | 'ip48' | 'email' | 'conta' | 'global', valor, limite?, janelaMs? }]`
+ * (`ip48`: o `valor` é o IP, reduzido ao /48; IPv4 lança)
  * (padrões: `LIMITES[rota][tipo]` e a janela da rota, `janelaDe`), em ordem. Devolve
  * `{ excedida: null, contagens }` ou `{ excedida: { indice, regra, contagem, pttl, janelaMs } }`
  * (índice a partir de 0). Resposta do
@@ -237,9 +252,13 @@ const inteiro = (valor) => Number.isSafeInteger(valor)
  */
 export function criarLimitador({ redis, prefixo, segredo }) {
   function chave(rota, tipo, valor) {
-    const normalizado = tipo === 'email'
-      ? normalizarEmail(valor)
-      : tipo === 'conta' || tipo === 'global' ? String(valor) : normalizarIp(valor)
+    let normalizado
+    if (tipo === 'email') normalizado = normalizarEmail(valor)
+    else if (tipo === 'conta' || tipo === 'global') normalizado = String(valor)
+    else if (tipo === 'ip48') {
+      normalizado = prefixoIpv6De48(valor)
+      if (normalizado === null) throw new Error('IPv4 sem prefixo /48 no limitador')
+    } else normalizado = normalizarIp(valor)
     const hmac = createHmac('sha256', segredo).update(`${tipo}:${normalizado}`, 'utf8').digest('hex')
     return `${prefixo}:limite:${rota}:${tipo}:${hmac}`
   }
