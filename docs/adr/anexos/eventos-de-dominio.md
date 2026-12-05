@@ -36,6 +36,7 @@ A chave de idempotência é o valor gravado em `evento.chave_idempotencia` (rest
 | `conta_suspensa` | E4-H5 | E7-H6 | `contaId`, `cobrancaAsaasId`, `motivo` (`inadimplencia`); ids das caixas na Skymail: provisório (#48) | `conta_suspensa-<contaId>-<cobrancaAsaasId>` |
 | `conta_reativada` | E4-H5 | E7-H6 | `contaId`, `cobrancaAsaasId`; ids das caixas na Skymail: provisório (#48) | `conta_reativada-<contaId>-<cobrancaAsaasId>` |
 | `cancelamento_solicitado` | E5-H10 | E7-H8 (`email_cancelamento_solicitado`); E3-H7 (pos-mvp); alerta à equipe (`alerta_cancelamento`) | `contaId`, `solicitacaoId`, `assinaturaIds`, `protocolo`, `encerraEm`, `dominiosEncerraEm` (só com assinatura de domínios) | `cancelamento_solicitado-<protocolo>` |
+| `assinatura_alterada` (previsto, sem emissor) | E3-H6 (CIT-83: só auditoria por ora) | a definir (#84/#85, e-mail ao titular) | `assinaturaId`, `alteracaoId`, `tipo`, `de`, `para`, `valorNovoCentavos` | `assinatura_alterada-<alteracaoId>` |
 | `assinatura_cancelada` (nome proposto, a confirmar) | E3-H7 (pos-mvp) | E4 e E7 (histórias a criar) | `assinaturaId`, `pedidoId`, `contaId`, `canceladaEm`, `houveReembolso` | `assinatura_cancelada-<assinaturaId>` |
 
 `agregado_tipo` de cada evento (anexo de modelo de dados): `pedido` para `pedido_pago`, `dominio_pago`, `dominio_registrado`, `conta_ativada` e `dominio_verificado`; `conta_titular` para `conta_titular_criada`, `definicao_senha_solicitada`, `conta_suspensa`, `conta_reativada` e `cancelamento_solicitado`; `assinatura` para `cobranca_vencida`, `cobranca_paga` e `assinatura_cancelada`.
@@ -49,6 +50,7 @@ A chave de idempotência é o valor gravado em `evento.chave_idempotencia` (rest
 - **Webhook do Asaas autenticado.** Sem o cabeçalho `asaas-access-token` ou com valor diferente (comparação em tempo constante): 401, nada gravado (E3-H4, ADR 0005).
 - **Webhook duplicado.** O Asaas pode reenviar o mesmo evento. O webhook grava o evento bruto (único pelo id do evento do Asaas) e responde 200; a segunda entrega vira nada. Dois eventos diferentes do Asaas para o mesmo pagamento caem na mesma chave de idempotência da tabela acima.
 - **Conferência no Asaas.** Antes de mudar estado e emitir `pedido_pago`, `dominio_pago`, `cobranca_paga` ou `cobranca_vencida`, o job consulta o pagamento na API do Asaas e confere pagamento, valor e pedido. Divergência: não emite, gera alerta.
+- **Valores aceitos depois de alterar a quantidade de contas (CIT-83).** O pagamento confere se o valor for o atual da assinatura, o novo da alteração `pendente`, o anterior de qualquer alteração `aplicada` concluída na janela de um ciclo (35 dias no mensal, 370 no anual) ou o do retrato do pedido (`planosDeAssinatura`); outro valor é `valor_divergente`. O `cobranca_paga` futuro aplica a mesma regra.
 - **Evento bruto minimizado.** Guarda só ids, tipo, estado, valor e datas; nome, e-mail, documento e endereço do payload do Asaas são descartados antes de gravar. Retenção proposta: 90 dias (a confirmar).
 - **Reprocessamento.** Job com erro volta com backoff. O comando de reprocessamento (E2-H10) reenfileira o mesmo `jobId`; a idempotência evita efeito duplo.
 - **Tentativas esgotadas.** O job vai para "falhou" e a equipe recebe alerta no canal do ADR 0011, só com ids (`eventoId`, `pedidoId`, nome do job).
@@ -93,4 +95,5 @@ O consumidor `email_compra_confirmada` (E7-H2; CIT-66) consome `pedido_pago`: pe
 | 2026-11-25 | Consumidor `email_definicao_senha` de `definicao_senha_solicitada` (com `PAINEL_HABILITADO`). | CIT-72 |
 | 2026-12-01 | Emissor de `cancelamento_solicitado` (solicitação pelo painel) com `solicitacaoId` e `dominiosEncerraEm`; consumidor `alerta_cancelamento` (com `PAINEL_HABILITADO`); divergência 11 resolvida. | CIT-88 |
 | 2026-12-04 | Consumidor `email_cancelamento_solicitado` de `cancelamento_solicitado` (com `PAINEL_HABILITADO`), e-mail ao titular com chave por solicitação. | CIT-89 |
+| 2026-12-05 | `assinatura_alterada` previsto (sem emissor; a CIT-83 só audita) e regra dos valores aceitos no pagamento depois da alteração da quantidade de contas, também para o `cobranca_paga` futuro. | CIT-83 |
 | a definir | Revisão prevista pela #48 (PoC Skymail): payloads marcados "provisório (#48)" (`conta_ativada`, `dominio_verificado`, `conta_suspensa`, `conta_reativada`). | #48 |

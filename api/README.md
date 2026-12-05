@@ -21,7 +21,7 @@ api/
     log.js             log técnico: lista de campos mascarados, serializers, LogCitmail (linha única por requisição) e criarLogger (worker)
     erros.js           tratamento padronizado de erro (400 por campo, 404, 500) e ErroDeDominio
     servidor.js        ponto de entrada da API: carrega a config, sobe o Fastify, encerra em SIGTERM/SIGINT
-    worker.js          ponto de entrada do worker da fila (npm run worker): pool do banco, publicador do outbox, enfileirador e handler do webhook do Asaas (com WEBHOOK_ASAAS_HABILITADO), enfileirador e handler do e-mail transacional, consumidores do primeiro acesso, do e-mail do link de senha e do alerta de cancelamento e job do "esqueci a senha" (com PAINEL_HABILITADO) e workers, sem CORS; encerra em SIGTERM/SIGINT esperando os ciclos do publicador e dos enfileiradores, o job ativo e os alertas em curso
+    worker.js          ponto de entrada do worker da fila (npm run worker): pool do banco, publicador do outbox, enfileirador e handler do webhook do Asaas (com WEBHOOK_ASAAS_HABILITADO), enfileirador e handler do e-mail transacional, consumidores do primeiro acesso, do e-mail do link de senha e do alerta de cancelamento e job do "esqueci a senha" (com PAINEL_HABILITADO), varredura de reconciliação das alterações de assinatura (com o adaptador do Asaas; CIT-83) e workers, sem CORS; encerra em SIGTERM/SIGINT esperando os ciclos do publicador e dos enfileiradores, o job ativo e os alertas em curso
     saude/rotas.js      GET /api/health
     precos/             POST /api/orcamento (público, sem banco): tabela.js (tabela do servidor, limites e tetoAddon; paridade com assets/precos.js), servico.js (validarLimites e calcularOrcamento), rotas.js (schemas gerados da tabela); o corpo aceita `dominio: { tipo: 'novo' | 'existente' }` (opcional) e, com `novo`, `avulsos` traz o item `dominio_principal` (1 por ano, mesmo preço do domínio extra)
     exemplo/rotas.js    POST /api/exemplos e POST /api/exemplos/job (só fora de produção; padrão de schema, erro e de rota que só enfileira)
@@ -30,10 +30,11 @@ api/
     fila/conexao.js     conexões com o Redis: de worker (espera o Redis voltar) e de produtor (falha rápido)
     fila/filas.js       filas jobs e alertas (tentativas, backoff exponencial, retenção)
     fila/worker.js      workers: roda os handlers, alerta de job esgotado, envio de alertas com limite por minuto
-    alertas/telegram.js envio do alerta ao Telegram (job esgotado, webhook do Asaas, e-mail parado, tarefa de domínio e cancelamento solicitado; só ids e códigos, token fora de log e erro)
+    alertas/telegram.js envio do alerta ao Telegram (job esgotado, webhook do Asaas, e-mail parado, tarefa de domínio, cancelamento solicitado e alteração de assinatura; só ids e códigos, token fora de log e erro)
     cli/reprocessar.js  npm run reprocessar -- <jobId>: devolve um job falhado à fila
     asaas/resumo.js     resumoEventoAsaas: o que do webhook do Asaas pode ir para o log
-    asaas/cliente.js    criarClienteAsaas: adaptador HTTP da API v3 do Asaas (cliente, assinaturas, URL da 1ª fatura, remoção, buscarPagamento, proximaCobranca do painel; CIT-73), ErroAsaas e centavosParaReais
+    asaas/cliente.js    criarClienteAsaas: adaptador HTTP da API v3 do Asaas (cliente, assinaturas, URL da 1ª fatura, remoção, buscarPagamento, proximaCobranca do painel; CIT-73; consultarAssinatura com o valor e atualizarValorAssinatura; CIT-88 e CIT-83), ErroAsaas e centavosParaReais
+    assinaturas/        quantidade de contas da assinatura (CIT-83; ADRs 0012 e 0014): quantidade.js (criarServicoAssinaturas → alterarQuantidadeContas, reconciliarAlteracao, travaAlteracaoMs; sem rota até a #84/#85), reconciliacao.js (varredura no worker: iniciarReconciliacaoAssinaturas)
     asaas/webhook-rotas.js POST /api/asaas/webhook (ADR 0015): token, schema, lista branca (extrairCamposBrutos) e gravação do bruto
     asaas/webhook-processamento.js enfileirador (iniciarEnfileiradorWebhook) e handler do job asaas_webhook (criarHandlerWebhook): conferência, matriz de status, pedido, conta do titular e eventos
     asaas/webhook-repositorio.js acesso a asaas_webhook_evento e às leituras de pedido e assinatura do processamento
@@ -432,6 +433,14 @@ Envio por fila em duas etapas ([ADR 0010](../docs/adr/0010-email-transacional.md
 
   Bruto `ignorado` ou `divergente` não é reprocessado pelo handler (resultado terminal); depois de corrigir a causa, volta à fila só por papel administrativo, com `situacao = 'pendente'`, `processado_em` e `codigo` nulos e `enfileirado_em` nulo.
 - **Retenção:** limpeza após 90 dias em história própria (índice por `recebido_em` pronto).
+
+## Alteração da quantidade de contas
+
+`alterarQuantidadeContas({ clienteId, assinaturaId, tipo, quantidade, quantidadeEsperada, autor, ip?, requestId? })` → `{ status, corpo }` (CIT-83; `src/assinaturas/quantidade.js`; [ADR 0014](../docs/adr/0014-criacao-do-pedido-no-asaas.md), emenda da decisão 5). Sem rota: quem chama são as telas de criar e excluir caixa (#84/#85), com o `clienteId` da sessão. Tabelas `assinatura_quantidade` e `assinatura_alteracao` (migração `assinatura-quantidade`).
+
+- **Respostas:** 200 `{ alterada: true, assinatura_id, tipo, de, para, valor_anterior_centavos, valor_novo_centavos, proximo_vencimento }` ou `{ alterada: false }` (quantidade igual); 400 `dados_invalidos` com `campos` (entrada, `ip` fora do autor `sistema`, ou limites: `contas`, `contas.<tipo>`, `addons.<chave>`); 404 `assinatura_inexistente` (inclusive de outro cliente); 409 `assinatura_de_dominios`, `cancelamento_solicitado`, `assinatura_inativa`, `pedido_nao_ativo`, `valor_divergente`, `quantidade_divergente` (com `atual`), `alteracao_em_andamento` (trava `cancelamento` do cliente ocupada) e `alteracao_pendente`; 502 `asaas_recusou`; 503 `asaas_indisponivel`, `sessao_indisponivel`, `alteracao_nao_concluida` e `alteracao_indisponivel` (banco).
+- **Pendente:** alteração que o Asaas pode ter aplicado sem o banco confirmar fica `pendente`, com alerta `assinatura` (ADR 0011). A reconciliação lê o valor no Asaas e conclui (`aplicada` ou `falhou`) na chamada seguinte do cliente ou na varredura do worker (a cada 60 s, pendentes com mais de 2 min; alerta `pendente_antiga` uma vez por dia depois de 15 min). Valor desconhecido ou assinatura removida no Asaas ficam para a equipe: conferir o valor no Asaas e corrigir à mão a assinatura e a alteração (papel administrativo), registrando o motivo.
+- **Webhook:** depois de uma alteração, o pagamento confere também com o valor novo da pendente, os anteriores aplicados na janela de um ciclo e o do retrato do pedido.
 
 ## Tarefas de domínio
 
