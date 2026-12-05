@@ -86,10 +86,10 @@ async function percorrerLanding(page) {
     await navToggle.click();
   }
 
-  await page.locator('.tld-chip[data-tld=".net.br"]').click();
+  // CIT-90: só existe o chip .com.br; no modo local a busca não consulta e mostra o aviso neutro
   await page.locator('#domainInput').fill('minhaempresateste');
   await page.locator('#domainCheckBtn').click();
-  await expect(page.locator('#domainResult .domain-available, #domainResult .domain-taken')).toBeVisible();
+  await expect(page.locator('#domainResult .domain-neutro')).toBeVisible();
 
   await page.evaluate(() => window.scrollTo(0, 800));
   await expect(page.locator('#scrollTop')).toHaveClass(/visible/);
@@ -800,5 +800,25 @@ test.describe('CSP sem estilo inline', { tag: '@CIT-152' }, () => {
       await expect(page.locator('.avatar', { hasText: new RegExp(`^${sigla}$`) }), `.avatar ${sigla}`)
         .toHaveCSS('background-color', await corDoToken(page, token));
     }
+  });
+});
+
+test.describe('CSP — consulta de disponibilidade de domínio (CIT-90)', { tag: '@CIT-90' }, () => {
+  test.skip(!!process.env.CITMAIL_BASE_URL, 'depende do Vite em localhost:4200 e de mock de API');
+  test.use({ baseURL: 'http://localhost:4200/citmail/' });
+
+  test('CA-R2 busca da landing em modo API com mock não gera violação de CSP (connect-src continua só self)', async ({ page, erros }) => {
+    await page.route(/\/api\/dominios\/disponibilidade\?/, route => route.fulfill({
+      contentType: 'application/json', body: JSON.stringify({ dominio: 'empresaficticia50.com.br', situacao: 'disponivel' }),
+    }));
+    await registrarViolacoesCsp(page);
+    await page.goto('index.html', { waitUntil: 'networkidle' });
+    await page.locator('#domainInput').fill('empresaficticia50');
+    await page.locator('#domainCheckBtn').click();
+    await expect(page.locator('#domainResult .domain-available')).toBeVisible();
+    expect(await violacoesCsp(page), 'violações de CSP na busca').toEqual([]);
+    const csp = await page.locator('meta[http-equiv="Content-Security-Policy"]').getAttribute('content');
+    expect(csp).toBe(CSP_INDEX);
+    expect(csp?.match(/connect-src [^;]*/)?.[0]).toBe("connect-src 'self'");
   });
 });
