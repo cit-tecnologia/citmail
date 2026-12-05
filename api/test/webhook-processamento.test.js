@@ -819,3 +819,80 @@ describe('CA9: resultado já gravado por outra execução', () => {
     assert.deepEqual(filas.estado.alertas, []);
   });
 });
+
+// CIT-83 CA11 (D20): depois de alterar a quantidade de contas, o pagamento confere com o valor
+// atual, o novo da pendente, um anterior aplicado na janela de um ciclo ou o do retrato.
+describe('CIT-83 CA11: valores aceitos no pagamento depois da alteração da assinatura', () => {
+  let sequencia = 0;
+
+  // Pedido `ativo` com retrato 4000 (total, sem avulsos) e a assinatura de contas em `atual`.
+  async function pedidoAlterado(atual, { ciclo = 'mensal' } = {}) {
+    const pedido = await semearPedido(banco.admin, { estado: 'ativo', ciclo });
+    await banco.admin.query('UPDATE pedido SET total_centavos = 4000 WHERE id = $1', [pedido.pedidoId]);
+    await banco.admin.query('UPDATE assinatura SET valor_centavos = $2 WHERE id = $1', [pedido.assinaturaContasId, atual]);
+    return pedido;
+  }
+
+  async function alteracao(pedido, { de, para, anterior, novo, estado = 'aplicada', diasAtras = 0 }) {
+    await banco.admin.query(
+      `INSERT INTO assinatura_alteracao (assinatura_id, tipo, de, para, valor_anterior_centavos, valor_novo_centavos,
+                                         versao_tabela, autor_tipo, autor_id, estado, criado_em, concluida_em)
+       VALUES ($1, '5gb', $2, $3, $4, $5, 'v', 'sistema', $6, $7, now() - make_interval(days => $8),
+               CASE WHEN $7 = 'pendente' THEN NULL ELSE now() - make_interval(days => $8) END)`,
+      [pedido.assinaturaContasId, de, para, anterior, novo, randomUUID(), estado, diasAtras]
+    );
+  }
+
+  async function pagar(pedido, value) {
+    sequencia += 1;
+    const id = `pay_cit83_${sequencia}`;
+    const brutoId = await brutoDeContas(pedido, { pagamento: { id, value }, bruto: { pagamentoId: id } });
+    await processar(brutoId);
+    const bruto = await leituraDoBruto(banco.admin, brutoId);
+    return [bruto.situacao, bruto.codigo];
+  }
+
+  const SEGUINTE = ['ignorado', 'pagamento_seguinte'];
+  const DIVERGENTE = ['divergente', 'valor_divergente'];
+
+  test('CIT-83 CA11: depois de 4 → 5 (atual 47,50), o pagamento de 40,00 (anterior na janela) é pagamento_seguinte', { tag: '@CIT-83' }, async () => {
+    const pedido = await pedidoAlterado(4750);
+    await alteracao(pedido, { de: 4, para: 5, anterior: 4000, novo: 4750, diasAtras: 1 });
+    assert.deepEqual(await pagar(pedido, 40), SEGUINTE);
+    assert.deepEqual(await pagar(pedido, 47.5), SEGUINTE);
+    assert.deepEqual(filas.estado.alertas, []);
+  });
+
+  test('CIT-83 CA11: janela de um ciclo no mensal: anterior de 10 dias aceito; anterior de 40 dias e o retrato (com aplicada) divergentes', { tag: '@CIT-83' }, async () => {
+    const pedido = await pedidoAlterado(6650);
+    await alteracao(pedido, { de: 4, para: 5, anterior: 4000, novo: 4750, diasAtras: 50 });
+    await alteracao(pedido, { de: 5, para: 6, anterior: 4750, novo: 5700, diasAtras: 40 });
+    await alteracao(pedido, { de: 6, para: 7, anterior: 5700, novo: 6650, diasAtras: 10 });
+    assert.deepEqual(await pagar(pedido, 57), SEGUINTE);
+    assert.deepEqual(await pagar(pedido, 40), DIVERGENTE, 'o retrato com alteração aplicada fora da janela');
+    assert.deepEqual(await pagar(pedido, 47.5), DIVERGENTE, 'fora da janela');
+  });
+
+  test('CIT-83 CA11: com pendente 47,50 e atual 40,00, o pagamento de 47,50 é aceito; 33,00 divergente', { tag: '@CIT-83' }, async () => {
+    const pedido = await pedidoAlterado(4000);
+    await alteracao(pedido, { de: 4, para: 5, anterior: 4000, novo: 4750, estado: 'pendente' });
+    assert.deepEqual(await pagar(pedido, 47.5), SEGUINTE);
+    assert.deepEqual(await pagar(pedido, 33), DIVERGENTE);
+  });
+
+  test('CIT-83 CA11: sem alteração aplicada, o retrato é aceito; com uma aplicada fora da janela, não', { tag: '@CIT-83' }, async () => {
+    const pedido = await pedidoAlterado(4990);
+    assert.deepEqual(await pagar(pedido, 40), SEGUINTE, 'o retrato sem alteração aplicada');
+    await alteracao(pedido, { de: 4, para: 5, anterior: 4000, novo: 4990, diasAtras: 60 });
+    assert.deepEqual(await pagar(pedido, 40), DIVERGENTE);
+  });
+
+  test('CIT-83 CA11: janela de um ciclo no anual (370 dias): anterior de 300 dias aceito; de 380 dias divergente', { tag: '@CIT-83' }, async () => {
+    const pedido = await pedidoAlterado(59280, { ciclo: 'anual' });
+    await alteracao(pedido, { de: 3, para: 4, anterior: 28800, novo: 38400, diasAtras: 380 });
+    await alteracao(pedido, { de: 4, para: 5, anterior: 38400, novo: 48000, diasAtras: 300 });
+    await alteracao(pedido, { de: 5, para: 6, anterior: 48000, novo: 59280, diasAtras: 10 });
+    assert.deepEqual(await pagar(pedido, 384), SEGUINTE, '300 dias');
+    assert.deepEqual(await pagar(pedido, 288), DIVERGENTE, '380 dias');
+  });
+});

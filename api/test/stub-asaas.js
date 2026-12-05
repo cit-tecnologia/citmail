@@ -100,6 +100,8 @@ export async function criarStubAsaas() {
       const assinatura = {
         id: `sub_stub_${sequencia}`,
         externalReference: corpo?.externalReference,
+        value: corpo?.value,
+        ...(corpo?.nextDueDate === undefined ? {} : { nextDueDate: corpo.nextDueDate }),
         numero: sequencia,
         dateCreated: new Date(Date.UTC(2026, 0, 1, 0, 0, sequencia)).toISOString()
       };
@@ -144,16 +146,35 @@ export async function criarStubAsaas() {
       return { status: 200, corpo: { ...achado } };
     }
     const remocao = caminho.match(/^\/subscriptions\/([^/]+)$/);
-    // Assinatura por id (cancelamento, CIT-88): `status` (padrão `ACTIVE`), `nextDueDate` e
-    // `deleted` da semeada; inexistente → 404.
-    if (metodo === 'GET' && remocao) {
+    // Assinatura por id (cancelamento, CIT-88): `status` (padrão `ACTIVE`), `nextDueDate`,
+    // `deleted` e, CIT-83, `value` (reais; padrão 0) da semeada; inexistente → 404. O `PUT`
+    // (CIT-83, P13) aplica `value` e, com `updatePendingPayments: true`, também às cobranças
+    // `PENDING` da assinatura; devolve `{ id, value, nextDueDate }`.
+    if ((metodo === 'GET' || metodo === 'PUT') && remocao) {
       const achada = assinaturas.find((a) => a.id === remocao[1]);
       if (!achada) return { status: 404, corpo: { errors: [{ description: MARCADOR_CORPO }] } };
+      if (metodo === 'PUT') {
+        if (corpo?.value !== undefined) achada.value = corpo.value;
+        if (corpo?.updatePendingPayments === true) {
+          for (const c of cobrancas) {
+            if (c.assinaturaId === achada.id && c.status === 'PENDING') c.value = achada.value;
+          }
+        }
+        return {
+          status: 200,
+          corpo: {
+            id: achada.id,
+            value: achada.value,
+            ...(achada.nextDueDate === undefined ? {} : { nextDueDate: achada.nextDueDate }),
+          },
+        };
+      }
       return {
         status: 200,
         corpo: {
           id: achada.id,
           status: achada.status ?? 'ACTIVE',
+          value: achada.value === undefined ? 0 : achada.value,
           ...(achada.nextDueDate === undefined ? {} : { nextDueDate: achada.nextDueDate }),
           ...(achada.deleted ? { deleted: true } : {}),
         },
@@ -247,13 +268,15 @@ export async function criarStubAsaas() {
     },
     /**
      * Assinatura já existente no Asaas (para o `GET /subscriptions` e, CIT-88, o `GET
-     * /subscriptions/{id}`, com `nextDueDate` e `status` opcionais).
+     * /subscriptions/{id}`, com `nextDueDate` e `status` opcionais; CIT-83: `value` em reais,
+     * opcional, e o `PUT /subscriptions/{id}`).
      */
-    semearAssinatura({ id, externalReference, deleted, dateCreated, nextDueDate, status }) {
+    semearAssinatura({ id, externalReference, deleted, dateCreated, nextDueDate, status, value }) {
       sequencia += 1;
       assinaturas.push({
         id,
         externalReference,
+        ...(value === undefined ? {} : { value }),
         numero: sequencia,
         ...(dateCreated ? { dateCreated } : {}),
         ...(nextDueDate === undefined ? {} : { nextDueDate }),
@@ -292,6 +315,27 @@ export async function criarStubAsaas() {
         ...(subscription === undefined ? {} : { subscription }),
         ...(deleted ? { deleted: true } : {})
       });
+    },
+    /** Assinatura do stub por id (CIT-83), para conferir o `value` depois do `PUT`. */
+    assinatura(id) {
+      return assinaturas.find((a) => a.id === id);
+    },
+    /**
+     * Cobrança `PENDING` seguinte da assinatura com o `value` atual dela (CIT-83: simula o ciclo
+     * gerado depois da alteração). Devolve o id (`pay_stub_<n>`).
+     */
+    gerarCobranca(assinaturaId, dueDate) {
+      const achada = assinaturas.find((a) => a.id === assinaturaId);
+      sequencia += 1;
+      const id = `pay_stub_${sequencia}`;
+      cobrancas.push({
+        assinaturaId, id, status: 'PENDING', value: achada?.value, dueDate, dateCreated: dueDate, subscription: assinaturaId,
+      });
+      return id;
+    },
+    /** Cobranças da assinatura (CIT-83), sem a chave interna, para conferir o `value`. */
+    cobrancasDe(assinaturaId) {
+      return cobrancas.filter((c) => c.assinaturaId === assinaturaId).map(({ assinaturaId: _, ...c }) => c);
     },
     /** `hasMore` da lista de faturas (`?limit=`) da assinatura (CIT-86); padrão false. */
     definirTemMais(assinaturaId, valor) {

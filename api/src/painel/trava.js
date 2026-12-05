@@ -1,7 +1,8 @@
-// Trava por cliente das escritas do painel que passam pelo Asaas (ADR 0008): uma por vez em
-// cada escopo, sem transação aberta durante o Asaas (ADR 0014, decisão 5). Escopos: `dados`
+// Trava por cliente das escritas de serviço do cliente que passam pelo Asaas (ADR 0008): uma por
+// vez em cada escopo, sem transação aberta durante o Asaas (ADR 0014, decisão 5). Escopos: `dados`
 // (alteração dos dados cadastrais, CIT-87; o padrão) e `cancelamento` (solicitação de
-// cancelamento, CIT-88), independentes. Chave `<prefixo>:trava:<escopo>:<clienteId>` (fora de
+// cancelamento, CIT-88, e alteração da quantidade de contas da assinatura, CIT-83, que o
+// compartilham: as duas escritas são serializadas por cliente), independentes. Chave `<prefixo>:trava:<escopo>:<clienteId>` (fora de
 // `limite:*`), `SET NX PX` com token aleatório; a liberação só apaga a chave se o valor for o
 // token de quem a adquiriu.
 import { randomBytes } from 'node:crypto'

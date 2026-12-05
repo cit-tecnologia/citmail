@@ -158,8 +158,9 @@ export function calcularVencimento(data) {
 }
 
 // Assinaturas do pedido a partir do snapshot gravado (vale também na retomada, mesmo
-// que a tabela de preços tenha mudado): contas sempre; domínios com avulso > 0.
-function planosDeAssinatura(dados) {
+// que a tabela de preços tenha mudado): contas sempre; domínios com avulso > 0. Exportada para o
+// webhook (CIT-83): o valor do retrato é um dos aceitos no pagamento.
+export function planosDeAssinatura(dados) {
   const avulso = (dados.itens.avulsos ?? []).reduce((soma, item) => soma + item.subtotal_centavos, 0)
   const anual = dados.ciclo === 'anual'
   const planos = [{

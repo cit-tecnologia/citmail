@@ -1,6 +1,7 @@
 // Resumo do dashboard do painel (CIT-73, ADR 0008): estado do serviço, domínio, contas por
 // tipo, add-ons e próxima fatura, só do cliente da conta da sessão. Contratado e add-ons
-// vêm do `pedido.itens` (retrato da compra), somados entre os pedidos. O que vem do banco
+// vêm do `pedido.itens` (retrato da compra), somados entre os pedidos; as contas, das
+// quantidades atuais da assinatura (`assinatura_quantidade`, CIT-83) quando houver. O que vem do banco
 // fora do formato é ignorado (ou vira null nos campos anuláveis), nunca um 500 pelo schema.
 // A fatura é tudo ou nada: qualquer falha do Asaas vira `{ disponivel: false }`.
 // Sem dado pessoal no log: só códigos.
@@ -42,10 +43,16 @@ function somarItens(pedidos) {
   const addons = new Map()
   for (const pedido of pedidos) {
     const itens = Array.isArray(pedido.itens?.itens) ? pedido.itens.itens : []
+    const quantidades = pedido.quantidades !== null && typeof pedido.quantidades === 'object' ? pedido.quantidades : null
+    if (quantidades) {
+      for (const tipo of Object.keys(contas)) {
+        if (Number.isSafeInteger(quantidades[tipo]) && quantidades[tipo] > 0) contas[tipo] += quantidades[tipo]
+      }
+    }
     for (const item of itens) {
       if (!quantidadeValida(item)) continue
       if (item.tipo === 'conta' && Object.hasOwn(ROTULOS_CONTAS, item.chave)) {
-        contas[item.chave] += item.quantidade
+        if (!quantidades) contas[item.chave] += item.quantidade
       } else if (item.tipo === 'addon') {
         let chave = null
         if (item.chave === 'skybox') {

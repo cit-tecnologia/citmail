@@ -106,6 +106,28 @@ export async function buscarAssinaturaPorAsaasId(executor, asaasAssinaturaId) {
   return resultado.rows[0] ?? null
 }
 
+// Valores aceitos no pagamento além do atual (CIT-83, D20): o novo da alteração `pendente`, os
+// anteriores das `aplicada` concluídas na janela de um ciclo (35 dias no mensal, 370 no anual) e
+// o retrato do pedido (`ciclo`, `itens`, `total_centavos`, para `planosDeAssinatura`), com
+// `tem_aplicada` (com alguma `aplicada`, o retrato deixa de valer: o anterior dela já o cobre).
+export async function buscarValoresDaAssinatura(executor, assinaturaId) {
+  const resultado = await executor.query(
+    `SELECT p.ciclo, p.itens, p.total_centavos,
+            ARRAY(SELECT x.valor_novo_centavos FROM assinatura_alteracao x
+                   WHERE x.assinatura_id = a.id AND x.estado = 'pendente') AS pendentes,
+            ARRAY(SELECT x.valor_anterior_centavos FROM assinatura_alteracao x
+                   WHERE x.assinatura_id = a.id AND x.estado = 'aplicada'
+                     AND x.concluida_em > now() - make_interval(days => CASE WHEN a.ciclo = 'anual' THEN 370 ELSE 35 END))
+              AS anteriores,
+            EXISTS (SELECT 1 FROM assinatura_alteracao x WHERE x.assinatura_id = a.id AND x.estado = 'aplicada')
+              AS tem_aplicada
+       FROM assinatura a JOIN pedido p ON p.id = a.pedido_id
+      WHERE a.id = $1`,
+    [assinaturaId]
+  )
+  return resultado.rows[0] ?? null
+}
+
 export async function buscarEstadoDoPedido(executor, pedidoId) {
   const resultado = await executor.query('SELECT estado FROM pedido WHERE id = $1', [pedidoId])
   return resultado.rows[0]?.estado ?? null
