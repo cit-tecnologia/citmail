@@ -508,3 +508,63 @@ test('CIT-88: sem token/chatId, o alerta de cancelamento só loga os campos vali
   );
   assert.ok(!captura.texto().includes('texto livre'));
 });
+
+// CIT-83: alerta `assinatura` (alteração da quantidade de contas pendente ou falha), só com o
+// código da lista fechada e ids validados.
+const UUID_ASSINATURA = '00000000-0000-4000-8000-000000000083';
+const CODIGOS_ASSINATURA = [
+  'asaas_indisponivel', 'resposta_invalida', 'banco_apos_asaas', 'cas_apos_asaas', 'marca_falhou',
+  'valor_desconhecido', 'assinatura_inativa', 'pendente_antiga',
+];
+
+test('CIT-83 CA5: montarTextoAlerta da assinatura é exato; código fora da lista ou id fora do UUID viram -', { tag: '@CIT-83' }, () => {
+  for (const codigo of CODIGOS_ASSINATURA) {
+    assert.equal(
+      montarTextoAlerta({ tipo: 'assinatura', codigo, alteracaoId: UUID_FICTICIO, assinaturaId: UUID_ASSINATURA }),
+      `Assinatura: codigo=${codigo} alteracao=${UUID_FICTICIO} assinatura=${UUID_ASSINATURA}`,
+    );
+  }
+  assert.equal(
+    montarTextoAlerta({ tipo: 'assinatura', codigo: 'valor_divergente', alteracaoId: 'x', assinaturaId: 'sub_stub_contas' }),
+    'Assinatura: codigo=- alteracao=- assinatura=-',
+  );
+  assert.equal(montarTextoAlerta({ tipo: 'assinatura' }), 'Assinatura: codigo=- alteracao=- assinatura=-');
+});
+
+test('CIT-83 CA5: sem token/chatId, o alerta da assinatura só loga os campos validados', { tag: '@CIT-83' }, async () => {
+  const captura = criarCapturaDeLog();
+  const log = criarLogger({ level: 'info', stream: captura.stream });
+  const fetchFalso = criarFetchFalso(async () => ({ ok: true, status: 200 }));
+  const enviarAlerta = criarEnvioTelegram({ token: undefined, chatId: undefined, fetch: fetchFalso, log });
+
+  await enviarAlerta({ tipo: 'assinatura', codigo: 'texto livre', alteracaoId: UUID_FICTICIO, assinaturaId: 'sub_stub_contas' });
+
+  assert.equal(fetchFalso.chamadas.length, 0);
+  const { tipo, codigo, alteracao, assinatura } = captura.linhas().find((l) => l.msg === 'alerta sem telegram');
+  assert.deepStrictEqual(
+    { tipo, codigo, alteracao, assinatura },
+    { tipo: 'assinatura', codigo: '-', alteracao: UUID_FICTICIO, assinatura: '-' },
+  );
+  assert.ok(!captura.texto().includes('sub_stub_contas'));
+});
+
+test('CIT-83: alerta da assinatura que esgota loga "alerta falhou" com o alteracaoId (UUID) e sem jobId', { tag: '@CIT-83' }, async (t) => {
+  const { filas, captura, criarWorkers, fechar } = criarFilasTeste({ alertaTentativas: 1, alertaBackoffMs: 20 });
+  t.after(fechar);
+  let falhou;
+  const registrado = new Promise((resolver) => { falhou = resolver; });
+  const workers = criarWorkers({ enviarAlerta: async () => { throw new Error('telegram fora do ar'); } });
+  workers.alertas.on('failed', () => setImmediate(falhou));
+
+  await filas.alertas.add('assinatura', {
+    tipo: 'assinatura', codigo: 'asaas_indisponivel', alteracaoId: UUID_FICTICIO, assinaturaId: UUID_ASSINATURA,
+  }, { jobId: 'alerta-assinatura-falha' });
+  await registrado;
+  await workers.alertas.close();
+  await workers.jobs.close();
+
+  const linha = captura.linhas().find((l) => l.msg === 'alerta falhou');
+  assert.ok(linha, 'esperava a linha "alerta falhou"');
+  assert.equal(linha.alteracaoId, UUID_FICTICIO);
+  assert.equal(linha.jobId, undefined);
+});

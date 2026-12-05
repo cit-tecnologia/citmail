@@ -80,9 +80,9 @@ test('CIT-69 CA2: a migração do token cria token_hash nulável, único, com CH
   );
   assert.equal(tem, true, 'o papel da aplicação grava o hash');
 
-  // As 6 últimas: solicitação de cancelamento (CIT-88), dados cadastrais (CIT-87), solicitação de senha (CIT-71),
+  // As 7 últimas: quantidade da assinatura (CIT-83), solicitação de cancelamento (CIT-88), dados cadastrais (CIT-87), solicitação de senha (CIT-71),
   // tarefa de domínio, envio de e-mail e o token.
-  await aplicarMigracoes(url, 'down', 6);
+  await aplicarMigracoes(url, 'down', 7);
   assert.equal((await consultar(url, COLUNA_TOKEN)).length, 0, 'o down remove token_hash');
 
   await aplicarMigracoes(url, 'up', Infinity);
@@ -109,8 +109,9 @@ test('CIT-71 CA9: down da solicitação de senha com linha → P0001; vazio, des
       [contaId],
     );
 
-    // A solicitação de cancelamento (CIT-88), vazia, e os dados cadastrais (CIT-87) vêm depois e descem.
-    await aplicarMigracoes(url, 'down', 2);
+    // A quantidade da assinatura (CIT-83) e a solicitação de cancelamento (CIT-88), vazias, e os dados cadastrais (CIT-87)
+    // vêm depois e descem.
+    await aplicarMigracoes(url, 'down', 3);
     await assert.rejects(aplicarMigracoes(url, 'down', 1), (erro) => erro.code === 'P0001' || /down recusado/.test(erro.message));
     assert.equal((await cliente.query("SELECT to_regclass('solicitacao_senha') AS t")).rows[0].t, 'solicitacao_senha');
 
@@ -142,7 +143,7 @@ test('CIT-88 CA6: grants do cancelamento; down com solicitação → P0001; vazi
   for (const coluna of ['estado', 'solicitacao_cancelamento_id', 'encerra_em']) {
     assert.equal(await privilegio('assinatura', coluna, 'UPDATE'), true, `UPDATE assinatura.${coluna}`);
   }
-  assert.equal(await privilegio('assinatura', 'valor_centavos', 'UPDATE'), false);
+  assert.equal(await privilegio('assinatura', 'valor_centavos', 'UPDATE'), true, 'CIT-83: UPDATE assinatura.valor_centavos');
   const colunas = (await consultar(
     url, "SELECT column_name FROM information_schema.columns WHERE table_name = 'solicitacao_cancelamento'",
   )).map((c) => c.column_name);
@@ -171,6 +172,8 @@ test('CIT-88 CA6: grants do cancelamento; down com solicitação → P0001; vazi
        VALUES ($1, $2, 'CAN-20261201-7K3M9QX2', 'preco', current_date)`,
       [contaId, clienteId],
     );
+    // A quantidade da assinatura (CIT-83), vazia, vem depois e desce antes.
+    await aplicarMigracoes(url, 'down', 1);
     await assert.rejects(aplicarMigracoes(url, 'down', 1), (erro) => erro.code === 'P0001' || /down recusado/.test(erro.message));
     assert.equal((await cliente.query("SELECT to_regclass('solicitacao_cancelamento') AS t")).rows[0].t, 'solicitacao_cancelamento');
     await cliente.query('DELETE FROM solicitacao_cancelamento');
@@ -197,4 +200,89 @@ test('CIT-88 CA6: grants do cancelamento; down com solicitação → P0001; vazi
   await aplicarMigracoes(url, 'up', Infinity);
   assert.equal((await consultar(url, "SELECT to_regclass('solicitacao_cancelamento') AS t"))[0].t, 'solicitacao_cancelamento');
   assert.equal(await privilegio('assinatura', 'estado', 'UPDATE'), true);
+});
+
+test('CIT-83 CA9: grants e CHECKs da quantidade e da alteração; down com alteração → P0001; vazio, desce e sobe de novo', { tag: '@CIT-83' }, async (t) => {
+  const { nomeBanco, url } = await criarBancoTemporario();
+  t.after(() => removerBancoTemporario(nomeBanco));
+  await aplicarMigracoes(url, 'up', Infinity);
+  const papel = `${nomeBanco}_aplicacao`;
+  const privilegio = async (tabela, coluna, tipo) => (await consultar(
+    url, 'SELECT has_column_privilege($1, $2, $3, $4) AS tem', [papel, tabela, coluna, tipo],
+  ))[0].tem;
+  const colunasDe = async (tabela) => (await consultar(
+    url, 'SELECT column_name FROM information_schema.columns WHERE table_name = $1', [tabela],
+  )).map((c) => c.column_name);
+
+  const GRANTS = {
+    assinatura_quantidade: { insert: ['assinatura_id', 'tipo', 'quantidade'], update: ['quantidade'] },
+    assinatura_alteracao: {
+      insert: ['assinatura_id', 'tipo', 'de', 'para', 'valor_anterior_centavos', 'valor_novo_centavos', 'versao_tabela',
+        'autor_tipo', 'autor_id'],
+      update: ['estado', 'falha_motivo', 'concluida_em', 'alertado_em', 'geracao'],
+    },
+  };
+  for (const [tabela, { insert, update }] of Object.entries(GRANTS)) {
+    for (const coluna of await colunasDe(tabela)) {
+      assert.equal(await privilegio(tabela, coluna, 'SELECT'), true, `SELECT ${tabela}.${coluna}`);
+      assert.equal(await privilegio(tabela, coluna, 'INSERT'), insert.includes(coluna), `INSERT ${tabela}.${coluna}`);
+      assert.equal(await privilegio(tabela, coluna, 'UPDATE'), update.includes(coluna), `UPDATE ${tabela}.${coluna}`);
+    }
+    const [{ apaga }] = await consultar(url, 'SELECT has_table_privilege($1, $2, $3) AS apaga', [papel, tabela, 'DELETE']);
+    assert.equal(apaga, false, `DELETE ${tabela}`);
+  }
+
+  const cliente = new Client({ connectionString: url });
+  await cliente.connect();
+  const codigo = (promessa) => promessa.then(() => null, (erro) => erro.code);
+  try {
+    const { rows: [{ id: clienteId }] } = await cliente.query(
+      `INSERT INTO cliente (tipo_pessoa, documento, nome, email, telefone)
+       VALUES ('fisica', '12345678909', 'Titular Ficticio', 'titular@exemplo.com.br', '11999990000') RETURNING id`,
+    );
+    const { rows: [{ id: pedidoId }] } = await cliente.query(
+      `INSERT INTO pedido (cliente_id, chave_idempotencia, corpo_hash, estado, ciclo, itens, total_centavos, versao_tabela_precos,
+                           contato_nome, contato_email, contato_telefone, aceite_em, versao_termos, versao_privacidade, ip_aceite)
+       VALUES ($1, gen_random_uuid(), repeat('a', 64), 'ativo', 'mensal', '{}'::jsonb, 4000, 'v', 'Titular Ficticio',
+               'titular@exemplo.com.br', '11999990000', now(), '0.1', 'p1', '127.0.0.1') RETURNING id`,
+      [clienteId],
+    );
+    const { rows: [{ id: assinaturaId }] } = await cliente.query(
+      `INSERT INTO assinatura (pedido_id, cliente_id, tipo, ciclo, valor_centavos, asaas_assinatura_id)
+       VALUES ($1, $2, 'contas', 'mensal', 4000, 'sub_stub_contas') RETURNING id`,
+      [pedidoId, clienteId],
+    );
+    const alteracao = (de, para) => cliente.query(
+      `INSERT INTO assinatura_alteracao (assinatura_id, tipo, de, para, valor_anterior_centavos, valor_novo_centavos,
+                                         versao_tabela, autor_tipo, autor_id)
+       VALUES ($1, '5gb', $2, $3, 4000, 4750, 'v', 'sistema', gen_random_uuid())`,
+      [assinaturaId, de, para],
+    );
+    assert.equal(await codigo(cliente.query(
+      "INSERT INTO assinatura_quantidade (assinatura_id, tipo, quantidade) VALUES ($1, '5gb', 501)", [assinaturaId],
+    )), '23514', 'quantidade 501');
+    assert.equal(await codigo(alteracao(4, 4)), '23514', 'de = para');
+    await alteracao(4, 5);
+    assert.equal(await codigo(alteracao(5, 6)), '23505', '2ª pendente');
+
+    await assert.rejects(aplicarMigracoes(url, 'down', 1), (erro) => erro.code === 'P0001' || /down recusado/.test(erro.message));
+    assert.equal((await cliente.query("SELECT to_regclass('assinatura_alteracao') AS t")).rows[0].t, 'assinatura_alteracao');
+    await cliente.query('DELETE FROM assinatura_alteracao');
+  } finally {
+    await cliente.end();
+  }
+
+  await aplicarMigracoes(url, 'down', 1);
+  for (const tabela of ['assinatura_alteracao', 'assinatura_quantidade']) {
+    assert.equal((await consultar(url, 'SELECT to_regclass($1) AS t', [tabela]))[0].t, null, tabela);
+  }
+  assert.equal(await privilegio('assinatura', 'valor_centavos', 'UPDATE'), false, 'o down revoga o UPDATE do valor');
+  const [{ definicao }] = await consultar(
+    url, "SELECT pg_get_constraintdef(oid) AS definicao FROM pg_constraint WHERE conname = 'auditoria_acao_check'",
+  );
+  assert.ok(!definicao.includes('assinatura_alterada'));
+  assert.ok(definicao.includes('cancelamento_solicitado'));
+
+  await aplicarMigracoes(url, 'up', Infinity);
+  assert.equal(await privilegio('assinatura', 'valor_centavos', 'UPDATE'), true);
 });

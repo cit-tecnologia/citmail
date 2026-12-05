@@ -349,21 +349,23 @@ export async function semearContaPainel(pool, { email, senha, estado = 'ativa' }
  * padrão `anual` em `dominios` e `mensal` em `contas`; CIT-86). `criadoEm` fixa a
  * ordem entre pedidos. Assinatura em `cancelamento_solicitado` (CIT-88) aponta para a
  * solicitação aberta da conta do seu cliente (criada com protocolo de teste se não houver) e
- * grava `encerra_em` (`encerraEm`, padrão hoje + 30); cliente sem conta → erro. Devolve `{ pedidoId }`.
+ * grava `encerra_em` (`encerraEm`, padrão hoje + 30); cliente sem conta → erro. CIT-83: `ciclo` do pedido
+ * (padrão `mensal`; também o padrão da assinatura `contas`) e `valorCentavos` por assinatura (padrão 3200).
+ * Devolve `{ pedidoId, assinaturaIds }` (`assinaturaIds` por tipo).
  */
 export async function semearPedidoPainel(admin, {
   clienteId, estado = 'ativo', itens = { itens: [], avulsos: [] }, dominios = [], assinaturas = [], faturaRetida = false,
-  criadoEm = null,
+  criadoEm = null, ciclo: cicloPedido = 'mensal',
 }) {
   const { rows: [pedido] } = await admin.query(
     `INSERT INTO pedido (cliente_id, chave_idempotencia, corpo_hash, estado, criando_desde, ciclo, itens, total_centavos,
                          versao_tabela_precos, contato_nome, contato_email, contato_telefone, aceite_em, versao_termos,
                          versao_privacidade, ip_aceite, fatura_retida, criado_em)
-     VALUES ($1, gen_random_uuid(), repeat('a', 64), $2, CASE WHEN $2 = 'criando' THEN now() END, 'mensal', $3::jsonb, 4990,
+     VALUES ($1, gen_random_uuid(), repeat('a', 64), $2, CASE WHEN $2 = 'criando' THEN now() END, $6, $3::jsonb, 4990,
              '2026-01-01.1', 'Titular Ficticio', 'titular@exemplo.com.br', '11999990000', now(), '0.1', 'p1', '127.0.0.1',
              $4, COALESCE($5::timestamptz, now()))
      RETURNING id`,
-    [clienteId, estado, JSON.stringify(itens), faturaRetida, criadoEm],
+    [clienteId, estado, JSON.stringify(itens), faturaRetida, criadoEm, cicloPedido],
   );
   for (const { nome, tipo = 'novo', papel = 'extra', registroExpiraEm = null } of dominios) {
     await admin.query(
@@ -371,20 +373,23 @@ export async function semearPedidoPainel(admin, {
       [pedido.id, nome, tipo, papel, registroExpiraEm],
     );
   }
+  const assinaturaIds = {};
   for (const {
     tipo, asaasId, estado: estadoAssinatura = 'ativa', url = null, clienteId: dono = clienteId,
-    ciclo = tipo === 'dominios' ? 'anual' : 'mensal', encerraEm = null,
+    ciclo = tipo === 'dominios' ? 'anual' : cicloPedido, encerraEm = null, valorCentavos = 3200,
   } of assinaturas) {
     const solicitacaoId = estadoAssinatura === 'cancelamento_solicitado' ? await solicitacaoAbertaDe(admin, dono) : null;
-    await admin.query(
+    const { rows: [assinatura] } = await admin.query(
       `INSERT INTO assinatura (pedido_id, cliente_id, tipo, ciclo, valor_centavos, estado, asaas_assinatura_id, url_primeira_fatura,
                                solicitacao_cancelamento_id, encerra_em)
-       VALUES ($1, $2, $3, $4, 3200, $5, $6, $7, $8,
-               CASE WHEN $8::uuid IS NULL THEN NULL ELSE COALESCE($9::date, current_date + 30) END)`,
-      [pedido.id, dono, tipo, ciclo, estadoAssinatura, asaasId, url, solicitacaoId, encerraEm],
+       VALUES ($1, $2, $3, $4, $10, $5, $6, $7, $8,
+               CASE WHEN $8::uuid IS NULL THEN NULL ELSE COALESCE($9::date, current_date + 30) END)
+       RETURNING id`,
+      [pedido.id, dono, tipo, ciclo, estadoAssinatura, asaasId, url, solicitacaoId, encerraEm, valorCentavos],
     );
+    assinaturaIds[tipo] = assinatura.id;
   }
-  return { pedidoId: pedido.id };
+  return { pedidoId: pedido.id, assinaturaIds };
 }
 
 let contadorProtocolos = 0;

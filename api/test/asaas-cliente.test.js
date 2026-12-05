@@ -2,7 +2,7 @@
 // (`stub-asaas.js`), sem rede externa.
 import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { centavosParaReais, criarClienteAsaas, ErroAsaas } from '../src/asaas/cliente.js';
+import { centavosParaReais, criarClienteAsaas, ErroAsaas, METODO_ATUALIZAR_ASSINATURA } from '../src/asaas/cliente.js';
 import { criarStubAsaas, MARCADOR_CORPO } from './stub-asaas.js';
 
 const CHAVE = 'CHAVE-FICTICIA-ASAAS';
@@ -631,8 +631,11 @@ test('CIT-87: o signal do chamador aborta buscarClientePorId e atualizarContatoC
 const TAG_88 = { tag: '@CIT-88' };
 
 test('CIT-88: consultarAssinatura devolve o nextDueDate da assinatura ativa', TAG_88, async () => {
-  stub.semearAssinatura({ id: 'sub_stub_contas', externalReference: 'pedido:x', nextDueDate: '2027-01-10' });
-  assert.deepStrictEqual(await adaptador().consultarAssinatura('sub_stub_contas'), { proximoVencimento: '2027-01-10' });
+  stub.semearAssinatura({ id: 'sub_stub_contas', externalReference: 'pedido:x', nextDueDate: '2027-01-10', value: 32 });
+  assert.deepStrictEqual(
+    await adaptador().consultarAssinatura('sub_stub_contas'),
+    { proximoVencimento: '2027-01-10', valorCentavos: 3200 },
+  );
   assert.deepEqual(stub.rotulos(), ['GET /subscriptions/{id}']);
   assert.equal(stub.chamadas[0].caminho, '/subscriptions/sub_stub_contas');
 });
@@ -668,4 +671,54 @@ test('CIT-88: consultarAssinatura recusa id fora do padrão sem chamar o Asaas; 
   stub.definir('GET /subscriptions/{id}', { semResposta: true });
   const erro = await erroDe(adaptador({ timeoutMs: 5000 }).consultarAssinatura('sub_stub_1', { signal: AbortSignal.timeout(50) }));
   assert.equal(erro.tipo, 'timeout');
+});
+
+// ---------------------------------------------------------------------------
+// CIT-83: atualizarValorAssinatura (PUT /subscriptions/{id}) e o valor no
+// consultarAssinatura (premissa P13)
+// ---------------------------------------------------------------------------
+
+const TAG_83 = { tag: '@CIT-83' };
+
+test('CIT-83 CA4: atualizarValorAssinatura usa o verbo da constante, corpo { value, updatePendingPayments: false } e devolve o próximo vencimento', TAG_83, async () => {
+  assert.equal(METODO_ATUALIZAR_ASSINATURA, 'PUT');
+  stub.semearAssinatura({ id: 'sub_stub_contas', externalReference: 'pedido:x', nextDueDate: '2027-01-10', value: 40 });
+  assert.deepStrictEqual(
+    await adaptador().atualizarValorAssinatura('sub_stub_contas', 4750),
+    { proximoVencimento: '2027-01-10' },
+  );
+  const [chamada] = stub.chamadasDe('PUT /subscriptions/{id}');
+  assert.equal(chamada.metodo, 'PUT');
+  assert.equal(chamada.caminho, '/subscriptions/sub_stub_contas');
+  assert.deepStrictEqual(chamada.corpo, { value: 47.5, updatePendingPayments: false });
+  assert.equal(stub.assinatura('sub_stub_contas').value, 47.5);
+});
+
+test('CIT-83 CA4: atualizarValorAssinatura com id ou value diferente, ou nextDueDate fora do formato → resposta_invalida', TAG_83, async () => {
+  for (const corpo of [
+    { id: 'sub_outra', value: 47.5, nextDueDate: '2027-01-10' },
+    { id: 'sub_stub_contas', value: 40, nextDueDate: '2027-01-10' },
+    { id: 'sub_stub_contas', value: '47.5', nextDueDate: '2027-01-10' },
+    { id: 'sub_stub_contas', value: 47.5, nextDueDate: '10/01/2027' },
+    { id: 'sub_stub_contas', value: 47.5 },
+  ]) {
+    stub.definir('PUT /subscriptions/{id}', { status: 200, corpo });
+    assert.equal((await erroDe(adaptador().atualizarValorAssinatura('sub_stub_contas', 4750))).tipo, 'resposta_invalida', JSON.stringify(corpo));
+  }
+  stub.definir('PUT /subscriptions/{id}', { status: 400 });
+  const erro = await erroDe(adaptador().atualizarValorAssinatura('sub_stub_contas', 4750));
+  assert.equal(erro.tipo, 'http_4xx');
+  assert.equal(erro.status, 400);
+  assert.ok(!erro.message.includes(MARCADOR_CORPO));
+  const chamadas = stub.chamadas.length;
+  assert.equal((await erroDe(adaptador().atualizarValorAssinatura('../x', 4750))).tipo, 'resposta_invalida');
+  assert.equal(stub.chamadas.length, chamadas, 'id fora do padrão não chama o Asaas');
+});
+
+test('CIT-83 CA4: consultarAssinatura com value inválido (texto, negativo, ausente) → resposta_invalida', TAG_83, async () => {
+  for (const value of ['32', -1, null]) {
+    stub.limpar();
+    stub.semearAssinatura({ id: 'sub_stub_contas', externalReference: 'pedido:x', nextDueDate: '2027-01-10', value });
+    assert.equal((await erroDe(adaptador().consultarAssinatura('sub_stub_contas'))).tipo, 'resposta_invalida', String(value));
+  }
 });

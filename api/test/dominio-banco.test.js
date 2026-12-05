@@ -141,9 +141,9 @@ async function comBancoMigrado(corpo) {
   const { nomeBanco, url } = await criarBancoTemporario()
   try {
     await aplicarMigracoes(url)
-    // A solicitação de senha (CIT-71), os dados cadastrais (CIT-87) e a solicitação de cancelamento
-    // (CIT-88) vêm depois: saem antes, e a da tarefa de domínio fica por último.
-    await aplicarMigracoes(url, 'down', 3)
+    // A solicitação de senha (CIT-71), os dados cadastrais (CIT-87), a solicitação de cancelamento
+    // (CIT-88) e a quantidade da assinatura (CIT-83) vêm depois: saem antes, e a da tarefa de domínio fica por último.
+    await aplicarMigracoes(url, 'down', 4)
     const pool = new Pool({ connectionString: url, max: 2 })
     try {
       await corpo(url, pool)

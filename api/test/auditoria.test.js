@@ -78,9 +78,9 @@ function dadosDaAcao(acao) {
   return dadosValidos({ acao });
 }
 
-test('CA1: grava as 14 ações com cada coluna igual ao enviado e ids crescentes', async (t) => {
+test('CA1: grava as 15 ações com cada coluna igual ao enviado e ids crescentes', async (t) => {
   const pool = await bancoDoTeste(t);
-  assert.equal(ACOES.length, 14);
+  assert.equal(ACOES.length, 15);
 
   let idAnterior = 0n;
   for (const acao of ACOES) {
@@ -109,7 +109,7 @@ test('CA1: grava as 14 ações com cada coluna igual ao enviado e ids crescentes
     });
   }
 
-  assert.equal(await contar(pool), 14);
+  assert.equal(await contar(pool), 15);
 });
 
 // CA2 -----------------------------------------------------------------------

@@ -10,6 +10,9 @@ import { hashDoId } from '../src/painel/sessoes.js';
 import { CHAVES_ADDON, PLANOS_SKYBOX } from '../src/painel/resumo.js';
 import { LIMITES } from '../src/painel/limitador.js';
 import { ADDONS } from '../src/precos/tabela.js';
+import { criarServicoAssinaturas } from '../src/assinaturas/quantidade.js';
+import { criarLogger } from '../src/log.js';
+import { calcularOrcamento } from '../src/precos/servico.js';
 import {
   construirAppTeste, criarCapturaDeLog, criarConfigTeste, criarSessoesTeste, semearContaPainel, semearPedidoPainel,
 } from './auxiliares.js';
@@ -154,6 +157,8 @@ after(async () => {
 beforeEach(async () => {
   await ctx.limparLimites();
   stub.limpar();
+  // CIT-83: quantidades e alterações da assinatura saem antes dela.
+  await teste.pool.query('TRUNCATE assinatura_alteracao, assinatura_quantidade');
   await teste.pool.query('DELETE FROM assinatura');
   await teste.pool.query('DELETE FROM pedido_dominio');
   await teste.pool.query('DELETE FROM pedido');
@@ -552,4 +557,41 @@ test('CIT-73 CA4: nenhum log tem domínio, e-mail nem id de assinatura do Asaas'
   for (const proibido of ['exemplo-a.com.br', 'novo-a.com.br', 'exemplo-b.com.br', EMAIL_A, EMAIL_B, 'sub_stub_']) {
     assert.ok(!texto.includes(proibido), proibido);
   }
+});
+
+// ---------------------------------------------------------------------------
+// CIT-83 CA8: contas pelas quantidades atuais da assinatura
+// ---------------------------------------------------------------------------
+
+test('CIT-83 CA8: sem linha em assinatura_quantidade, o retrato; depois de 5 GB 4 → 5, contratadas 5 e add-ons iguais', { tag: '@CIT-83' }, async () => {
+  const itens = { ...ITENS_A, itens: ITENS_A.itens.map((item) => (item.chave === '5gb' ? { ...item, quantidade: 4 } : item)) };
+  const orcamento = calcularOrcamento({
+    ciclo: 'mensal', contas: { '5gb': 4, '25gb': 1 }, addons: { talk: 3, skybox: { plano: '1tb', quantidade: 1 } },
+  });
+  const valor = orcamento.totais.recorrente_ciclo_centavos;
+  const { assinaturaIds } = await semearA({
+    itens,
+    assinaturas: [{ tipo: 'contas', asaasId: 'sub_stub_a_contas', valorCentavos: valor }, ASSINATURAS_A[1]],
+  });
+  stub.semearAssinatura({ id: 'sub_stub_a_contas', externalReference: 'pedido:a', nextDueDate: '2027-01-10', value: valor / 100 });
+
+  const antes = await resumoOk(cookieA);
+  assert.deepStrictEqual(antes.contas, { ...CONTAS_A, '5gb': { contratadas: 4, em_uso: null } });
+
+  const servico = criarServicoAssinaturas({
+    banco: teste.pool,
+    asaas: criarClienteAsaas({ baseUrl: stub.baseUrl, apiKey: 'CHAVE-FICTICIA-ASAAS', timeoutMs: 2000 }),
+    trava: ctx.trava,
+    filas: { alertas: { add: async () => {} } },
+    log: criarLogger({ level: 'silent', stream: criarCapturaDeLog().stream }),
+  });
+  const alteracao = await servico.alterarQuantidadeContas({
+    clienteId: contaA.clienteId, assinaturaId: assinaturaIds.contas, tipo: '5gb', quantidade: 5, quantidadeEsperada: 4,
+    autor: { tipo: 'cliente', id: contaA.contaId }, ip: '127.0.0.1',
+  });
+  assert.equal(alteracao.status, 200, JSON.stringify(alteracao.corpo));
+
+  const depois = await resumoOk(cookieA);
+  assert.deepStrictEqual(depois.contas, { ...CONTAS_A, '5gb': { contratadas: 5, em_uso: null } });
+  assert.deepStrictEqual(depois.addons, ADDONS_A);
 });
