@@ -1,3 +1,4 @@
+import { UUID } from '../../senhas/servico.js'
 import { destinatarioValido, html, texto } from '../html.js'
 
 // E-mail de cancelamento solicitado (E7-H8; CIT-89; ADR 0010), consumidor
@@ -6,7 +7,6 @@ import { destinatarioValido, html, texto } from '../html.js'
 // solicitação da própria conta. Nunca lê `motivo` nem `comentario`. Datas formatadas no banco
 // (coluna `date`: sem o deslocamento de fuso do `Date`). Texto sobre os dados alinhado a
 // `termos.html`, sem número de dias; mudou o texto ou o contato, sobe a `versao`.
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 export const ASSUNTO_CANCELAMENTO_SOLICITADO = 'Recebemos seu pedido de cancelamento do CITMail'
 export const CONTATO_CANCELAMENTO = 'comercial@citmail.com.br'
