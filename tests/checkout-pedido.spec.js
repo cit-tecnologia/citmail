@@ -921,9 +921,9 @@ test.describe('checkout-pedido — CA15: paridade das versões e dos recursos', 
     expect(ler('../termos.html')).toMatch(new RegExp(`id="termosVersao"[^>]*>Versão ${versao}\\b`));
   });
 
-  test('CA15 checkout.html referencia checkout.js?v=11, checkout.css?v=7 e precos.js?v=26', async () => {
+  test('CA15 checkout.html referencia checkout.js?v=12, checkout.css?v=7 e precos.js?v=26', async () => {
     const html = ler('../checkout.html');
-    expect(html).toContain('assets/checkout.js?v=11');
+    expect(html).toContain('assets/checkout.js?v=12');
     expect(html).toContain('assets/checkout.css?v=7');
     expect(html).toContain('assets/precos.js?v=26');
   });

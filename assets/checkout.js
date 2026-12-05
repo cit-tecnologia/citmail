@@ -126,7 +126,13 @@ async function goStep2Next() {
     clearTimeout(prazo);
   }
   // Resposta antiga (nome editado, opção trocada) ou o cliente saiu do passo 2 durante a consulta: ignora.
-  if (seq !== seqDominio || currentStep !== 2) return;
+  if (seq !== seqDominio) return;
+  if (currentStep !== 2) {
+    // Saiu do passo 2 durante a consulta: a resposta é descartada, mas o Continuar volta a valer.
+    controladorDominio = null;
+    btn.disabled = false;
+    return;
+  }
   controladorDominio = null;
   btn.disabled = false;
   if (situacao === 'ocupado' || situacao === 'disponivel') resultadoDominio = { nome, situacao };

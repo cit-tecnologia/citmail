@@ -150,7 +150,8 @@ test.describe('dominio-disponibilidade — landing (modo API)', { tag: '@CIT-90'
     const dialogos = [];
     page.on('dialog', d => { dialogos.push(d.message()); d.dismiss().catch(() => {}); });
     await buscar(page, 'exemplo-ocupado');
-    await expect(page.locator('#domainResult .domain-taken')).toBeVisible();
+    // `dominio` diferente do consultado é descartado (estado indisponível); nada do corpo vira HTML.
+    await expect(page.locator('#domainResult .domain-indisponivel')).toContainText(TXT_INDISPONIVEL);
     await expect(page.locator('#domainResult img')).toHaveCount(0);
     expect(dialogos).toEqual([]);
   });
@@ -187,6 +188,27 @@ test.describe('dominio-disponibilidade — landing (modo API)', { tag: '@CIT-90'
     await expect(page.locator('#domainResult .domain-indisponivel')).toContainText(TXT_INDISPONIVEL);
     soltar();
     retirar(erros, 'ERR_ABORTED');
+  });
+
+  test('CA-L3 resposta 200 de outro domínio ou com situação desconhecida mostra a mensagem de falha', async ({ page, erros }) => {
+    await abrir(page, (route, _nome, n) => json(route, 200, n === 1
+      ? { dominio: 'outro-nome.com.br', situacao: 'disponivel' }
+      : { dominio: 'empresaficticia50.com.br', situacao: 'talvez' }));
+    await buscar(page, 'empresaficticia50');
+    await expect(page.locator('#domainResult .domain-indisponivel')).toContainText(TXT_INDISPONIVEL);
+    await expect(page.locator('#domainResult .domain-taken, #domainResult .domain-available')).toHaveCount(0);
+    await page.locator('#domainCheckBtn').click();
+    await expect(page.locator('#domainResult .domain-indisponivel')).toContainText(TXT_INDISPONIVEL);
+    await expect(page.locator('#domainResult .domain-taken, #domainResult .domain-available')).toHaveCount(0);
+  });
+
+  test('CA-L6 com a origem na API e a rota em 404 (DOMINIOS_HABILITADO desligada) mostra o aviso neutro', async ({ page, erros }) => {
+    const consultas = await abrir(page, route => json(route, 404, { erro: 'nao_encontrado' }));
+    await buscar(page, 'empresaficticia50');
+    await expect(page.locator('#domainResult .domain-neutro')).toContainText(TXT_NEUTRO);
+    await expect(page.locator('#domainResult .domain-indisponivel, #domainResult .domain-taken, #domainResult .domain-available')).toHaveCount(0);
+    expect(consultas).toEqual(['empresaficticia50']);
+    retirar(erros, '404');
   });
 
   test('CA-L3 429 mostra o tempo de espera do corpo', async ({ page, erros }) => {
@@ -585,13 +607,13 @@ test.describe('dominio-disponibilidade — layout e versões', { tag: '@CIT-90' 
     await cabe(page, '#usarExistenteBtn');
   });
 
-  test('CA-R3 as páginas referenciam landing.js?v=5, landing.css?v=3 e checkout.js?v=11', async () => {
+  test('CA-R3 as páginas referenciam landing.js?v=6, landing.css?v=3 e checkout.js?v=12', async () => {
     const ler = (/** @type {string} */ arquivo) => readFileSync(new URL(`../${arquivo}`, import.meta.url), 'utf8');
-    expect(ler('index.html')).toContain('assets/landing.js?v=5');
+    expect(ler('index.html')).toContain('assets/landing.js?v=6');
     for (const pagina of ['index.html', 'termos.html', 'pedido.html']) {
       expect(ler(pagina), `landing.css?v= em ${pagina}`).toContain('assets/landing.css?v=3');
     }
-    expect(ler('checkout.html')).toContain('assets/checkout.js?v=11');
+    expect(ler('checkout.html')).toContain('assets/checkout.js?v=12');
     expect(ler('checkout.html')).toContain('assets/checkout.css?v=7');
   });
 });

@@ -298,8 +298,15 @@ async function checkDomain() {
       mostrarIndisponivel(s ? `Muitas consultas seguidas. Tente de novo em ${s} s.` : 'Muitas consultas seguidas. Tente de novo em instantes.');
       return;
     }
-    const dados = resp.ok ? await resp.json() : null;
+    // 404: consulta desligada na API (DOMINIOS_HABILITADO); mesmo texto do modo local.
+    if (resp.status === 404) {
+      mostrarEstadoDominio('domain-neutro', 'info', ['Confirmamos a disponibilidade do domínio na contratação.']);
+      return;
+    }
+    const corpo = resp.ok ? await resp.json().catch(() => null) : null;
     if (seq !== seqDominio) return;
+    // Só vale a resposta do nome consultado e com situação conhecida; o resto cai no indisponível.
+    const dados = corpo && corpo.dominio === `${nome}.com.br` && ['disponivel', 'ocupado', 'indisponivel'].includes(corpo.situacao) ? corpo : null;
     if (dados && dados.situacao === 'ocupado') {
       mostrarEstadoDominio('domain-taken', 'x', [nomeForte(`${nome}.com.br`), ' já está registrado. Se ele é seu, escolha "Usar domínio existente" na contratação.']);
     } else if (dados && dados.situacao === 'disponivel') {
