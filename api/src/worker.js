@@ -4,7 +4,8 @@
 // o enfileirador e o handler do e-mail transacional (CIT-65) e o laço das tarefas de
 // domínio (CIT-77), em todos os ambientes; com `PAINEL_HABILITADO`, o consumidor do primeiro
 // acesso e o job do "esqueci a senha" (CIT-71), o consumidor do e-mail do link (CIT-72) e o
-// do alerta de cancelamento (CIT-88).
+// do alerta de cancelamento (CIT-88); com o adaptador do Asaas, a varredura de reconciliação das
+// alterações de assinatura pendentes (CIT-83).
 // Sem CORS; o token do Telegram só existe aqui (menor privilégio).
 import { carregarConfigWorker } from './config.js'
 import { criarLogger } from './log.js'
@@ -23,6 +24,8 @@ import { modelosDoAmbiente } from './email/modelos/index.js'
 import { criarTransporte } from './email/transporte.js'
 import { iniciarTarefasDominio } from './dominios/laco.js'
 import { criarHandlersSenha } from './senhas/job-esqueci.js'
+import { criarTrava } from './painel/trava.js'
+import { iniciarReconciliacaoAssinaturas } from './assinaturas/reconciliacao.js'
 
 let config
 try {
@@ -57,11 +60,12 @@ const handlersSenha = criarHandlersSenha({ pool, filas: filasPublicador, painelH
 // Webhook do Asaas (ADR 0015): registrado também em produção; os alertas do handler vão
 // pelas filas do publicador (falha rápida, prazo de 2 s). Sem chave (só fora de produção),
 // o handler lança e o bruto fica para reenvio.
+// O adaptador também serve a reconciliação das alterações de assinatura (CIT-83).
+const asaas = config.asaasApiKey
+  ? criarClienteAsaas({ baseUrl: config.asaasBaseUrl, apiKey: config.asaasApiKey, timeoutMs: config.asaasTimeoutMs })
+  : undefined
 const handlersWebhook = {}
 if (config.webhookAsaasHabilitado) {
-  const asaas = config.asaasApiKey
-    ? criarClienteAsaas({ baseUrl: config.asaasBaseUrl, apiKey: config.asaasApiKey, timeoutMs: config.asaasTimeoutMs })
-    : undefined
   if (!asaas) log.warn('webhook do asaas sem ASAAS_API_KEY: os jobs vão falhar até a configuração')
   handlersWebhook[JOB_WEBHOOK] = criarHandlerWebhook({ pool, asaas, filas: filasPublicador, log })
 }
@@ -117,8 +121,21 @@ const tarefasDominio = iniciarTarefasDominio({
   log,
   intervaloMs: config.dominioTarefasIntervaloMs
 })
+// Reconciliação das alterações de assinatura (CIT-83): trava `cancelamento` do cliente na conexão
+// de produtor (mesmo prefixo da API), alertas pelas filas do publicador.
+const reconciliacaoAssinaturas = asaas
+  ? iniciarReconciliacaoAssinaturas({
+    pool,
+    asaas,
+    trava: criarTrava({ redis: conexaoProdutor, prefixo: config.filaPrefixo }),
+    filas: filasPublicador,
+    log
+  })
+  : null
+if (!reconciliacaoAssinaturas) log.warn('reconciliação de assinaturas sem adaptador do asaas: desligada')
 
-// Ordem: o publicador, os enfileiradores (webhook e e-mail) e o laço das tarefas de domínio param de criar jobs; `workers.close()` espera o job ativo terminar
+// Ordem: o publicador, os enfileiradores (webhook e e-mail), o laço das tarefas de domínio e a
+// reconciliação de assinaturas param de criar jobs; `workers.close()` espera o job ativo terminar
 // e os alertas em curso serem enfileirados; depois filas, pool e conexões. Um segundo
 // sinal durante o encerramento é ignorado (a unidade systemd mata o processo após
 // `TimeoutStopSec`).
@@ -134,6 +151,7 @@ for (const sinal of ['SIGTERM', 'SIGINT']) {
       await enfileiradorWebhook?.close()
       await enfileiradorEmail.close()
       await tarefasDominio.close()
+      await reconciliacaoAssinaturas?.close()
       await workers.close()
       await filas.close()
       // Com o Redis fora, o `close()` das filas do produtor pode falhar: a conexão
