@@ -284,6 +284,23 @@ test.describe('CIT-73 painel: resumo do dashboard', { tag: '@CIT-73' }, () => {
       descartarPainel(erros);
     });
 
+    for (const [rotulo, url] of [
+      ['JaVaScRiPt: em caixa mista', 'JaVaScRiPt:alert(1)'],
+      ['data:', 'data:text/html,<script>alert(1)</script>'],
+      ['javascript: com espaço inicial', ' javascript:alert(1)'],
+      ['javascript: com tabulação no meio', 'java\tscript:alert(1)'],
+    ]) {
+      test(`CA4 dominio_pendente com ${rotulo} em fatura_dominio_url não vira link`, { tag: '@CIT-92' }, async ({ page, erros }) => {
+        await abrir(page, { corpoResumo: resumo({ estado: 'dominio_pendente', dominio: { principal: 'exemplo-a.com.br', extras: 0, vencimento: null, fatura_dominio_url: url } }) });
+        // Âncora positiva: o alerta do estado existe e traz o aviso; só o link é recusado.
+        await expect(page.locator('#alertaEstadoTexto')).toHaveText('O pagamento do domínio ainda não foi confirmado.');
+        await expect(page.locator('#alertaEstado a')).toHaveCount(0);
+        await expect(page.locator('a[href^="javascript:" i], a[href^="data:" i]')).toHaveCount(0);
+        await expect(page.locator('#alertaEstadoAcao')).toHaveText('A fatura do domínio foi enviada por e-mail.');
+        descartarPainel(erros);
+      });
+    }
+
     test('CA2 suspensa mostra o alerta de erro com o mailto do comercial', async ({ page, erros }) => {
       await abrir(page, { corpoResumo: resumo({ estado: 'suspensa' }) });
       await expect(page.locator('#alertaEstado')).toHaveClass(/alert-error/);

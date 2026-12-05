@@ -25,7 +25,7 @@ const corpoWebhook = {
   required: ['id', 'event'],
   properties: {
     id: { type: 'string', pattern: ID_EVENTO_ASAAS },
-    event: { type: 'string', minLength: 1, maxLength: 64 },
+    event: { type: 'string', minLength: 1, maxLength: 64, pattern: '^\\P{C}*$' },
     payment: {
       type: 'object',
       required: ['id'],
@@ -82,7 +82,7 @@ export function extrairCamposBrutos(corpo) {
     evento: corpo.event,
     pagamentoId: textoNoFormato(pagamento.id, ID_ASAAS),
     assinaturaId: textoNoFormato(pagamento.subscription, ID_ASAAS),
-    referenciaExterna: typeof referencia === 'string' && referencia.length <= REFERENCIA_MAX ? referencia : null,
+    referenciaExterna: typeof referencia === 'string' && referencia.length <= REFERENCIA_MAX && !/\p{C}/u.test(referencia) ? referencia : null,
     status: textoNoFormato(pagamento.status, STATUS),
     billingType: textoNoFormato(pagamento.billingType, STATUS),
     valorCentavos: centavos(pagamento.value),

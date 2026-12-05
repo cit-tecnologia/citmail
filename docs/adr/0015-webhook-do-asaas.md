@@ -81,3 +81,4 @@ Opção 3. Proposto (CIT-64), a validar no sandbox (#57):
 ## Revisões
 
 - 2026-11-23: criação (CIT-64).
+- 2026-12-05: o schema do webhook segue aberto a campos novos (sem `additionalProperties: false`, a exceção à DoD da API), mas `event` ganha o `pattern` `^\P{C}*$` (sem caractere de controle) e `externalReference` com caractere de controle é descartado (vira nulo no bruto, como o que passa do limite de 100 caracteres), em vez de gravado (CIT-92).

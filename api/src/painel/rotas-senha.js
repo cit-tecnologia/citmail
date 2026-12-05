@@ -18,6 +18,24 @@ const respostaErro = {
   properties: { erro: { type: 'string' } }
 }
 
+// 400 do schema: `validacao` com `campos` de `{ campo, mensagem }` (formato de `erros.js`).
+const resposta400 = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['erro'],
+  properties: {
+    erro: { type: 'string' },
+    campos: {
+      type: 'array',
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        properties: { campo: { type: 'string' }, mensagem: { type: 'string' } }
+      }
+    }
+  }
+}
+
 const TOKEN = { type: 'string', pattern: '^[A-Za-z0-9_-]{43}$' }
 
 const corpoEsqueci = {
@@ -117,7 +135,7 @@ export default async function rotasSenha(app, {
     preHandler: exigirRedis,
     schema: {
       body: corpoDefinir,
-      response: { 400: respostaErro, 403: respostaErro, 410: respostaErro, 429: resposta429, 503: respostaErro }
+      response: { 400: resposta400, 403: respostaErro, 410: respostaErro, 429: resposta429, 503: respostaErro }
     }
   }, async (request, reply) => {
     if (!(await consumirNaRota({ limitador, request, reply, rota: 'definir' }))) return reply

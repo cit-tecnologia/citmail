@@ -154,6 +154,16 @@ test.describe('CIT-87 painel: Dados cadastrais', { tag: '@CIT-87' }, () => {
     });
   });
 
+  test.describe('CIT-92 CA3 — nome hostil vindo da API', () => {
+    test('CA3 nome com HTML é texto literal no campo e não cria elemento', { tag: '@CIT-92' }, async ({ page, erros }) => {
+      const hostil = '<img src="x" onerror="alert(1)">';
+      await abrirDados(page, { corpoDados: { ...DADOS_PADRAO, nome: hostil } });
+      await expect(page.locator('#dadosNome')).toHaveValue(hostil);
+      await expect(page.locator('img[src="x"]')).toHaveCount(0);
+      descartarPainel(erros);
+    });
+  });
+
   test.describe('CA2 — nome novo com uma só palavra de letras ou com invisível', () => {
     for (const [rotulo, nome] of [['"Maria -"', 'Maria -'], ['preenchimento do hangul', 'Maria \u3164'], ['CGJ', 'Maria Si\u034Flva']]) {
       test(`CA2 nome novo ${rotulo} mostra "Informe nome e sobrenome." e não envia`, async ({ page, erros }) => {
