@@ -1069,34 +1069,12 @@ test('CIT-90 CA-A6: produção com DOMINIOS_HABILITADO=true exige REDIS_URL e PA
   assert.equal(carregarConfig({ ...AMBIENTE_BASE, DOMINIOS_HABILITADO: 'true' }).redisUrl, undefined);
 });
 
-// Conexões abertas no Redis de teste, contadas por `CLIENT LIST` (a sonda conta uma).
+// Conexões abertas no Redis de teste, contadas por `CLIENT LIST` (a sonda conta uma). O caso com
+// domínios ligados e painel desligado, que abre a conexão, fica em dominios-disponibilidade.test.js.
 async function contarClientes(sonda) {
   const lista = await sonda.call('CLIENT', 'LIST');
   return lista.split('\n').filter((linha) => linha.trim()).length;
 }
-
-async function esperarClientes(sonda, esperado) {
-  const limite = Date.now() + 3000;
-  let atual = await contarClientes(sonda);
-  while (atual !== esperado && Date.now() < limite) {
-    await new Promise((resolver) => setTimeout(resolver, 20));
-    atual = await contarClientes(sonda);
-  }
-  return atual;
-}
-
-test('CIT-90 CA-A6: domínios ligados com painel desligado e REDIS_URL → o app cria uma conexão e o close a encerra', { tag: '@CIT-90' }, async (t) => {
-  const sonda = new Redis(urlRedisTeste());
-  t.after(() => sonda.disconnect());
-  const antes = await contarClientes(sonda);
-  const config = criarConfigTeste({ painelHabilitado: false, dominiosHabilitado: true, redisUrl: urlRedisTeste() });
-  // `filas` injetado: a rota de exemplo não abre a conexão dela.
-  const app = construirApp(config, { pool: { query: async () => ({ rows: [] }) }, filas: {} });
-  await app.ready();
-  assert.equal(await esperarClientes(sonda, antes + 1), antes + 1);
-  await app.close();
-  assert.equal(await esperarClientes(sonda, antes), antes);
-});
 
 test('CIT-90 CA-A6: com dominios.limitador injetado (painel desligado ou com sessões injetadas), nenhuma conexão é criada', { tag: '@CIT-90' }, async (t) => {
   const sonda = new Redis(urlRedisTeste());

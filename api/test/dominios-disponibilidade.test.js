@@ -4,6 +4,8 @@
 // `remoteAddress` de documentação (203.0.113.0/24, 198.51.100.0/24, 2001:db8::/32). Só dados fictícios.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { Queue } from 'bullmq'
+import { Redis } from 'ioredis'
 import { construirApp } from '../src/app.js'
 import { criarCacheDisponibilidade } from '../src/dominios/cache-disponibilidade.js'
 import { criarConexaoProdutor } from '../src/fila/conexao.js'
@@ -104,8 +106,9 @@ const URLS_VALIDACAO = [
   ['caractere fora de a-z0-9-', `?nome=${encodeURIComponent('ação')}`],
   ['punycode', '?nome=xn--acao-x0a'],
   ['sem o parâmetro nome', ''],
-  ['nome repetido', '?nome=a&nome=b'],
-  ['parâmetro extra', '?nome=x&extra=1'],
+  // nomes válidos: só o schema reprova
+  ['nome repetido', '?nome=exemplo&nome=exemplo2'],
+  ['parâmetro extra', '?nome=exemplo&extra=1'],
   ['nome vazio', '?nome='],
   ['nome acima de 253 caracteres', `?nome=${'a'.repeat(254)}`]
 ]
@@ -370,6 +373,42 @@ test('CA-A5: IPv6 de /64 diferente tem cota própria', async (t) => {
   assert.equal((await consultar('exemplo-ficticio', { ip: '2001:db8:0:2::1' })).statusCode, 200)
 })
 
+test('CA-A5: o teto global responde 429 mesmo com IPs diferentes e não chama o RDAP', async (t) => {
+  const prefixo = `teste-dom-${process.pid}-${contador++}`
+  const redis = criarConexaoProdutor(urlRedisTeste())
+  redis.on('error', () => {})
+  await esperarPronto(redis)
+  t.after(async () => { await apagarPrefixo(redis, prefixo); redis.disconnect() })
+  const real = criarLimitador({ redis, prefixo, segredo: SEGREDO_LIMITE_TESTE })
+  // teto global reduzido a 3 (o de produção é LIMITES.dominio.global)
+  const limitador = {
+    pronto: () => real.pronto(),
+    consumir: (regras) => real.consumir(regras.map((regra) => (regra.tipo === 'global' ? { ...regra, limite: 3 } : regra)))
+  }
+  const { consultar, rdap, captura } = await montar(t, { limitador })
+  const ips = ['203.0.113.1', '203.0.113.2', '198.51.100.3']
+  for (const ip of ips) assert.equal((await consultar('exemplo-ficticio', { ip })).statusCode, 200, ip)
+  const chamadas = rdap.chamadas.length
+  const resposta = await consultar('outro-ficticio', { ip: '198.51.100.4' })
+  assert.equal(resposta.statusCode, 429)
+  const espera = Number(resposta.headers['retry-after'])
+  assert.ok(Number.isInteger(espera) && espera >= 1 && espera <= 60, `Retry-After fora de 1..60: ${resposta.headers['retry-after']}`)
+  assert.deepEqual(resposta.json(), { erro: 'muitas_tentativas', esperaSegundos: espera })
+  assert.equal(rdap.chamadas.length, chamadas)
+  const [global] = await chaves(redis, `${prefixo}:limite:dominio:global:*`)
+  assert.match(global, new RegExp(`^${prefixo}:limite:dominio:global:[0-9a-f]{64}$`))
+  const pttl = await redis.pttl(global)
+  assert.ok(pttl > 0 && pttl <= 60000, `PTTL fora de 1..60000: ${pttl}`)
+  assert.match(captura.texto(), /"tipo":"global"/)
+})
+
+test('CA-A5: IP já limitado não gasta o teto global', async (t) => {
+  const { consultar, redis, prefixo } = await montar(t)
+  for (let i = 0; i < 13; i++) await consultar('exemplo-ficticio')
+  const [global] = await chaves(redis, `${prefixo}:limite:dominio:global:*`)
+  assert.equal(await redis.get(global), '10')
+})
+
 // --------------------------------------------------------------------------------------------
 // CA-A6: flag, limitador ausente ou com erro, conexão Redis do app
 // --------------------------------------------------------------------------------------------
@@ -455,6 +494,43 @@ test('CA-A6: com domínios ligados, painel desligado e REDIS_URL, o app abre uma
   await app.close()
   fechado = true
   await esperarClientes(admin, base, 'app.close() deveria encerrar a conexão criada')
+})
+
+test('CA-A6: com painel e domínios ligados, sem injeção e com REDIS_URL, o app abre uma conexão e o close fecha as filas antes dela', async (t) => {
+  const admin = criarConexaoProdutor(urlRedisTeste())
+  admin.on('error', () => {})
+  await esperarPronto(admin)
+  t.after(() => admin.disconnect())
+  const base = await contarClientes(admin)
+
+  // Ordem do fechamento: as filas próprias do painel (BullMQ) e o disconnect da conexão do app.
+  const ordem = []
+  const closeOriginal = Queue.prototype.close
+  t.mock.method(Queue.prototype, 'close', async function (...args) {
+    await closeOriginal.apply(this, args)
+    ordem.push('filas')
+  })
+  const disconnectOriginal = Redis.prototype.disconnect
+  t.mock.method(Redis.prototype, 'disconnect', function (...args) {
+    if (this !== admin) ordem.push('disconnect')
+    return disconnectOriginal.apply(this, args)
+  })
+
+  const app = construirApp(
+    criarConfigTeste({ dominiosHabilitado: true, painelHabilitado: true, redisUrl: urlRedisTeste() }),
+    { pool: poolSemUso, logStream: criarCapturaDeLog().stream, filas: {}, dominios: { rdap: criarRdapStub() } }
+  )
+  let fechado = false
+  t.after(async () => { if (!fechado) await app.close() })
+  await app.ready()
+  await esperarClientes(admin, base + 1, 'painel e domínios deveriam dividir uma só conexão')
+
+  await app.close()
+  fechado = true
+  await esperarClientes(admin, base, 'app.close() deveria encerrar a conexão criada')
+  assert.equal(ordem.filter((evento) => evento === 'filas').length, 2, `filas fechadas: ${ordem}`)
+  assert.ok(ordem.includes('disconnect'), `sem disconnect: ${ordem}`)
+  assert.ok(ordem.lastIndexOf('filas') < ordem.indexOf('disconnect'), `as filas deveriam fechar antes do disconnect: ${ordem}`)
 })
 
 test('CA-A6: com dominios.limitador injetado e painel desligado o app não abre conexão', async (t) => {

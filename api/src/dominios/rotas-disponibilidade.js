@@ -1,6 +1,7 @@
 // GET /api/dominios/disponibilidade?nome= (ADR 0009; CIT-90): rota pública, com CORS público
 // sem credenciais (padrão fora de `/api/painel/`) e `cache-control: no-store`. Ordem: schema →
-// regra de nome (`pedidos/dominio.js`) → limitador por IP (`LIMITES.dominio`) → cache → RDAP →
+// regra de nome (`pedidos/dominio.js`) → limitador por IP e teto global (`LIMITES.dominio`, no
+// mesmo `consumir`; os dois estouros respondem o mesmo 429) → cache → RDAP →
 // grava o cache. A 400 não consome cota nem chama o provedor; o acerto de cache consome (a
 // cota mede o cliente). Nunca loga o domínio (o log de acesso já não leva a query).
 import { consumirPorIp, resposta429 } from '../limite/limitador.js'

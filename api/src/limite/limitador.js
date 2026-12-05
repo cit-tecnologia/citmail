@@ -1,8 +1,8 @@
 // Limitador de tentativas (ADR 0013; CIT-78; genérico desde a CIT-90, usado pelo painel e pela
 // consulta de domínios): contadores de janela fixa no Redis, com a janela de cada regra
-// (`LIMITES.<rota>.janelaMs`, padrão `JANELA_MS`), por IP, por e-mail e por conta (CIT-73, id
-// da conta da sessão), nas chaves
-// `<prefixo>:limite:<rota>:<ip|email|conta>:<hmac hex>`, com
+// (`LIMITES.<rota>.janelaMs`, padrão `JANELA_MS`), por IP, por e-mail, por conta (CIT-73, id
+// da conta da sessão) e global (CIT-90, um contador só para a rota), nas chaves
+// `<prefixo>:limite:<rota>:<ip|email|conta|global>:<hmac hex>`, com
 // `hmac = HMAC-SHA256(segredo, '<tipo>:' + valor normalizado)`. Nunca e-mail ou IP em
 // claro no Redis nem no log. A vaga é reservada ao entrar (antes do banco e do Argon2):
 // o limite é exato também com tentativas concorrentes.
@@ -31,9 +31,10 @@ export const LIMITES = {
   // Asaas: 8 × 2 na 1ª rodada (OVERDUE e PENDING por assinatura) + 8 × 1 na 2ª (`GET
   // /subscriptions/{id}`), com até 8 assinaturas (ADR 0013, item 4).
   cancelamento: { conta: 5 },
-  // CIT-90: consultas públicas de disponibilidade de domínio por IP, em janela de 1 minuto
+  // CIT-90: consultas públicas de disponibilidade de domínio por IP e, somadas todas, um teto
+  // global que protege a cota do RDAP de muitos IPs ao mesmo tempo; janela de 1 minuto
   // (ADR 0009 e ADR 0013, item 4).
-  dominio: { ip: 10, janelaMs: 60_000 }
+  dominio: { ip: 10, global: 300, janelaMs: 60_000 }
 }
 
 // Janela da regra: a dela (`janelaMs`), a da rota em `LIMITES` ou a padrão.
@@ -162,9 +163,11 @@ export async function consumirNaRota({ limitador, request, reply, rota, email })
 }
 
 /**
- * Consome a vaga por IP da `rota` (CIT-90: consulta pública de domínios). Limitador ausente,
- * fora ou com erro → 503 `{ erro: erro503 }` (fail closed; o erro com log só do código);
- * estouro → 429 e log `warn`. Devolve null quando já respondeu; senão o resultado de `consumir`.
+ * Consome a vaga por IP da `rota` (CIT-90: consulta pública de domínios) e, se a rota tem
+ * `global` em `LIMITES`, a do teto global no mesmo EVAL, depois da do IP (IP já limitado não
+ * gasta o teto). Limitador ausente, fora ou com erro → 503 `{ erro: erro503 }` (fail closed; o
+ * erro com log só do código); estouro de qualquer das duas → 429 igual e log `warn` com o
+ * tipo. Devolve null quando já respondeu; senão o resultado de `consumir`.
  */
 export async function consumirPorIp({ limitador, request, reply, rota, erro503 }) {
   if (!limitador?.pronto()) {
@@ -173,14 +176,16 @@ export async function consumirPorIp({ limitador, request, reply, rota, erro503 }
   }
   let resultado
   try {
-    resultado = await limitador.consumir([{ rota, tipo: 'ip', valor: request.ip }])
+    const regras = [{ rota, tipo: 'ip', valor: request.ip }]
+    if (LIMITES[rota]?.global !== undefined) regras.push({ rota, tipo: 'global', valor: rota })
+    resultado = await limitador.consumir(regras)
   } catch (erro) {
     request.log.error({ codigo: erro.code ?? erro.name }, 'falha no limitador de tentativas')
     reply.code(503).send({ erro: erro503 })
     return null
   }
   if (resultado.excedida) {
-    request.log.warn({ rota, tipo: 'ip' }, 'limite de tentativas excedido')
+    request.log.warn({ rota, tipo: resultado.excedida.regra.tipo }, 'limite de tentativas excedido')
     responderLimite(reply, resultado.excedida.pttl, resultado.excedida.janelaMs)
     return null
   }
@@ -217,7 +222,7 @@ export async function consumirPorConta({ limitador, request, reply, rota, contaI
 const inteiro = (valor) => Number.isSafeInteger(valor)
 
 /**
- * `consumir(regras)`: `regras` = `[{ rota, tipo: 'ip' | 'email' | 'conta', valor, limite?, janelaMs? }]`
+ * `consumir(regras)`: `regras` = `[{ rota, tipo: 'ip' | 'email' | 'conta' | 'global', valor, limite?, janelaMs? }]`
  * (padrões: `LIMITES[rota][tipo]` e a janela da rota, `janelaDe`), em ordem. Devolve
  * `{ excedida: null, contagens }` ou `{ excedida: { indice, regra, contagem, pttl, janelaMs } }`
  * (índice a partir de 0). Resposta do
@@ -225,7 +230,9 @@ const inteiro = (valor) => Number.isSafeInteger(valor)
  */
 export function criarLimitador({ redis, prefixo, segredo }) {
   function chave(rota, tipo, valor) {
-    const normalizado = tipo === 'email' ? normalizarEmail(valor) : tipo === 'conta' ? String(valor) : normalizarIp(valor)
+    const normalizado = tipo === 'email'
+      ? normalizarEmail(valor)
+      : tipo === 'conta' || tipo === 'global' ? String(valor) : normalizarIp(valor)
     const hmac = createHmac('sha256', segredo).update(`${tipo}:${normalizado}`, 'utf8').digest('hex')
     return `${prefixo}:limite:${rota}:${tipo}:${hmac}`
   }

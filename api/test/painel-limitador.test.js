@@ -551,7 +551,7 @@ test('CA5: funções puras: normalizarEmail, normalizarIp e segundos de espera',
 })
 
 test('CIT-90 CA-A7: janela por regra num único consumir: dominio (60 s) e login (15 min) com PTTL de cada uma', { tag: '@CIT-90' }, async () => {
-  assert.deepEqual(LIMITES.dominio, { ip: 10, janelaMs: 60_000 })
+  assert.deepEqual(LIMITES.dominio, { ip: 10, global: 300, janelaMs: 60_000 })
   assert.equal(LIMITES.login.janelaMs, undefined)
   const prefixo = `${sessoesTeste.prefixo}:janela`
   const limitador = criarLimitador({ redis: sessoesTeste.redis, prefixo, segredo: SEGREDO_LIMITE_TESTE })

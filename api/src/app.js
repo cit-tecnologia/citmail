@@ -167,7 +167,7 @@ export function construirApp(config, { pool, logStream, filas, asaas, pedidos, p
   if (precisaConexao && config.redisUrl) {
     redis = criarConexaoProdutor(config.redisUrl)
     // Só o código: a mensagem pode trazer host e porta.
-    redis.on('error', (erro) => app.log.warn({ codigo: erro.code ?? 'desconhecido' }, 'erro na conexão de sessões'))
+    redis.on('error', (erro) => app.log.warn({ codigo: erro.code ?? 'desconhecido' }, 'erro na conexão Redis da API'))
     if (!limitador) {
       let segredo = config.painelLimiteSegredo
       if (!segredo || config.painelLimiteSegredoAleatorio) {
