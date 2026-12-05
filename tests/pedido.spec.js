@@ -165,6 +165,21 @@ test.describe('pedido — CA5: links de fatura', { tag: '@CIT-69' }, () => {
     });
   }
 
+  // CIT-92 CA4: variantes de esquema que a allowlist precisa recusar (caixa mista e data:).
+  for (const [rotulo, url] of [
+    ['esquema javascript: em caixa mista', 'JaVaScRiPt:alert(1)'],
+    ['esquema data:', 'data:text/html,<script>alert(1)</script>'],
+  ]) {
+    for (const [campo, seletor] of [['faturaContasUrl', '#linkFaturaContas'], ['faturaDominioUrl', '#linkFaturaDominio']]) {
+      test(`CA4 ${campo} com ${rotulo}: nenhum link ativo`, { tag: '@CIT-92' }, async ({ page, erros }) => {
+        await abrir(page, { resposta: resposta('aguardando_confirmacao', { dominioNovo: true, [campo]: url }) });
+
+        await expect(page.locator(seletor)).toBeHidden();
+        await expect(page.locator('a[href^="javascript:" i], a[href^="data:" i]')).toHaveCount(0);
+      });
+    }
+  }
+
   test('CA5 sem URL de fatura: aviso "chega por e-mail" e o contato comercial', async ({ page, erros }) => {
     await abrir(page, { resposta: resposta('aguardando_confirmacao') });
 
