@@ -3,7 +3,8 @@
 // (ou em `cancelamento_solicitado`, CIT-88: o serviço segue até o fim do ciclo pago) do
 // mesmo cliente (a assinatura nasce `ativa` antes do pagamento: o filtro de estado é
 // necessário). Assinaturas e domínios vêm em subselects `json_agg` por pedido, sem `JOIN`
-// (os itens não se duplicam); toda assinatura lida tem `cliente_id = $1`.
+// (os itens não se duplicam); toda assinatura lida tem `cliente_id = $1`. CIT-83: `quantidades`
+// (`{ tipo: quantidade }` de `assinatura_quantidade` da assinatura `contas`, ou null sem linha).
 import { ESTADOS_PAGOS } from '../pedidos/estados.js'
 
 const ESTADOS = [...ESTADOS_PAGOS]
@@ -20,7 +21,11 @@ export async function listarPedidosDoResumo(executor, clienteId) {
                                                         'registro_expira_em', to_char(d.registro_expira_em, 'YYYY-MM-DD'))
                                       ORDER BY d.criado_em, d.id)
                         FROM pedido_dominio d
-                       WHERE d.pedido_id = p.id), '[]') AS dominios
+                       WHERE d.pedido_id = p.id), '[]') AS dominios,
+            (SELECT json_object_agg(q.tipo, q.quantidade)
+               FROM assinatura_quantidade q
+               JOIN assinatura a ON a.id = q.assinatura_id
+              WHERE a.pedido_id = p.id AND a.cliente_id = $1 AND a.tipo = 'contas') AS quantidades
        FROM pedido p
       WHERE p.cliente_id = $1
         AND p.estado = ANY($2::text[])

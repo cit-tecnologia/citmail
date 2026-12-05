@@ -8,9 +8,10 @@ import { UnrecoverableError } from 'bullmq'
 import { comPrazo } from '../fila/prazo.js'
 import { registrarEvento } from '../eventos/servico.js'
 import { buscarContaPorClienteOuEmail, inserirContaSeNova } from '../contas/repositorio.js'
+import { planosDeAssinatura } from '../pedidos/servico.js'
 import { ErroAsaas } from './cliente.js'
 import {
-  buscarAssinaturaPorAsaasId, buscarBruto, buscarEstadoDoPedido, buscarNaoEnfileirados, buscarParados,
+  buscarAssinaturaPorAsaasId, buscarBruto, buscarValoresDaAssinatura, buscarEstadoDoPedido, buscarNaoEnfileirados, buscarParados,
   marcarAlertadoPendente, marcarDominioPago, pagamentoJaAplicado, marcarEnfileirados, marcarResultado, mudarEstadoDoPedido,
   travarBruto, travarPedido
 } from './webhook-repositorio.js'
@@ -43,6 +44,23 @@ async function enfileirarAlerta({ filas, log }, { codigo, brutoId, pedidoId }) {
       { jobId: `alerta-wh-${brutoId}` }))
   } catch (err) {
     log.error({ erro: err?.name, brutoId, codigo }, 'alerta não enfileirado')
+  }
+}
+
+// Valor do pagamento aceito (CIT-83, D20): o atual da assinatura ou, depois de uma alteração da
+// quantidade de contas, o novo da pendente, um anterior aplicado na janela de um ciclo ou o do
+// retrato do pedido. Outro valor é `valor_divergente`.
+async function valorAceito(pool, assinatura, valorCentavos) {
+  if (valorCentavos === assinatura.valor_centavos) return true
+  const valores = await buscarValoresDaAssinatura(pool, assinatura.id)
+  if (!valores) return false
+  if (valores.pendentes.includes(valorCentavos) || valores.anteriores.includes(valorCentavos)) return true
+  try {
+    const plano = planosDeAssinatura(valores).find((p) => p.tipo === assinatura.tipo)
+    return plano?.valorCentavos === valorCentavos
+  } catch {
+    // Retrato fora do formato: só os valores acima.
+    return false
   }
 }
 
@@ -140,7 +158,7 @@ export function criarHandlerWebhook({ pool, asaas, filas, log: logRaiz }) {
     if (!decisao.efeito) {
       return terminar(decisao.situacao, decisao.codigo, { alerta: decisao.alerta, pedidoId })
     }
-    if (decisao.efeito === 'pago' && Math.round(pagamento.value * 100) !== assinatura.valor_centavos) {
+    if (decisao.efeito === 'pago' && !(await valorAceito(pool, assinatura, Math.round(pagamento.value * 100)))) {
       return terminar('divergente', 'valor_divergente', { alerta: true, pedidoId })
     }
 
