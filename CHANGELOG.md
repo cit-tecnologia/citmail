@@ -91,6 +91,7 @@ Ambiente de desenvolvimento e processo: história CIT-12 no Taiga.
 - Checkout: barra com 5 passos (o último passa a "Revisão do pedido"), um `h1` na página e `h2` em cada passo, cadastro sem senha e textos que não prometem mais Pix no checkout ("cobrado na fatura"; selo "Pague na fatura: Pix, boleto ou cartão") (CIT-63).
 
 ### Removido
+- Trava do CI que reprovava PR para `main` (release e hotfix) enquanto `termos.html` tivesse marcadores pendentes, `noindex` ou aviso de minuta; os marcadores continuam pendentes do jurídico (CIT-292, decisão do responsável).
 - `serve.py`, substituído pelo Vite.
 - Landing: seção de depoimentos (volta com depoimentos reais e autorizados); recursos ainda não confirmados com a Skymail (backup automático, IA na conta de 50 GB, agenda, calendário, apelidos e os add-ons de backup, armazenamento em nuvem e Talk); chat de suporte e "500+ clientes"; links sem destino do rodapé (Sobre nós, Blog, Parceiros, redes sociais, e Política de Privacidade e Termos de Uso até as páginas existirem) (CIT-50).
 - Prazo de ativação de 5 minutos dos textos da landing e do checkout (CIT-15).
