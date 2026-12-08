@@ -150,7 +150,7 @@ before(async () => {
   stub = await criarStubAsaas();
   const { rows } = await admin.query(
     `SELECT n, to_char((now() AT TIME ZONE 'America/Sao_Paulo')::date + n, 'YYYY-MM-DD') AS data
-       FROM unnest(ARRAY[-20, -10, -5, -3, 0, 5, 9, 10, 30, 39, 40, 349, 350]) AS n`,
+       FROM unnest(ARRAY[-20, -10, -5, -3, 0, 4, 5, 9, 10, 30, 39, 40, 59, 60, 79, 80, 349, 350]) AS n`,
   );
   for (const { n, data } of rows) dias.set(n, data);
   conta = await semearContaPainel(admin, { email: EMAIL });
@@ -250,19 +250,41 @@ test('CIT-289 CA2: base no passado → a data é a do dia do pedido (referência
   assert.equal((await eventos())[0].payload.encerraEm, dia(-3));
 });
 
-test('CIT-289 CA2: cobrança criada depois do pedido é ignorada no cálculo da base', TAG, async () => {
+test('CIT-289 CA2: cobrança criada depois do pedido e vencendo além de referência + 1 ciclo é ignorada no cálculo da base', TAG, async () => {
   const { solicitacaoId } = await semearSemData({ recuo: '3 days' });
-  // Emitida antes do pedido, vence em hoje + 10; a outra foi criada depois do pedido (hoje) e venceria antes.
+  // Emitida antes do pedido, vence em hoje + 10; a outra foi criada depois do pedido (hoje) e vence em hoje + 40,
+  // além de referência (hoje - 3) + 1 mês: é do ciclo seguinte e não conta.
   cobrancaAberta('sub_stub_contas', dia(10), dia(-10));
-  cobrancaAberta('sub_stub_contas', dia(5), dia(0));
+  cobrancaAberta('sub_stub_contas', dia(40), dia(0));
   await ciclo();
-  assert.equal((await solicitacao(solicitacaoId)).encerra_em, dia(9), 'sem a cobrança posterior ao pedido seria hoje + 4');
+  assert.equal((await solicitacao(solicitacaoId)).encerra_em, dia(9));
 });
 
-test('CIT-289 CA2: base mais de um ciclo depois do pedido → nada gravado, data_falha base_apos_pedido e alerta imediato', TAG, async () => {
+test('CIT-289 CA2: cobrança criada depois do pedido mas vencendo dentro do ciclo vale (cenário A)', TAG, async () => {
+  const { solicitacaoId } = await semearSemData({ recuo: '3 days' });
+  cobrancaAberta('sub_stub_contas', dia(10), dia(-10));
+  // Criada depois do pedido (hoje) e vence em hoje + 5, dentro de referência (hoje - 3) + 1 mês: é a cobrança do ciclo pago.
+  cobrancaAberta('sub_stub_contas', dia(5), dia(0));
+  await ciclo();
+  assert.equal((await solicitacao(solicitacaoId)).encerra_em, dia(4));
+  assert.equal((await solicitacao(solicitacaoId)).data_falha, null);
+});
+
+test('CIT-289 CA2: dateCreated com hora é aceito (só o dia conta) e a cobrança do ciclo seguinte segue ignorada', TAG, async () => {
+  const { solicitacaoId } = await semearSemData({ recuo: '3 days' });
+  cobrancaAberta('sub_stub_contas', dia(10), `${dia(-10)}T10:30:00`);
+  cobrancaAberta('sub_stub_contas', dia(40), `${dia(0)}T10:00:00`);
+  const resultado = await ciclo();
+  assert.equal(resultado.calculadas, 1);
+  const linha = await solicitacao(solicitacaoId);
+  assert.equal(linha.data_falha, null);
+  assert.equal(linha.encerra_em, dia(9));
+});
+
+test('CIT-289 CA2: base além de um ciclo e da folga de geração depois do pedido → nada gravado, data_falha base_apos_pedido e alerta imediato', TAG, async () => {
   const { solicitacaoId } = await semearSemData();
-  // Ciclo mensal, pedido agora: hoje + 40 passa de um ciclo (o cartão foi cobrado durante a indisponibilidade).
-  stub.semearAssinatura({ id: 'sub_stub_contas', externalReference: 'pedido:a', nextDueDate: dia(40) });
+  // Ciclo mensal, pedido agora: hoje + 80 passa de 1 mês + 40 dias (o cartão foi cobrado durante a indisponibilidade).
+  stub.semearAssinatura({ id: 'sub_stub_contas', externalReference: 'pedido:a', nextDueDate: dia(80) });
   await ciclo();
   const linha = await solicitacao(solicitacaoId);
   assert.equal(linha.encerra_em, null);
@@ -271,6 +293,17 @@ test('CIT-289 CA2: base mais de um ciclo depois do pedido → nada gravado, data
   assert.equal((await eventos()).length, 0);
   assert.equal((await auditorias()).length, 0);
   assert.deepStrictEqual(alertas().map((a) => a.opts.jobId), [`alerta-${ALERTA}-base_apos_pedido-${solicitacaoId}-1`]);
+});
+
+test('CIT-289 CA2: pago antes do pedido, com nextDueDate dentro da folga de geração → grava a data (cenário B)', TAG, async () => {
+  const { solicitacaoId } = await semearSemData();
+  // Sem cobrança em aberto: o ciclo já foi pago e o próximo vence em hoje + 60 (> 1 mês, < 1 mês + 40 dias).
+  stub.semearAssinatura({ id: 'sub_stub_contas', externalReference: 'pedido:a', nextDueDate: dia(60) });
+  await ciclo();
+  const linha = await solicitacao(solicitacaoId);
+  assert.equal(linha.data_falha, null);
+  assert.equal(linha.encerra_em, dia(59));
+  assert.equal(alertas().length, 0);
 });
 
 test('CIT-289 CA2: mais de 8 assinaturas → calcula em lotes (no máximo 8 consultas ao mesmo tempo) e grava as 10', TAG, async () => {
@@ -419,6 +452,16 @@ test('CIT-289 CA3: nunca tentada (a tentativa não chegou a gravar) → o alerta
   assert.equal(resultado.alertadas, 1);
   assert.equal((await solicitacao(solicitacaoId)).data_tentada_em, null);
   await esperadoDoAlerta(solicitacaoId, 'nunca_tentada');
+});
+
+test('CIT-289 CA3: tentada, sem falha gravada e sem data há mais de 24 h → o alerta sai com o código sem_resultado', TAG, async () => {
+  const { solicitacaoId } = await semearSemData({ recuo: '25 hours' });
+  // Tentada há 1 min (fora da retentativa de 10 min): sem `data_falha` e sem data.
+  await admin.query("UPDATE solicitacao_cancelamento SET data_tentada_em = now() - interval '1 minute' WHERE id = $1", [solicitacaoId]);
+  const resultado = await ciclo();
+  assert.equal(resultado.alertadas, 1);
+  assert.equal(stub.chamadas.length, 0);
+  await esperadoDoAlerta(solicitacaoId, 'sem_resultado');
 });
 
 test('CIT-289 CA3: sem data há mais de 24 h e a trava ocupada → alerta sem calcular', TAG, async () => {
