@@ -27,8 +27,8 @@ const EMAIL = 'titular@exemplo.com.br';
 const COMENTARIO = 'Comentario-ficticio-do-titular';
 const PROTOCOLO = 'CAN-20261201-7K3M9QX2';
 const CONSUMIDOR = 'email_cancelamento_solicitado';
-const FRASE_ENCERRAMENTO = 'Até 10/12/2026 tudo segue funcionando. Depois dessa data, o conteúdo das caixas fica disponível '
-  + 'para exportação pelo prazo previsto nos Termos de Uso e então é apagado. O domínio continua sendo seu.';
+const DEPOIS_DA_DATA = 'Depois dessa data, o conteúdo das caixas fica disponível para exportação pelo prazo previsto nos Termos de Uso e então é apagado. O domínio continua sendo seu.';
+let FRASE_ENCERRAMENTO;
 const FRASE_REVER = 'Para rever o pedido, fale com comercial@citmail.com.br.';
 const FRASE_NAO_FEZ = 'Se você não fez este pedido, escreva para comercial@citmail.com.br.';
 const FRASE_RECEBIDO = `Recebemos seu pedido de cancelamento do CITMail. Protocolo: ${PROTOCOLO}.`;
@@ -53,6 +53,7 @@ before(async () => {
   );
   Object.assign(datas, d);
   FRASE_ATE_10 = `Até ${d.mais9_br} tudo segue funcionando.`;
+  FRASE_ENCERRAMENTO = `${FRASE_ATE_10} ${DEPOIS_DA_DATA}`;
 });
 
 after(async () => {
@@ -91,7 +92,7 @@ async function enviar(envioId, stub) {
 }
 
 /** Conta com solicitação (motivo e comentário fictícios); com `dominios`, assinatura de domínios até 05/03/2027. */
-async function semearSolicitacao({ email = EMAIL, motivo = 'outro', protocolo = PROTOCOLO, dominios = false, semData = false, encerraEm = '2026-12-10', recuo = '0 seconds' } = {}) {
+async function semearSolicitacao({ email = EMAIL, motivo = 'outro', protocolo = PROTOCOLO, dominios = false, semData = false, encerraEm = datas.mais9, recuo = '0 seconds' } = {}) {
   const { contaId, clienteId } = await semearContaPainel(banco.admin, { email });
   const { rows: [{ id }] } = await banco.admin.query(
     `INSERT INTO solicitacao_cancelamento (conta_titular_id, cliente_id, protocolo, motivo, comentario, encerra_em, solicitado_em)
@@ -118,7 +119,7 @@ async function gravarEvento({ contaId, agregadoTipo = 'conta_titular', payload, 
 }
 
 const payloadDe = ({ contaId, solicitacaoId }) => ({
-  contaId, solicitacaoId, assinaturaIds: [randomUUID()], protocolo: PROTOCOLO, encerraEm: '2026-12-10'
+  contaId, solicitacaoId, assinaturaIds: [randomUUID()], protocolo: PROTOCOLO, encerraEm: datas.mais9
 });
 
 const consumir = (eventoId, consumidor = CONSUMIDOR) => processarEvento({
@@ -638,4 +639,28 @@ test('CIT-289 CA2: consumidoresDoAmbiente registra email_cancelamento_data para 
   assert.ok(Object.hasOwn(consumidoresDoAmbiente({ painelHabilitado: true, filas: { alertas: { add: async () => {} } } }), CONSUMIDOR_DATA));
   assert.ok(!Object.hasOwn(consumidoresDoAmbiente({ painelHabilitado: false }), CONSUMIDOR_DATA));
   assert.ok(Object.hasOwn(modelosPadrao, 'cancelamento_data_calculada'));
+});
+
+test('CIT-289 CA7: e-mail do registro com a data já passada e igual ao dia do pedido → "Seu cancelamento vale a partir de DD/MM/AAAA, o dia do seu pedido." (HTML e texto)', TAG289, async () => {
+  const stub = await novoStub();
+  const { linha } = await pedirEmail({ encerraEm: datas.menos3, recuo: '3 days' });
+  await enviar(linha.id, stub);
+  const m = lerMensagem(stub.mensagens[0]);
+  for (const [nome, corpo] of [['texto', m.texto], ['html', m.html]]) {
+    assert.ok(corpo.includes(`Seu cancelamento vale a partir de ${datas.menos3_br}, o dia do seu pedido.`), `${nome}: frase`);
+    assert.ok(!corpo.includes('tudo segue funcionando'), `${nome}: sem o "Até ..."`);
+    assert.ok(corpo.includes(PROTOCOLO), `${nome}: protocolo`);
+  }
+});
+
+test('CIT-289 CA7: e-mail do registro com a data já passada em outro dia que o pedido → "Seu cancelamento vale a partir de DD/MM/AAAA." sem "o dia do seu pedido"', TAG289, async () => {
+  const stub = await novoStub();
+  const { linha } = await pedirEmail({ encerraEm: datas.menos3, recuo: '5 days' });
+  await enviar(linha.id, stub);
+  const m = lerMensagem(stub.mensagens[0]);
+  for (const [nome, corpo] of [['texto', m.texto], ['html', m.html]]) {
+    assert.ok(corpo.includes(`Seu cancelamento vale a partir de ${datas.menos3_br}. `), `${nome}: frase`);
+    assert.ok(!corpo.includes('o dia do seu pedido'), `${nome}: sem "o dia do seu pedido"`);
+    assert.ok(!corpo.includes('tudo segue funcionando'), `${nome}: sem o "Até ..."`);
+  }
 });

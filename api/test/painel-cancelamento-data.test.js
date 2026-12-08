@@ -295,15 +295,38 @@ test('CIT-289 CA2: base além de um ciclo e da folga de geração depois do pedi
   assert.deepStrictEqual(alertas().map((a) => a.opts.jobId), [`alerta-${ALERTA}-base_apos_pedido-${solicitacaoId}-1`]);
 });
 
-test('CIT-289 CA2: pago antes do pedido, com nextDueDate dentro da folga de geração → grava a data (cenário B)', TAG, async () => {
+test('CIT-289 CA2: ciclo pago antes do pedido (nextDueDate além de referência + 1 ciclo) → guarda estrita: base_apos_pedido, sem gravar, com alerta (cenário B)', TAG, async () => {
   const { solicitacaoId } = await semearSemData();
-  // Sem cobrança em aberto: o ciclo já foi pago e o próximo vence em hoje + 60 (> 1 mês, < 1 mês + 40 dias).
   stub.semearAssinatura({ id: 'sub_stub_contas', externalReference: 'pedido:a', nextDueDate: dia(60) });
   await ciclo();
   const linha = await solicitacao(solicitacaoId);
-  assert.equal(linha.data_falha, null);
-  assert.equal(linha.encerra_em, dia(59));
-  assert.equal(alertas().length, 0);
+  assert.equal(linha.data_falha, 'base_apos_pedido');
+  assert.equal(linha.encerra_em, null);
+  assert.equal((await eventos()).length, 0);
+  assert.deepStrictEqual(alertas().map((a) => a.opts.jobId), [`alerta-${ALERTA}-base_apos_pedido-${solicitacaoId}-1`]);
+});
+
+test('CIT-289 CA2: cartão cobrado durante a indisponibilidade (nextDueDate = referência + 40, mensal) → base_apos_pedido, sem gravar', TAG, async () => {
+  const { solicitacaoId } = await semearSemData();
+  stub.semearAssinatura({ id: 'sub_stub_contas', externalReference: 'pedido:a', nextDueDate: dia(40) });
+  await ciclo();
+  const linha = await solicitacao(solicitacaoId);
+  assert.equal(linha.data_falha, 'base_apos_pedido');
+  assert.equal(linha.encerra_em, null);
+  assert.deepStrictEqual((await datasDasAssinaturas(solicitacaoId)).map((a) => a.encerra_em), [null]);
+  assert.equal(alertas().length, 1);
+});
+
+test('CIT-289 CA2: só cobrança criada depois do pedido e vencendo além de referência + 1 ciclo → vira a base, sem GET /subscriptions/{id}, e cai em base_apos_pedido', TAG, async () => {
+  const { solicitacaoId } = await semearSemData({ recuo: '3 days' });
+  cobrancaAberta('sub_stub_contas', dia(40), dia(0));
+  await ciclo();
+  assert.equal(stub.chamadasDe(ASSINATURA).length, 0, 'a 2ª rodada não roda');
+  const linha = await solicitacao(solicitacaoId);
+  assert.equal(linha.data_falha, 'base_apos_pedido');
+  assert.equal(linha.encerra_em, null);
+  assert.equal((await eventos()).length, 0);
+  assert.equal(alertas().length, 1);
 });
 
 test('CIT-289 CA2: mais de 8 assinaturas → calcula em lotes (no máximo 8 consultas ao mesmo tempo) e grava as 10', TAG, async () => {
