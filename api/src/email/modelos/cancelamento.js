@@ -11,7 +11,7 @@ import { destinatarioValido, html, texto } from '../html.js'
 // `cancelamento_data_calculada` (CIT-289), consumidor `email_cancelamento_data` do evento
 // `cancelamento_data_calculada`: a data calculada depois pela varredura do worker, lida no envio;
 // data já passada no envio (o piso é o dia do pedido) troca o "Até ..." por "Seu cancelamento
-// vale a partir de ...".
+// vale a partir de ...", nos dois modelos (o do registro pode ser montado depois do cálculo).
 
 export const ASSUNTO_CANCELAMENTO_SOLICITADO = 'Recebemos seu pedido de cancelamento do CITMail'
 export const CONTATO_CANCELAMENTO = 'comercial@citmail.com.br'
@@ -28,7 +28,7 @@ export const fraseVigencia = (v) => v.encerraNoPedido
 const fraseDaDataCalculada = (v) => (v.encerraPassada ? fraseVigencia(v) : fraseEncerramento(v))
 export const fraseDominios = (v) => `A assinatura dos domínios segue até ${v.dominiosEncerraEm}.`
 export const fraseDataPendente = () => 'A data de encerramento será informada por e-mail. Até lá, tudo segue funcionando. Depois dessa data, o conteúdo das caixas fica disponível para exportação pelo prazo previsto nos Termos de Uso e então é apagado. O domínio continua sendo seu.'
-const fraseDoEncerramento = (v) => (v.encerraEm ? fraseEncerramento(v) : fraseDataPendente())
+const fraseDoEncerramento = (v) => (v.encerraEm ? fraseDaDataCalculada(v) : fraseDataPendente())
 export const ASSUNTO_CANCELAMENTO_DATA = 'A data de encerramento do seu CITMail'
 export const fraseDataCalculada = (v) => `Calculamos a data de encerramento do seu pedido de cancelamento do CITMail. Protocolo: ${v.protocolo}.`
 
@@ -60,7 +60,9 @@ async function lerSolicitacao(pool, refs, contexto) {
 const variaveisDe = (linha) => ({
   protocolo: linha.protocolo,
   encerraEm: linha.encerra_em,
-  dominiosEncerraEm: linha.dominios_encerra_em
+  dominiosEncerraEm: linha.dominios_encerra_em,
+  encerraPassada: linha.encerra_passada,
+  encerraNoPedido: linha.encerra_no_pedido
 })
 
 export const cancelamentoSolicitado = {
@@ -135,7 +137,7 @@ export const cancelamentoDataCalculada = {
     if (!destinatarioValido(linha.email)) return null
     return {
       destinatario: linha.email,
-      variaveis: { ...variaveisDe(linha), encerraPassada: linha.encerra_passada, encerraNoPedido: linha.encerra_no_pedido }
+      variaveis: variaveisDe(linha)
     }
   },
   assunto: () => ASSUNTO_CANCELAMENTO_DATA,

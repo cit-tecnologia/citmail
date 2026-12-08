@@ -3,8 +3,8 @@
 // cada ciclo: (1) com adaptador do Asaas, calcula as `aberta` sem data mais velhas que
 // `idadeMinMs` (maior que o TTL da trava do POST) e não tentadas nos últimos `retentativaMs`,
 // sob a trava `cancelamento` do cliente (ocupada → pula): `data_tentada_em` antes do Asaas,
-// `lerBases` em lotes de 8 com o dia do pedido como referência, guarda de um ciclo mais a folga
-// de geração (`base_apos_pedido`) e transação curta com compare-and-set, evento
+// `lerBases` em lotes de 8 com o dia do pedido como referência, guarda estrita de um ciclo
+// (`base_apos_pedido`) e transação curta com compare-and-set, evento
 // `cancelamento_data_calculada` e auditoria; (2) sempre, alerta a equipe
 // (`cancelamento_sem_data`) das sem data há mais de 24 h ou com falha permanente, no máximo um
 // a cada 24 h por solicitação (uma geração por alerta). Log só com códigos e contagens: nunca
@@ -22,10 +22,6 @@ export const IDADE_MIN_PADRAO_MS = 120000
 export const LOTE_PADRAO = 10
 export const RETENTATIVA_PADRAO_MS = 600000
 
-// Antecedência máxima com que o Asaas gera a cobrança de uma assinatura antes do vencimento
-// (premissa P15 do ADR 0014, a conferir no sandbox): a guarda `base_apos_pedido` só dispara se
-// `base - 1` passar de referência + 1 ciclo + esta folga.
-export const FOLGA_GERACAO_DIAS = 40
 // Consultas da varredura sob a trava além das do POST (`travaCancelamentoMs`): releitura (2),
 // `data_tentada_em` e `data_falha`, cada uma até 2 s no cliente mais 2 s de conexão: 4 × 4 s.
 const PIOR_CASO_VARREDURA_MS = 16000
@@ -203,13 +199,14 @@ async function gravarData({ pool, solicitacao, assinaturas, bases }) {
   try {
     await conexao.query('BEGIN')
     await conexao.query(`SET LOCAL statement_timeout = ${STATEMENT_TIMEOUT_MS}; SET LOCAL lock_timeout = ${LOCK_TIMEOUT_MS}`)
-    // `base - 1` além de um ciclo e da folga de geração depois do pedido (cobrança feita durante a
-    // indisponibilidade): não grava.
+    // Guarda estrita (P15 do ADR 0014): `base - 1` mais de um ciclo depois do pedido (cobrança feita
+    // durante a indisponibilidade, ou ciclo pago antes do pedido: falso positivo aceito, tratamento
+    // manual) → não grava.
     const { rows: [guarda] } = await conexao.query(
       `SELECT COALESCE(bool_or(t.base - 1 > ($2::date + CASE a.ciclo WHEN 'anual' THEN interval '1 year'
-                                                                  ELSE interval '1 month' END)::date + $4::int), false) AS apos
+                                                                  ELSE interval '1 month' END)::date), false) AS apos
          FROM unnest($1::uuid[], $3::date[]) AS t(id, base) JOIN assinatura a ON a.id = t.id`,
-      [ids, solicitacao.referencia, bases, FOLGA_GERACAO_DIAS]
+      [ids, solicitacao.referencia, bases]
     )
     if (guarda.apos) {
       await conexao.query('ROLLBACK')

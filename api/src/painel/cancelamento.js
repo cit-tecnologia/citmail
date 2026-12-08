@@ -142,6 +142,8 @@ async function avaliar({ banco, conta, log }) {
  * depois do dia `criadasAte` (comparação só do dia: criada no mesmo dia conta como anterior)
  * **e** com vencimento depois do máximo do id (referência + 1 ciclo): a cobrança do ciclo pago,
  * gerada pelo Asaas depois do pedido, continua valendo (sem `criadaEm` → `resposta_invalida`).
+ * Descartar nunca vai à 2ª rodada: sem outra cobrança, a base é o menor vencimento das
+ * descartadas (o `nextDueDate` seria ainda mais tarde), e a guarda `base_apos_pedido` decide.
  * Tudo ou nada: `{ bases }` (na ordem de `ids`) ou `{ codigo, status? }` (`excesso_assinaturas`
  * acima do `teto`, sem chamada; `timeout` sem prazo para a 2ª rodada; o código do adaptador).
  */
@@ -157,14 +159,18 @@ export async function lerBases({ asaas, ids, timeoutMs, teto, criadasAte, vencim
   const bases = []
   for (const [indice, cobrancas] of primeira.resultados.entries()) {
     let menor = null
+    let menorDescartada = null
     for (const { vencimento, criadaEm } of cobrancas) {
       if (criadasAte !== undefined) {
         if (typeof criadaEm !== 'string') return { codigo: 'resposta_invalida' }
-        if (criadaEm > criadasAte && vencimento > vencimentosMaximos[indice]) continue
+        if (criadaEm > criadasAte && vencimento > vencimentosMaximos[indice]) {
+          if (menorDescartada === null || vencimento < menorDescartada) menorDescartada = vencimento
+          continue
+        }
       }
       if (menor === null || vencimento < menor) menor = vencimento
     }
-    bases.push(menor)
+    bases.push(menor ?? menorDescartada)
   }
   const faltam = bases.flatMap((base, indice) => (base === null ? [indice] : []))
   if (faltam.length === 0) return { bases }
