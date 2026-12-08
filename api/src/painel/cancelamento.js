@@ -4,7 +4,9 @@
 // validação → leitura curta → trava `cancelamento` por cliente → releitura → Asaas (datas, com
 // prazo, sem transação aberta; ADR 0014, decisão 5) → transação curta (releitura, INSERT,
 // compare-and-set das assinaturas, evento e auditoria) → liberação da trava. O comentário do
-// titular fica só na tabela; o log leva só códigos.
+// titular fica só na tabela; o log leva só códigos. Sem adaptador, com o Asaas em erro ou fora
+// do prazo, ou com mais assinaturas que o teto, o pedido é registrado sem data (CIT-289): a
+// varredura do worker calcula depois, com `lerBases` e `encerraEmSql` deste módulo.
 import { randomBytes } from 'node:crypto'
 import { ESTADOS_PAGOS } from '../pedidos/estados.js'
 import { registrarEvento } from '../eventos/servico.js'
@@ -15,7 +17,7 @@ export const MOTIVOS_CANCELAMENTO = [
 ]
 // Prazo total das duas rodadas de consultas ao Asaas (injetável por `painel.cancelamentoTimeoutMs`).
 export const CANCELAMENTO_TIMEOUT_MS = 8000
-// Uma consulta por assinatura em cada rodada: acima disso, 503 sem chamada.
+// Uma consulta por assinatura em cada rodada: acima disso, registro sem data e sem chamada (CIT-289).
 export const TETO_ASSINATURAS_CANCELAMENTO = 8
 // Tudo o que roda sob a trava, no pior caso (cada consulta até 2 s no cliente, `query_timeout`
 // do pool, e cada conexão do pool até 2 s, `connectionTimeoutMillis`):
@@ -48,10 +50,20 @@ export function gerarSufixoProtocolo() {
   return sufixo
 }
 
-const HOJE = "(now() AT TIME ZONE 'America/Sao_Paulo')::date"
+export const HOJE = "(now() AT TIME ZONE 'America/Sao_Paulo')::date"
+
+/**
+ * SQL da data de encerramento (regra da CIT-88): `GREATEST(base - 1, referencia)`; base nula →
+ * nula (registro sem data, CIT-289; o `GREATEST` do PostgreSQL ignoraria o nulo). `base` e
+ * `referencia` são expressões SQL (no POST, `referencia` é hoje; na varredura, o dia do pedido).
+ */
+export function encerraEmSql(base, referencia = HOJE) {
+  return `CASE WHEN ${base} IS NULL THEN NULL ELSE GREATEST(${base} - 1, ${referencia}) END`
+}
 
 // Solicitação aberta da conta, no formato do GET (sem `dominios_encerra_em` quando não há
-// assinatura de domínios na solicitação). `solicitado_em` em ISO (UTC).
+// assinatura de domínios na solicitação ou data). Sem data (CIT-289): sem `encerra_em` nem
+// `dominios_encerra_em` (nunca null) e com `data_pendente: true`. `solicitado_em` em ISO (UTC).
 async function lerAberta(executor, conta) {
   const { rows } = await executor.query(
     `SELECT s.protocolo, s.motivo,
@@ -70,8 +82,8 @@ async function lerAberta(executor, conta) {
     aberta: true,
     protocolo: linha.protocolo,
     solicitado_em: linha.solicitado_em,
-    encerra_em: linha.encerra_em,
-    ...(linha.dominios_encerra_em ? { dominios_encerra_em: linha.dominios_encerra_em } : {}),
+    ...(linha.encerra_em ? { encerra_em: linha.encerra_em } : { data_pendente: true }),
+    ...(linha.encerra_em && linha.dominios_encerra_em ? { dominios_encerra_em: linha.dominios_encerra_em } : {}),
     motivo: linha.motivo
   }
 }
@@ -103,7 +115,6 @@ const resposta = (status, corpo) => ({ status, corpo })
 const jaSolicitado = (aberta) => resposta(409, { erro: 'cancelamento_ja_solicitado', ...aberta })
 const emAndamento = () => resposta(409, { erro: 'cancelamento_em_andamento' })
 const semServico = () => resposta(409, { erro: 'sem_servico_ativo' })
-const asaasIndisponivel = () => resposta(503, { erro: 'asaas_indisponivel' })
 const indisponivel = () => resposta(503, { erro: 'cancelamento_indisponivel' })
 
 // Leitura curta (antes e depois da trava): aberta → 409 com o corpo do GET; nenhuma
@@ -123,54 +134,58 @@ async function avaliar({ banco, conta, log }) {
   return { elegiveis }
 }
 
-function logAsaas(log, codigo, extra = {}) {
-  log.warn({ codigo: 'asaas_indisponivel', tipo: codigo, ...extra }, 'asaas indisponível no cancelamento')
-}
-
-// Base de cada assinatura (`AAAA-MM-DD`): vencimento mais antigo entre as cobranças em aberto
-// (1ª rodada) ou, sem nenhuma, o `nextDueDate` da assinatura (2ª rodada, com o prazo que
-// sobrou). Tudo ou nada: qualquer falha → null (503).
-async function basesNoAsaas({ asaas, elegiveis, timeoutMs, log }) {
+/**
+ * Base de cada id do Asaas (`AAAA-MM-DD`; função comum do POST e da varredura do worker,
+ * CIT-289): vencimento mais antigo entre as cobranças em aberto (1ª rodada) ou, sem nenhuma, o
+ * `nextDueDate` da assinatura (2ª rodada, com o prazo que sobrou). `criadasAte` (`AAAA-MM-DD`,
+ * só na varredura) descarta as cobranças criadas depois (sem `criadaEm` → `resposta_invalida`).
+ * Tudo ou nada: `{ bases }` (na ordem de `ids`) ou `{ codigo, status? }` (`excesso_assinaturas`
+ * acima do `teto`, sem chamada; `timeout` sem prazo para a 2ª rodada; o código do adaptador).
+ */
+export async function lerBases({ asaas, ids, timeoutMs, teto, criadasAte }) {
   const inicio = performance.now()
-  const ids = elegiveis.map((a) => a.asaas_assinatura_id)
   const primeira = await consultarEmParalelo({
     ids,
     consultar: (id, opcoes) => asaas.proximaCobranca(id, opcoes),
-    teto: TETO_ASSINATURAS_CANCELAMENTO,
+    teto,
     timeoutMs
   })
-  if (primeira.codigo) {
-    logAsaas(log, primeira.codigo)
-    return null
+  if (primeira.codigo) return primeira
+  const bases = []
+  for (const cobrancas of primeira.resultados) {
+    let menor = null
+    for (const { vencimento, criadaEm } of cobrancas) {
+      if (criadasAte !== undefined) {
+        if (typeof criadaEm !== 'string') return { codigo: 'resposta_invalida' }
+        if (criadaEm > criadasAte) continue
+      }
+      if (menor === null || vencimento < menor) menor = vencimento
+    }
+    bases.push(menor)
   }
-  const bases = primeira.resultados.map((cobrancas) =>
-    cobrancas.reduce((menor, { vencimento }) => (menor === null || vencimento < menor ? vencimento : menor), null))
   const faltam = bases.flatMap((base, indice) => (base === null ? [indice] : []))
-  if (faltam.length === 0) return bases
+  if (faltam.length === 0) return { bases }
 
   const restante = timeoutMs - (performance.now() - inicio)
-  if (restante <= 0) {
-    log.warn({ codigo: 'prazo_esgotado' }, 'asaas indisponível no cancelamento')
-    return null
-  }
+  if (restante <= 0) return { codigo: 'timeout' }
   const segunda = await consultarEmParalelo({
     ids: faltam.map((indice) => ids[indice]),
     consultar: (id, opcoes) => asaas.consultarAssinatura(id, opcoes),
-    teto: TETO_ASSINATURAS_CANCELAMENTO,
+    teto,
     timeoutMs: restante
   })
-  if (segunda.codigo) {
-    logAsaas(log, segunda.codigo)
-    return null
-  }
+  if (segunda.codigo) return segunda
   faltam.forEach((indice, i) => { bases[indice] = segunda.resultados[i].proximoVencimento })
-  return bases
+  return { bases }
 }
 
 // Transação curta. Datas e protocolo calculados no banco (`hoje` em America/Sao_Paulo):
-// `encerra_em = GREATEST(base - 1, hoje)`; a da solicitação é a maior entre as `contas`.
+// `encerra_em = GREATEST(base - 1, hoje)`; a da solicitação é a maior entre as `contas`. Sem
+// `bases` (CIT-289): solicitação e assinaturas sem data, evento com `dataPendente: true`.
 async function gravar({ banco, auditoria, conta, elegiveis, bases, motivo, comentario, gerarSufixo, ip, requestId, log }) {
   const ids = elegiveis.map((a) => a.id)
+  const pendente = bases === null
+  const basesSql = pendente ? ids.map(() => null) : bases
   let conexao
   let erroDaConexao
   try {
@@ -198,19 +213,19 @@ async function gravar({ banco, auditoria, conta, elegiveis, bases, motivo, comen
     const { rows: [solicitacao] } = await conexao.query(
       `INSERT INTO solicitacao_cancelamento (conta_titular_id, cliente_id, protocolo, motivo, comentario, encerra_em)
        SELECT $1::uuid, $2::uuid, 'CAN-' || to_char(${HOJE}, 'YYYYMMDD') || '-' || $3::text, $4::text, $5::text,
-              (SELECT max(GREATEST(t.base - 1, ${HOJE})) FROM unnest($6::text[], $7::date[]) AS t(tipo, base)
+              (SELECT max(${encerraEmSql('t.base')}) FROM unnest($6::text[], $7::date[]) AS t(tipo, base)
                 WHERE t.tipo = 'contas')
        RETURNING id, protocolo, to_char(encerra_em, 'YYYY-MM-DD') AS encerra_em`,
-      [conta.id, conta.cliente_id, gerarSufixo(), motivo, comentario, elegiveis.map((a) => a.tipo), bases]
+      [conta.id, conta.cliente_id, gerarSufixo(), motivo, comentario, elegiveis.map((a) => a.tipo), basesSql]
     )
     const atualizadas = await conexao.query(
       `UPDATE assinatura a
           SET estado = 'cancelamento_solicitado', solicitacao_cancelamento_id = $1,
-              encerra_em = GREATEST(t.base - 1, ${HOJE})
+              encerra_em = ${encerraEmSql('t.base')}
          FROM unnest($2::uuid[], $3::date[]) AS t(id, base)
         WHERE a.id = t.id AND a.cliente_id = $4 AND a.estado = 'ativa'
        RETURNING a.tipo, to_char(a.encerra_em, 'YYYY-MM-DD') AS encerra_em`,
-      [solicitacao.id, ids, bases, conta.cliente_id]
+      [solicitacao.id, ids, basesSql, conta.cliente_id]
     )
     if (atualizadas.rowCount !== ids.length) {
       await conexao.query('ROLLBACK')
@@ -229,7 +244,7 @@ async function gravar({ banco, auditoria, conta, elegiveis, bases, motivo, comen
         solicitacaoId: solicitacao.id,
         assinaturaIds: [...ids].sort(),
         protocolo: solicitacao.protocolo,
-        encerraEm: solicitacao.encerra_em,
+        ...(pendente ? { dataPendente: true } : { encerraEm: solicitacao.encerra_em }),
         ...(dominiosEncerraEm ? { dominiosEncerraEm } : {})
       },
       requestId
@@ -244,6 +259,7 @@ async function gravar({ banco, auditoria, conta, elegiveis, bases, motivo, comen
       detalhes: { protocolo: solicitacao.protocolo, motivo }
     })
     await conexao.query('COMMIT')
+    if (pendente) return resposta(201, { protocolo: solicitacao.protocolo, data_pendente: true })
     return resposta(201, {
       protocolo: solicitacao.protocolo,
       encerra_em: solicitacao.encerra_em,
@@ -292,10 +308,6 @@ export async function solicitarCancelamento({
 
   const previa = await avaliar({ banco, conta, log })
   if (previa.recusa) return previa.recusa
-  if (!asaas) {
-    logAsaas(log, 'sem_adaptador')
-    return asaasIndisponivel()
-  }
 
   if (!trava?.pronto()) return resposta(503, { erro: 'sessao_indisponivel' })
   let token
@@ -312,8 +324,14 @@ export async function solicitarCancelamento({
     const atual = await avaliar({ banco, conta, log })
     if (atual.recusa) return atual.recusa
     const { elegiveis } = atual
-    const bases = await basesNoAsaas({ asaas, elegiveis, timeoutMs, log })
-    if (!bases) return asaasIndisponivel()
+    // Sem adaptador ou com o Asaas indisponível: registra sem data (CIT-289; sem 503).
+    const lidas = asaas
+      ? await lerBases({
+        asaas, ids: elegiveis.map((a) => a.asaas_assinatura_id), timeoutMs, teto: TETO_ASSINATURAS_CANCELAMENTO
+      })
+      : { codigo: 'sem_adaptador' }
+    const bases = lidas.bases ?? null
+    if (!bases) log.warn({ codigo: 'data_pendente', tipo: lidas.codigo }, 'cancelamento registrado sem data')
     return await gravar({
       banco, auditoria, conta, elegiveis, bases, motivo, comentario, gerarSufixo, ip, requestId, log
     })

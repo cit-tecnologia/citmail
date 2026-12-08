@@ -134,16 +134,21 @@ const camposAberta = {
   solicitado_em: { type: 'string' },
   encerra_em: DATA_CANCELAMENTO,
   dominios_encerra_em: DATA_CANCELAMENTO,
+  data_pendente: { type: 'boolean', const: true },
   motivo: { type: 'string', enum: MOTIVOS_CANCELAMENTO }
 }
-// GET: `{ aberta: false }` ou a aberta. 409 `cancelamento_ja_solicitado` leva o mesmo corpo.
+// GET: `{ aberta: false }` ou a aberta (sem data: sem `encerra_em` e com `data_pendente: true`,
+// CIT-289). 409 `cancelamento_ja_solicitado` leva o mesmo corpo.
 const respostaCancelamento = objetoFechado(camposAberta, ['aberta'])
 const resposta409Cancelamento = objetoFechado({ erro: { type: 'string' }, ...camposAberta }, ['erro'])
+// 201: com data (CIT-88) ou `{ protocolo, data_pendente: true }` (registro sem data, CIT-289); o
+// serviço garante um dos dois.
 const resposta201Cancelamento = objetoFechado({
   protocolo: { type: 'string' },
   encerra_em: DATA_CANCELAMENTO,
-  dominios_encerra_em: DATA_CANCELAMENTO
-}, ['protocolo', 'encerra_em'])
+  dominios_encerra_em: DATA_CANCELAMENTO,
+  data_pendente: { type: 'boolean', const: true }
+}, ['protocolo'])
 // 400: o da regra (`dados_invalidos`, `campos: ['comentario']`) ou o do schema (`erros.js`).
 const resposta400Cancelamento = objetoFechado({
   erro: { type: 'string' },

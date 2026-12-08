@@ -252,17 +252,26 @@ export function criarClienteAsaas({ baseUrl, apiKey, timeoutMs, fetch = globalTh
 
     // Cobranças em aberto da assinatura (painel, CIT-73): `GET /subscriptions/{id}/payments`
     // com `?status=OVERDUE` e `?status=PENDING` (P9), filtradas também aqui pelo status pedido
-    // e sem as removidas. Devolve `[{ valorCentavos, vencimento, status }]` (sem `invoiceUrl`,
-    // E5-H8); valor ou data fora do formato → `resposta_invalida`.
+    // e sem as removidas. Devolve `[{ valorCentavos, vencimento, status, criadaEm? }]` (sem
+    // `invoiceUrl`, E5-H8; `criadaEm` de `dateCreated`, só quando presente, para a data do
+    // cancelamento, CIT-289); valor ou data fora do formato → `resposta_invalida`.
     async proximaCobranca(assinaturaId, { signal } = {}) {
       const id = idValido(assinaturaId)
       const listas = await Promise.all(STATUS_EM_ABERTO.map(async (status) => {
         const corpo = await chamar('GET', `/subscriptions/${id}/payments?${new URLSearchParams({ status })}`, { signal })
         return ativos(corpo).filter((item) => item?.status === status).map((item) => {
-          const { value, dueDate } = item
+          const { value, dueDate, dateCreated } = item
           if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) throw new ErroAsaas('resposta_invalida')
           if (typeof dueDate !== 'string' || !DATA.test(dueDate)) throw new ErroAsaas('resposta_invalida')
-          return { valorCentavos: Math.round(value * 100), vencimento: dueDate, status }
+          if (dateCreated != null && (typeof dateCreated !== 'string' || !DATA.test(dateCreated))) {
+            throw new ErroAsaas('resposta_invalida')
+          }
+          return {
+            valorCentavos: Math.round(value * 100),
+            vencimento: dueDate,
+            status,
+            ...(dateCreated == null ? {} : { criadaEm: dateCreated })
+          }
         })
       }))
       return listas.flat()

@@ -3,7 +3,9 @@
 // `jobId = alerta-cancelamento-<solicitacaoId>`. Idempotência: a marca em `evento_processado`
 // (mesma transação) e o `jobId` (deduplicado enquanto o job está no Redis). Fila fora → lança:
 // a marca não fica e o job tenta de novo. O alerta leva só ids, protocolo e data; nunca
-// e-mail, nome, motivo nem comentário.
+// e-mail, nome, motivo nem comentário. Registro sem data (`dataPendente: true`, CIT-289): confere
+// só id, conta e protocolo (a varredura do worker pode ter gravado a data antes da entrega) e
+// enfileira com `encerraEm: 'pendente'`.
 import { UnrecoverableError } from 'bullmq'
 import { comPrazo } from '../fila/prazo.js'
 
@@ -24,15 +26,24 @@ export function criarAlertaCancelamento({ filas }) {
       const { solicitacaoId, protocolo, encerraEm } = payload
       if (typeof solicitacaoId !== 'string' || !UUID.test(solicitacaoId)) throw new UnrecoverableError('solicitacaoId inválido')
       if (typeof protocolo !== 'string' || !PROTOCOLO.test(protocolo)) throw new UnrecoverableError('protocolo inválido')
-      if (typeof encerraEm !== 'string' || !DATA.test(encerraEm)) throw new UnrecoverableError('encerraEm inválido')
-      const { rowCount } = await cliente.query(
-        `SELECT 1 FROM solicitacao_cancelamento
-          WHERE id = $1 AND conta_titular_id = $2 AND protocolo = $3 AND encerra_em = $4::date`,
-        [solicitacaoId, contaId, protocolo, encerraEm]
-      )
+      const pendente = payload.dataPendente === true && encerraEm === undefined
+      if (!pendente && (typeof encerraEm !== 'string' || !DATA.test(encerraEm))) {
+        throw new UnrecoverableError('encerraEm inválido')
+      }
+      const { rowCount } = pendente
+        ? await cliente.query(
+          `SELECT 1 FROM solicitacao_cancelamento
+            WHERE id = $1 AND conta_titular_id = $2 AND protocolo = $3`,
+          [solicitacaoId, contaId, protocolo]
+        )
+        : await cliente.query(
+          `SELECT 1 FROM solicitacao_cancelamento
+            WHERE id = $1 AND conta_titular_id = $2 AND protocolo = $3 AND encerra_em = $4::date`,
+          [solicitacaoId, contaId, protocolo, encerraEm]
+        )
       if (rowCount !== 1) throw new UnrecoverableError('solicitação de cancelamento inexistente')
       await comPrazo(filas.alertas.add('cancelamento',
-        { tipo: 'cancelamento', solicitacaoId, contaId, protocolo, encerraEm },
+        { tipo: 'cancelamento', solicitacaoId, contaId, protocolo, encerraEm: pendente ? 'pendente' : encerraEm },
         { jobId: `alerta-cancelamento-${solicitacaoId}` }))
       log.info({ eventoId: evento.id, solicitacaoId }, 'alerta de cancelamento enfileirado')
     }

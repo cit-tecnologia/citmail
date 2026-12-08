@@ -30,9 +30,10 @@ export function codigoSeguro(codigo) {
   return typeof codigo === 'string' && CODIGO.test(codigo) ? codigo : '-'
 }
 
-// Protocolo do cancelamento e data `AAAA-MM-DD` (CIT-88); fora do formato viram `-`.
+// Protocolo do cancelamento e data `AAAA-MM-DD` (CIT-88) ou o literal `pendente` (registro sem
+// data, CIT-289); fora do formato viram `-`.
 const protocoloSeguro = (protocolo) => typeof protocolo === 'string' && PROTOCOLO.test(protocolo) ? protocolo : '-'
-const dataSegura = (data) => typeof data === 'string' && DATA.test(data) ? data : '-'
+const dataSegura = (data) => data === 'pendente' || (typeof data === 'string' && DATA.test(data)) ? data : '-'
 
 // Códigos do alerta de tarefa de domínio (CIT-77); outro vira `-`.
 const CODIGOS_DOMINIO = new Set([
@@ -58,7 +59,7 @@ function codigoAssinaturaSeguro(codigo) {
 // `{ tipo: 'email_parado', envioId }` (e-mail pendente há mais de `EMAIL_PARADO_HORAS`),
 // `{ tipo: 'dominio', codigo, tarefaId, pedidoId }` (tarefa de registro ou renovação) e
 // `{ tipo: 'cancelamento', solicitacaoId, contaId, protocolo, encerraEm }` (cancelamento
-// solicitado pelo titular) e `{ tipo: 'assinatura', codigo, alteracaoId, assinaturaId }` (alteração
+// solicitado pelo titular; `encerraEm` `pendente` quando registrado sem data, CIT-289) e `{ tipo: 'assinatura', codigo, alteracaoId, assinaturaId }` (alteração
 // da quantidade de contas pendente ou falha, CIT-83), com os ids validados.
 export function montarTextoAlerta(dados = {}) {
   if (dados.tipo === 'assinatura') {
