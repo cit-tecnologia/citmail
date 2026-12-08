@@ -20,6 +20,7 @@ import { criarStubSmtp } from './stub-smtp.js';
 import { criarBancoWebhook } from './webhook-fixtures.js';
 
 const TAG = { tag: '@CIT-89' };
+const TAG289 = { tag: '@CIT-289' };
 const EMAIL = 'titular@exemplo.com.br';
 const COMENTARIO = 'Comentario-ficticio-do-titular';
 const PROTOCOLO = 'CAN-20261201-7K3M9QX2';
@@ -78,12 +79,12 @@ async function enviar(envioId, stub) {
 }
 
 /** Conta com solicitação (motivo e comentário fictícios); com `dominios`, assinatura de domínios até 05/03/2027. */
-async function semearSolicitacao({ email = EMAIL, motivo = 'outro', protocolo = PROTOCOLO, dominios = false } = {}) {
+async function semearSolicitacao({ email = EMAIL, motivo = 'outro', protocolo = PROTOCOLO, dominios = false, semData = false } = {}) {
   const { contaId, clienteId } = await semearContaPainel(banco.admin, { email });
   const { rows: [{ id }] } = await banco.admin.query(
     `INSERT INTO solicitacao_cancelamento (conta_titular_id, cliente_id, protocolo, motivo, comentario, encerra_em)
-     VALUES ($1, $2, $3, $4, $5, '2026-12-10') RETURNING id`,
-    [contaId, clienteId, protocolo, motivo, COMENTARIO]
+     VALUES ($1, $2, $3, $4, $5, $6::date) RETURNING id`,
+    [contaId, clienteId, protocolo, motivo, COMENTARIO, semData ? null : '2026-12-10']
   );
   if (dominios) {
     await semearPedidoPainel(banco.admin, {
@@ -94,12 +95,12 @@ async function semearSolicitacao({ email = EMAIL, motivo = 'outro', protocolo = 
   return { contaId, clienteId, solicitacaoId: id };
 }
 
-async function gravarEvento({ contaId, agregadoTipo = 'conta_titular', payload }) {
+async function gravarEvento({ contaId, agregadoTipo = 'conta_titular', payload, nome = 'cancelamento_solicitado' }) {
   const id = randomUUID();
   await banco.admin.query(
     `INSERT INTO evento (id, nome, versao, agregado_tipo, agregado_id, chave_idempotencia, payload, request_id)
-     VALUES ($1, 'cancelamento_solicitado', 1, $2, $3, $4, $5::jsonb, 'req-ficticio-cit89')`,
-    [id, agregadoTipo, contaId, `cancelamento_solicitado-${id}`, JSON.stringify(payload)]
+     VALUES ($1, $6, 1, $2, $3, $4, $5::jsonb, 'req-ficticio-cit89')`,
+    [id, agregadoTipo, contaId, `${nome}-${id}`, JSON.stringify(payload), nome]
   );
   return id;
 }
@@ -108,8 +109,8 @@ const payloadDe = ({ contaId, solicitacaoId }) => ({
   contaId, solicitacaoId, assinaturaIds: [randomUUID()], protocolo: PROTOCOLO, encerraEm: '2026-12-10'
 });
 
-const consumir = (eventoId) => processarEvento({
-  pool: banco.app, consumidor: CONSUMIDOR, tratar: consumidores[CONSUMIDOR].tratar, log
+const consumir = (eventoId, consumidor = CONSUMIDOR) => processarEvento({
+  pool: banco.app, consumidor, tratar: consumidores[consumidor].tratar, log
 }, { eventoId });
 
 const envios = async () => (await banco.admin.query('SELECT * FROM email_envio ORDER BY criado_em, id')).rows;
@@ -332,4 +333,208 @@ test('CIT-89 CA4: consumidoresDoAmbiente registra email_cancelamento_solicitado 
   assert.ok(!Object.hasOwn(desligada, CONSUMIDOR));
   assert.ok(!Object.hasOwn(consumidoresDoAmbiente({ painelHabilitado: false }), CONSUMIDOR));
   assert.ok(Object.hasOwn(modelosPadrao, 'cancelamento_solicitado'));
+});
+
+// ---------------------------------------------------------------------------
+// CIT-289 CA7: e-mail do registro sem data; CA2: e-mail novo com a data calculada
+// ---------------------------------------------------------------------------
+
+const CONSUMIDOR_DATA = 'email_cancelamento_data';
+const FRASE_SEM_DATA = 'A data de encerramento será informada por e-mail.';
+const FRASE_ATE_10 = 'Até 10/12/2026 tudo segue funcionando.';
+
+const payloadSemData = ({ contaId, solicitacaoId }) => ({
+  contaId, solicitacaoId, assinaturaIds: [randomUUID()], protocolo: PROTOCOLO, dataPendente: true
+});
+
+const payloadData = ({ contaId, solicitacaoId }) => ({ contaId, solicitacaoId, protocolo: PROTOCOLO, encerraEm: '2026-12-10' });
+
+/** Solicitação sem data + evento sem `encerraEm` + consumidor do registro: devolve a linha de `email_envio`. */
+async function pedirEmailSemData(opcoes) {
+  const semeado = await semearSolicitacao({ ...opcoes, semData: true });
+  const eventoId = await gravarEvento({ contaId: semeado.contaId, payload: payloadSemData(semeado) });
+  await consumir(eventoId);
+  const [linha] = await envios();
+  return { ...semeado, eventoId, linha };
+}
+
+/** Evento `cancelamento_data_calculada` + consumidor `email_cancelamento_data`: devolve a linha criada. */
+async function pedirEmailData(semeado) {
+  const eventoId = await gravarEvento({ nome: 'cancelamento_data_calculada', contaId: semeado.contaId, payload: payloadData(semeado) });
+  await consumir(eventoId, CONSUMIDOR_DATA);
+  return { eventoId, linha: (await envios()).find((e) => e.modelo === 'cancelamento_data_calculada') };
+}
+
+test('CIT-289 CA7: o modelo cancelamento_solicitado está na versão 2', TAG289, () => {
+  assert.equal(modelosPadrao.cancelamento_solicitado.versao, 2);
+  assert.equal(cancelamentoSolicitado.versao, 2);
+});
+
+test('CIT-289 CA7: solicitação sem data → e-mail com "A data de encerramento será informada por e-mail.", sem "null" nem data', TAG289, async () => {
+  const stub = await novoStub();
+  const { linha } = await pedirEmailSemData();
+  assert.equal(linha.modelo, 'cancelamento_solicitado');
+  assert.equal(linha.versao_modelo, 2);
+  await enviar(linha.id, stub);
+  assert.equal(stub.mensagens.length, 1);
+  assert.equal((await envios())[0].estado, 'enviado');
+  const m = lerMensagem(stub.mensagens[0]);
+  for (const [nome, corpo] of [['texto', m.texto], ['html', m.html]]) {
+    assert.ok(corpo.includes(FRASE_SEM_DATA), `${nome}: frase sem data`);
+    assert.ok(corpo.includes(PROTOCOLO), `${nome}: protocolo`);
+    assert.ok(corpo.includes('Depois dessa data, o conteúdo das caixas fica disponível'), `${nome}: destino dos dados`);
+    assert.ok(corpo.includes('O domínio continua sendo seu.'), `${nome}: domínio`);
+    for (const proibido of ['null', 'undefined', 'Até null', 'Até undefined']) assert.ok(!corpo.includes(proibido), `${nome}: ${proibido}`);
+    assert.doesNotMatch(corpo, /Até \d{2}\/\d{2}\/\d{4}/, `${nome}: sem data`);
+  }
+  for (const parte of [m.bruto, m.texto, m.html]) assert.ok(!parte.includes('null'));
+  semDadoPrivado(m);
+});
+
+test('CIT-289 CA7: com data o texto da CIT-89 não muda (frase de encerramento e sem a frase de data pendente)', TAG289, async () => {
+  const stub = await novoStub();
+  const { linha } = await pedirEmail();
+  await enviar(linha.id, stub);
+  const m = lerMensagem(stub.mensagens[0]);
+  for (const corpo of [m.texto, m.html]) {
+    assert.ok(corpo.includes(FRASE_ENCERRAMENTO));
+    assert.ok(!corpo.includes(FRASE_SEM_DATA));
+  }
+});
+
+test('CIT-289 CA7: o html e o texto do modelo sem data são seguros e sem "null"', TAG289, () => {
+  const v = { protocolo: PROTOCOLO, encerraEm: null, dominiosEncerraEm: null };
+  const corpo = cancelamentoSolicitado.html(v);
+  assert.ok(ehHtmlSeguro(corpo));
+  for (const parte of [corpo.toString(), cancelamentoSolicitado.texto(v)]) {
+    assert.ok(parte.includes(FRASE_SEM_DATA));
+    assert.ok(!parte.includes('null'));
+  }
+});
+
+test('CIT-289 CA2: o evento cancelamento_data_calculada gera 1 e-mail novo com a data, o protocolo e o contato, sem comentário nem motivo', TAG289, async () => {
+  const stub = await novoStub();
+  const semeado = await semearSolicitacao();
+  const { linha, eventoId } = await pedirEmailData(semeado);
+  assert.equal(linha.modelo, 'cancelamento_data_calculada');
+  assert.equal(linha.versao_modelo, 1);
+  assert.equal(linha.chave_idempotencia, `cancelamento_data_calculada-${semeado.solicitacaoId}`);
+  assert.equal(linha.evento_id, eventoId);
+  assert.deepStrictEqual(linha.refs, { solicitacaoId: semeado.solicitacaoId, contaId: semeado.contaId });
+
+  await enviar(linha.id, stub);
+  assert.equal(stub.mensagens.length, 1);
+  assert.deepStrictEqual(stub.mensagens[0].rcptTo, [EMAIL]);
+  const m = lerMensagem(stub.mensagens[0]);
+  assert.equal(m.assunto, 'A data de encerramento do seu CITMail');
+  for (const [nome, corpo] of [['texto', m.texto], ['html', m.html]]) {
+    for (const frase of [FRASE_ATE_10, PROTOCOLO, FRASE_REVER, 'Equipe CITMail']) assert.ok(corpo.includes(frase), `${nome}: ${frase}`);
+    assert.ok(!corpo.includes('null'), `${nome}: null`);
+  }
+  semDadoPrivado(m);
+  assert.ok(!captura.texto().includes(COMENTARIO));
+  assert.ok(!captura.texto().includes(EMAIL));
+  assert.equal((await envios())[0].estado, 'enviado');
+});
+
+test('CIT-289 CA2: a data dos domínios aparece no e-mail novo quando há assinatura de domínios', TAG289, async () => {
+  const stub = await novoStub();
+  const semeado = await semearSolicitacao({ dominios: true });
+  const { linha } = await pedirEmailData(semeado);
+  await enviar(linha.id, stub);
+  const m = lerMensagem(stub.mensagens[0]);
+  for (const corpo of [m.texto, m.html]) {
+    assert.ok(corpo.includes(FRASE_DOMINIOS), 'frase dos domínios');
+    assert.ok(corpo.includes(FRASE_ATE_10), 'data das contas');
+  }
+});
+
+test('CIT-289 CA2: e-mail do registro ainda pendente → o novo sai nao_enviado DATA_NO_REGISTRO e o do registro sai com a data', TAG289, async () => {
+  const stub = await novoStub();
+  const registro = await pedirEmailSemData();
+  // O worker calculou a data antes de o e-mail do registro sair.
+  await banco.admin.query("UPDATE solicitacao_cancelamento SET encerra_em = '2026-12-10' WHERE id = $1", [registro.solicitacaoId]);
+  const { linha: novo } = await pedirEmailData(registro);
+  assert.notEqual(novo.id, registro.linha.id);
+
+  await enviar(novo.id, stub);
+  const depois = (await envios()).find((e) => e.id === novo.id);
+  assert.equal(depois.estado, 'nao_enviado');
+  assert.equal(depois.erro_codigo, 'DATA_NO_REGISTRO');
+  assert.equal(stub.mensagens.length, 0);
+
+  await enviar(registro.linha.id, stub);
+  assert.equal(stub.mensagens.length, 1);
+  const m = lerMensagem(stub.mensagens[0]);
+  for (const corpo of [m.texto, m.html]) {
+    assert.ok(corpo.includes(FRASE_ATE_10), 'o do registro leva a data lida no envio');
+    assert.ok(!corpo.includes(FRASE_SEM_DATA));
+  }
+});
+
+test('CIT-289 CA2: e-mail do registro já enviado sem data → o novo envia com a data', TAG289, async () => {
+  const stub = await novoStub();
+  const registro = await pedirEmailSemData();
+  await enviar(registro.linha.id, stub);
+  assert.ok(lerMensagem(stub.mensagens[0]).texto.includes(FRASE_SEM_DATA));
+  await banco.admin.query("UPDATE solicitacao_cancelamento SET encerra_em = '2026-12-10' WHERE id = $1", [registro.solicitacaoId]);
+  const { linha: novo } = await pedirEmailData(registro);
+  await enviar(novo.id, stub);
+  assert.equal(stub.mensagens.length, 2);
+  assert.ok(lerMensagem(stub.mensagens[1]).texto.includes(FRASE_ATE_10));
+  assert.equal((await envios()).find((e) => e.id === novo.id).estado, 'enviado');
+});
+
+test('CIT-289 CA7: o modelo cancelamento_data_calculada sem data no banco → SEM_DATA, sem mensagem', TAG289, async () => {
+  const stub = await novoStub();
+  const semeado = await semearSolicitacao({ semData: true });
+  const { linha } = await pedirEmailData(semeado);
+  await enviar(linha.id, stub);
+  const [gravada] = (await envios()).filter((e) => e.id === linha.id);
+  assert.equal(gravada.estado, 'nao_enviado');
+  assert.equal(gravada.erro_codigo, 'SEM_DATA');
+  assert.equal(stub.mensagens.length, 0);
+});
+
+test('CIT-289 CA7: o modelo cancelamento_data_calculada com refs fora do formato → SEM_SOLICITACAO sem consultar o banco', TAG289, async () => {
+  const pool = { query: () => assert.fail('não deveria consultar') };
+  const modelo = modelosPadrao.cancelamento_data_calculada;
+  for (const refs of [undefined, { solicitacaoId: 'x', contaId: randomUUID() }, { solicitacaoId: randomUUID(), contaId: 'x' }]) {
+    assert.deepStrictEqual(await modelo.carregar(pool, refs), { semEnvio: 'SEM_SOLICITACAO' });
+  }
+});
+
+test('CIT-289 CA2: o consumidor email_cancelamento_data recusa evento fora do contrato, sem marca nem linha', TAG289, async () => {
+  const semeado = await semearSolicitacao();
+  const outraConta = (await semearContaPainel(banco.admin, { email: 'outra@exemplo.com.br' })).contaId;
+  const base = payloadData(semeado);
+  const casos = [
+    ['agregado pedido', { contaId: semeado.contaId, agregadoTipo: 'pedido', payload: base }],
+    ['contaId divergente', { contaId: semeado.contaId, payload: { ...base, contaId: outraConta } }],
+    ['solicitacaoId inválido', { contaId: semeado.contaId, payload: { ...base, solicitacaoId: 'x' } }]
+  ];
+  for (const [caso, dados] of casos) {
+    await assert.rejects(consumir(await gravarEvento({ nome: 'cancelamento_data_calculada', ...dados }), CONSUMIDOR_DATA), UnrecoverableError, caso);
+  }
+  assert.equal((await banco.admin.query('SELECT 1 FROM evento_processado WHERE consumidor = $1', [CONSUMIDOR_DATA])).rowCount, 0);
+  assert.equal((await envios()).length, 0);
+});
+
+test('CIT-289 CA2: evento cancelamento_data_calculada duplicado → 1 linha e 1 mensagem', TAG289, async () => {
+  const stub = await novoStub();
+  const semeado = await semearSolicitacao();
+  const { linha, eventoId } = await pedirEmailData(semeado);
+  await consumir(eventoId, CONSUMIDOR_DATA);
+  await pedirEmailData(semeado);
+  assert.equal((await envios()).length, 1);
+  await enviar(linha.id, stub);
+  await enviar(linha.id, stub);
+  assert.equal(stub.mensagens.length, 1);
+});
+
+test('CIT-289 CA2: consumidoresDoAmbiente registra email_cancelamento_data para cancelamento_data_calculada só com a flag', TAG289, () => {
+  assert.deepStrictEqual(consumidores[CONSUMIDOR_DATA].eventos, ['cancelamento_data_calculada']);
+  assert.ok(Object.hasOwn(consumidoresDoAmbiente({ painelHabilitado: true, filas: { alertas: { add: async () => {} } } }), CONSUMIDOR_DATA));
+  assert.ok(!Object.hasOwn(consumidoresDoAmbiente({ painelHabilitado: false }), CONSUMIDOR_DATA));
+  assert.ok(Object.hasOwn(modelosPadrao, 'cancelamento_data_calculada'));
 });

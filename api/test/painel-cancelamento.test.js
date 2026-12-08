@@ -22,6 +22,7 @@ const EMAIL_B = 'empresa@exemplo.com.br';
 const NOME_COOKIE = '__Host-citmail_sessao';
 const COOKIE = /^__Host-citmail_sessao=([A-Za-z0-9_-]{43}); /;
 const TAG = { tag: '@CIT-88' };
+const TAG289 = { tag: '@CIT-289' };
 const COBRANCAS = 'GET /subscriptions/{id}/payments';
 const ASSINATURA = 'GET /subscriptions/{id}';
 const COMENTARIO = 'Comentario-ficticio-do-titular';
@@ -307,17 +308,6 @@ test('CIT-88 CA1: duas assinaturas de contas (hoje + 10 e hoje + 40) → a maior
   assert.deepEqual((await assinaturas()).map((a) => a.encerra_em).sort(), [dia(9), dia(39)]);
 });
 
-test('CIT-88 CA1: 1ª rodada que consome todo o prazo → 503 sem chamar GET /subscriptions/{id}, nada gravado', TAG, async () => {
-  await semearServicoA();
-  stub.definir(COBRANCAS, { atrasoMs: T_CURTO * 2 });
-  const { app } = appExtra({ painel: { cancelamentoTimeoutMs: T_CURTO } });
-  await erro(await solicitar(cookieA, { motivo: 'preco' }, { app }), 503, { erro: 'asaas_indisponivel' });
-  assert.equal(stub.chamadasDe(ASSINATURA).length, 0);
-  await nadaGravado();
-  await semTrava();
-  await esperar(T_CURTO * 2);
-});
-
 test('CIT-88 CA1: outro sem comentário ou só com espaços → 400 campos [comentario]; com comentário → 201, gravado aparado e fora de log, evento e auditoria', TAG, async () => {
   await semearServicoA();
   for (const corpo of [{ motivo: 'outro' }, { motivo: 'outro', comentario: '   ' }, { motivo: 'outro', comentario: '' }]) {
@@ -361,61 +351,6 @@ test('CIT-88 CA1: motivo fora do enum, comentário com 501 caracteres, com carac
   assert.equal((await solicitar(cookieA, { motivo: 'preco', comentario: 'a'.repeat(500) })).statusCode, 201);
 });
 
-for (const [rotulo, preparar] of [
-  ['500 em proximaCobranca', () => stub.definir(COBRANCAS, { status: 500 })],
-  ['404 em GET /subscriptions/{id}', () => stub.definir(ASSINATURA, { status: 404 })],
-  ['deleted: true em GET /subscriptions/{id}', () => stub.definir(ASSINATURA, {
-    status: 200, corpo: { id: 'sub_stub_dominios', status: 'ACTIVE', nextDueDate: '2027-01-10', deleted: true },
-  })],
-  ['status INACTIVE em GET /subscriptions/{id}', () => stub.definir(ASSINATURA, {
-    status: 200, corpo: { id: 'sub_stub_dominios', status: 'INACTIVE', nextDueDate: '2027-01-10' },
-  })],
-]) {
-  test(`CIT-88 CA1: ${rotulo} → 503 asaas_indisponivel, nada gravado, trava liberada`, TAG, async () => {
-    await semearServicoA();
-    preparar();
-    const desde = teste.captura.linhas().length;
-    await erro(await solicitar(cookieA, { motivo: 'preco' }), 503, { erro: 'asaas_indisponivel' });
-    await nadaGravado();
-    await semTrava();
-    const log = teste.captura.linhas().slice(desde).map((l) => JSON.stringify(l)).join('\n');
-    assert.ok(log.includes('"codigo":"asaas_indisponivel"'));
-    assert.ok(!log.includes('CORPO-DO-STUB'));
-  });
-}
-
-test('CIT-88 CA1: atraso maior que o prazo → 503 asaas_indisponivel, nada gravado', TAG, async () => {
-  await semearServicoA();
-  stub.definir(ASSINATURA, { atrasoMs: T_CURTO * 3 });
-  const { app } = appExtra({ painel: { cancelamentoTimeoutMs: T_CURTO } });
-  await erro(await solicitar(cookieA, { motivo: 'preco' }, { app }), 503, { erro: 'asaas_indisponivel' });
-  await nadaGravado();
-  await semTrava();
-  await esperar(T_CURTO * 3);
-});
-
-test('CIT-88 CA1: 9 assinaturas elegíveis → 503 sem chamada; app sem adaptador → 503', TAG, async () => {
-  for (let n = 0; n < 5; n++) {
-    await semearPedidoPainel(teste.pool, {
-      clienteId: contaA.clienteId,
-      assinaturas: [
-        { tipo: 'contas', asaasId: `sub_stub_c${n}` },
-        ...(n < 4 ? [{ tipo: 'dominios', asaasId: `sub_stub_d${n}` }] : []),
-      ],
-    });
-  }
-  assert.equal((await assinaturas()).length, 9);
-  await erro(await solicitar(cookieA, { motivo: 'preco' }), 503, { erro: 'asaas_indisponivel' });
-  assert.equal(stub.chamadas.length, 0);
-  await nadaGravado();
-  await semTrava();
-
-  const { app } = appExtra({ asaas: null });
-  await erro(await solicitar(cookieA, { motivo: 'preco' }, { app }), 503, { erro: 'asaas_indisponivel' });
-  assert.equal(stub.chamadas.length, 0);
-  await nadaGravado();
-});
-
 test('CIT-88 CA1: gerador que repete um protocolo existente → 503 cancelamento_indisponivel, nada gravado', TAG, async () => {
   await semearServicoA();
   const repetido = `CAN-${hojeCompacto}-AAAAAAAA`;
@@ -452,6 +387,187 @@ test('CIT-88 CA1: banco recusa assinatura em cancelamento_solicitado sem solicit
   assert.equal(await codigo(teste.pool.query(
     'UPDATE assinatura SET solicitacao_cancelamento_id = $2, encerra_em = current_date WHERE id = $1', [contas.id, deB.id],
   )), '23514', 'ativa não aponta para solicitação');
+});
+
+// ---------------------------------------------------------------------------
+// CIT-289 CA1: o registro não depende do Asaas (substitui os 503 `asaas_indisponivel` da CIT-88)
+// ---------------------------------------------------------------------------
+
+const PROTOCOLO_289 = /^CAN-\d{8}-[0-9A-HJKMNP-TV-Z]{8}$/;
+
+// 201 `{ protocolo, data_pendente: true }`; solicitação e assinaturas sem data; 1 auditoria; 1 evento com
+// `dataPendente: true` e sem `encerraEm`; trava liberada; nenhum 503.
+async function registradoSemData(resposta, { assinaturasEsperadas = 2 } = {}) {
+  assert.equal(resposta.statusCode, 201, resposta.body);
+  assert.equal(resposta.headers['cache-control'], 'no-store');
+  const corpo = resposta.json();
+  assert.match(corpo.protocolo, PROTOCOLO_289);
+  assert.deepStrictEqual(corpo, { protocolo: corpo.protocolo, data_pendente: true });
+  assert.ok(!Object.hasOwn(corpo, 'encerra_em'));
+  const [solicitacao, ...outras] = await solicitacoes();
+  assert.equal(outras.length, 0);
+  assert.equal(solicitacao.encerra_em, null);
+  assert.equal(solicitacao.estado, 'aberta');
+  assert.equal(solicitacao.protocolo, corpo.protocolo);
+  const todas = await assinaturas();
+  assert.equal(todas.length, assinaturasEsperadas);
+  for (const assinatura of todas) {
+    assert.equal(assinatura.estado, 'cancelamento_solicitado', assinatura.tipo);
+    assert.equal(assinatura.solicitacao_cancelamento_id, solicitacao.id, assinatura.tipo);
+    assert.equal(assinatura.encerra_em, null, assinatura.tipo);
+  }
+  assert.equal((await auditorias()).length, 1);
+  const [evento, ...maisEventos] = await eventos();
+  assert.equal(maisEventos.length, 0);
+  assert.equal(evento.payload.dataPendente, true);
+  assert.ok(!Object.hasOwn(evento.payload, 'encerraEm'));
+  assert.ok(!Object.hasOwn(evento.payload, 'dominiosEncerraEm'));
+  assert.equal(evento.payload.protocolo, corpo.protocolo);
+  await semTrava();
+  return { corpo, solicitacao };
+}
+
+test('CIT-289 CA1: app sem adaptador do Asaas → 201 data_pendente, registrado sem data, sem chamada ao Asaas', TAG289, async () => {
+  await semearServicoA();
+  const { app } = appExtra({ asaas: null });
+  await registradoSemData(await solicitar(cookieA, { motivo: 'preco' }, { app }));
+  assert.equal(stub.chamadas.length, 0);
+});
+
+test('CIT-289 CA1: sem adaptador e trava de cancelamento ocupada → 409 cancelamento_em_andamento, nada gravado', TAG289, async () => {
+  await semearServicoA();
+  await ctx.redis.set(chaveTrava(), 'token-alheio', 'PX', 30000);
+  const { app } = appExtra({ asaas: null });
+  await erro(await solicitar(cookieA, { motivo: 'preco' }, { app }), 409, { erro: 'cancelamento_em_andamento' });
+  await nadaGravado();
+  assert.equal(await ctx.redis.get(chaveTrava()), 'token-alheio');
+});
+
+for (const [rotulo, preparar] of [
+  ['500 em proximaCobranca', () => stub.definir(COBRANCAS, { status: 500 })],
+  ['404 em GET /subscriptions/{id}', () => stub.definir(ASSINATURA, { status: 404 })],
+  ['deleted: true em GET /subscriptions/{id}', () => stub.definir(ASSINATURA, {
+    status: 200, corpo: { id: 'sub_stub_dominios', status: 'ACTIVE', nextDueDate: '2027-01-10', deleted: true },
+  })],
+  ['status INACTIVE em GET /subscriptions/{id}', () => stub.definir(ASSINATURA, {
+    status: 200, corpo: { id: 'sub_stub_dominios', status: 'INACTIVE', nextDueDate: '2027-01-10' },
+  })],
+]) {
+  test(`CIT-289 CA1: ${rotulo} → 201 data_pendente, registrado sem data, trava liberada, log sem corpo do Asaas`, TAG289, async () => {
+    await semearServicoA();
+    preparar();
+    const desde = teste.captura.linhas().length;
+    await registradoSemData(await solicitar(cookieA, { motivo: 'preco' }));
+    const log = teste.captura.linhas().slice(desde).map((l) => JSON.stringify(l)).join('\n');
+    assert.ok(!log.includes('CORPO-DO-STUB'));
+    assert.ok(!log.includes('"codigo":"asaas_indisponivel"'), 'sem o 503 antigo');
+  });
+}
+
+test('CIT-289 CA1: Asaas que passa do prazo da 1ª rodada → 201 data_pendente, registrado sem data', TAG289, async () => {
+  await semearServicoA();
+  stub.definir(COBRANCAS, { atrasoMs: T_CURTO * 2 });
+  const { app } = appExtra({ painel: { cancelamentoTimeoutMs: T_CURTO } });
+  await registradoSemData(await solicitar(cookieA, { motivo: 'preco' }, { app }));
+  await esperar(T_CURTO * 2);
+});
+
+test('CIT-289 CA1: Asaas que passa do prazo da 2ª rodada → 201 data_pendente, registrado sem data', TAG289, async () => {
+  await semearServicoA();
+  stub.definir(ASSINATURA, { atrasoMs: T_CURTO * 3 });
+  const { app } = appExtra({ painel: { cancelamentoTimeoutMs: T_CURTO } });
+  await registradoSemData(await solicitar(cookieA, { motivo: 'preco' }, { app }));
+  await esperar(T_CURTO * 3);
+});
+
+test('CIT-289 CA1: adaptador que ignora o abort e volta depois do prazo → 201 data_pendente, sem a 2ª rodada', TAG289, async () => {
+  await semearServicoA();
+  let segunda = 0;
+  const asaas = {
+    async proximaCobranca() {
+      await esperar(T_CURTO + 50);
+      return [];
+    },
+    async consultarAssinatura() {
+      segunda += 1;
+      return { proximoVencimento: dia(30) };
+    },
+  };
+  const { app } = appExtra({ asaas, painel: { cancelamentoTimeoutMs: T_CURTO } });
+  await registradoSemData(await solicitar(cookieA, { motivo: 'preco' }, { app }));
+  assert.equal(segunda, 0);
+});
+
+test('CIT-289 CA1: 9 assinaturas elegíveis (acima do teto de 8) → 201 data_pendente, as 9 em cancelamento_solicitado sem data', TAG289, async () => {
+  for (let n = 0; n < 5; n++) {
+    await semearPedidoPainel(teste.pool, {
+      clienteId: contaA.clienteId,
+      assinaturas: [
+        { tipo: 'contas', asaasId: `sub_stub_c${n}` },
+        ...(n < 4 ? [{ tipo: 'dominios', asaasId: `sub_stub_d${n}` }] : []),
+      ],
+    });
+  }
+  assert.equal((await assinaturas()).length, 9);
+  await registradoSemData(await solicitar(cookieA, { motivo: 'preco' }), { assinaturasEsperadas: 9 });
+});
+
+test('CIT-289 CA1: nenhum POST devolve 503 asaas_indisponivel, com ou sem adaptador', TAG289, async () => {
+  await semearServicoA();
+  stub.definir(COBRANCAS, { status: 500 });
+  const resposta = await solicitar(cookieA, { motivo: 'preco' });
+  assert.notEqual(resposta.statusCode, 503, resposta.body);
+  assert.ok(!resposta.body.includes('asaas_indisponivel'));
+});
+
+// ---------------------------------------------------------------------------
+// CIT-289 CA4 (API): GET da solicitação aberta sem data
+// ---------------------------------------------------------------------------
+
+test('CIT-289 CA4: GET de aberta sem data → 200 com data_pendente: true e sem a chave encerra_em nem dominios_encerra_em; o 409 leva o mesmo corpo', TAG289, async () => {
+  await semearServicoA();
+  const { app } = appExtra({ asaas: null });
+  const { corpo } = await registradoSemData(await solicitar(cookieA, { motivo: 'preco' }, { app }));
+
+  const lida = await ler(cookieA);
+  assert.equal(lida.statusCode, 200, lida.body);
+  assert.equal(lida.headers['cache-control'], 'no-store');
+  const aberta = lida.json();
+  assert.ok(!Object.hasOwn(aberta, 'encerra_em'), 'sem encerra_em (nem null)');
+  assert.ok(!Object.hasOwn(aberta, 'dominios_encerra_em'), 'sem dominios_encerra_em (nem null)');
+  assert.deepStrictEqual(aberta, {
+    aberta: true, protocolo: corpo.protocolo, solicitado_em: aberta.solicitado_em, motivo: 'preco', data_pendente: true,
+  });
+  assert.match(aberta.solicitado_em, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+
+  const segundo = await solicitar(cookieA, { motivo: 'outro', comentario: COMENTARIO }, { app });
+  await erro(segundo, 409, { erro: 'cancelamento_ja_solicitado', ...aberta });
+  assert.equal((await solicitacoes()).length, 1);
+  assert.ok(!segundo.body.includes(COMENTARIO));
+});
+
+test('CIT-289 CA4: depois de gravar a data, o GET volta a trazer encerra_em e não traz data_pendente', TAG289, async () => {
+  await semearServicoA({ dominios: false });
+  const { app } = appExtra({ asaas: null });
+  await registradoSemData(await solicitar(cookieA, { motivo: 'preco' }, { app }), { assinaturasEsperadas: 1 });
+  await teste.pool.query("UPDATE solicitacao_cancelamento SET encerra_em = current_date + 9");
+  await teste.pool.query("UPDATE assinatura SET encerra_em = current_date + 9 WHERE estado = 'cancelamento_solicitado'");
+  const aberta = (await ler(cookieA)).json();
+  assert.equal(aberta.aberta, true);
+  assert.equal(aberta.encerra_em, dia(9));
+  assert.ok(!Object.hasOwn(aberta, 'data_pendente'));
+});
+
+test('CIT-289 CA6: com o Asaas ok e até 8 assinaturas o 201 segue com encerra_em e sem data_pendente', TAG289, async () => {
+  await semearServicoA();
+  const resposta = await solicitar(cookieA, { motivo: 'preco' });
+  assert.equal(resposta.statusCode, 201, resposta.body);
+  const corpo = resposta.json();
+  assert.deepStrictEqual(corpo, { protocolo: corpo.protocolo, encerra_em: dia(9), dominios_encerra_em: dia(349) });
+  assert.ok(!Object.hasOwn(corpo, 'data_pendente'));
+  const [evento] = await eventos();
+  assert.ok(!Object.hasOwn(evento.payload, 'dataPendente'));
+  assert.equal(evento.payload.encerraEm, dia(9));
 });
 
 // ---------------------------------------------------------------------------
@@ -557,28 +673,6 @@ test('CIT-88 CA2: corrida pelo índice (INSERT sem commit noutra conexão) → 4
   assert.equal((await solicitacoes()).length, 1);
   assert.equal((await eventos()).length, 0);
   for (const assinatura of await assinaturas()) assert.equal(assinatura.estado, 'ativa');
-  await semTrava();
-});
-
-test('CIT-88 CA1: 1ª rodada que termina depois do prazo → 503 sem a 2ª rodada (prazo_esgotado), nada gravado', TAG, async () => {
-  await semearServicoA();
-  let segunda = 0;
-  // Adaptador que ignora o abort: a 1ª rodada só volta depois do prazo, sem cobrança em aberto.
-  const asaas = {
-    async proximaCobranca() {
-      await esperar(T_CURTO + 50);
-      return [];
-    },
-    async consultarAssinatura() {
-      segunda += 1;
-      return { proximoVencimento: dia(30) };
-    },
-  };
-  const { app, captura } = appExtra({ asaas, painel: { cancelamentoTimeoutMs: T_CURTO } });
-  await erro(await solicitar(cookieA, { motivo: 'preco' }, { app }), 503, { erro: 'asaas_indisponivel' });
-  assert.equal(segunda, 0);
-  assert.ok(captura.linhas().some((l) => l.codigo === 'prazo_esgotado'));
-  await nadaGravado();
   await semTrava();
 });
 

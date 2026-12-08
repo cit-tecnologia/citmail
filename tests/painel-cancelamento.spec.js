@@ -1,7 +1,7 @@
 // @ts-check
 import { test, expect } from './fixtures.js';
 import {
-  BASE_API, CONTRA_SITE_PUBLICADO, CANCELAMENTO_CRIADO, CANCELAMENTO_ABERTO,
+  BASE_API, CONTRA_SITE_PUBLICADO, CANCELAMENTO_CRIADO, CANCELAMENTO_ABERTO, CANCELAMENTO_PENDENTE, CANCELAMENTO_ABERTO_PENDENTE,
   mockarPainel, chamadas, descartarPainel, abrirMenuSeMobile,
 } from './painel-mock.js';
 
@@ -537,6 +537,151 @@ test.describe('CIT-88 painel: Cancelamento', { tag: '@CIT-88' }, () => {
       await expect.poll(() => chamadas(estado, 'sessao')).toBeGreaterThanOrEqual(2);
       await page.waitForTimeout(400);
       expect(chamadas(estado, 'cancelamento')).toBe(0);
+      descartarPainel(erros);
+    });
+  });
+});
+
+// CIT-289: cancelamento registrado mesmo com o Asaas fora do ar; a data de encerramento chega depois, por e-mail. Mesmo mock
+// (GET e POST /api/painel/cancelamento por tests/painel-mock.js); o cálculo da data, o alerta e o e-mail são provados em
+// api/test/painel-cancelamento-data.test.js e email-cancelamento.test.js. Ver .omc/plans/CIT-289.md.
+const MSG_DATA_PENDENTE = 'Data de encerramento em cálculo. Você receberá a data por e-mail.';
+
+/** @param {import('@playwright/test').Page} page */
+async function conferirEmCalculo(page, protocolo = CANCELAMENTO_PENDENTE.protocolo) {
+  await expect(page.locator('#cancelamento-aberto')).toBeVisible();
+  await expect(page.locator('#cancelamento-protocolo')).toHaveText(protocolo);
+  await expect(page.locator('#cancelamento-data-pendente')).toBeVisible();
+  await expect(page.locator('#cancelamento-data-pendente')).toHaveText(MSG_DATA_PENDENTE);
+  await expect(page.locator('#cancelamento-encerra-texto')).toBeHidden();
+  await expect(page.locator('#cancelamento-form')).toBeHidden();
+  await expect(page.locator('#cancelamento-confirmacao')).toBeHidden();
+  await expect(page.locator('#cancelamento-indisponivel')).toBeHidden();
+}
+
+test.describe('CIT-289 painel: Cancelamento com a data em cálculo', { tag: '@CIT-289' }, () => {
+  test.use({ baseURL: BASE_API });
+  test.skip(CONTRA_SITE_PUBLICADO, 'modo API só existe em http://localhost:4200 (Vite local)');
+
+  test.describe('CA4 — estado "em cálculo"', () => {
+    test('CA4 GET de solicitação aberta sem data mostra o protocolo e "Data de encerramento em cálculo", sem o texto da data', async ({ page, erros }) => {
+      await abrirCancelamento(page, { corpoCancelamento: CANCELAMENTO_ABERTO_PENDENTE });
+      await conferirEmCalculo(page);
+      await expect(page.locator('#cancelamento-dominios')).toBeHidden();
+      descartarPainel(erros);
+    });
+
+    test('CA4 depois do POST com 201 data_pendente mostra o mesmo estado, com um só POST', async ({ page, erros }) => {
+      const estado = await abrirCancelamento(page, { corpoSolicitar: CANCELAMENTO_PENDENTE });
+      await ate2aEtapa(page, 'preco');
+      await page.locator('#cancelamento-confirmar').click();
+      await conferirEmCalculo(page);
+      await expect(page.locator('#cancelamento-aviso')).toBeHidden();
+      expect(chamadas(estado, 'cancelamento:post')).toBe(1);
+      descartarPainel(erros);
+    });
+
+    test('CA4 o 409 cancelamento_ja_solicitado sem data mostra o estado "em cálculo" com o protocolo recebido', async ({ page, erros }) => {
+      await abrirCancelamento(page, {
+        solicitarCancelamento: 409,
+        corpoSolicitar: { erro: 'cancelamento_ja_solicitado', ...CANCELAMENTO_ABERTO_PENDENTE, protocolo: 'CAN-20261130-JAEXISTE' },
+      });
+      await ate2aEtapa(page, 'preco');
+      await page.locator('#cancelamento-confirmar').click();
+      await conferirEmCalculo(page, 'CAN-20261130-JAEXISTE');
+      descartarPainel(erros);
+    });
+
+    test('CA4 reabrir com o GET já com data oculta o "em cálculo" e mostra o texto da data e a data', async ({ page, erros }) => {
+      const estado = await abrirCancelamento(page, { corpoCancelamento: CANCELAMENTO_ABERTO_PENDENTE });
+      await conferirEmCalculo(page);
+      estado.corpoCancelamento = CANCELAMENTO_ABERTO;
+      await pagehide(page);
+      await pageshow(page);
+      await expect(page.locator('#cancelamento-encerra-texto')).toBeVisible();
+      await expect(page.locator('#cancelamento-encerra-texto')).toContainText('seu serviço segue ativo até');
+      await expect(page.locator('#cancelamento-encerra-em')).toHaveText('09/12/2026');
+      await expect(page.locator('#cancelamento-data-pendente')).toBeHidden();
+      await expect(page.locator('#cancelamento-protocolo')).toHaveText(CANCELAMENTO_ABERTO.protocolo);
+      expect(chamadas(estado, 'cancelamento')).toBe(2);
+      descartarPainel(erros);
+    });
+
+    test('CA4 pagehide com o "em cálculo" apaga o protocolo e a frase da página guardada e restaura o texto da data', async ({ page, erros }) => {
+      await abrirCancelamento(page, { corpoCancelamento: CANCELAMENTO_ABERTO_PENDENTE });
+      await conferirEmCalculo(page);
+      await pagehide(page);
+      await expect(page.locator('#cancelamento-protocolo')).toHaveText('');
+      await expect(page.locator('#cancelamento-data-pendente')).toBeHidden();
+      await expect(page.locator('#cancelamento-data-pendente')).toHaveText('');
+      descartarPainel(erros);
+    });
+
+    test('CA4 GET aberta sem encerra_em e sem data_pendente cai na indisponibilidade, sem o "em cálculo"', async ({ page, erros }) => {
+      await abrirCancelamento(page, { corpoCancelamento: { aberta: true, protocolo: CANCELAMENTO_PENDENTE.protocolo } });
+      await expect(page.locator('#cancelamento-indisponivel')).toBeVisible();
+      await expect(page.locator('#cancelamento-data-pendente')).toBeHidden();
+      descartarPainel(erros);
+    });
+
+    test('CA4 a etapa 2 avisa que a data aparece depois da confirmação ou chega por e-mail', async ({ page, erros }) => {
+      await abrirCancelamento(page);
+      await ate2aEtapa(page, 'preco');
+      await expect(page.locator('#cancelamento-confirmacao')).toContainText('Seu serviço segue ativo até o fim do ciclo pago.');
+      await expect(page.locator('#cancelamento-confirmacao')).toContainText('A data de encerramento aparece depois da confirmação ou chega por e-mail.');
+      descartarPainel(erros);
+    });
+  });
+
+  test.describe('CA5 — mobile', () => {
+    for (const largura of [320, 375]) {
+      test(`CA5 a ${largura} px o estado "em cálculo" cabe sem rolagem lateral e a frase aparece inteira`, async ({ page, erros }) => {
+        await page.setViewportSize({ width: largura, height: 740 });
+        await abrirCancelamento(page, { corpoCancelamento: CANCELAMENTO_ABERTO_PENDENTE });
+        await expect(page.locator('#cancelamento-data-pendente')).toBeVisible();
+        expect(await semRolagem(page), 'sem rolagem horizontal').toBe(true);
+        const frase = await caixa(page, '#cancelamento-data-pendente');
+        expect(frase.x, 'frase dentro da tela (esquerda)').toBeGreaterThanOrEqual(0);
+        expect(frase.x + frase.width, 'frase dentro da tela (direita)').toBeLessThanOrEqual(largura);
+        const cortada = await page.locator('#cancelamento-data-pendente').evaluate(el => el.scrollWidth > el.clientWidth + 1);
+        expect(cortada, 'frase sem corte').toBe(false);
+        const protocolo = await caixa(page, '#cancelamento-protocolo');
+        expect(protocolo.x + protocolo.width, 'protocolo dentro da tela').toBeLessThanOrEqual(largura);
+        descartarPainel(erros);
+      });
+    }
+
+    test('CA5 a 375 px depois do POST com 201 data_pendente o estado cabe sem rolagem lateral', async ({ page, erros }) => {
+      await page.setViewportSize({ width: 375, height: 740 });
+      await abrirCancelamento(page, { corpoSolicitar: CANCELAMENTO_PENDENTE });
+      await ate2aEtapa(page, 'preco');
+      await page.locator('#cancelamento-confirmar').click();
+      await expect(page.locator('#cancelamento-data-pendente')).toBeVisible();
+      expect(await semRolagem(page), 'sem rolagem horizontal').toBe(true);
+      descartarPainel(erros);
+    });
+  });
+
+  test.describe('CA6 — caminho feliz mantido', () => {
+    test('CA6 201 com encerra_em segue mostrando o texto da data e oculta o "em cálculo"', async ({ page, erros }) => {
+      await abrirCancelamento(page);
+      await ate2aEtapa(page, 'preco');
+      await page.locator('#cancelamento-confirmar').click();
+      await expect(page.locator('#cancelamento-aberto')).toBeVisible();
+      await expect(page.locator('#cancelamento-encerra-texto')).toBeVisible();
+      await expect(page.locator('#cancelamento-encerra-em')).toHaveText('09/12/2026');
+      await expect(page.locator('#cancelamento-data-pendente')).toBeHidden();
+      descartarPainel(erros);
+    });
+
+    test('CA6 503 cancelamento_indisponivel no POST mostra o aviso com o mailto do suporte e mantém o formulário', async ({ page, erros }) => {
+      await abrirCancelamento(page, { solicitarCancelamento: 503 });
+      await ate2aEtapa(page, 'preco', 'Comentário');
+      await page.locator('#cancelamento-confirmar').click();
+      await expect(page.locator('#cancelamento-aviso-texto')).toHaveText(MSG_FALHA_SOLICITAR);
+      await expect(page.locator('#cancelamento-aviso-suporte')).toHaveAttribute('href', /^mailto:comercial@citmail\.com\.br/);
+      await expect(page.locator('#cancelamento-aberto')).toBeHidden();
+      await expect(page.locator('#cancelamento-data-pendente')).toBeHidden();
       descartarPainel(erros);
     });
   });

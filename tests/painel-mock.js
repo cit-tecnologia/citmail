@@ -55,7 +55,7 @@ const CORPO_ERRO = {
   dados: { 401: { erro: 'sem_sessao' }, 503: { erro: 'dados_indisponiveis' } },
   salvarDados: { 400: { erro: 'dados_invalidos', campos: ['telefone'] }, 401: { erro: 'sem_sessao' }, 403: { erro: 'origem_recusada' }, 409: { erro: 'cadastro_em_conferencia' }, 503: { erro: 'asaas_indisponivel' } },
   cancelamento: { 401: { erro: 'sem_sessao' }, 503: { erro: 'cancelamento_indisponivel' } },
-  solicitarCancelamento: { 400: { erro: 'dados_invalidos', campos: ['comentario'] }, 401: { erro: 'sem_sessao' }, 403: { erro: 'origem_recusada' }, 409: { erro: 'cancelamento_em_andamento' }, 503: { erro: 'asaas_indisponivel' } },
+  solicitarCancelamento: { 400: { erro: 'dados_invalidos', campos: ['comentario'] }, 401: { erro: 'sem_sessao' }, 403: { erro: 'origem_recusada' }, 409: { erro: 'cancelamento_em_andamento' }, 503: { erro: 'cancelamento_indisponivel' } },
   validar: { 400: { erro: 'requisicao_invalida' }, 403: { erro: 'origem_recusada' }, 410: { erro: 'link_invalido' }, 503: { erro: 'sessao_indisponivel' } },
   definir: { 400: { erro: 'senha_fora_da_politica' }, 403: { erro: 'origem_recusada' }, 410: { erro: 'link_invalido' }, 503: { erro: 'sessao_indisponivel' } },
 };
@@ -90,6 +90,12 @@ export const CANCELAMENTO_CRIADO = { protocolo: 'CAN-20261201-ABCD1234', encerra
 
 /** CIT-88: corpo de GET /cancelamento e do 409 cancelamento_ja_solicitado (solicitação aberta). */
 export const CANCELAMENTO_ABERTO = { aberta: true, ...CANCELAMENTO_CRIADO, solicitado_em: '2026-12-01T13:00:00.000Z', motivo: 'preco' };
+
+/** CIT-289: corpo do 201 de POST /cancelamento registrado sem data (Asaas fora do ar): só protocolo e `data_pendente`. */
+export const CANCELAMENTO_PENDENTE = { protocolo: 'CAN-20261201-PEND1234', data_pendente: true };
+
+/** CIT-289: corpo de GET /cancelamento e do 409 cancelamento_ja_solicitado com a data ainda em cálculo (sem `encerra_em`). */
+export const CANCELAMENTO_ABERTO_PENDENTE = { aberta: true, ...CANCELAMENTO_PENDENTE, solicitado_em: '2026-12-01T13:00:00.000Z', motivo: 'preco' };
 
 /**
  * @param {any} route @param {number|'abort'} status @param {any} [corpo]
