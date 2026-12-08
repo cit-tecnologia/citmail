@@ -2,7 +2,7 @@
 // Asaas (`tipo: 'webhook'`, CIT-64), e-mail parado (`tipo: 'email_parado'`, CIT-65) e
 // tarefa de domínio (`tipo: 'dominio'`, CIT-77) e cancelamento solicitado (`tipo:
 // 'cancelamento'`, CIT-88) e alteração da quantidade de contas da assinatura (`tipo: 'assinatura'`,
-// CIT-83). O texto leva só ids e códigos, nunca dado pessoal (nem o nome do
+// CIT-83) e cancelamento sem data de encerramento (`tipo: 'cancelamento_sem_data'`, CIT-289). O texto leva só ids e códigos, nunca dado pessoal (nem o nome do
 // domínio: o detalhe é pela CLI `npm run dominio`; nem o motivo ou o comentário do cancelamento).
 // O token vai na URL: nunca entra em log nem no erro lançado (erro novo, sem `cause`,
 // porque a `cause` do `fetch` pode repetir a URL).
@@ -54,7 +54,7 @@ function codigoAssinaturaSeguro(codigo) {
   return CODIGOS_ASSINATURA.has(codigo) ? codigo : '-'
 }
 
-// Seis formatos: `{ jobId, job, pedidoId }` (job esgotado),
+// Sete formatos: `{ jobId, job, pedidoId }` (job esgotado),
 // `{ tipo: 'webhook', codigo, brutoId, pedidoId }` (webhook do Asaas),
 // `{ tipo: 'email_parado', envioId }` (e-mail pendente há mais de `EMAIL_PARADO_HORAS`),
 // `{ tipo: 'dominio', codigo, tarefaId, pedidoId }` (tarefa de registro ou renovação) e
@@ -62,6 +62,12 @@ function codigoAssinaturaSeguro(codigo) {
 // solicitado pelo titular; `encerraEm` `pendente` quando registrado sem data, CIT-289) e `{ tipo: 'assinatura', codigo, alteracaoId, assinaturaId }` (alteração
 // da quantidade de contas pendente ou falha, CIT-83), com os ids validados.
 export function montarTextoAlerta(dados = {}) {
+  // `{ tipo: 'cancelamento_sem_data', codigo, solicitacaoId, contaId, protocolo }` (CIT-289).
+  if (dados.tipo === 'cancelamento_sem_data') {
+    return `Cancelamento sem data de encerramento: protocolo=${protocoloSeguro(dados.protocolo)} ` +
+      `solicitacao=${pedidoSeguro(dados.solicitacaoId)} conta=${pedidoSeguro(dados.contaId)} ` +
+      `codigo=${codigoSeguro(dados.codigo)}`
+  }
   if (dados.tipo === 'assinatura') {
     return `Assinatura: codigo=${codigoAssinaturaSeguro(dados.codigo)} alteracao=${pedidoSeguro(dados.alteracaoId)} ` +
       `assinatura=${pedidoSeguro(dados.assinaturaId)}`
@@ -88,6 +94,15 @@ export function montarTextoAlerta(dados = {}) {
 
 // Campos do log sem Telegram, com os mesmos ids validados do texto.
 function camposDoLog(dados) {
+  if (dados.tipo === 'cancelamento_sem_data') {
+    return {
+      tipo: 'cancelamento_sem_data',
+      codigo: codigoSeguro(dados.codigo),
+      protocolo: protocoloSeguro(dados.protocolo),
+      solicitacao: pedidoSeguro(dados.solicitacaoId),
+      conta: pedidoSeguro(dados.contaId)
+    }
+  }
   if (dados.tipo === 'assinatura') {
     return {
       tipo: 'assinatura',
@@ -128,7 +143,7 @@ function camposDoLog(dados) {
 }
 
 /**
- * Devolve `enviarAlerta(dados)`, com `dados` num dos seis formatos de `montarTextoAlerta`.
+ * Devolve `enviarAlerta(dados)`, com `dados` num dos sete formatos de `montarTextoAlerta`.
  * Sem token ou chat id (só fora de produção; o worker exige os dois em produção), o
  * alerta sai só no log.
  * Erro de rede ou status não 2xx: `warn` só com o nome do erro ou o status e lança

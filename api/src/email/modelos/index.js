@@ -7,7 +7,7 @@
 // roda depois do registro do envio. `html` devolve o resultado do
 // tagged template `html` (escape automático); `assunto` e `texto` passam por `limparLinha`.
 // O nome do modelo é a chave do registro (sem hífen; mesmo formato do CHECK da tabela).
-import { cancelamentoSolicitado } from './cancelamento.js'
+import { cancelamentoDataCalculada, cancelamentoSolicitado } from './cancelamento.js'
 import { compraConfirmada } from './compra-confirmada.js'
 import { senhaPrimeiroAcesso, senhaRedefinicao } from './senha.js'
 import { testeExemplo } from './teste-exemplo.js'
@@ -16,14 +16,15 @@ const NOME_MODELO = /^[a-z][a-z0-9_]{0,47}$/
 
 /**
  * Modelos de produção: `compra_confirmada` (CIT-66), os links de senha
- * `senha_primeiro_acesso` e `senha_redefinicao` (CIT-72) e `cancelamento_solicitado`
- * (CIT-89). Credenciais chegam com a #102.
+ * `senha_primeiro_acesso` e `senha_redefinicao` (CIT-72), `cancelamento_solicitado`
+ * (CIT-89) e `cancelamento_data_calculada` (CIT-289). Credenciais chegam com a #102.
  */
 export const modelosPadrao = Object.freeze({
   compra_confirmada: compraConfirmada,
   senha_primeiro_acesso: senhaPrimeiroAcesso,
   senha_redefinicao: senhaRedefinicao,
-  cancelamento_solicitado: cancelamentoSolicitado
+  cancelamento_solicitado: cancelamentoSolicitado,
+  cancelamento_data_calculada: cancelamentoDataCalculada
 })
 
 /** Modelos fora de produção: os de produção e o `teste_exemplo` (como o `jobExemplo`). */

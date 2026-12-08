@@ -5,7 +5,8 @@
 // domínio (CIT-77), em todos os ambientes; com `PAINEL_HABILITADO`, o consumidor do primeiro
 // acesso e o job do "esqueci a senha" (CIT-71), o consumidor do e-mail do link (CIT-72) e o
 // do alerta de cancelamento (CIT-88); com o adaptador do Asaas, a varredura de reconciliação das
-// alterações de assinatura pendentes (CIT-83).
+// alterações de assinatura pendentes (CIT-83); com `PAINEL_HABILITADO`, a varredura da data dos
+// cancelamentos registrados sem data (CIT-289: cálculo só com o adaptador, alerta sempre).
 // Sem CORS; o token do Telegram só existe aqui (menor privilégio).
 import { carregarConfigWorker } from './config.js'
 import { criarLogger } from './log.js'
@@ -26,6 +27,7 @@ import { iniciarTarefasDominio } from './dominios/laco.js'
 import { criarHandlersSenha } from './senhas/job-esqueci.js'
 import { criarTrava } from './painel/trava.js'
 import { iniciarReconciliacaoAssinaturas } from './assinaturas/reconciliacao.js'
+import { iniciarCalculoDatasCancelamento } from './painel/data-cancelamento.js'
 
 let config
 try {
@@ -133,9 +135,21 @@ const reconciliacaoAssinaturas = asaas
   })
   : null
 if (!reconciliacaoAssinaturas) log.warn('reconciliação de assinaturas sem adaptador do asaas: desligada')
+// Data dos cancelamentos registrados sem data (CIT-289): mesma trava `cancelamento` do POST; sem
+// adaptador, só o alerta da equipe (código `sem_adaptador`).
+const datasCancelamento = config.painelHabilitado
+  ? iniciarCalculoDatasCancelamento({
+    pool,
+    asaas: asaas ?? null,
+    trava: criarTrava({ redis: conexaoProdutor, prefixo: config.filaPrefixo }),
+    filas: filasPublicador,
+    log
+  })
+  : null
+if (datasCancelamento && !asaas) log.warn('data do cancelamento sem adaptador do asaas: só o alerta')
 
-// Ordem: o publicador, os enfileiradores (webhook e e-mail), o laço das tarefas de domínio e a
-// reconciliação de assinaturas param de criar jobs; `workers.close()` espera o job ativo terminar
+// Ordem: o publicador, os enfileiradores (webhook e e-mail), o laço das tarefas de domínio, a
+// reconciliação de assinaturas e a varredura da data do cancelamento param de criar jobs; `workers.close()` espera o job ativo terminar
 // e os alertas em curso serem enfileirados; depois filas, pool e conexões. Um segundo
 // sinal durante o encerramento é ignorado (a unidade systemd mata o processo após
 // `TimeoutStopSec`).
@@ -152,6 +166,7 @@ for (const sinal of ['SIGTERM', 'SIGINT']) {
       await enfileiradorEmail.close()
       await tarefasDominio.close()
       await reconciliacaoAssinaturas?.close()
+      await datasCancelamento?.close()
       await workers.close()
       await filas.close()
       // Com o Redis fora, o `close()` das filas do produtor pode falhar: a conexão
