@@ -7,11 +7,13 @@ import { criarLogger } from '../src/log.js';
 import {
   consumidoresDoAmbiente, consumidoresPadrao, criarHandlersDeConsumidores, processarEvento,
 } from '../src/eventos/consumidores.js';
+import { montarTextoAlerta } from '../src/alertas/telegram.js';
 import { criarAlertaCancelamento } from '../src/painel/consumidor-alerta-cancelamento.js';
 import { criarCapturaDeLog, criarFilasTeste, semearContaPainel } from './auxiliares.js';
 import { criarBancoWebhook } from './webhook-fixtures.js';
 
 const TAG = { tag: '@CIT-88' };
+const TAG289 = { tag: '@CIT-289' };
 const EMAIL = 'titular@exemplo.com.br';
 const COMENTARIO = 'Comentario-ficticio-do-titular';
 const PROTOCOLO = 'CAN-20261201-7K3M9QX2';
@@ -40,12 +42,12 @@ beforeEach(async () => {
 });
 
 // Conta com uma solicitação aberta (com comentário, que nunca pode sair no alerta).
-async function semearSolicitacao() {
+async function semearSolicitacao({ semData = false } = {}) {
   const { contaId, clienteId } = await semearContaPainel(banco.admin, { email: EMAIL });
   const { rows: [{ id }] } = await banco.admin.query(
     `INSERT INTO solicitacao_cancelamento (conta_titular_id, cliente_id, protocolo, motivo, comentario, encerra_em)
-     VALUES ($1, $2, $3, 'outro', $4, '2026-12-10') RETURNING id`,
-    [contaId, clienteId, PROTOCOLO, COMENTARIO],
+     VALUES ($1, $2, $3, 'outro', $4, $5::date) RETURNING id`,
+    [contaId, clienteId, PROTOCOLO, COMENTARIO, semData ? null : '2026-12-10'],
   );
   return { contaId, solicitacaoId: id };
 }
@@ -148,4 +150,80 @@ test('CIT-88 CA3: consumidoresDoAmbiente registra alerta_cancelamento só com a 
   assert.equal(typeof criarHandlersDeConsumidores({ pool: banco.app, consumidores: comFilas }).alerta_cancelamento, 'function');
   assert.ok(!Object.hasOwn(consumidoresDoAmbiente({ painelHabilitado: true }), 'alerta_cancelamento'));
   assert.equal(consumidoresDoAmbiente({ painelHabilitado: false, filas }), consumidoresPadrao);
+});
+
+// ---------------------------------------------------------------------------
+// CIT-289 CA8: registro sem data (`dataPendente: true`)
+// ---------------------------------------------------------------------------
+
+const payloadSemData = ({ contaId, solicitacaoId }) => ({
+  contaId, solicitacaoId, assinaturaIds: [randomUUID()], protocolo: PROTOCOLO, dataPendente: true,
+});
+
+test('CIT-289 CA8: evento com dataPendente: true → 1 job cancelamento com encerra=pendente, sem dado pessoal', TAG289, async () => {
+  const semeado = await semearSolicitacao({ semData: true });
+  const eventoId = await gravarEvento({ contaId: semeado.contaId, payload: payloadSemData(semeado) });
+
+  await consumir(eventoId);
+
+  const jobs = await jobsDeAlerta();
+  assert.equal(jobs.length, 1);
+  assert.equal(jobs[0].id, `alerta-cancelamento-${semeado.solicitacaoId}`);
+  assert.equal(jobs[0].name, 'cancelamento');
+  assert.equal(jobs[0].data.tipo, 'cancelamento');
+  assert.equal(jobs[0].data.solicitacaoId, semeado.solicitacaoId);
+  assert.equal(jobs[0].data.protocolo, PROTOCOLO);
+  const texto = montarTextoAlerta(jobs[0].data);
+  assert.ok(texto.includes('encerra=pendente'), texto);
+  assert.ok(texto.includes(`protocolo=${PROTOCOLO}`), texto);
+  assert.equal(await marcas(), 1);
+  const tudo = JSON.stringify(jobs[0].data) + texto + captura.texto();
+  for (const proibido of [COMENTARIO, EMAIL, 'outro', 'Titular']) assert.ok(!tudo.includes(proibido), proibido);
+});
+
+test('CIT-289 CA8: o mesmo evento processado depois de o worker gravar a data → ainda 1 job, com encerra=pendente', TAG289, async () => {
+  const semeado = await semearSolicitacao({ semData: true });
+  const eventoId = await gravarEvento({ contaId: semeado.contaId, payload: payloadSemData(semeado) });
+  await banco.admin.query("UPDATE solicitacao_cancelamento SET encerra_em = '2026-12-10' WHERE id = $1", [semeado.solicitacaoId]);
+
+  await consumir(eventoId);
+
+  const jobs = await jobsDeAlerta();
+  assert.equal(jobs.length, 1);
+  assert.ok(montarTextoAlerta(jobs[0].data).includes('encerra=pendente'));
+  assert.equal(await marcas(), 1);
+});
+
+test('CIT-289 CA8: reprocessar o evento sem data não duplica o job', TAG289, async () => {
+  const semeado = await semearSolicitacao({ semData: true });
+  const eventoId = await gravarEvento({ contaId: semeado.contaId, payload: payloadSemData(semeado) });
+  await consumir(eventoId);
+  await consumir(eventoId);
+  assert.equal((await jobsDeAlerta()).length, 1);
+});
+
+test('CIT-289 CA8: sem encerraEm e sem dataPendente → UnrecoverableError, sem marca nem job', TAG289, async () => {
+  const semeado = await semearSolicitacao({ semData: true });
+  const { encerraEm: _, ...base } = payloadDe(semeado);
+  const eventoId = await gravarEvento({ contaId: semeado.contaId, payload: base });
+  await assert.rejects(consumir(eventoId), { name: 'UnrecoverableError' });
+  assert.equal(await marcas(), 0);
+  assert.equal((await jobsDeAlerta()).length, 0);
+});
+
+test('CIT-289 CA8: dataPendente com id, conta ou protocolo divergentes → UnrecoverableError, sem marca nem job', TAG289, async () => {
+  const semeado = await semearSolicitacao({ semData: true });
+  const outraConta = (await semearContaPainel(banco.admin, { email: 'outra@exemplo.com.br' })).contaId;
+  const base = payloadSemData(semeado);
+  const casos = [
+    ['solicitação inexistente', { contaId: semeado.contaId, payload: { ...base, solicitacaoId: randomUUID() } }],
+    ['protocolo divergente', { contaId: semeado.contaId, payload: { ...base, protocolo: 'CAN-20261201-ZZZZZZZZ' } }],
+    ['solicitação de outra conta', { contaId: outraConta, payload: { ...base, contaId: outraConta } }],
+    ['protocolo fora do formato', { contaId: semeado.contaId, payload: { ...base, protocolo: 'CAN-1' } }],
+  ];
+  for (const [caso, dados] of casos) {
+    await assert.rejects(consumir(await gravarEvento(dados)), { name: 'UnrecoverableError' }, caso);
+  }
+  assert.equal(await marcas(), 0);
+  assert.equal((await jobsDeAlerta()).length, 0);
 });

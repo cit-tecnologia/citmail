@@ -6,5 +6,5 @@
 export const NOMES_EVENTOS = Object.freeze([
   'pedido_pago', 'dominio_pago', 'dominio_registrado', 'conta_titular_criada', 'cobranca_vencida', 'cobranca_paga',
   'definicao_senha_solicitada', 'conta_ativada', 'dominio_verificado', 'conta_suspensa', 'conta_reativada',
-  'cancelamento_solicitado', 'assinatura_cancelada'
+  'cancelamento_solicitado', 'assinatura_cancelada', 'cancelamento_data_calculada'
 ])

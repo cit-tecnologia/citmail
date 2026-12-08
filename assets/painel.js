@@ -750,6 +750,9 @@ function limparCancelamentoAberto() {
     document.getElementById(id).textContent = '';
   });
   document.getElementById('cancelamento-dominios').hidden = true;
+  document.getElementById('cancelamento-data-pendente').textContent = '';
+  document.getElementById('cancelamento-data-pendente').hidden = true;
+  document.getElementById('cancelamento-encerra-texto').hidden = false;
   document.getElementById('cancelamento-aberto').hidden = true;
 }
 
@@ -767,13 +770,21 @@ function limparCancelamento() {
   document.getElementById('cancelamento-conteudo').hidden = true;
 }
 
-// { protocolo, encerra_em, dominios_encerra_em? } do GET, do 201 ou do 409; fora do formato → false (nada pintado).
+// { protocolo, encerra_em, dominios_encerra_em? } ou { protocolo, data_pendente: true } (data em cálculo) do GET, do 201
+// ou do 409; fora do formato → false (nada pintado).
 function pintarCancelamentoAberto(d) {
   const encerra = d && typeof d === 'object' ? formatarData(d.encerra_em) : null;
-  if (!encerra || typeof d.protocolo !== 'string' || d.protocolo === '') return false;
+  const pendente = !encerra && d?.data_pendente === true;
+  if ((!encerra && !pendente) || typeof d.protocolo !== 'string' || d.protocolo === '') return false;
   limparCancelamento();
   document.getElementById('cancelamento-protocolo').textContent = d.protocolo;
-  document.getElementById('cancelamento-encerra-em').textContent = encerra;
+  if (pendente) {
+    document.getElementById('cancelamento-encerra-texto').hidden = true;
+    definirTexto('cancelamento-data-pendente', 'Data de encerramento em cálculo. Você receberá a data por e-mail.');
+    document.getElementById('cancelamento-data-pendente').hidden = false;
+  } else {
+    document.getElementById('cancelamento-encerra-em').textContent = encerra;
+  }
   const dominios = formatarData(d.dominios_encerra_em);
   definirTexto('cancelamento-dominios', dominios ? `Domínios: ativos até ${dominios}` : '');
   document.getElementById('cancelamento-aviso').hidden = true;

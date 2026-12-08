@@ -5,8 +5,9 @@
 
 /**
  * `consultar(id, { signal })` é a chamada do adaptador (null sem adaptador). Devolve
- * `{ resultados }` (na ordem de `ids`) ou `{ codigo }` (`sem_adaptador`,
- * `excesso_assinaturas`, o `tipo` do `ErroAsaas` ou o nome do erro).
+ * `{ resultados }` (na ordem de `ids`) ou `{ codigo, status? }` (`sem_adaptador`,
+ * `excesso_assinaturas`, o `tipo` do `ErroAsaas` ou o nome do erro; `status` HTTP do `ErroAsaas`,
+ * quando houver, para a classificação da varredura da data do cancelamento, CIT-289).
  */
 export async function consultarEmParalelo({ ids, consultar, teto, timeoutMs }) {
   if (ids.length > teto) return { codigo: 'excesso_assinaturas' }
@@ -23,7 +24,8 @@ export async function consultarEmParalelo({ ids, consultar, teto, timeoutMs }) {
     ))
     return { resultados }
   } catch (erro) {
-    return { codigo: erro?.tipo ?? erro?.name ?? 'desconhecido' }
+    const status = erro?.status
+    return { codigo: erro?.tipo ?? erro?.name ?? 'desconhecido', ...(Number.isInteger(status) ? { status } : {}) }
   } finally {
     clearTimeout(prazo)
   }
