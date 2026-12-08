@@ -413,3 +413,32 @@ test('CA2k: registrarEvento recusa um Pool no lugar do cliente da transação', 
   await assert.rejects(registrarEvento(banco.pool, dadosValidos()), TypeError);
   assert.equal(await contarEventos(banco.pool), 0);
 });
+
+test('CIT-290 CA8: registrarEvento grava assinatura_cancelada com agregado assinatura, payload de 8 chaves e versão 1', { tag: '@CIT-290' }, async (t) => {
+  const banco = await criarBancoMigrado();
+  t.after(banco.fechar);
+
+  const assinaturaId = randomUUID();
+  const payload = {
+    assinaturaId,
+    pedidoId: randomUUID(),
+    contaId: randomUUID(),
+    solicitacaoId: randomUUID(),
+    tipo: 'contas',
+    encerraEm: '2026-12-10',
+    canceladaEm: '2026-12-11T12:00:00.000Z',
+    houveReembolso: false,
+  };
+  const resultado = await emTransacao(banco.pool, (cliente) => registrarEvento(cliente, dadosValidos({
+    nome: 'assinatura_cancelada',
+    agregado: { tipo: 'assinatura', id: assinaturaId },
+    chaveIdempotencia: `assinatura_cancelada-${assinaturaId}`,
+    payload,
+  })));
+  assert.equal(resultado.criado, true);
+  const { rows } = await banco.pool.query('SELECT * FROM evento WHERE id = $1', [resultado.id]);
+  assert.equal(rows[0].nome, 'assinatura_cancelada');
+  assert.equal(rows[0].versao, 1);
+  assert.equal(rows[0].agregado_tipo, 'assinatura');
+  assert.deepStrictEqual(rows[0].payload, payload);
+});

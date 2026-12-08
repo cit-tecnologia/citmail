@@ -568,3 +568,73 @@ test('CIT-83: alerta da assinatura que esgota loga "alerta falhou" com o alterac
   assert.equal(linha.alteracaoId, UUID_FICTICIO);
   assert.equal(linha.jobId, undefined);
 });
+
+// CIT-290: alertas `cancelamento_efetivacao` (efetivação do cancelamento não concluída) e
+// `cancelamento_pendencia_financeira` (dívida ou cobrança paga após o encerramento), só com ids, protocolo e código.
+const UUID_SOLICITACAO_290 = '00000000-0000-4000-8000-000000000290';
+const TAG_290 = { tag: '@CIT-290' };
+
+test('CIT-290: montarTextoAlerta da efetivação é exato; protocolo, ids, código e falhas fora do formato viram -', TAG_290, () => {
+  assert.equal(
+    montarTextoAlerta({
+      tipo: 'cancelamento_efetivacao', codigo: 'http_5xx', solicitacaoId: UUID_SOLICITACAO_290, contaId: UUID_CONTA,
+      protocolo: PROTOCOLO_FICTICIO, falhas: 3,
+    }),
+    `Cancelamento não efetivado: protocolo=${PROTOCOLO_FICTICIO} solicitacao=${UUID_SOLICITACAO_290} conta=${UUID_CONTA} codigo=http_5xx falhas=3`,
+  );
+  const hostil = montarTextoAlerta({
+    tipo: 'cancelamento_efetivacao', codigo: 'Fulano@exemplo.test', solicitacaoId: 'x', contaId: 'fulano@exemplo.test',
+    protocolo: 'texto livre', falhas: 'muitas',
+  });
+  assert.equal(hostil, 'Cancelamento não efetivado: protocolo=- solicitacao=- conta=- codigo=- falhas=-');
+  assert.ok(!hostil.includes('exemplo.test'));
+});
+
+test('CIT-290: montarTextoAlerta da pendência financeira leva só o código e os ids validados', TAG_290, () => {
+  const texto = montarTextoAlerta({
+    tipo: 'cancelamento_pendencia_financeira', codigo: 'divida_em_aberto', assinaturaId: UUID_ASSINATURA,
+    solicitacaoId: UUID_SOLICITACAO_290, protocolo: PROTOCOLO_FICTICIO,
+  });
+  assert.match(texto, /divida_em_aberto/);
+  assert.ok(texto.includes(UUID_ASSINATURA));
+  const hostil = montarTextoAlerta({
+    tipo: 'cancelamento_pendencia_financeira', codigo: 'Fulano@exemplo.test', assinaturaId: 'fulano@exemplo.test',
+    solicitacaoId: 'x', protocolo: 'texto livre',
+  });
+  assert.ok(!hostil.includes('exemplo.test'));
+  assert.ok(!hostil.includes('texto livre'));
+});
+
+test('CIT-290: sem token/chatId, o alerta da efetivação só loga os campos validados', TAG_290, async () => {
+  const captura = criarCapturaDeLog();
+  const log = criarLogger({ level: 'info', stream: captura.stream });
+  const fetchFalso = criarFetchFalso(async () => ({ ok: true, status: 200 }));
+  const enviarAlerta = criarEnvioTelegram({ token: undefined, chatId: undefined, fetch: fetchFalso, log });
+  await enviarAlerta({
+    tipo: 'cancelamento_efetivacao', codigo: 'http_5xx', solicitacaoId: UUID_SOLICITACAO_290, contaId: UUID_CONTA,
+    protocolo: 'texto livre', falhas: 3,
+  });
+  assert.equal(fetchFalso.chamadas.length, 0);
+  const linha = captura.linhas().find((l) => l.msg === 'alerta sem telegram');
+  assert.equal(linha.tipo, 'cancelamento_efetivacao');
+  assert.equal(linha.codigo, 'http_5xx');
+  assert.ok(!captura.texto().includes('texto livre'));
+});
+
+for (const [tipo, campo, esperado] of [
+  ['cancelamento_efetivacao', 'solicitacaoId', 'solicitacaoId'],
+  ['cancelamento_pendencia_financeira', 'assinaturaId', 'assinaturaId'],
+]) {
+  test(`CIT-290: alerta ${tipo} que esgota loga "alerta falhou" com ${esperado} (UUID) e sem jobId`, TAG_290, async (t) => {
+    const { filas, captura, criarWorkers, fechar } = criarFilasTeste({ alertaTentativas: 1, alertaBackoffMs: 20 });
+    t.after(fechar);
+    criarWorkers({ enviarAlerta: async () => { throw new Error('telegram fora do ar'); } });
+
+    await filas.alertas.add(tipo, { tipo, codigo: 'http_5xx', [campo]: UUID_FICTICIO }, { jobId: `alerta-${tipo}-falha` });
+    await aguardarCondicao(() => captura.linhas().some((l) => l.msg === 'alerta falhou'));
+
+    const linha = captura.linhas().find((l) => l.msg === 'alerta falhou');
+    assert.equal(linha[esperado], UUID_FICTICIO);
+    assert.equal(linha.jobId, undefined);
+  });
+}

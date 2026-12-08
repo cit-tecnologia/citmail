@@ -860,3 +860,39 @@ test('CIT-88 CA6: a conta B não vê nem cancela as assinaturas da conta A', TAG
   assert.equal(stub.chamadas.length, 0);
   assert.equal((await solicitacoes()).length, 1);
 });
+
+// ---------------------------------------------------------------------------
+// CIT-290 CA10: painel depois da efetivação automática (estados gravados pela varredura)
+// ---------------------------------------------------------------------------
+
+const TAG290 = { tag: '@CIT-290' };
+
+test('CIT-290 CA10: no dia coberto (Asaas já encerrado, assinatura ainda cancelamento_solicitado) o GET segue aberta: true com a data', TAG290, async () => {
+  await semearServicoA({ dominios: false });
+  assert.equal((await solicitar(cookieA, { motivo: 'preco' })).statusCode, 201);
+  await teste.pool.query(
+    "UPDATE assinatura SET asaas_encerrada_em = now(), asaas_encerramento = 'data_fim' WHERE estado = 'cancelamento_solicitado'",
+  );
+  const aberta = (await ler(cookieA)).json();
+  assert.equal(aberta.aberta, true);
+  assert.equal(aberta.encerra_em, dia(9));
+});
+
+test('CIT-290 CA10: depois de efetivar (assinatura cancelada, pedido cancelado, solicitação efetivada) → GET { aberta: false } e POST 409 sem_servico_ativo', TAG290, async () => {
+  await semearServicoA({ dominios: false });
+  assert.equal((await solicitar(cookieA, { motivo: 'preco' })).statusCode, 201);
+  await teste.pool.query("UPDATE assinatura SET estado = 'cancelada', asaas_encerrada_em = now(), asaas_encerramento = 'data_fim'");
+  await teste.pool.query("UPDATE pedido SET estado = 'cancelado'");
+  await teste.pool.query("UPDATE solicitacao_cancelamento SET estado = 'efetivada', efetivada_em = now()");
+  const lida = await ler(cookieA);
+  assert.equal(lida.statusCode, 200, lida.body);
+  assert.deepStrictEqual(lida.json(), { aberta: false });
+  await erro(await solicitar(cookieA, { motivo: 'preco' }), 409, { erro: 'sem_servico_ativo' });
+});
+
+test('CIT-290 CA10: contas efetivadas e domínios ainda pendentes → o GET segue aberta: true', TAG290, async () => {
+  await semearServicoA();
+  assert.equal((await solicitar(cookieA, { motivo: 'preco' })).statusCode, 201);
+  await teste.pool.query("UPDATE assinatura SET estado = 'cancelada' WHERE tipo = 'contas'");
+  assert.equal((await ler(cookieA)).json().aberta, true);
+});
