@@ -5,7 +5,7 @@
 // necessário). Assinaturas e domínios vêm em subselects `json_agg` por pedido, sem `JOIN`
 // (os itens não se duplicam); toda assinatura lida tem `cliente_id = $1`. CIT-83: `quantidades`
 // (`{ tipo: quantidade }` de `assinatura_quantidade` da assinatura `contas`, ou null sem linha). CIT-290:
-// `estado` e `asaas_encerramento` de cada assinatura (404 tolerado na removida pelo plano B).
+// `asaas_encerramento` de cada assinatura (404 tolerado na removida pelo plano B).
 import { ESTADOS_PAGOS } from '../pedidos/estados.js'
 
 const ESTADOS = [...ESTADOS_PAGOS]
@@ -14,7 +14,7 @@ export async function listarPedidosDoResumo(executor, clienteId) {
   const resultado = await executor.query(
     `SELECT p.estado, p.itens, p.fatura_retida,
             COALESCE((SELECT json_agg(json_build_object('tipo', a.tipo, 'asaas_assinatura_id', a.asaas_assinatura_id,
-                                                        'url_primeira_fatura', a.url_primeira_fatura, 'estado', a.estado,
+                                                        'url_primeira_fatura', a.url_primeira_fatura,
                                                         'asaas_encerramento', a.asaas_encerramento) ORDER BY a.tipo)
                         FROM assinatura a
                        WHERE a.pedido_id = p.id AND a.cliente_id = $1

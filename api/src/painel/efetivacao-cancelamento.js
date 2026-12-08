@@ -21,18 +21,24 @@ export const LOTE_PADRAO = 10
 export const RETENTATIVA_PADRAO_MS = 600000
 // Cobranças futuras removidas por assinatura em cada passada (antes e depois do PUT).
 export const TETO_FUTURAS_POR_CICLO = 5
+// Chamadas ao Asaas por passada de remoção: TETO_FUTURAS_POR_CICLO remoções e no máximo 1 releitura
+// da lista (só se alguma remoção for recusada).
+export const CHAMADAS_REMOCAO = TETO_FUTURAS_POR_CICLO + 1
 // Chamadas ao Asaas por assinatura num ciclo, fases A e B. Fase A: 2 leituras da assinatura, 2
-// listas, 2 × TETO_FUTURAS_POR_CICLO remoções, PUT e DELETE do plano B; fase B: 1 lista e
-// TETO_FUTURAS_POR_CICLO remoções.
-export const CHAMADAS_FASE_A = 2 + 2 + 2 * TETO_FUTURAS_POR_CICLO + 1 + 1
-export const CHAMADAS_FASE_B = 1 + TETO_FUTURAS_POR_CICLO
+// listas, 2 passadas de remoção, PUT e DELETE do plano B (18); fase B: 1 lista e 1 passada (7).
+export const CHAMADAS_FASE_A = 2 + 2 + 2 * CHAMADAS_REMOCAO + 1 + 1
+export const CHAMADAS_FASE_B = 1 + CHAMADAS_REMOCAO
 export const CHAMADAS_POR_ASSINATURA = CHAMADAS_FASE_A + CHAMADAS_FASE_B
 // Banco sob a trava, no pior caso (cada consulta até 2 s no cliente mais 2 s de conexão): releitura
-// (2), `efetivacao_tentada_em`, `efetivacao_put_em` e o resultado (4 × 4 s = 20 s), e por assinatura
-// o CAS da fase A (4 s) e a transação da fase B (2 + 8 × 2 = 18 s): 20 + 8 × 22 = 196 s, mais folga.
-export const PIOR_CASO_BANCO_MS = 200000
+// (2), `efetivacao_tentada_em` e o resultado (4 × 4 s = 16 s), e por assinatura a marca do PUT
+// recusado e o CAS da fase A (2 × 4 s) e a transação da fase B (2 + 8 × 2 = 18 s): 16 + 8 × 26 = 224 s,
+// mais folga.
+export const PIOR_CASO_BANCO_MS = 240000
 // Falhas que não passam sozinhas: alertam já no 1º ciclo (as demais, a partir de FALHAS_PARA_ALERTA).
-export const FALHAS_PERMANENTES = Object.freeze(['faturas_demais', 'remocao_recusada', 'encerramento_recusado_com_divida'])
+// `data_fim_divergente`: PUT aceito, mas o `endDate` relido difere (nunca cai no plano B).
+export const FALHAS_PERMANENTES = Object.freeze([
+  'faturas_demais', 'remocao_recusada', 'encerramento_recusado_com_divida', 'data_fim_divergente'
+])
 export const FALHAS_PARA_ALERTA = 3
 export const CODIGOS_PENDENCIA = Object.freeze(['divida_em_aberto', 'paga_apos_encerramento', 'a_conferir'])
 
@@ -61,10 +67,10 @@ class FalhaEfetivacao extends Error {
 const recusa = (err) => err?.name === 'ErroAsaas' && err.tipo === 'http_4xx' && err.status !== 429
 const naoEncontrado = (err) => err?.name === 'ErroAsaas' && err.tipo === 'http_4xx' && err.status === 404
 
-// Código gravado em `efetivacao_falha`; null → erro fora do Asaas (propaga).
+// Código gravado em `efetivacao_falha`; erro fora do Asaas (banco, evento, auditoria) → `banco` (transitório).
 function codigoDaFalha(err) {
   if (err instanceof FalhaEfetivacao) return err.codigo
-  if (err?.name !== 'ErroAsaas') return null
+  if (err?.name !== 'ErroAsaas') return 'banco'
   if (err.tipo === 'http_4xx' && err.status === 429) return 'http_429'
   return typeof err.tipo === 'string' && CODIGO.test(err.tipo) ? err.tipo : 'desconhecido'
 }
@@ -103,15 +109,15 @@ async function buscarElegiveis(pool, hoje, retentativaMs, lote) {
 // Relida sob a trava: ainda aberta, com as assinaturas elegíveis (até 8; as demais no ciclo seguinte).
 async function relerElegivel(pool, id, hoje) {
   const { rows: [solicitacao] } = await pool.query(
-    `SELECT id, conta_titular_id, cliente_id, protocolo,
-            COALESCE(efetivacao_put_em > now() - interval '24 hours', false) AS put_recente
+    `SELECT id, conta_titular_id, cliente_id, protocolo
        FROM solicitacao_cancelamento WHERE id = $1 AND estado = 'aberta'`,
     [id]
   )
   if (!solicitacao) return null
   const { rows: assinaturas } = await pool.query(
     `SELECT a.id, a.tipo, a.pedido_id, a.asaas_assinatura_id, to_char(a.encerra_em, 'YYYY-MM-DD') AS encerra_em,
-            a.asaas_encerrada_em IS NOT NULL AS fase_a_concluida, a.asaas_encerramento, a.pendencia_codigos
+            a.asaas_encerrada_em IS NOT NULL AS fase_a_concluida, a.asaas_encerramento, a.pendencia_codigos,
+            COALESCE(a.asaas_put_recusado_em > now() - interval '24 hours', false) AS put_recente
        FROM assinatura a
       WHERE a.solicitacao_cancelamento_id = $2 AND a.cliente_id = $3 AND ${ELEGIVEL}
       ORDER BY a.encerra_em, a.id
@@ -190,7 +196,7 @@ async function efetivarUma({ pool, asaas, trava, log, timeoutMs, hoje, item, res
     for (const assinatura of assinaturas) {
       try {
         if (!assinatura.fase_a_concluida) {
-          Object.assign(assinatura, await faseA({ pool, asaas, chamar, solicitacao, assinatura }))
+          Object.assign(assinatura, await faseA({ pool, asaas, chamar, assinatura }))
           resultado.encerradas += 1
         }
         if (assinatura.encerra_em < hoje) {
@@ -198,10 +204,11 @@ async function efetivarUma({ pool, asaas, trava, log, timeoutMs, hoje, item, res
           resultado.efetivadas += 1
         }
       } catch (err) {
+        // Nunca relança: a falha (inclusive de banco) conta no contador e as demais assinaturas seguem.
         const codigo = codigoDaFalha(err)
-        if (codigo === null) throw err
         codigos.push(codigo)
-        log.warn({ codigo: 'efetivacao_falha', tipo: codigo }, 'cancelamento não efetivado')
+        log.warn({ codigo: 'efetivacao_falha', tipo: codigo, erro: codigo === 'banco' ? err?.code ?? err?.name : undefined },
+          'cancelamento não efetivado')
         // Prazo da trava esgotado: as demais ficam para o ciclo seguinte.
         if (err instanceof FalhaEfetivacao && codigo === 'timeout') break
       }
@@ -244,14 +251,15 @@ async function listar(asaas, chamar, asaasId) {
   return lista.itens.filter((item) => item.subscription === asaasId)
 }
 
-// Classificação pela `encerra_em` da assinatura (Decisão 3.2 do plano).
+// Classificação pela `encerra_em` da assinatura (Decisão 3.2 do plano), a favor do titular: vencimento
+// na própria `encerra_em` (pedido no dia do vencimento: `encerra_em = base`) já é ciclo seguinte.
 function classificar(itens, encerraEm) {
   const futuras = []
   let divida = false
   let pagaApos = false
   let aConferir = false
   for (const item of itens) {
-    const depois = item.vencimento > encerraEm
+    const depois = item.vencimento >= encerraEm
     if (EM_ABERTO.has(item.status)) {
       if (depois) futuras.push(item)
       else divida = true
@@ -265,17 +273,23 @@ function classificar(itens, encerraEm) {
   return { futuras, divida, pendencias }
 }
 
-// Remove até TETO_FUTURAS_POR_CICLO futuras. Recusa (4xx exceto 429; 404 = já removida) → relê a lista:
-// virou paga ou sumiu → segue; ainda em aberto → `remocao_recusada`. Acima do teto → `futura_restante`.
+// Remove até TETO_FUTURAS_POR_CICLO futuras. Recusas (4xx exceto 429; 404 = já removida) → relê a lista
+// 1 vez no fim: viraram pagas ou sumiram → segue; alguma ainda em aberto → `remocao_recusada`. Acima do
+// teto → `futura_restante`.
 async function removerFuturas({ asaas, chamar, asaasId, futuras }) {
+  const recusadas = new Set()
   for (const futura of futuras.slice(0, TETO_FUTURAS_POR_CICLO)) {
     try {
       await chamar((opcoes) => asaas.removerCobranca(futura.id, opcoes))
     } catch (err) {
       if (!recusa(err)) throw err
-      const itens = await listar(asaas, chamar, asaasId)
-      const relida = itens?.find((item) => item.id === futura.id)
-      if (relida && EM_ABERTO.has(relida.status)) throw new FalhaEfetivacao('remocao_recusada')
+      recusadas.add(futura.id)
+    }
+  }
+  if (recusadas.size > 0) {
+    const itens = await listar(asaas, chamar, asaasId)
+    if (itens?.some((item) => recusadas.has(item.id) && EM_ABERTO.has(item.status))) {
+      throw new FalhaEfetivacao('remocao_recusada')
     }
   }
   if (futuras.length > TETO_FUTURAS_POR_CICLO) throw new FalhaEfetivacao('futura_restante')
@@ -292,8 +306,9 @@ async function gravarFaseA(pool, assinaturaId, encerramento, pendencias) {
   return { fase_a_concluida: true, asaas_encerramento: encerramento, pendencia_codigos: pendencias }
 }
 
-// Fase A (Decisão 3 do plano): futuras removidas antes do PUT do `endDate`; PUT recusado → plano B.
-async function faseA({ pool, asaas, chamar, solicitacao, assinatura }) {
+// Fase A (Decisão 3 do plano): futuras removidas antes do PUT do `endDate`; PUT recusado (4xx exceto
+// 429) → plano B; PUT aceito com `endDate` relido diferente → `data_fim_divergente`, sem DELETE.
+async function faseA({ pool, asaas, chamar, assinatura }) {
   const asaasId = assinatura.asaas_assinatura_id
   const encerraEm = assinatura.encerra_em
   // Removida fora do sistema (ou DELETE do plano B sem resposta): a dívida não dá mais para avaliar.
@@ -306,21 +321,24 @@ async function faseA({ pool, asaas, chamar, solicitacao, assinatura }) {
   await removerFuturas({ asaas, chamar, asaasId, futuras: classe.futuras })
 
   if (lida.dataFim !== encerraEm) {
-    let aceito = false
-    // Com dívida, o PUT já recusado só se repete 1 vez por dia.
-    if (!(classe.divida && solicitacao.put_recente)) {
+    let recusado = true
+    // Com dívida, o PUT recusado desta assinatura só se repete 1 vez por dia.
+    if (!(classe.divida && assinatura.put_recente)) {
       try {
         await chamar((opcoes) => asaas.encerrarAssinatura(asaasId, encerraEm, opcoes))
-        const conferida = await chamar((opcoes) => asaas.lerAssinatura(asaasId, opcoes))
-        aceito = !conferida.removida && conferida.dataFim === encerraEm
+        recusado = false
       } catch (err) {
         if (!recusa(err)) throw err
       }
-      if (!aceito && classe.divida) {
-        await pool.query('UPDATE solicitacao_cancelamento SET efetivacao_put_em = now() WHERE id = $1', [solicitacao.id])
+      if (!recusado) {
+        const conferida = await chamar((opcoes) => asaas.lerAssinatura(asaasId, opcoes))
+        if (conferida.removida) return removidaFora()
+        if (conferida.dataFim !== encerraEm) throw new FalhaEfetivacao('data_fim_divergente')
+      } else if (classe.divida) {
+        await pool.query('UPDATE assinatura SET asaas_put_recusado_em = now() WHERE id = $1', [assinatura.id])
       }
     }
-    if (!aceito) {
+    if (recusado) {
       // Plano B: com dívida, nunca DELETE (saída manual); sem dívida, remove a assinatura.
       if (classe.divida) throw new FalhaEfetivacao('encerramento_recusado_com_divida')
       try {

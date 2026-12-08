@@ -8,13 +8,11 @@
 -- varredura (gravada antes do Asaas). `efetivacao_falha`: código da última falha (nunca texto
 -- livre); `efetivacao_falhas`: ciclos seguidos com falha. `efetivacao_geracao` e
 -- `efetivacao_alertada_em`: alerta da efetivação, no máximo um a cada 24 h (uma geração por
--- alerta; mesmo molde de `data_geracao`, CIT-289). `efetivacao_put_em`: último PUT do plano B
--- com dívida (no máximo um por dia).
+-- alerta; mesmo molde de `data_geracao`, CIT-289).
 ALTER TABLE solicitacao_cancelamento ADD COLUMN efetivada_em timestamptz;
 ALTER TABLE solicitacao_cancelamento ADD COLUMN efetivacao_tentada_em timestamptz;
 ALTER TABLE solicitacao_cancelamento ADD COLUMN efetivacao_alertada_em timestamptz;
 ALTER TABLE solicitacao_cancelamento ADD COLUMN efetivacao_falha text CHECK (efetivacao_falha ~ '^[a-z][a-z0-9_]{0,47}$');
-ALTER TABLE solicitacao_cancelamento ADD COLUMN efetivacao_put_em timestamptz;
 ALTER TABLE solicitacao_cancelamento ADD COLUMN efetivacao_falhas integer NOT NULL DEFAULT 0 CHECK (efetivacao_falhas >= 0);
 ALTER TABLE solicitacao_cancelamento ADD COLUMN efetivacao_geracao integer NOT NULL DEFAULT 0 CHECK (efetivacao_geracao >= 0);
 
@@ -44,6 +42,8 @@ CREATE TRIGGER solicitacao_cancelamento_transicao
 -- `asaas_encerrada_em`/`asaas_encerramento`: fase A concluída (`data_fim` = `endDate` gravado;
 -- `removida` = assinatura removida no Asaas). `pendencia_codigos`: pendências financeiras
 -- gravadas na fase B; `pendencia_alertada_em`: alerta delas já aceito pela fila.
+-- `asaas_put_recusado_em`: último PUT do `endDate` recusado com dívida nesta assinatura (o plano B
+-- com dívida repete o PUT no máximo uma vez por dia).
 ALTER TABLE assinatura ADD COLUMN asaas_encerrada_em timestamptz;
 ALTER TABLE assinatura ADD COLUMN asaas_encerramento text CHECK (asaas_encerramento IN ('data_fim', 'removida'));
 ALTER TABLE assinatura ADD CONSTRAINT assinatura_asaas_encerrada_check CHECK (
@@ -52,6 +52,7 @@ ALTER TABLE assinatura ADD CONSTRAINT assinatura_asaas_encerrada_check CHECK (
 ALTER TABLE assinatura ADD COLUMN pendencia_codigos text[] NOT NULL DEFAULT '{}'
   CHECK (pendencia_codigos <@ ARRAY['divida_em_aberto', 'paga_apos_encerramento', 'a_conferir']::text[]);
 ALTER TABLE assinatura ADD COLUMN pendencia_alertada_em timestamptz;
+ALTER TABLE assinatura ADD COLUMN asaas_put_recusado_em timestamptz;
 
 -- UPDATE só nas colunas da efetivação (nunca motivo, comentário nem protocolo). Exceção ao
 -- que a CIT-289 reservava: `estado` da solicitação, limitado pelo trigger. Nada de DELETE.
@@ -61,11 +62,11 @@ DECLARE
 BEGIN
   EXECUTE format(
     'GRANT UPDATE (estado, efetivada_em, efetivacao_tentada_em, efetivacao_falha, efetivacao_falhas, '
-    'efetivacao_alertada_em, efetivacao_geracao, efetivacao_put_em) ON solicitacao_cancelamento TO %I',
+    'efetivacao_alertada_em, efetivacao_geracao) ON solicitacao_cancelamento TO %I',
     papel
   );
   EXECUTE format(
-    'GRANT UPDATE (asaas_encerrada_em, asaas_encerramento, pendencia_codigos, pendencia_alertada_em) '
+    'GRANT UPDATE (asaas_encerrada_em, asaas_encerramento, pendencia_codigos, pendencia_alertada_em, asaas_put_recusado_em) '
     'ON assinatura TO %I',
     papel
   );
@@ -92,19 +93,20 @@ DECLARE
   papel text := current_database() || '_aplicacao';
 BEGIN
   EXECUTE format(
-    'REVOKE UPDATE (asaas_encerrada_em, asaas_encerramento, pendencia_codigos, pendencia_alertada_em) '
+    'REVOKE UPDATE (asaas_encerrada_em, asaas_encerramento, pendencia_codigos, pendencia_alertada_em, asaas_put_recusado_em) '
     'ON assinatura FROM %I',
     papel
   );
   EXECUTE format(
     'REVOKE UPDATE (estado, efetivada_em, efetivacao_tentada_em, efetivacao_falha, efetivacao_falhas, '
-    'efetivacao_alertada_em, efetivacao_geracao, efetivacao_put_em) ON solicitacao_cancelamento FROM %I',
+    'efetivacao_alertada_em, efetivacao_geracao) ON solicitacao_cancelamento FROM %I',
     papel
   );
 END
 $$;
 
 ALTER TABLE assinatura DROP CONSTRAINT assinatura_asaas_encerrada_check;
+ALTER TABLE assinatura DROP COLUMN asaas_put_recusado_em;
 ALTER TABLE assinatura DROP COLUMN pendencia_alertada_em;
 ALTER TABLE assinatura DROP COLUMN pendencia_codigos;
 ALTER TABLE assinatura DROP COLUMN asaas_encerramento;
@@ -116,7 +118,6 @@ ALTER TABLE solicitacao_cancelamento DROP CONSTRAINT solicitacao_cancelamento_ef
 ALTER TABLE solicitacao_cancelamento DROP CONSTRAINT solicitacao_cancelamento_efetivada_em_check;
 ALTER TABLE solicitacao_cancelamento DROP COLUMN efetivacao_geracao;
 ALTER TABLE solicitacao_cancelamento DROP COLUMN efetivacao_falhas;
-ALTER TABLE solicitacao_cancelamento DROP COLUMN efetivacao_put_em;
 ALTER TABLE solicitacao_cancelamento DROP COLUMN efetivacao_falha;
 ALTER TABLE solicitacao_cancelamento DROP COLUMN efetivacao_alertada_em;
 ALTER TABLE solicitacao_cancelamento DROP COLUMN efetivacao_tentada_em;

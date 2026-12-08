@@ -116,9 +116,10 @@ async function faturaDoResumo({ pedidos, asaas, log, faturaTimeoutMs }) {
   const assinaturas = pedidos
     .flatMap((p) => (Array.isArray(p.assinaturas) ? p.assinaturas : []))
     .filter((a) => a?.tipo === 'contas' || a?.tipo === 'dominios')
-  // CIT-290: assinatura `cancelada` ou removida no Asaas pelo plano B → 404 é "sem próxima cobrança".
+  // CIT-290: assinatura removida no Asaas pelo plano B (ainda `cancelamento_solicitado`) → 404 é "sem
+  // próxima cobrança". `cancelada` nunca chega aqui (`listarPedidosDoResumo`).
   const removiveis = new Set(assinaturas
-    .filter((a) => a.estado === 'cancelada' || a.asaas_encerramento === 'removida')
+    .filter((a) => a.asaas_encerramento === 'removida')
     .map((a) => a.asaas_assinatura_id))
   const consulta = await consultarEmParalelo({
     ids: assinaturas.map((a) => a.asaas_assinatura_id),
