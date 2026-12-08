@@ -722,3 +722,96 @@ test('CIT-83 CA4: consultarAssinatura com value inválido (texto, negativo, ause
     assert.equal((await erroDe(adaptador().consultarAssinatura('sub_stub_contas'))).tipo, 'resposta_invalida', String(value));
   }
 });
+
+// ---------------------------------------------------------------------------
+// CIT-290: removerCobranca, encerrarAssinatura e lerAssinatura (efetivação do cancelamento)
+// ---------------------------------------------------------------------------
+
+const TAG_290 = { tag: '@CIT-290' };
+
+test('CIT-290: removerCobranca chama DELETE /payments/{id} e devolve jaRemovida false quando o Asaas confirma deleted: true', TAG_290, async () => {
+  stub.semearCobranca({ id: 'pay_ficticio_1', assinaturaId: 'sub_stub_contas', status: 'PENDING', value: 32, dueDate: '2027-01-10' });
+  assert.deepStrictEqual(await adaptador().removerCobranca('pay_ficticio_1'), { jaRemovida: false });
+  assert.deepEqual(stub.rotulos(), ['DELETE /payments/{id}']);
+  assert.equal(stub.chamadas[0].caminho, '/payments/pay_ficticio_1');
+  assert.deepEqual(stub.cobrancasRemovidas(), ['pay_ficticio_1']);
+});
+
+test('CIT-290: removerCobranca com 404 → jaRemovida true, sem erro', TAG_290, async () => {
+  assert.deepStrictEqual(await adaptador().removerCobranca('pay_ficticio_inexistente'), { jaRemovida: true });
+});
+
+test('CIT-290: removerCobranca com 200 sem deleted: true → resposta_invalida; 400 e 500 → http_4xx e http_5xx com o status, sem o corpo', TAG_290, async () => {
+  stub.definir('DELETE /payments/{id}', { status: 200, corpo: { id: 'pay_ficticio_1' } });
+  assert.equal((await erroDe(adaptador().removerCobranca('pay_ficticio_1'))).tipo, 'resposta_invalida');
+  stub.definir('DELETE /payments/{id}', { status: 400 });
+  const recusa = await erroDe(adaptador().removerCobranca('pay_ficticio_1'));
+  assert.ok(recusa instanceof ErroAsaas);
+  assert.equal(recusa.tipo, 'http_4xx');
+  assert.equal(recusa.status, 400);
+  assert.ok(!recusa.message.includes(MARCADOR_CORPO));
+  stub.definir('DELETE /payments/{id}', { status: 500 });
+  assert.equal((await erroDe(adaptador().removerCobranca('pay_ficticio_1'))).tipo, 'http_5xx');
+});
+
+test('CIT-290: removerCobranca recusa id fora do padrão sem chamar o Asaas', TAG_290, async () => {
+  await erroDe(adaptador().removerCobranca('../customers'));
+  assert.equal(stub.chamadas.length, 0);
+});
+
+test('CIT-290: encerrarAssinatura usa o verbo da constante com corpo { endDate } e o stub guarda a data', TAG_290, async () => {
+  stub.semearAssinatura({ id: 'sub_stub_contas', externalReference: 'pedido:x', nextDueDate: '2027-01-10' });
+  await adaptador().encerrarAssinatura('sub_stub_contas', '2027-01-09');
+  const [chamada] = stub.chamadasDe('PUT /subscriptions/{id}');
+  assert.equal(chamada.metodo, METODO_ATUALIZAR_ASSINATURA);
+  assert.equal(chamada.caminho, '/subscriptions/sub_stub_contas');
+  assert.deepStrictEqual(chamada.corpo, { endDate: '2027-01-09' });
+  assert.equal(stub.assinatura('sub_stub_contas').endDate, '2027-01-09');
+});
+
+test('CIT-290: encerrarAssinatura com resposta de outro id → resposta_invalida; 400 → http_4xx com o status 400', TAG_290, async () => {
+  stub.semearAssinatura({ id: 'sub_stub_contas', externalReference: 'pedido:x' });
+  stub.definir('PUT /subscriptions/{id}', { status: 200, corpo: { id: 'sub_outra' } });
+  assert.equal((await erroDe(adaptador().encerrarAssinatura('sub_stub_contas', '2027-01-09'))).tipo, 'resposta_invalida');
+  stub.definir('PUT /subscriptions/{id}', { status: 400 });
+  const erro = await erroDe(adaptador().encerrarAssinatura('sub_stub_contas', '2027-01-09'));
+  assert.equal(erro.tipo, 'http_4xx');
+  assert.equal(erro.status, 400);
+  assert.ok(!erro.message.includes(MARCADOR_CORPO));
+});
+
+test('CIT-290: lerAssinatura com 404 → removida: true', TAG_290, async () => {
+  assert.deepStrictEqual(
+    await adaptador().lerAssinatura('sub_ficticia_inexistente'),
+    { removida: true, status: null, dataFim: null },
+  );
+});
+
+test('CIT-290: lerAssinatura com deleted: true → removida: true', TAG_290, async () => {
+  stub.semearAssinatura({ id: 'sub_stub_removida', externalReference: 'pedido:x', deleted: true });
+  assert.equal((await adaptador().lerAssinatura('sub_stub_removida')).removida, true);
+});
+
+test('CIT-290: lerAssinatura devolve status e dataFim do endDate; sem endDate → dataFim null', TAG_290, async () => {
+  stub.semearAssinatura({ id: 'sub_stub_contas', externalReference: 'pedido:x', nextDueDate: '2027-01-10' });
+  assert.deepStrictEqual(await adaptador().lerAssinatura('sub_stub_contas'), { removida: false, status: 'ACTIVE', dataFim: null });
+  stub.definirEndDate('sub_stub_contas', '2027-01-09');
+  assert.deepStrictEqual(await adaptador().lerAssinatura('sub_stub_contas'), { removida: false, status: 'ACTIVE', dataFim: '2027-01-09' });
+});
+
+test('CIT-290: lerAssinatura com id diferente ou endDate fora do formato → resposta_invalida; 500 → http_5xx', TAG_290, async () => {
+  stub.definir('GET /subscriptions/{id}', { status: 200, corpo: { id: 'sub_outra', status: 'ACTIVE' } });
+  assert.equal((await erroDe(adaptador().lerAssinatura('sub_stub_contas'))).tipo, 'resposta_invalida');
+  stub.definir('GET /subscriptions/{id}', { status: 200, corpo: { id: 'sub_stub_contas', status: 'ACTIVE', endDate: '09/01/2027' } });
+  assert.equal((await erroDe(adaptador().lerAssinatura('sub_stub_contas'))).tipo, 'resposta_invalida');
+  stub.definir('GET /subscriptions/{id}', { status: 500 });
+  assert.equal((await erroDe(adaptador().lerAssinatura('sub_stub_contas'))).tipo, 'http_5xx');
+});
+
+test('CIT-290: removerAssinatura marca a assinatura como removida no stub: GET por id devolve deleted: true e a listagem de cobranças responde 404', TAG_290, async () => {
+  stub.semearAssinatura({ id: 'sub_stub_contas', externalReference: 'pedido:x' });
+  await adaptador().removerAssinatura('sub_stub_contas');
+  assert.equal((await adaptador().lerAssinatura('sub_stub_contas')).removida, true);
+  const erro = await erroDe(adaptador().listarFaturas('sub_stub_contas'));
+  assert.equal(erro.status, 404);
+});

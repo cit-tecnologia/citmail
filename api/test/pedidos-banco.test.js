@@ -306,7 +306,8 @@ const COLUNAS = {
   pedido_dominio: ['id', 'pedido_id', 'nome', 'tipo', 'papel', 'registrado_em', 'registro_expira_em', 'criado_em', 'atualizado_em'],
   assinatura: [
     'id', 'pedido_id', 'cliente_id', 'tipo', 'ciclo', 'valor_centavos', 'estado', 'asaas_assinatura_id',
-    'url_primeira_fatura', 'criado_em', 'atualizado_em', 'solicitacao_cancelamento_id', 'encerra_em'
+    'url_primeira_fatura', 'criado_em', 'atualizado_em', 'solicitacao_cancelamento_id', 'encerra_em',
+    'asaas_encerrada_em', 'asaas_encerramento', 'pendencia_codigos', 'pendencia_alertada_em', 'asaas_put_recusado_em'
   ]
 };
 
@@ -347,7 +348,7 @@ test('CA7: o papel <banco>_aplicacao insere exatamente as colunas que o serviço
   }
 });
 
-const ATUALIZAVEIS = ['cliente.nome', 'cliente.telefone', 'cliente.asaas_cliente_id', 'cliente.asaas_contato_confere', 'pedido.estado', 'pedido.falha_motivo', 'pedido.criando_desde', 'pedido.fatura_retida', 'pedido.dominio_pago_em', 'pedido.token_hash', 'pedido.dominio_registrado_em', 'pedido_dominio.registrado_em', 'pedido_dominio.registro_expira_em', 'assinatura.estado', 'assinatura.solicitacao_cancelamento_id', 'assinatura.encerra_em', 'assinatura.valor_centavos'];
+const ATUALIZAVEIS = ['cliente.nome', 'cliente.telefone', 'cliente.asaas_cliente_id', 'cliente.asaas_contato_confere', 'pedido.estado', 'pedido.falha_motivo', 'pedido.criando_desde', 'pedido.fatura_retida', 'pedido.dominio_pago_em', 'pedido.token_hash', 'pedido.dominio_registrado_em', 'pedido_dominio.registrado_em', 'pedido_dominio.registro_expira_em', 'assinatura.estado', 'assinatura.solicitacao_cancelamento_id', 'assinatura.encerra_em', 'assinatura.valor_centavos', 'assinatura.asaas_encerrada_em', 'assinatura.asaas_encerramento', 'assinatura.pendencia_codigos', 'assinatura.pendencia_alertada_em', 'assinatura.asaas_put_recusado_em'];
 
 test('CA7: o papel <banco>_aplicacao atualiza só as colunas do fluxo de criação, do pagamento (CIT-64), do registro de domínio (CIT-77), dos dados cadastrais (CIT-87), do cancelamento (CIT-88) e do valor da assinatura (CIT-83)', async () => {
   for (const [tabela, colunas] of Object.entries(COLUNAS)) {
@@ -387,7 +388,7 @@ test('CIT-87 CA3: o papel <banco>_aplicacao atualiza nome e telefone do cliente,
   try {
     await aplicarMigracoes(url);
     // A solicitação de cancelamento (CIT-88), a quantidade da assinatura (CIT-83) e a data pendente (CIT-289), vazias, vêm depois e descem antes.
-    await aplicarMigracoes(url, 'down', 4);
+    await aplicarMigracoes(url, 'down', 5);
     const cliente = new Client({ connectionString: url });
     await cliente.connect();
     try {
@@ -451,7 +452,7 @@ test('CA7: o down com registros é recusado com P0001 e as tabelas continuam', a
       // CIT-64, o token, CIT-69, o e-mail, CIT-65, a tarefa de domínio, CIT-77, a solicitação de senha, CIT-71,
       // os dados cadastrais, CIT-87, a solicitação de cancelamento, CIT-88, a quantidade da assinatura, CIT-83, e a
       // data pendente, CIT-289, que desfazem sem erro com `pedido` vazio): o down de 11 passos chega a ela.
-      await assert.rejects(aplicarMigracoes(url, 'down', 11), /pedidos com registros: down recusado/);
+      await assert.rejects(aplicarMigracoes(url, 'down', 12), /pedidos com registros: down recusado/);
       const { rows } = await pool.query("SELECT to_regclass('cliente') AS cliente, to_regclass('assinatura') AS assinatura");
       assert.notEqual(rows[0].cliente, null);
       assert.notEqual(rows[0].assinatura, null);
@@ -467,7 +468,7 @@ test('CA7: o down com as tabelas vazias remove as 4 tabelas e o up seguinte as r
   const { nomeBanco, url } = await criarBancoTemporario();
   try {
     await aplicarMigracoes(url);
-    await aplicarMigracoes(url, 'down', 11);
+    await aplicarMigracoes(url, 'down', 12);
     const pool = new Pool({ connectionString: url, max: 2 });
     try {
       const sem = await pool.query(
@@ -618,7 +619,7 @@ test('CA6: o down do aceite com um pedido é recusado (P0001) e as colunas conti
       [clienteId, randomUUID()]
     );
 
-    await assert.rejects(aplicarMigracoes(url, 'down', 10), (erro) => {
+    await assert.rejects(aplicarMigracoes(url, 'down', 11), (erro) => {
       assert.match(erro.message, /pedidos com aceite: down recusado/);
       assert.equal(erro.code, 'P0001');
       return true;
@@ -637,7 +638,7 @@ test('CA6: o aceite sobe e desce em banco vazio, e o up seguinte o recria', asyn
         WHERE table_name = 'pedido' AND column_name IN ('aceite_em', 'versao_termos', 'versao_privacidade', 'ip_aceite')`
     )).rows[0].n;
     assert.equal(await contarColunas(), 4);
-    await aplicarMigracoes(url, 'down', 10);
+    await aplicarMigracoes(url, 'down', 11);
     assert.equal(await contarColunas(), 0);
     await aplicarMigracoes(url, 'up', 1);
     assert.equal(await contarColunas(), 4);

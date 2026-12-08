@@ -373,9 +373,9 @@ test('CIT-289 CA2: solicitação mais nova que a idade mínima (ainda no POST) n
   assert.equal((await solicitacao(solicitacaoId)).encerra_em, null);
 });
 
-test('CIT-289 CA2: solicitação já efetivada não é calculada', TAG, async () => {
+test('CIT-289 CA2: solicitação já efetivada (com data, pelo CHECK da CIT-290) não é calculada', TAG, async () => {
   const { solicitacaoId } = await semearSemData();
-  await admin.query("UPDATE solicitacao_cancelamento SET estado = 'efetivada' WHERE id = $1", [solicitacaoId]);
+  await admin.query("UPDATE solicitacao_cancelamento SET estado = 'efetivada', efetivada_em = now(), encerra_em = current_date WHERE id = $1", [solicitacaoId]);
   cobrancaAberta('sub_stub_contas', dia(10));
   assert.equal((await ciclo()).calculadas, 0);
   assert.equal(stub.chamadas.length, 0);

@@ -346,6 +346,47 @@ export function criarClienteAsaas({ baseUrl, apiKey, timeoutMs, fetch = globalTh
     // DELETE /subscriptions/{id}: remove a assinatura e as cobranças pendentes (P5).
     async removerAssinatura(assinaturaId, { signal } = {}) {
       await chamar('DELETE', `/subscriptions/${idValido(assinaturaId)}`, { signal })
+    },
+
+    // DELETE /payments/{id} (efetivação do cancelamento, CIT-290). 404 → `{ jaRemovida: true }`; 2xx exige
+    // `deleted === true` (senão `resposta_invalida`) e devolve `{ jaRemovida: false }`.
+    async removerCobranca(pagamentoId, { signal } = {}) {
+      let corpo
+      try {
+        corpo = await chamar('DELETE', `/payments/${idValido(pagamentoId)}`, { signal })
+      } catch (err) {
+        if (err instanceof ErroAsaas && err.status === 404) return { jaRemovida: true }
+        throw err
+      }
+      if (typeof corpo !== 'object' || corpo === null || corpo.deleted !== true) throw new ErroAsaas('resposta_invalida')
+      return { jaRemovida: false }
+    },
+
+    // `METODO_ATUALIZAR_ASSINATURA /subscriptions/{id}` com `{ endDate }` (`AAAA-MM-DD`; CIT-290). Resposta
+    // com outro `id` → `resposta_invalida`; 4xx sai como `http_4xx` com o status. Sem retorno.
+    async encerrarAssinatura(assinaturaId, dataFim, { signal } = {}) {
+      const id = idValido(assinaturaId)
+      const corpo = await chamar(METODO_ATUALIZAR_ASSINATURA, `/subscriptions/${id}`, { signal, corpo: { endDate: dataFim } })
+      if (typeof corpo !== 'object' || corpo === null || corpo.id !== id) throw new ErroAsaas('resposta_invalida')
+    },
+
+    // GET /subscriptions/{id} (CIT-290) → `{ removida, status, dataFim }`. 404 → `{ removida: true, status: null,
+    // dataFim: null }`; `deleted: true` → `removida: true`. `endDate` ausente → `dataFim: null`; `id` diferente,
+    // `status` fora de texto ou `endDate` fora de `AAAA-MM-DD` → `resposta_invalida`.
+    async lerAssinatura(assinaturaId, { signal } = {}) {
+      const id = idValido(assinaturaId)
+      let corpo
+      try {
+        corpo = await chamar('GET', `/subscriptions/${id}`, { signal })
+      } catch (err) {
+        if (err instanceof ErroAsaas && err.status === 404) return { removida: true, status: null, dataFim: null }
+        throw err
+      }
+      if (typeof corpo !== 'object' || corpo === null || corpo.id !== id) throw new ErroAsaas('resposta_invalida')
+      const { status, endDate } = corpo
+      if (status != null && (typeof status !== 'string' || !STATUS_PAGAMENTO.test(status))) throw new ErroAsaas('resposta_invalida')
+      if (endDate != null && (typeof endDate !== 'string' || !DATA.test(endDate))) throw new ErroAsaas('resposta_invalida')
+      return { removida: corpo.deleted === true, status: status ?? null, dataFim: endDate ?? null }
     }
   }
 }

@@ -595,3 +595,42 @@ test('CIT-83 CA8: sem linha em assinatura_quantidade, o retrato; depois de 5 GB 
   assert.deepStrictEqual(depois.contas, { ...CONTAS_A, '5gb': { contratadas: 5, em_uso: null } });
   assert.deepStrictEqual(depois.addons, ADDONS_A);
 });
+
+// ---------------------------------------------------------------------------
+// CIT-290 CA10: assinatura removida do Asaas pelo plano B da efetivação do cancelamento
+// ---------------------------------------------------------------------------
+
+const TAG_290 = { tag: '@CIT-290' };
+const FATURA_DOMINIOS = { disponivel: true, valor_centavos: 7900, vencimento: '2027-11-10', status: 'pendente' };
+const so404De = (id) => ({ caminho }) => (caminho.includes(id) ? { status: 404 } : undefined);
+
+async function semearContasSolicitada(encerramento) {
+  await semearA({ assinaturas: [{ ...ASSINATURAS_A[0], estado: 'cancelamento_solicitado' }, ASSINATURAS_A[1]] });
+  if (encerramento) {
+    await teste.pool.query(
+      'UPDATE assinatura SET asaas_encerrada_em = now(), asaas_encerramento = $1 WHERE asaas_assinatura_id = $2',
+      [encerramento, 'sub_stub_a_contas'],
+    );
+  }
+  cobrancasA();
+  stub.definir(ROTA_COBRANCAS, so404De('sub_stub_a_contas'));
+}
+
+test('CIT-290 CA10: assinatura removida (asaas_encerramento removida) com 404 → sem próxima cobrança dela; a fatura segue disponível pelas demais', TAG_290, async () => {
+  await semearContasSolicitada('removida');
+  const corpo = await resumoOk(cookieA);
+  assert.deepStrictEqual(corpo.fatura, FATURA_DOMINIOS);
+  assert.equal(corpo.estado, 'ativa');
+});
+
+test('CIT-290 CA10: assinatura em cancelamento_solicitado encerrada por data_fim com 404 → fatura indisponível (404 só é tolerado na removida)', TAG_290, async () => {
+  await semearContasSolicitada('data_fim');
+  assert.deepStrictEqual((await resumoOk(cookieA)).fatura, { disponivel: false });
+});
+
+test('CIT-290 CA10: assinatura ativa com 404 → fatura indisponível como antes', TAG_290, async () => {
+  await semearA();
+  cobrancasA();
+  stub.definir(ROTA_COBRANCAS, so404De('sub_stub_a_contas'));
+  assert.deepStrictEqual((await resumoOk(cookieA)).fatura, { disponivel: false });
+});

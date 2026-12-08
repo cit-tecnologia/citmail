@@ -210,7 +210,7 @@ test('CIT-89 CA1: com assinatura de domínios, a linha da data dos domínios nas
 test('CIT-89 CA1: solicitação efetivada antes do envio também envia', TAG, async () => {
   const stub = await novoStub();
   const { solicitacaoId, linha } = await pedirEmail();
-  await banco.admin.query("UPDATE solicitacao_cancelamento SET estado = 'efetivada' WHERE id = $1", [solicitacaoId]);
+  await banco.admin.query("UPDATE solicitacao_cancelamento SET estado = 'efetivada', efetivada_em = now() WHERE id = $1", [solicitacaoId]);
   await enviar(linha.id, stub);
   assert.equal(stub.mensagens.length, 1);
   const m = lerMensagem(stub.mensagens[0]);

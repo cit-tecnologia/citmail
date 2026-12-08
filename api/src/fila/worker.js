@@ -114,11 +114,14 @@ export function criarWorkers({
             ? { envioId: pedidoSeguro(job.data?.envioId) }
             : job.data?.tipo === 'dominio'
               ? { tarefaId: pedidoSeguro(job.data?.tarefaId), pedidoId: pedidoSeguro(job.data?.pedidoId) }
-              : job.data?.tipo === 'cancelamento' || job.data?.tipo === 'cancelamento_sem_data'
+              : job.data?.tipo === 'cancelamento' || job.data?.tipo === 'cancelamento_sem_data' ||
+                  job.data?.tipo === 'cancelamento_efetivacao'
                 ? { solicitacaoId: pedidoSeguro(job.data?.solicitacaoId) }
-                : job.data?.tipo === 'assinatura'
-                  ? { alteracaoId: pedidoSeguro(job.data?.alteracaoId) }
-                  : { jobId: job.data?.jobId }
+                : job.data?.tipo === 'cancelamento_pendencia_financeira'
+                  ? { assinaturaId: pedidoSeguro(job.data?.assinaturaId) }
+                  : job.data?.tipo === 'assinatura'
+                    ? { alteracaoId: pedidoSeguro(job.data?.alteracaoId) }
+                    : { jobId: job.data?.jobId }
         log.error(ids, 'alerta falhou')
       }
     } catch (err) {

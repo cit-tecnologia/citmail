@@ -4,7 +4,8 @@
 // mesmo cliente (a assinatura nasce `ativa` antes do pagamento: o filtro de estado é
 // necessário). Assinaturas e domínios vêm em subselects `json_agg` por pedido, sem `JOIN`
 // (os itens não se duplicam); toda assinatura lida tem `cliente_id = $1`. CIT-83: `quantidades`
-// (`{ tipo: quantidade }` de `assinatura_quantidade` da assinatura `contas`, ou null sem linha).
+// (`{ tipo: quantidade }` de `assinatura_quantidade` da assinatura `contas`, ou null sem linha). CIT-290:
+// `asaas_encerramento` de cada assinatura (404 tolerado na removida pelo plano B).
 import { ESTADOS_PAGOS } from '../pedidos/estados.js'
 
 const ESTADOS = [...ESTADOS_PAGOS]
@@ -13,7 +14,8 @@ export async function listarPedidosDoResumo(executor, clienteId) {
   const resultado = await executor.query(
     `SELECT p.estado, p.itens, p.fatura_retida,
             COALESCE((SELECT json_agg(json_build_object('tipo', a.tipo, 'asaas_assinatura_id', a.asaas_assinatura_id,
-                                                        'url_primeira_fatura', a.url_primeira_fatura) ORDER BY a.tipo)
+                                                        'url_primeira_fatura', a.url_primeira_fatura,
+                                                        'asaas_encerramento', a.asaas_encerramento) ORDER BY a.tipo)
                         FROM assinatura a
                        WHERE a.pedido_id = p.id AND a.cliente_id = $1
                          AND a.estado IN ('ativa', 'cancelamento_solicitado')), '[]') AS assinaturas,
@@ -41,14 +43,15 @@ export async function listarPedidosDoResumo(executor, clienteId) {
 // Faturas do painel (CIT-86): histórico por assinatura (`ativa`, `cancelamento_solicitado` e
 // `cancelada`, tipos `contas` e `dominios`) de pedidos do cliente em estado pago ou
 // `cancelado` (este só como histórico, sem link) e sem fatura retida. Assinatura
-// `cancelada` também é só histórico, sem link. Fora:
+// `cancelada` também é só histórico, sem link. `asaas_encerramento` (CIT-290): com `removida` (ou
+// assinatura `cancelada`), o 404 do Asaas é tolerado por quem chama. Fora:
 // `aguardando_pagamento` (paga-se por `pedido.html`, ADR 0016), `criando` e
 // `falhou_na_criacao`. Assinatura e pedido com `cliente_id = $1`.
 const ESTADOS_FATURAS = [...ESTADOS_PAGOS, 'cancelado']
 
 export async function listarAssinaturasDasFaturas(executor, clienteId) {
   const resultado = await executor.query(
-    `SELECT a.asaas_assinatura_id, a.tipo, a.ciclo, a.estado, p.estado AS pedido_estado
+    `SELECT a.asaas_assinatura_id, a.tipo, a.ciclo, a.estado, a.asaas_encerramento, p.estado AS pedido_estado
        FROM assinatura a
        JOIN pedido p ON p.id = a.pedido_id
       WHERE a.cliente_id = $1

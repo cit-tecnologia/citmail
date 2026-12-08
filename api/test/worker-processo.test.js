@@ -424,3 +424,39 @@ test('CIT-77 CA2: o worker avisa a tarefa de registro de ponta a ponta, sem dado
   await admin.end();
   assert.ok(rows.every((r) => r.alertada_em !== null));
 });
+
+// CIT-290 CA12: a varredura da efetivação do cancelamento só existe com `PAINEL_HABILITADO`; sem o adaptador do
+// Asaas só avisa e alerta (contrato assumido: aviso "efetivação do cancelamento sem adaptador do asaas").
+async function subirWorkerComPainel(t, painelHabilitado) {
+  const aux = criarFilasTeste({ tentativas: 1, backoffMs: 300 });
+  t.after(aux.fechar);
+  const databaseUrl = await criarBancoParaWorker(t);
+  const env = {
+    PATH: process.env.PATH,
+    NODE_ENV: 'test',
+    REDIS_URL: urlRedisTeste(),
+    DATABASE_URL: databaseUrl,
+    FILA_PREFIXO: aux.prefixo,
+    OUTBOX_INTERVALO_MS: '100',
+    PAINEL_HABILITADO: painelHabilitado ? 'true' : 'false',
+  };
+  const { filho, obterSaida } = spawnWorker(env);
+  const encerrado = new Promise((resolve) => { filho.on('exit', resolve); });
+  t.after(() => { if (filho.exitCode === null) filho.kill('SIGKILL'); });
+  await aguardarCondicao(() => obterSaida().includes('"publicador iniciado"'), { timeoutMs: 15000 });
+  await aguardarCondicao(() => obterSaida().includes('"worker iniciado"'), { timeoutMs: 15000 });
+  filho.kill('SIGTERM');
+  await encerrado;
+  return obterSaida();
+}
+
+test('CIT-290 CA12: com PAINEL_HABILITADO e sem adaptador do Asaas, o worker avisa que a efetivação do cancelamento só alerta', { timeout: 25000, tag: '@CIT-290' }, async (t) => {
+  const saida = await subirWorkerComPainel(t, true);
+  assert.match(saida, /efetivação do cancelamento sem adaptador do asaas/);
+});
+
+test('CIT-290 CA12: sem PAINEL_HABILITADO, o worker não cria a varredura da efetivação do cancelamento', { timeout: 25000, tag: '@CIT-290' }, async (t) => {
+  const saida = await subirWorkerComPainel(t, false);
+  assert.ok(saida.includes('"worker iniciado"'), 'o worker subiu até o fim da configuração');
+  assert.doesNotMatch(saida, /efetivação do cancelamento/);
+});

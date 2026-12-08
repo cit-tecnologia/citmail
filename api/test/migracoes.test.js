@@ -82,7 +82,7 @@ test('CIT-69 CA2: a migração do token cria token_hash nulável, único, com CH
 
   // As 8 últimas: data de cancelamento pendente (CIT-289), quantidade da assinatura (CIT-83), solicitação de cancelamento (CIT-88),
   // dados cadastrais (CIT-87), solicitação de senha (CIT-71), tarefa de domínio, envio de e-mail e o token.
-  await aplicarMigracoes(url, 'down', 8);
+  await aplicarMigracoes(url, 'down', 9);
   assert.equal((await consultar(url, COLUNA_TOKEN)).length, 0, 'o down remove token_hash');
 
   await aplicarMigracoes(url, 'up', Infinity);
@@ -111,7 +111,7 @@ test('CIT-71 CA9: down da solicitação de senha com linha → P0001; vazio, des
 
     // A data de cancelamento pendente (CIT-289), a quantidade da assinatura (CIT-83) e a solicitação de cancelamento (CIT-88),
     // vazias, e os dados cadastrais (CIT-87) vêm depois e descem.
-    await aplicarMigracoes(url, 'down', 4);
+    await aplicarMigracoes(url, 'down', 5);
     await assert.rejects(aplicarMigracoes(url, 'down', 1), (erro) => erro.code === 'P0001' || /down recusado/.test(erro.message));
     assert.equal((await cliente.query("SELECT to_regclass('solicitacao_senha') AS t")).rows[0].t, 'solicitacao_senha');
 
@@ -147,10 +147,13 @@ test('CIT-88 CA6: grants do cancelamento; down com solicitação → P0001; vazi
   const colunas = (await consultar(
     url, "SELECT column_name FROM information_schema.columns WHERE table_name = 'solicitacao_cancelamento'",
   )).map((c) => c.column_name);
-  // CIT-289: mais 4 colunas de controle e UPDATE na data e nelas.
-  assert.equal(colunas.length, 13);
+  // CIT-289: mais 4 colunas de controle e UPDATE na data e nelas; CIT-290: mais 7 e UPDATE em `estado` e nelas.
+  assert.equal(colunas.length, 19);
   const inseriveis = ['conta_titular_id', 'cliente_id', 'protocolo', 'motivo', 'comentario', 'encerra_em'];
-  const atualizaveis = ['encerra_em', 'data_tentada_em', 'data_falha', 'data_alertada_em', 'data_geracao'];
+  const atualizaveis = [
+    'encerra_em', 'data_tentada_em', 'data_falha', 'data_alertada_em', 'data_geracao', 'estado', 'efetivada_em',
+    'efetivacao_tentada_em', 'efetivacao_falha', 'efetivacao_falhas', 'efetivacao_alertada_em', 'efetivacao_geracao'
+  ];
   for (const coluna of colunas) {
     assert.equal(await privilegio('solicitacao_cancelamento', coluna, 'UPDATE'), atualizaveis.includes(coluna), `UPDATE ${coluna}`);
     assert.equal(await privilegio('solicitacao_cancelamento', coluna, 'SELECT'), true, `SELECT ${coluna}`);
@@ -176,7 +179,7 @@ test('CIT-88 CA6: grants do cancelamento; down com solicitação → P0001; vazi
     );
     // A quantidade da assinatura (CIT-83), vazia, e a data pendente (CIT-289), com a solicitação já com data, vêm depois e
     // descem antes.
-    await aplicarMigracoes(url, 'down', 2);
+    await aplicarMigracoes(url, 'down', 3);
     await assert.rejects(aplicarMigracoes(url, 'down', 1), (erro) => erro.code === 'P0001' || /down recusado/.test(erro.message));
     assert.equal((await cliente.query("SELECT to_regclass('solicitacao_cancelamento') AS t")).rows[0].t, 'solicitacao_cancelamento');
     await cliente.query('DELETE FROM solicitacao_cancelamento');
@@ -269,7 +272,7 @@ test('CIT-83 CA9: grants e CHECKs da quantidade e da alteração; down com alter
     assert.equal(await codigo(alteracao(5, 6)), '23505', '2ª pendente');
 
     // A data de cancelamento pendente (CIT-289), sem solicitação, vem depois e desce antes.
-    await aplicarMigracoes(url, 'down', 1);
+    await aplicarMigracoes(url, 'down', 2);
     await assert.rejects(aplicarMigracoes(url, 'down', 1), (erro) => erro.code === 'P0001' || /down recusado/.test(erro.message));
     assert.equal((await cliente.query("SELECT to_regclass('assinatura_alteracao') AS t")).rows[0].t, 'assinatura_alteracao');
     await cliente.query('DELETE FROM assinatura_alteracao');
@@ -313,7 +316,11 @@ test('CIT-289 CA10: data pendente: grants só nas colunas de controle, CHECKs, d
   // UPDATE só nas colunas de controle; INSERT e SELECT como antes; sem DELETE.
   const inseriveis = ['conta_titular_id', 'cliente_id', 'protocolo', 'motivo', 'comentario', 'encerra_em'];
   for (const coluna of nomes) {
-    assert.equal(await privilegio('solicitacao_cancelamento', coluna, 'UPDATE'), CONTROLE.includes(coluna), `UPDATE ${coluna}`);
+    assert.equal(
+      await privilegio('solicitacao_cancelamento', coluna, 'UPDATE'),
+      CONTROLE.includes(coluna) || coluna === 'estado' || coluna.startsWith('efetiva'),
+      `UPDATE ${coluna}`,
+    );
     assert.equal(await privilegio('solicitacao_cancelamento', coluna, 'SELECT'), true, `SELECT ${coluna}`);
     assert.equal(await privilegio('solicitacao_cancelamento', coluna, 'INSERT'), inseriveis.includes(coluna), `INSERT ${coluna}`);
   }
@@ -368,13 +375,13 @@ test('CIT-289 CA10: data pendente: grants só nas colunas de controle, CHECKs, d
       [assinaturaId, solicitacaoId],
     )), null, 'cancelamento_solicitado com solicitação e sem data');
 
-    // O papel da aplicação grava os campos de controle e a data; não toca `motivo`, `comentario`, `protocolo` nem `estado`.
+    // O papel da aplicação grava os campos de controle e a data; não toca `motivo`, `comentario` nem `protocolo` (o `estado` é da CIT-290, com trigger).
     assert.equal(await codigo(aplicacao.query(
       `UPDATE solicitacao_cancelamento SET data_tentada_em = now(), data_falha = 'http_5xx', data_alertada_em = now(),
               data_geracao = 1 WHERE id = $1`, [solicitacaoId],
     )), null, 'UPDATE das colunas de controle');
-    for (const coluna of ['motivo', 'comentario', 'protocolo', 'estado', 'solicitado_em']) {
-      const valor = { motivo: "'outro'", comentario: "'x'", protocolo: "'CAN-20261201-AAAAAAAA'", estado: "'efetivada'", solicitado_em: 'now()' }[coluna];
+    for (const coluna of ['motivo', 'comentario', 'protocolo', 'solicitado_em']) {
+      const valor = { motivo: "'outro'", comentario: "'x'", protocolo: "'CAN-20261201-AAAAAAAA'", solicitado_em: 'now()' }[coluna];
       assert.equal(await codigo(aplicacao.query(`UPDATE solicitacao_cancelamento SET ${coluna} = ${valor} WHERE id = $1`, [solicitacaoId])),
         '42501', `UPDATE ${coluna} recusado`);
     }
@@ -387,6 +394,9 @@ test('CIT-289 CA10: data pendente: grants só nas colunas de controle, CHECKs, d
     assert.equal(await codigo(cliente.query(
       'UPDATE solicitacao_cancelamento SET data_geracao = -1 WHERE id = $1', [solicitacaoId],
     )), '23514', 'data_geracao negativa');
+
+    // A efetivação (CIT-290), sem solicitação efetivada, vem depois e desce antes.
+    await aplicarMigracoes(url, 'down', 1);
 
     // Down recusado com solicitação sem data (e assinatura em `cancelamento_solicitado` sem data).
     await assert.rejects(aplicarMigracoes(url, 'down', 1), (erro) => erro.code === 'P0001' || /down recusado/.test(erro.message));
@@ -415,5 +425,124 @@ test('CIT-289 CA10: data pendente: grants só nas colunas de controle, CHECKs, d
 
   await aplicarMigracoes(url, 'up', Infinity);
   assert.equal(await privilegio('solicitacao_cancelamento', 'data_geracao', 'UPDATE'), true);
+  assert.equal(await privilegio('solicitacao_cancelamento', 'motivo', 'UPDATE'), false);
+});
+
+test('CIT-290 CA12: efetivação: grants por coluna, CHECKs, trigger de transição, down com efetivada → P0001; vazio, desce e sobe de novo', { tag: '@CIT-290' }, async (t) => {
+  const { nomeBanco, url } = await criarBancoTemporario();
+  t.after(() => removerBancoTemporario(nomeBanco));
+  await aplicarMigracoes(url, 'up', Infinity);
+  const papel = `${nomeBanco}_aplicacao`;
+  const privilegio = async (tabela, coluna, tipo) => (await consultar(
+    url, 'SELECT has_column_privilege($1, $2, $3, $4) AS tem', [papel, tabela, coluna, tipo],
+  ))[0].tem;
+  const COLUNAS_SOLICITACAO = [
+    'estado', 'efetivada_em', 'efetivacao_tentada_em', 'efetivacao_falha', 'efetivacao_falhas', 'efetivacao_alertada_em',
+    'efetivacao_geracao',
+  ];
+  const COLUNAS_ASSINATURA = [
+    'asaas_encerrada_em', 'asaas_encerramento', 'pendencia_codigos', 'pendencia_alertada_em', 'asaas_put_recusado_em',
+  ];
+
+  for (const coluna of COLUNAS_SOLICITACAO) {
+    assert.equal(await privilegio('solicitacao_cancelamento', coluna, 'UPDATE'), true, `UPDATE solicitacao ${coluna}`);
+  }
+  for (const coluna of COLUNAS_ASSINATURA) assert.equal(await privilegio('assinatura', coluna, 'UPDATE'), true, `UPDATE assinatura ${coluna}`);
+  for (const coluna of ['motivo', 'comentario', 'protocolo', 'solicitado_em']) {
+    assert.equal(await privilegio('solicitacao_cancelamento', coluna, 'UPDATE'), false, `UPDATE ${coluna} recusado`);
+  }
+  const [{ apaga }] = await consultar(url, 'SELECT has_table_privilege($1, $2, $3) AS apaga', [papel, 'solicitacao_cancelamento', 'DELETE']);
+  assert.equal(apaga, false);
+
+  const cliente = new Client({ connectionString: url });
+  const aplicacao = new Client({ connectionString: url, options: `-c role=${papel}` });
+  await cliente.connect();
+  await aplicacao.connect();
+  const codigo = (promessa) => promessa.then(() => null, (erro) => erro.code);
+  try {
+    const { rows: [{ id: clienteId }] } = await cliente.query(
+      `INSERT INTO cliente (tipo_pessoa, documento, nome, email, telefone)
+       VALUES ('fisica', '30000000977', 'Titular Ficticio', 'titular@exemplo.com.br', '11999990000') RETURNING id`,
+    );
+    const { rows: [{ id: contaId }] } = await cliente.query(
+      "INSERT INTO conta_titular (cliente_id, email) VALUES ($1, 'titular@exemplo.com.br') RETURNING id", [clienteId],
+    );
+    const { rows: [{ id: solicitacaoId }] } = await cliente.query(
+      `INSERT INTO solicitacao_cancelamento (conta_titular_id, cliente_id, protocolo, motivo, encerra_em)
+       VALUES ($1, $2, 'CAN-20261201-7K3M9QX2', 'preco', current_date + 9) RETURNING id`,
+      [contaId, clienteId],
+    );
+    const { rows: [{ id: pedidoId }] } = await cliente.query(
+      `INSERT INTO pedido (cliente_id, chave_idempotencia, corpo_hash, estado, ciclo, itens, total_centavos, versao_tabela_precos,
+                           contato_nome, contato_email, contato_telefone, aceite_em, versao_termos, versao_privacidade, ip_aceite)
+       VALUES ($1, gen_random_uuid(), repeat('a', 64), 'ativo', 'mensal', '{}'::jsonb, 4000, 'v', 'Titular Ficticio',
+               'titular@exemplo.com.br', '11999990000', now(), '0.1', 'p1', '127.0.0.1') RETURNING id`,
+      [clienteId],
+    );
+    const { rows: [{ id: assinaturaId }] } = await cliente.query(
+      `INSERT INTO assinatura (pedido_id, cliente_id, tipo, ciclo, valor_centavos, asaas_assinatura_id)
+       VALUES ($1, $2, 'contas', 'mensal', 4000, 'sub_ficticio_contas') RETURNING id`,
+      [pedidoId, clienteId],
+    );
+
+    // O papel da aplicação não toca `motivo` e não apaga.
+    assert.equal(await codigo(aplicacao.query("UPDATE solicitacao_cancelamento SET motivo = 'outro' WHERE id = $1", [solicitacaoId])), '42501', 'UPDATE motivo');
+    assert.equal(await codigo(aplicacao.query('DELETE FROM solicitacao_cancelamento WHERE id = $1', [solicitacaoId])), '42501', 'DELETE');
+
+    // CHECKs: `efetivada` exige `efetivada_em`; código de falha no padrão; pendências na lista; encerramento em par.
+    assert.equal(await codigo(cliente.query(
+      "UPDATE solicitacao_cancelamento SET estado = 'efetivada' WHERE id = $1", [solicitacaoId],
+    )), '23514', 'efetivada sem efetivada_em');
+    assert.equal(await codigo(cliente.query(
+      "UPDATE solicitacao_cancelamento SET efetivacao_falha = 'Invalido-com-maiuscula' WHERE id = $1", [solicitacaoId],
+    )), '23514', 'efetivacao_falha fora do padrão');
+    assert.equal(await codigo(cliente.query(
+      'UPDATE solicitacao_cancelamento SET efetivacao_falhas = -1 WHERE id = $1', [solicitacaoId],
+    )), '23514', 'efetivacao_falhas negativa');
+    assert.equal(await codigo(cliente.query(
+      "UPDATE assinatura SET pendencia_codigos = ARRAY['outro_codigo'] WHERE id = $1", [assinaturaId],
+    )), '23514', 'pendencia_codigos fora da lista');
+    assert.equal(await codigo(cliente.query(
+      "UPDATE assinatura SET asaas_encerrada_em = now() WHERE id = $1", [assinaturaId],
+    )), '23514', 'asaas_encerrada_em sem asaas_encerramento');
+    assert.equal(await codigo(cliente.query(
+      "UPDATE assinatura SET asaas_encerramento = 'outro' WHERE id = $1", [assinaturaId],
+    )), '23514', 'asaas_encerramento fora da lista');
+    assert.equal(await codigo(aplicacao.query(
+      `UPDATE assinatura SET asaas_encerrada_em = now(), asaas_encerramento = 'data_fim',
+              pendencia_codigos = ARRAY['divida_em_aberto', 'a_conferir'], pendencia_alertada_em = now() WHERE id = $1`, [assinaturaId],
+    )), null, 'o papel da aplicação grava as colunas da fase A e B');
+
+    // Trigger: aberta → efetivada passa (papel da aplicação); efetivada → aberta é recusada.
+    assert.equal(await codigo(aplicacao.query(
+      "UPDATE solicitacao_cancelamento SET estado = 'efetivada', efetivada_em = now() WHERE id = $1", [solicitacaoId],
+    )), null, 'aberta → efetivada');
+    assert.equal(await codigo(cliente.query(
+      "UPDATE solicitacao_cancelamento SET estado = 'aberta', efetivada_em = NULL WHERE id = $1", [solicitacaoId],
+    )), 'P0001', 'efetivada → aberta');
+
+    // Down recusado com solicitação efetivada (e com assinatura encerrada no Asaas).
+    await assert.rejects(aplicarMigracoes(url, 'down', 1), (erro) => erro.code === 'P0001' || /down recusado/.test(erro.message));
+    assert.equal((await consultar(url, "SELECT column_name FROM information_schema.columns WHERE table_name = 'solicitacao_cancelamento' AND column_name = 'efetivada_em'")).length, 1);
+
+    // Sem efetivada nem assinatura encerrada, o down passa.
+    await cliente.query('ALTER TABLE solicitacao_cancelamento DISABLE TRIGGER solicitacao_cancelamento_transicao');
+    await cliente.query("UPDATE solicitacao_cancelamento SET estado = 'aberta', efetivada_em = NULL WHERE id = $1", [solicitacaoId]);
+    await cliente.query('ALTER TABLE solicitacao_cancelamento ENABLE TRIGGER solicitacao_cancelamento_transicao');
+    await cliente.query('UPDATE assinatura SET asaas_encerrada_em = NULL, asaas_encerramento = NULL WHERE id = $1', [assinaturaId]);
+  } finally {
+    await aplicacao.end();
+    await cliente.end();
+  }
+
+  await aplicarMigracoes(url, 'down', 1);
+  const colunas = (await consultar(
+    url, "SELECT column_name FROM information_schema.columns WHERE table_name IN ('solicitacao_cancelamento', 'assinatura')",
+  )).map((c) => c.column_name);
+  for (const coluna of [...COLUNAS_SOLICITACAO.slice(1), ...COLUNAS_ASSINATURA]) assert.ok(!colunas.includes(coluna), `${coluna} removida`);
+  assert.equal(await privilegio('solicitacao_cancelamento', 'estado', 'UPDATE'), false, 'o down revoga o UPDATE do estado');
+
+  await aplicarMigracoes(url, 'up', Infinity);
+  assert.equal(await privilegio('solicitacao_cancelamento', 'efetivada_em', 'UPDATE'), true);
   assert.equal(await privilegio('solicitacao_cancelamento', 'motivo', 'UPDATE'), false);
 });

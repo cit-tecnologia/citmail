@@ -27,6 +27,10 @@ function estadoDaFatura(status) {
   return 'em_processamento'
 }
 
+function toleraRemocao(assinatura) {
+  return assinatura.estado === 'cancelada' || assinatura.asaas_encerramento === 'removida'
+}
+
 function descricao({ tipo, ciclo }) {
   if (tipo === 'dominios') return 'Domínios, anual'
   return ciclo === 'anual' ? 'Contas de e-mail, anual' : 'Contas de e-mail, mensal'
@@ -79,9 +83,14 @@ export async function montarFaturas({ banco, asaas, conta, log, faturaTimeoutMs 
   const vazia = { faturas: [], ha_mais_antigas: false }
   if (assinaturas.length === 0) return vazia
 
+  // CIT-290: assinatura `cancelada` ou removida no Asaas pelo plano B → 404 é lista vazia (as demais seguem tudo ou nada).
+  const removiveis = new Set(assinaturas.filter(toleraRemocao).map((a) => a.asaas_assinatura_id))
   const consulta = await consultarEmParalelo({
     ids: assinaturas.map((a) => a.asaas_assinatura_id),
-    consultar: asaas && ((id, opcoes) => asaas.listarFaturas(id, opcoes)),
+    consultar: asaas && ((id, opcoes) => asaas.listarFaturas(id, opcoes).catch((err) => {
+      if (removiveis.has(id) && err?.tipo === 'http_4xx' && err.status === 404) return { itens: [], temMais: false }
+      throw err
+    })),
     teto: TETO_ASSINATURAS_FATURAS,
     timeoutMs: faturaTimeoutMs
   })

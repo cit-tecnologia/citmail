@@ -41,6 +41,7 @@ function lerCorpo(request) {
  * - `criaESemResposta`: aplica o efeito (cria o recurso) e nunca responde.
  * - `respostaTardiaMs`: aplica o efeito já e responde só depois ("aceita e responde tarde").
  * - `redirecionarPara`: responde 302.
+ * - `semEfeito` (CIT-290): responde `status` (200) e `corpo` ({}) sem aplicar o efeito.
  */
 export async function criarStubAsaas() {
   const chamadas = [];
@@ -51,6 +52,8 @@ export async function criarStubAsaas() {
   let assinaturas = [];
   let pagamentos = [];
   let cobrancas = [];
+  let removidas = [];
+  let cobrancasRemovidas = [];
   const temMais = new Map();
   let sequencia = 0;
   let esperas = [];
@@ -110,6 +113,10 @@ export async function criarStubAsaas() {
     }
     const payments = caminho.match(/^\/subscriptions\/([^/]+)\/payments$/);
     if (metodo === 'GET' && payments) {
+      // CIT-290: assinatura removida (DELETE ou semeada `deleted`) → a listagem responde 404.
+      if (removidas.some((a) => a.id === payments[1]) || assinaturas.some((a) => a.id === payments[1] && a.deleted)) {
+        return { status: 404, corpo: { errors: [{ description: MARCADOR_CORPO }] } };
+      }
       // Com `?limit=` (faturas do painel, CIT-86), só a lista semeada (`{ data: [] }` se não
       // houver), com `hasMore`. Sem `?limit=`: com cobrança semeada (CIT-73), a lista é a dela,
       // filtrada por `?status=`; sem cobrança, a resposta de antes (só a `invoiceUrl`), usada
@@ -126,6 +133,14 @@ export async function criarStubAsaas() {
       return { status: 200, corpo: { data: assinatura ? [{ invoiceUrl: urlFatura }] : [] } };
     }
     const pagamento = caminho.match(/^\/payments\/([^/]+)$/);
+    // CIT-290: `DELETE /payments/{id}` remove a cobrança semeada (404 se não existe).
+    if (metodo === 'DELETE' && pagamento) {
+      const indice = cobrancas.findIndex((c) => c.id === pagamento[1]);
+      if (indice < 0) return { status: 404, corpo: { errors: [{ description: MARCADOR_CORPO }] } };
+      cobrancasRemovidas.push(cobrancas[indice].id);
+      cobrancas.splice(indice, 1);
+      return { status: 200, corpo: { deleted: true, id: pagamento[1] } };
+    }
     if (metodo === 'GET' && pagamento) {
       const achado = pagamentos.find((p) => p.id === pagamento[1]);
       return achado
@@ -151,10 +166,13 @@ export async function criarStubAsaas() {
     // (CIT-83, P13) aplica `value` e, com `updatePendingPayments: true`, também às cobranças
     // `PENDING` da assinatura; devolve `{ id, value, nextDueDate }`.
     if ((metodo === 'GET' || metodo === 'PUT') && remocao) {
-      const achada = assinaturas.find((a) => a.id === remocao[1]);
+      // CIT-290: assinatura removida pelo `DELETE` segue legível por id (`deleted: true`, como o Asaas).
+      const achada = assinaturas.find((a) => a.id === remocao[1])
+        ?? (metodo === 'GET' ? removidas.find((a) => a.id === remocao[1]) : undefined);
       if (!achada) return { status: 404, corpo: { errors: [{ description: MARCADOR_CORPO }] } };
       if (metodo === 'PUT') {
         if (corpo?.value !== undefined) achada.value = corpo.value;
+        if (corpo?.endDate !== undefined) achada.endDate = corpo.endDate;
         if (corpo?.updatePendingPayments === true) {
           for (const c of cobrancas) {
             if (c.assinaturaId === achada.id && c.status === 'PENDING') c.value = achada.value;
@@ -166,6 +184,7 @@ export async function criarStubAsaas() {
             id: achada.id,
             value: achada.value,
             ...(achada.nextDueDate === undefined ? {} : { nextDueDate: achada.nextDueDate }),
+            ...(achada.endDate === undefined ? {} : { endDate: achada.endDate }),
           },
         };
       }
@@ -176,11 +195,14 @@ export async function criarStubAsaas() {
           status: achada.status ?? 'ACTIVE',
           value: achada.value === undefined ? 0 : achada.value,
           ...(achada.nextDueDate === undefined ? {} : { nextDueDate: achada.nextDueDate }),
+          ...(achada.endDate === undefined ? {} : { endDate: achada.endDate }),
           ...(achada.deleted ? { deleted: true } : {}),
         },
       };
     }
     if (metodo === 'DELETE' && remocao) {
+      const removida = assinaturas.find((a) => a.id === remocao[1]);
+      if (removida) removidas.push({ ...removida, deleted: true });
       assinaturas = assinaturas.filter((a) => a.id !== remocao[1]);
       return { status: 200, corpo: { deleted: true, id: remocao[1] } };
     }
@@ -211,6 +233,11 @@ export async function criarStubAsaas() {
       return;
     }
     if (comportamento.atrasoMs) await esperar(comportamento.atrasoMs);
+    if (comportamento.semEfeito) {
+      // CIT-290: responde (200 por padrão) sem aplicar o efeito, ex.: `PUT` que não persiste o `endDate`.
+      responder(res, comportamento.status ?? 200, comportamento.corpo ?? {});
+      return;
+    }
     if (comportamento.redirecionarPara) {
       res.writeHead(302, { Location: comportamento.redirecionarPara });
       res.end();
@@ -316,6 +343,26 @@ export async function criarStubAsaas() {
         ...(deleted ? { deleted: true } : {})
       });
     },
+    /** CIT-290: muda o `status` da cobrança semeada (ex.: dívida paga entre dois ciclos). */
+    mudarStatusCobranca(id, status) {
+      const achada = cobrancas.find((c) => c.id === id);
+      if (!achada) throw new Error(`stub: cobrança ${id} não existe`);
+      achada.status = status;
+    },
+    /** CIT-290: some com a cobrança sem registrar chamada nem remoção (já removida "por fora"). */
+    apagarCobranca(id) {
+      cobrancas = cobrancas.filter((c) => c.id !== id);
+    },
+    /** CIT-290: ids das cobranças removidas por `DELETE /payments/{id}`, na ordem. */
+    cobrancasRemovidas() {
+      return [...cobrancasRemovidas];
+    },
+    /** CIT-290: põe o `endDate` da assinatura "manualmente", como a equipe faria no Asaas. */
+    definirEndDate(assinaturaId, endDate) {
+      const achada = assinaturas.find((a) => a.id === assinaturaId);
+      if (!achada) throw new Error(`stub: assinatura ${assinaturaId} não existe`);
+      achada.endDate = endDate;
+    },
     /** Assinatura do stub por id (CIT-83), para conferir o `value` depois do `PUT`. */
     assinatura(id) {
       return assinaturas.find((a) => a.id === id);
@@ -351,6 +398,8 @@ export async function criarStubAsaas() {
       assinaturas = [];
       pagamentos = [];
       cobrancas = [];
+      removidas = [];
+      cobrancasRemovidas = [];
       temMais.clear();
     },
     async fechar() {

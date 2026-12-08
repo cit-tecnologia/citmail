@@ -571,3 +571,60 @@ test('CIT-86 CA4: nenhum log tem id ou URL do Asaas, e-mail ou valor', TAG, asyn
   }
   assert.doesNotMatch(texto, /(^|[^0-9.])(12990|7900|129\.9)([^0-9]|$)/);
 });
+
+// ---------------------------------------------------------------------------
+// CIT-290 CA10: depois da efetivação do cancelamento (assinatura removida ou encerrada no Asaas)
+// ---------------------------------------------------------------------------
+
+const TAG_290 = { tag: '@CIT-290' };
+const so404De = (id) => ({ caminho }) => (caminho.includes(id) ? { status: 404 } : undefined);
+
+test('CIT-290 CA10: assinatura cancelada com cobrança vencida → fatura sem pagar_url, boleto_url nem comprovante_url', TAG_290, async () => {
+  await semearA({ assinaturas: [{ ...ASSINATURAS_A[0], estado: 'cancelada' }] });
+  stub.semearCobranca({ assinaturaId: 'sub_stub_c', ...COMPLETA, status: 'OVERDUE', dueDate: '2026-12-10' });
+  const { faturas: lista } = await faturasOk(cookieA);
+  assert.deepStrictEqual(lista, [{ ...BASE, estado: 'vencida' }]);
+  for (const campo of ['pagar_url', 'boleto_url', 'comprovante_url']) assert.ok(!Object.hasOwn(lista[0], campo), campo);
+});
+
+test('CIT-290 CA10: assinatura cancelada com 404 no Asaas → 200 com as faturas das demais, não 503', TAG_290, async () => {
+  await semearA({ assinaturas: [{ ...ASSINATURAS_A[0], estado: 'cancelada' }, ASSINATURAS_A[1]] });
+  cobrancasA();
+  stub.definir(ROTA_COBRANCAS, so404De('sub_stub_c'));
+  const { faturas: lista } = await faturasOk(cookieA);
+  assert.deepStrictEqual(lista.map((f) => [f.descricao, f.estado]), [['Domínios, anual', 'pendente']]);
+});
+
+test('CIT-290 CA10: assinatura removida pelo plano B ainda em cancelamento_solicitado, com 404 → 200 com as faturas das demais', TAG_290, async () => {
+  await semearA({ assinaturas: [{ ...ASSINATURAS_A[0], estado: 'cancelamento_solicitado' }, ASSINATURAS_A[1]] });
+  await teste.pool.query(
+    "UPDATE assinatura SET asaas_encerrada_em = now(), asaas_encerramento = 'removida' WHERE asaas_assinatura_id = 'sub_stub_c'",
+  );
+  cobrancasA();
+  stub.definir(ROTA_COBRANCAS, so404De('sub_stub_c'));
+  const { faturas: lista } = await faturasOk(cookieA);
+  assert.deepStrictEqual(lista.map((f) => [f.descricao, f.estado]), [['Domínios, anual', 'pendente']]);
+});
+
+test('CIT-290 CA10: assinatura cancelamento_solicitado encerrada por endDate (data_fim) com 404 → 503, só a removida é tolerada', TAG_290, async () => {
+  await semearA({ assinaturas: [{ ...ASSINATURAS_A[0], estado: 'cancelamento_solicitado' }, ASSINATURAS_A[1]] });
+  await teste.pool.query(
+    "UPDATE assinatura SET asaas_encerrada_em = now(), asaas_encerramento = 'data_fim' WHERE asaas_assinatura_id = 'sub_stub_c'",
+  );
+  cobrancasA();
+  stub.definir(ROTA_COBRANCAS, so404De('sub_stub_c'));
+  await indisponivel(cookieA);
+});
+
+test('CIT-290 CA10: assinatura ativa com 404 → 503 faturas_indisponiveis como antes', TAG_290, async () => {
+  await semearA();
+  cobrancasA();
+  stub.definir(ROTA_COBRANCAS, so404De('sub_stub_c'));
+  await indisponivel(cookieA);
+});
+
+test('CIT-290 CA10: pedido cancelado com a assinatura em 404 → 200 (tolerado) sem as faturas dela', TAG_290, async () => {
+  await semearA({ estado: 'cancelado', assinaturas: [{ ...ASSINATURAS_A[0], estado: 'cancelada' }] });
+  stub.definir(ROTA_COBRANCAS, so404De('sub_stub_c'));
+  assert.deepStrictEqual(await faturasOk(cookieA), VAZIA);
+});

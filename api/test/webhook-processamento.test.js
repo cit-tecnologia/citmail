@@ -780,6 +780,16 @@ describe('CA8(d): estado do pedido relido depois da trava', () => {
     });
   }
 
+  test('CIT-290 CA10: PAYMENT_RECEIVED de pedido cancelado pela efetivação do cancelamento → ignorado pedido_cancelado, sem efeito', { tag: '@CIT-290' }, async () => {
+    const pedido = await semearPedido(banco.admin, { estado: 'cancelado', assinaturas: { contas: 'sub_contas_1' } });
+    const brutoId = await brutoDeContas(pedido);
+    await processar(brutoId);
+
+    const bruto = await leituraDoBruto(banco.admin, brutoId);
+    assert.deepEqual([bruto.situacao, bruto.codigo], ['ignorado', 'pedido_cancelado']);
+    await verificarSemEfeito(pedido, 'cancelado');
+  });
+
   test('CA8(d): o vencimento também não tem efeito com o pedido cancelado entre a leitura e a trava', async () => {
     const pedido = await semearPedido(banco.admin);
     semearPagamentoNoStub(stub, { id: 'pay_3', status: 'OVERDUE' });
