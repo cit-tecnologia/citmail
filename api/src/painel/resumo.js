@@ -113,13 +113,19 @@ function proximaFatura(cobrancas) {
 }
 
 async function faturaDoResumo({ pedidos, asaas, log, faturaTimeoutMs }) {
-  const ids = pedidos
+  const assinaturas = pedidos
     .flatMap((p) => (Array.isArray(p.assinaturas) ? p.assinaturas : []))
     .filter((a) => a?.tipo === 'contas' || a?.tipo === 'dominios')
-    .map((a) => a.asaas_assinatura_id)
+  // CIT-290: assinatura `cancelada` ou removida no Asaas pelo plano B → 404 é "sem próxima cobrança".
+  const removiveis = new Set(assinaturas
+    .filter((a) => a.estado === 'cancelada' || a.asaas_encerramento === 'removida')
+    .map((a) => a.asaas_assinatura_id))
   const consulta = await consultarEmParalelo({
-    ids,
-    consultar: asaas && ((id, opcoes) => asaas.proximaCobranca(id, opcoes)),
+    ids: assinaturas.map((a) => a.asaas_assinatura_id),
+    consultar: asaas && ((id, opcoes) => asaas.proximaCobranca(id, opcoes).catch((err) => {
+      if (removiveis.has(id) && err?.tipo === 'http_4xx' && err.status === 404) return []
+      throw err
+    })),
     teto: TETO_ASSINATURAS,
     timeoutMs: faturaTimeoutMs
   })

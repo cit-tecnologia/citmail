@@ -2,7 +2,8 @@
 // Asaas (`tipo: 'webhook'`, CIT-64), e-mail parado (`tipo: 'email_parado'`, CIT-65) e
 // tarefa de domínio (`tipo: 'dominio'`, CIT-77) e cancelamento solicitado (`tipo:
 // 'cancelamento'`, CIT-88) e alteração da quantidade de contas da assinatura (`tipo: 'assinatura'`,
-// CIT-83) e cancelamento sem data de encerramento (`tipo: 'cancelamento_sem_data'`, CIT-289). O texto leva só ids e códigos, nunca dado pessoal (nem o nome do
+// CIT-83) e cancelamento sem data de encerramento (`tipo: 'cancelamento_sem_data'`, CIT-289) e efetivação do
+// cancelamento (`tipo: 'cancelamento_efetivacao'` e `'cancelamento_pendencia_financeira'`, CIT-290). O texto leva só ids e códigos, nunca dado pessoal (nem o nome do
 // domínio: o detalhe é pela CLI `npm run dominio`; nem o motivo ou o comentário do cancelamento).
 // O token vai na URL: nunca entra em log nem no erro lançado (erro novo, sem `cause`,
 // porque a `cause` do `fetch` pode repetir a URL).
@@ -54,6 +55,14 @@ function codigoAssinaturaSeguro(codigo) {
   return CODIGOS_ASSINATURA.has(codigo) ? codigo : '-'
 }
 
+// Pendências financeiras e tipo da assinatura do alerta de pendência (CIT-290); outro vira `-`.
+const CODIGOS_PENDENCIA = new Set(['divida_em_aberto', 'paga_apos_encerramento', 'a_conferir'])
+const TIPOS_ASSINATURA = new Set(['contas', 'dominios'])
+const pendenciaSegura = (codigo) => CODIGOS_PENDENCIA.has(codigo) ? codigo : '-'
+const tipoAssinaturaSeguro = (tipo) => TIPOS_ASSINATURA.has(tipo) ? tipo : '-'
+// Contador de falhas: inteiro não negativo, senão `-`.
+const contagemSegura = (n) => Number.isInteger(n) && n >= 0 ? String(n) : '-'
+
 // Sete formatos: `{ jobId, job, pedidoId }` (job esgotado),
 // `{ tipo: 'webhook', codigo, brutoId, pedidoId }` (webhook do Asaas),
 // `{ tipo: 'email_parado', envioId }` (e-mail pendente há mais de `EMAIL_PARADO_HORAS`),
@@ -62,6 +71,19 @@ function codigoAssinaturaSeguro(codigo) {
 // solicitado pelo titular; `encerraEm` `pendente` quando registrado sem data, CIT-289) e `{ tipo: 'assinatura', codigo, alteracaoId, assinaturaId }` (alteração
 // da quantidade de contas pendente ou falha, CIT-83), com os ids validados.
 export function montarTextoAlerta(dados = {}) {
+  // `{ tipo: 'cancelamento_efetivacao', codigo, solicitacaoId, contaId, protocolo, falhas }` (CIT-290).
+  if (dados.tipo === 'cancelamento_efetivacao') {
+    return `Cancelamento não efetivado: protocolo=${protocoloSeguro(dados.protocolo)} ` +
+      `solicitacao=${pedidoSeguro(dados.solicitacaoId)} conta=${pedidoSeguro(dados.contaId)} ` +
+      `codigo=${codigoSeguro(dados.codigo)} falhas=${contagemSegura(dados.falhas)}`
+  }
+  // `{ tipo: 'cancelamento_pendencia_financeira', codigo, assinaturaId, assinaturaTipo, solicitacaoId,
+  // protocolo }` (CIT-290).
+  if (dados.tipo === 'cancelamento_pendencia_financeira') {
+    return `Cancelamento com pendência financeira: protocolo=${protocoloSeguro(dados.protocolo)} ` +
+      `solicitacao=${pedidoSeguro(dados.solicitacaoId)} assinatura=${pedidoSeguro(dados.assinaturaId)} ` +
+      `tipo=${tipoAssinaturaSeguro(dados.assinaturaTipo)} codigo=${pendenciaSegura(dados.codigo)}`
+  }
   // `{ tipo: 'cancelamento_sem_data', codigo, solicitacaoId, contaId, protocolo }` (CIT-289).
   if (dados.tipo === 'cancelamento_sem_data') {
     return `Cancelamento sem data de encerramento: protocolo=${protocoloSeguro(dados.protocolo)} ` +
@@ -94,6 +116,26 @@ export function montarTextoAlerta(dados = {}) {
 
 // Campos do log sem Telegram, com os mesmos ids validados do texto.
 function camposDoLog(dados) {
+  if (dados.tipo === 'cancelamento_efetivacao') {
+    return {
+      tipo: 'cancelamento_efetivacao',
+      codigo: codigoSeguro(dados.codigo),
+      protocolo: protocoloSeguro(dados.protocolo),
+      solicitacao: pedidoSeguro(dados.solicitacaoId),
+      conta: pedidoSeguro(dados.contaId),
+      falhas: contagemSegura(dados.falhas)
+    }
+  }
+  if (dados.tipo === 'cancelamento_pendencia_financeira') {
+    return {
+      tipo: 'cancelamento_pendencia_financeira',
+      codigo: pendenciaSegura(dados.codigo),
+      protocolo: protocoloSeguro(dados.protocolo),
+      solicitacao: pedidoSeguro(dados.solicitacaoId),
+      assinatura: pedidoSeguro(dados.assinaturaId),
+      assinaturaTipo: tipoAssinaturaSeguro(dados.assinaturaTipo)
+    }
+  }
   if (dados.tipo === 'cancelamento_sem_data') {
     return {
       tipo: 'cancelamento_sem_data',
@@ -143,7 +185,7 @@ function camposDoLog(dados) {
 }
 
 /**
- * Devolve `enviarAlerta(dados)`, com `dados` num dos sete formatos de `montarTextoAlerta`.
+ * Devolve `enviarAlerta(dados)`, com `dados` num dos formatos de `montarTextoAlerta`.
  * Sem token ou chat id (só fora de produção; o worker exige os dois em produção), o
  * alerta sai só no log.
  * Erro de rede ou status não 2xx: `warn` só com o nome do erro ou o status e lança

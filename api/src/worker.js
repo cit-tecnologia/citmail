@@ -28,6 +28,7 @@ import { criarHandlersSenha } from './senhas/job-esqueci.js'
 import { criarTrava } from './painel/trava.js'
 import { iniciarReconciliacaoAssinaturas } from './assinaturas/reconciliacao.js'
 import { iniciarCalculoDatasCancelamento } from './painel/data-cancelamento.js'
+import { iniciarEfetivacaoCancelamentos } from './painel/efetivacao-cancelamento.js'
 
 let config
 try {
@@ -147,9 +148,21 @@ const datasCancelamento = config.painelHabilitado
   })
   : null
 if (datasCancelamento && !asaas) log.warn('data do cancelamento sem adaptador do asaas: só o alerta')
+// Efetivação dos cancelamentos na data de encerramento (CIT-290): mesma trava `cancelamento`; sem
+// adaptador, só o alerta da equipe (código `sem_adaptador`).
+const efetivacaoCancelamentos = config.painelHabilitado
+  ? iniciarEfetivacaoCancelamentos({
+    pool,
+    asaas: asaas ?? null,
+    trava: criarTrava({ redis: conexaoProdutor, prefixo: config.filaPrefixo }),
+    filas: filasPublicador,
+    log
+  })
+  : null
+if (efetivacaoCancelamentos && !asaas) log.warn('efetivação do cancelamento sem adaptador do asaas: só o alerta')
 
 // Ordem: o publicador, os enfileiradores (webhook e e-mail), o laço das tarefas de domínio, a
-// reconciliação de assinaturas e a varredura da data do cancelamento param de criar jobs; `workers.close()` espera o job ativo terminar
+// reconciliação de assinaturas e as varreduras da data e da efetivação do cancelamento param de criar jobs; `workers.close()` espera o job ativo terminar
 // e os alertas em curso serem enfileirados; depois filas, pool e conexões. Um segundo
 // sinal durante o encerramento é ignorado (a unidade systemd mata o processo após
 // `TimeoutStopSec`).
@@ -167,6 +180,7 @@ for (const sinal of ['SIGTERM', 'SIGINT']) {
       await tarefasDominio.close()
       await reconciliacaoAssinaturas?.close()
       await datasCancelamento?.close()
+      await efetivacaoCancelamentos?.close()
       await workers.close()
       await filas.close()
       // Com o Redis fora, o `close()` das filas do produtor pode falhar: a conexão
