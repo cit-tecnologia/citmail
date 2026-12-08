@@ -6,6 +6,7 @@
 const ID = /^[A-Za-z0-9_]{1,64}$/
 const STATUS_PAGAMENTO = /^[A-Z_]{1,64}$/
 const DATA = /^\d{4}-\d{2}-\d{2}$/
+const INICIO_DATA = /^\d{4}-\d{2}-\d{2}/
 const STATUS_EM_ABERTO = ['OVERDUE', 'PENDING']
 const URL_FATURA_MAX = 2048
 const USER_AGENT = 'citmail-api'
@@ -263,14 +264,15 @@ export function criarClienteAsaas({ baseUrl, apiKey, timeoutMs, fetch = globalTh
           const { value, dueDate, dateCreated } = item
           if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) throw new ErroAsaas('resposta_invalida')
           if (typeof dueDate !== 'string' || !DATA.test(dueDate)) throw new ErroAsaas('resposta_invalida')
-          if (dateCreated != null && (typeof dateCreated !== 'string' || !DATA.test(dateCreated))) {
+          // `dateCreated` pode vir com hora: só o dia (`AAAA-MM-DD`) entra em `criadaEm`.
+          if (dateCreated != null && (typeof dateCreated !== 'string' || !INICIO_DATA.test(dateCreated))) {
             throw new ErroAsaas('resposta_invalida')
           }
           return {
             valorCentavos: Math.round(value * 100),
             vencimento: dueDate,
             status,
-            ...(dateCreated == null ? {} : { criadaEm: dateCreated })
+            ...(dateCreated == null ? {} : { criadaEm: dateCreated.slice(0, 10) })
           }
         })
       }))

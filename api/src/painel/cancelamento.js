@@ -138,11 +138,14 @@ async function avaliar({ banco, conta, log }) {
  * Base de cada id do Asaas (`AAAA-MM-DD`; função comum do POST e da varredura do worker,
  * CIT-289): vencimento mais antigo entre as cobranças em aberto (1ª rodada) ou, sem nenhuma, o
  * `nextDueDate` da assinatura (2ª rodada, com o prazo que sobrou). `criadasAte` (`AAAA-MM-DD`,
- * só na varredura) descarta as cobranças criadas depois (sem `criadaEm` → `resposta_invalida`).
+ * só na varredura, com `vencimentosMaximos`, um `AAAA-MM-DD` por id) descarta a cobrança criada
+ * depois do dia `criadasAte` (comparação só do dia: criada no mesmo dia conta como anterior)
+ * **e** com vencimento depois do máximo do id (referência + 1 ciclo): a cobrança do ciclo pago,
+ * gerada pelo Asaas depois do pedido, continua valendo (sem `criadaEm` → `resposta_invalida`).
  * Tudo ou nada: `{ bases }` (na ordem de `ids`) ou `{ codigo, status? }` (`excesso_assinaturas`
  * acima do `teto`, sem chamada; `timeout` sem prazo para a 2ª rodada; o código do adaptador).
  */
-export async function lerBases({ asaas, ids, timeoutMs, teto, criadasAte }) {
+export async function lerBases({ asaas, ids, timeoutMs, teto, criadasAte, vencimentosMaximos }) {
   const inicio = performance.now()
   const primeira = await consultarEmParalelo({
     ids,
@@ -152,12 +155,12 @@ export async function lerBases({ asaas, ids, timeoutMs, teto, criadasAte }) {
   })
   if (primeira.codigo) return primeira
   const bases = []
-  for (const cobrancas of primeira.resultados) {
+  for (const [indice, cobrancas] of primeira.resultados.entries()) {
     let menor = null
     for (const { vencimento, criadaEm } of cobrancas) {
       if (criadasAte !== undefined) {
         if (typeof criadaEm !== 'string') return { codigo: 'resposta_invalida' }
-        if (criadaEm > criadasAte) continue
+        if (criadaEm > criadasAte && vencimento > vencimentosMaximos[indice]) continue
       }
       if (menor === null || vencimento < menor) menor = vencimento
     }
