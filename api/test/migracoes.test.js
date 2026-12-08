@@ -148,12 +148,11 @@ test('CIT-88 CA6: grants do cancelamento; down com solicitação → P0001; vazi
     url, "SELECT column_name FROM information_schema.columns WHERE table_name = 'solicitacao_cancelamento'",
   )).map((c) => c.column_name);
   // CIT-289: mais 4 colunas de controle e UPDATE na data e nelas; CIT-290: mais 7 e UPDATE em `estado` e nelas.
-  assert.equal(colunas.length, 20);
+  assert.equal(colunas.length, 19);
   const inseriveis = ['conta_titular_id', 'cliente_id', 'protocolo', 'motivo', 'comentario', 'encerra_em'];
   const atualizaveis = [
     'encerra_em', 'data_tentada_em', 'data_falha', 'data_alertada_em', 'data_geracao', 'estado', 'efetivada_em',
-    'efetivacao_tentada_em', 'efetivacao_falha', 'efetivacao_falhas', 'efetivacao_alertada_em', 'efetivacao_geracao',
-    'efetivacao_put_em'
+    'efetivacao_tentada_em', 'efetivacao_falha', 'efetivacao_falhas', 'efetivacao_alertada_em', 'efetivacao_geracao'
   ];
   for (const coluna of colunas) {
     assert.equal(await privilegio('solicitacao_cancelamento', coluna, 'UPDATE'), atualizaveis.includes(coluna), `UPDATE ${coluna}`);
@@ -439,9 +438,11 @@ test('CIT-290 CA12: efetivação: grants por coluna, CHECKs, trigger de transiç
   ))[0].tem;
   const COLUNAS_SOLICITACAO = [
     'estado', 'efetivada_em', 'efetivacao_tentada_em', 'efetivacao_falha', 'efetivacao_falhas', 'efetivacao_alertada_em',
-    'efetivacao_geracao', 'efetivacao_put_em',
+    'efetivacao_geracao',
   ];
-  const COLUNAS_ASSINATURA = ['asaas_encerrada_em', 'asaas_encerramento', 'pendencia_codigos', 'pendencia_alertada_em'];
+  const COLUNAS_ASSINATURA = [
+    'asaas_encerrada_em', 'asaas_encerramento', 'pendencia_codigos', 'pendencia_alertada_em', 'asaas_put_recusado_em',
+  ];
 
   for (const coluna of COLUNAS_SOLICITACAO) {
     assert.equal(await privilegio('solicitacao_cancelamento', coluna, 'UPDATE'), true, `UPDATE solicitacao ${coluna}`);

@@ -444,6 +444,7 @@ async function subirWorkerComPainel(t, painelHabilitado) {
   const encerrado = new Promise((resolve) => { filho.on('exit', resolve); });
   t.after(() => { if (filho.exitCode === null) filho.kill('SIGKILL'); });
   await aguardarCondicao(() => obterSaida().includes('"publicador iniciado"'), { timeoutMs: 15000 });
+  await aguardarCondicao(() => obterSaida().includes('"worker iniciado"'), { timeoutMs: 15000 });
   filho.kill('SIGTERM');
   await encerrado;
   return obterSaida();
@@ -456,5 +457,6 @@ test('CIT-290 CA12: com PAINEL_HABILITADO e sem adaptador do Asaas, o worker avi
 
 test('CIT-290 CA12: sem PAINEL_HABILITADO, o worker não cria a varredura da efetivação do cancelamento', { timeout: 25000, tag: '@CIT-290' }, async (t) => {
   const saida = await subirWorkerComPainel(t, false);
+  assert.ok(saida.includes('"worker iniciado"'), 'o worker subiu até o fim da configuração');
   assert.doesNotMatch(saida, /efetivação do cancelamento/);
 });

@@ -307,7 +307,7 @@ const COLUNAS = {
   assinatura: [
     'id', 'pedido_id', 'cliente_id', 'tipo', 'ciclo', 'valor_centavos', 'estado', 'asaas_assinatura_id',
     'url_primeira_fatura', 'criado_em', 'atualizado_em', 'solicitacao_cancelamento_id', 'encerra_em',
-    'asaas_encerrada_em', 'asaas_encerramento', 'pendencia_codigos', 'pendencia_alertada_em'
+    'asaas_encerrada_em', 'asaas_encerramento', 'pendencia_codigos', 'pendencia_alertada_em', 'asaas_put_recusado_em'
   ]
 };
 
@@ -348,7 +348,7 @@ test('CA7: o papel <banco>_aplicacao insere exatamente as colunas que o serviço
   }
 });
 
-const ATUALIZAVEIS = ['cliente.nome', 'cliente.telefone', 'cliente.asaas_cliente_id', 'cliente.asaas_contato_confere', 'pedido.estado', 'pedido.falha_motivo', 'pedido.criando_desde', 'pedido.fatura_retida', 'pedido.dominio_pago_em', 'pedido.token_hash', 'pedido.dominio_registrado_em', 'pedido_dominio.registrado_em', 'pedido_dominio.registro_expira_em', 'assinatura.estado', 'assinatura.solicitacao_cancelamento_id', 'assinatura.encerra_em', 'assinatura.valor_centavos', 'assinatura.asaas_encerrada_em', 'assinatura.asaas_encerramento', 'assinatura.pendencia_codigos', 'assinatura.pendencia_alertada_em'];
+const ATUALIZAVEIS = ['cliente.nome', 'cliente.telefone', 'cliente.asaas_cliente_id', 'cliente.asaas_contato_confere', 'pedido.estado', 'pedido.falha_motivo', 'pedido.criando_desde', 'pedido.fatura_retida', 'pedido.dominio_pago_em', 'pedido.token_hash', 'pedido.dominio_registrado_em', 'pedido_dominio.registrado_em', 'pedido_dominio.registro_expira_em', 'assinatura.estado', 'assinatura.solicitacao_cancelamento_id', 'assinatura.encerra_em', 'assinatura.valor_centavos', 'assinatura.asaas_encerrada_em', 'assinatura.asaas_encerramento', 'assinatura.pendencia_codigos', 'assinatura.pendencia_alertada_em', 'assinatura.asaas_put_recusado_em'];
 
 test('CA7: o papel <banco>_aplicacao atualiza só as colunas do fluxo de criação, do pagamento (CIT-64), do registro de domínio (CIT-77), dos dados cadastrais (CIT-87), do cancelamento (CIT-88) e do valor da assinatura (CIT-83)', async () => {
   for (const [tabela, colunas] of Object.entries(COLUNAS)) {

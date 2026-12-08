@@ -95,8 +95,8 @@ const recuar = () => admin.query(
 /** Recuo de 24 h: retentativa, alerta e PUT do plano B com dívida. */
 const recuarDia = () => admin.query(
   `UPDATE solicitacao_cancelamento SET efetivacao_tentada_em = efetivacao_tentada_em - interval '25 hours',
-          efetivacao_alertada_em = efetivacao_alertada_em - interval '25 hours', efetivacao_put_em = efetivacao_put_em - interval '25 hours'`,
-);
+          efetivacao_alertada_em = efetivacao_alertada_em - interval '25 hours'`,
+).then(() => admin.query("UPDATE assinatura SET asaas_put_recusado_em = asaas_put_recusado_em - interval '25 hours'"));
 
 /**
  * Pedido com as assinaturas de `assinaturas` (`{ tipo, asaasId, encerraEm, fora?, semStub? }`): as que não são `fora`
@@ -134,7 +134,7 @@ const cobranca = (id, assinaturaId, vencimento, status = 'PENDING') => stub.seme
 async function solicitacao(id) {
   return (await admin.query(
     `SELECT estado, efetivada_em, efetivacao_tentada_em, efetivacao_alertada_em, efetivacao_falha, efetivacao_falhas,
-            efetivacao_geracao, efetivacao_put_em
+            efetivacao_geracao
        FROM solicitacao_cancelamento WHERE id = $1`,
     [id],
   )).rows[0];
@@ -499,13 +499,75 @@ test('CIT-290 CA4: com dívida, o endDate posto manualmente no Asaas conclui com
   assert.equal(putsDe(SUB_CONTAS).length, 1, 'sem novo PUT');
 });
 
-test('CIT-290 CA4: PUT 200 mas o GET volta sem endDate → mesmo caminho do plano B (sem dívida: DELETE e removida)', TAG, async () => {
-  const { ids } = await semear();
+test('CIT-290 CA4: PUT 200 mas o endDate relido difere → data_fim_divergente, alerta no 1º ciclo, 0 DELETE da assinatura e fase A não gravada', TAG, async () => {
+  const { solicitacaoId, ids } = await semear();
   cobranca('pay_ficticio_futura', SUB_CONTAS, D(H + 1));
   stub.definir(PUT, ({ caminho }) => ({ semEfeito: true, corpo: { id: caminho.split('/').pop() } }));
   await ciclo(H - 1);
-  assert.equal(deletesDeAssinatura().length, 1);
-  assert.equal((await assinatura(ids.contas)).asaas_encerramento, 'removida');
+  assert.equal(deletesDeAssinatura().length, 0);
+  assert.equal((await solicitacao(solicitacaoId)).efetivacao_falha, 'data_fim_divergente');
+  assert.equal((await assinatura(ids.contas)).asaas_encerrada_em, null);
+  assert.deepStrictEqual(jobIds(ALERTA_EFETIVACAO), [`alerta-${ALERTA_EFETIVACAO}-data_fim_divergente-${solicitacaoId}-1`]);
+});
+
+test('CIT-290 CA4: PUT recusado com dívida numa assinatura não pula o PUT de outra assinatura da mesma solicitação', TAG, async () => {
+  await semear({
+    assinaturas: [
+      { tipo: 'contas', asaasId: SUB_CONTAS, encerraEm: D(H) },
+      { tipo: 'dominios', asaasId: SUB_DOMINIOS, encerraEm: D(H + 1) },
+    ],
+  });
+  cobranca('pay_ficticio_divida_contas', SUB_CONTAS, D(H - 5), 'OVERDUE');
+  cobranca('pay_ficticio_divida_dominios', SUB_DOMINIOS, D(H - 5), 'OVERDUE');
+  stub.definir(PUT, { status: 400 });
+  await ciclo(H - 1);
+  assert.equal(putsDe(SUB_CONTAS).length, 1);
+  assert.equal(putsDe(SUB_DOMINIOS).length, 0, 'domínios ainda fora da janela');
+  await recuar();
+  await ciclo(H);
+  assert.equal(putsDe(SUB_CONTAS).length, 1, 'contas: PUT recusado há pouco não se repete');
+  assert.equal(putsDe(SUB_DOMINIOS).length, 1, 'domínios: o PUT próprio é tentado');
+});
+
+test('CIT-290 CA3: cobrança com vencimento igual a encerra_em é futura e removida; paga nesse dia vira paga_apos_encerramento; vencimento anterior é dívida', TAG, async () => {
+  const { ids } = await semear();
+  cobranca('pay_ficticio_no_dia', SUB_CONTAS, D(H));
+  cobranca('pay_ficticio_paga_no_dia', SUB_CONTAS, D(H), 'CONFIRMED');
+  cobranca('pay_ficticio_vespera', SUB_CONTAS, D(H - 1), 'OVERDUE');
+  await ciclo(H - 1);
+  assert.deepStrictEqual(stub.cobrancasRemovidas(), ['pay_ficticio_no_dia']);
+  await recuar();
+  await ciclo(H + 1);
+  assert.deepStrictEqual([...(await assinatura(ids.contas)).pendencia_codigos].sort(), ['divida_em_aberto', 'paga_apos_encerramento']);
+});
+
+test('CIT-290 CA5: erro de banco numa assinatura → falha banco no contador, a outra assinatura segue e o alerta sai no 3º ciclo', TAG, async () => {
+  const { solicitacaoId, ids } = await semear({
+    assinaturas: [
+      { tipo: 'contas', asaasId: SUB_CONTAS, encerraEm: D(H) },
+      { tipo: 'dominios', asaasId: SUB_DOMINIOS, encerraEm: D(H) },
+    ],
+  });
+  const pool = {
+    query: (sql, parametros) => (/UPDATE assinatura SET asaas_encerrada_em/.test(sql) && parametros?.[0] === ids.contas
+      ? Promise.reject(Object.assign(new Error('banco fora'), { code: '57014' }))
+      : poolApp.query(sql, parametros)),
+    connect: () => poolApp.connect(),
+  };
+  await ciclo(H - 1, { pool });
+  let linha = await solicitacao(solicitacaoId);
+  assert.equal(linha.efetivacao_falha, 'banco');
+  assert.equal(linha.efetivacao_falhas, 1);
+  assert.ok((await assinatura(ids.dominios)).asaas_encerrada_em, 'a outra assinatura segue');
+  assert.equal(alertas().length, 0);
+  for (let i = 0; i < 2; i += 1) {
+    await recuar();
+    await ciclo(H - 1, { pool });
+  }
+  linha = await solicitacao(solicitacaoId);
+  assert.equal(linha.efetivacao_falhas, 3);
+  assert.deepStrictEqual(jobIds(ALERTA_EFETIVACAO), [`alerta-${ALERTA_EFETIVACAO}-banco-${solicitacaoId}-1`]);
+  semDadoPrivado(captura.texto());
 });
 
 // ---------------------------------------------------------------------------
