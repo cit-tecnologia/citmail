@@ -606,3 +606,116 @@ test.describe('pedido — CA13: estados em 320, 375 e 1280 px', { tag: '@CIT-69'
     });
   }
 });
+
+/* ---------------- CIT-291 CA9 e CA10: etapa expirado ---------------- */
+
+const TEXTO_EXPIRADO = 'expirou';
+// Resposta com URLs de fatura e domínio novo, que a página tem de ignorar na etapa `expirado`.
+const COM_FATURAS = { dominioNovo: true, faturaContasUrl: FATURA_CONTAS, faturaDominioUrl: FATURA_DOMINIO };
+
+test.describe('pedido — CIT-291 CA9: etapa expirado', { tag: '@CIT-291' }, () => {
+  test.use(ORIGEM_API);
+
+  test('CA9 expirado: "expirou" e o link "Fazer um novo pedido" para checkout.html', async ({ page, erros }) => {
+    await abrir(page, { resposta: resposta('expirado', COM_FATURAS) });
+
+    await expect(page.locator('#statusEtapa')).toContainText(TEXTO_EXPIRADO, { timeout: 15000 });
+    const novo = page.locator('#statusNovoPedido');
+    await expect(novo).toBeVisible({ timeout: 15000 });
+    await expect(novo).toHaveAttribute('href', 'checkout.html');
+    await expect(novo).toHaveText('Fazer um novo pedido');
+  });
+
+  test('CA9 expirado: sem passos, sem links de fatura, sem aviso de domínio e sem contato', async ({ page, erros }) => {
+    await abrir(page, { resposta: resposta('expirado', COM_FATURAS) });
+
+    await expect(page.locator('#statusEtapa')).toContainText(TEXTO_EXPIRADO, { timeout: 15000 });
+    await expect(page.locator('#statusPassos')).toBeHidden({ timeout: 15000 });
+    await expect(page.locator('#statusFaturas')).toBeHidden({ timeout: 15000 });
+    await expect(page.locator('#linkFaturaContas')).toBeHidden({ timeout: 15000 });
+    await expect(page.locator('#linkFaturaDominio')).toBeHidden({ timeout: 15000 });
+    await expect(page.locator('#statusDominio')).toBeHidden({ timeout: 15000 });
+    await expect(page.locator('#statusContato')).toBeHidden({ timeout: 15000 });
+  });
+
+  test('CA9 expirado: etapa final, nenhuma consulta em 2 min e "Atualizar" visível', async ({ page, erros }) => {
+    const { reqs } = await abrir(page, { relogio: true, resposta: resposta('expirado', COM_FATURAS) });
+    await aguardarPrimeira(reqs);
+
+    await avancar(page, reqs, 120000, 0);
+
+    await expect(page.locator('#btnAtualizar')).toBeVisible({ timeout: 15000 });
+    await expect(page.locator('#statusNovoPedido')).toBeVisible({ timeout: 15000 });
+  });
+
+  test('CA9 expirado: falha ao atualizar depois da etapa mantém o texto "expirou" e o link visíveis', async ({ page, erros }) => {
+    const { reqs, estado } = await abrir(page, { relogio: true, resposta: resposta('expirado') });
+    await aguardarPrimeira(reqs);
+    estado.resposta = route => json(route, 500, { erro: 'interno' });
+
+    await page.locator('#btnAtualizar').click();
+    await expect.poll(() => reqs.length, { timeout: 15000 }).toBe(2);
+    await assentar();
+
+    await expect(page.locator('#statusEtapa')).toContainText(TEXTO_EXPIRADO, { timeout: 15000 });
+    await expect(page.locator('#statusNovoPedido')).toBeVisible({ timeout: 15000 });
+    await expect(page.locator('#statusAviso')).toBeVisible({ timeout: 15000 });
+    descartarStatus(erros);
+  });
+
+  for (const etapa of ['aguardando_confirmacao', 'ativo', 'cancelado']) {
+    test(`CA9 ${etapa}: o link "Fazer um novo pedido" fica oculto`, async ({ page, erros }) => {
+      const { reqs } = await abrir(page, { relogio: true, resposta: resposta(etapa) });
+      await aguardarPrimeira(reqs);
+
+      await expect(page.locator('#statusPedido')).toBeVisible({ timeout: 15000 });
+      await expect(page.locator('#statusNovoPedido')).toBeHidden({ timeout: 15000 });
+    });
+  }
+
+  test('CA9 falha de atualização sem etapa anterior: o link "Fazer um novo pedido" fica oculto', async ({ page, erros }) => {
+    await abrir(page, { resposta: route => json(route, 500, { erro: 'interno' }) });
+
+    await expect(page.locator('#statusAviso')).toBeVisible({ timeout: 15000 });
+    await expect(page.locator('#statusNovoPedido')).toBeHidden({ timeout: 15000 });
+    descartarStatus(erros);
+  });
+
+  test('CA9 falha de atualização depois de aguardando_confirmacao: o link fica oculto e o texto da etapa é mantido', async ({ page, erros }) => {
+    const { reqs, estado } = await abrir(page, { relogio: true });
+    await aguardarPrimeira(reqs);
+    estado.resposta = route => json(route, 500, { erro: 'interno' });
+
+    await page.clock.runFor(10000);
+    await expect.poll(() => reqs.length, { timeout: 15000 }).toBe(2);
+    await assentar();
+
+    await expect(page.locator('#statusAviso')).toBeVisible({ timeout: 15000 });
+    await expect(page.locator('#statusEtapa')).toContainText('Aguardando a confirmação');
+    await expect(page.locator('#statusNovoPedido')).toBeHidden({ timeout: 15000 });
+    descartarStatus(erros);
+  });
+});
+
+test.describe('pedido — CIT-291 CA10: etapa expirado no mobile', { tag: '@CIT-291' }, () => {
+  test.beforeEach(({}, testInfo) => {
+    test.skip(testInfo.project.name !== 'mobile', 'larguras fixas: roda só no perfil mobile');
+  });
+
+  for (const largura of [320, 375]) {
+    test.describe(`${largura} px`, () => {
+      test.use({ ...ORIGEM_API, viewport: { width: largura, height: 640 } });
+
+      test(`CA10 ${largura} px: sem rolagem horizontal e botão "Fazer um novo pedido" visível com altura de pelo menos 44 px`, async ({ page, erros }) => {
+        await abrir(page, { resposta: resposta('expirado', COM_FATURAS) });
+
+        const novo = page.locator('#statusNovoPedido');
+        await expect(novo).toBeVisible({ timeout: 15000 });
+        const semRolagem = await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth);
+        expect(semRolagem, 'scrollWidth <= clientWidth').toBe(true);
+        const caixa = await novo.boundingBox();
+        expect(caixa?.height ?? 0).toBeGreaterThanOrEqual(44);
+      });
+    });
+  }
+});

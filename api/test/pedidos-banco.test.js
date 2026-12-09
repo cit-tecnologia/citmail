@@ -646,3 +646,50 @@ test('CA6: o aceite sobe e desce em banco vazio, e o up seguinte o recria', asyn
     assert.equal(await contarColunas(), 4);
   });
 });
+
+// ---------------------------------------------------------------------------
+// CIT-291 CA11: estado expirado e colunas de controle da expiração
+// ---------------------------------------------------------------------------
+
+const CODIGOS_EXPIRACAO_FALHA = [
+  'fatura_paga', 'em_analise_de_risco',
+  'http_5xx', 'http_429', 'timeout', 'rede', 'resposta_invalida', 'banco', 'cobranca_restante', 'assinatura_nao_removida',
+  'orcamento_esgotado',
+  'sem_cobranca', 'faturas_demais', 'remocao_recusada', 'assinatura_removida_fora', 'conflito',
+];
+
+test('CIT-291 CA11: o pedido aceita o estado expirado, sem criando_desde nem falha_motivo', { tag: '@CIT-291' }, async () => {
+  const clienteId = await inserirCliente();
+  await inserirPedido(clienteId, { estado: 'expirado' });
+});
+
+test('CIT-291 CA11: o pedido expirado com criando_desde é recusado pelo CHECK (23514)', { tag: '@CIT-291' }, async () => {
+  const clienteId = await inserirCliente();
+  assert.equal(await codigoDeErro(inserirPedido(clienteId, { estado: 'expirado', criando_desde: new Date() })), '23514');
+});
+
+test('CIT-291 CA11: expiracao_falha aceita cada um dos 16 códigos do vocabulário fechado', { tag: '@CIT-291' }, async () => {
+  const clienteId = await inserirCliente();
+  const pedidoId = await inserirPedido(clienteId);
+  assert.equal(CODIGOS_EXPIRACAO_FALHA.length, 16);
+  for (const codigo of CODIGOS_EXPIRACAO_FALHA) {
+    assert.equal(await codigoDeErro(banco.pool.query('UPDATE pedido SET expiracao_falha = $2 WHERE id = $1', [pedidoId, codigo])), undefined, codigo);
+  }
+  assert.equal(await codigoDeErro(banco.pool.query('UPDATE pedido SET expiracao_falha = NULL WHERE id = $1', [pedidoId])), undefined, 'NULL');
+});
+
+for (const valor of ['qualquer', 'nao_vencido', 'Texto livre com espaço', 'http_5xx ']) {
+  test(`CIT-291 CA11: expiracao_falha ${JSON.stringify(valor)} é recusada pelo CHECK (23514)`, { tag: '@CIT-291' }, async () => {
+    const clienteId = await inserirCliente();
+    const pedidoId = await inserirPedido(clienteId);
+    assert.equal(await codigoDeErro(banco.pool.query('UPDATE pedido SET expiracao_falha = $2 WHERE id = $1', [pedidoId, valor])), '23514');
+  });
+}
+
+for (const coluna of ['expiracao_falhas', 'expiracao_cobrancas_removidas']) {
+  test(`CIT-291 CA11: ${coluna} negativa é recusada pelo CHECK (23514)`, { tag: '@CIT-291' }, async () => {
+    const clienteId = await inserirCliente();
+    const pedidoId = await inserirPedido(clienteId);
+    assert.equal(await codigoDeErro(banco.pool.query(`UPDATE pedido SET ${coluna} = -1 WHERE id = $1`, [pedidoId])), '23514');
+  });
+}

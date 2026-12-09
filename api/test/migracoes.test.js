@@ -546,3 +546,151 @@ test('CIT-290 CA12: efetivação: grants por coluna, CHECKs, trigger de transiç
   assert.equal(await privilegio('solicitacao_cancelamento', 'efetivada_em', 'UPDATE'), true);
   assert.equal(await privilegio('solicitacao_cancelamento', 'motivo', 'UPDATE'), false);
 });
+
+// ---------------------------------------------------------------------------
+// CIT-291 CA11: expiração do pedido (estado `expirado`, colunas de controle, ação da auditoria)
+// ---------------------------------------------------------------------------
+
+const TAG_291 = { tag: '@CIT-291' };
+const COLUNAS_PEDIDO_291 = [
+  'expiracao_tentada_em', 'expiracao_falhas', 'expiracao_falha', 'expiracao_alertada_em', 'expiracao_parcial_alertada_em',
+  'expiracao_vencimento', 'expiracao_cobrancas_removidas',
+];
+
+async function semearPedidoEAssinatura(url, documento) {
+  const [{ id: clienteId }] = await consultar(
+    url,
+    `INSERT INTO cliente (tipo_pessoa, documento, nome, email, telefone)
+     VALUES ('fisica', $1, 'Titular Ficticio', 'titular@exemplo.com.br', '11999990000') RETURNING id`,
+    [documento],
+  );
+  const [{ id: pedidoId }] = await consultar(
+    url,
+    `INSERT INTO pedido (cliente_id, chave_idempotencia, corpo_hash, estado, ciclo, itens, total_centavos, versao_tabela_precos,
+                         contato_nome, contato_email, contato_telefone, aceite_em, versao_termos, versao_privacidade, ip_aceite)
+     VALUES ($1, gen_random_uuid(), repeat('a', 64), 'aguardando_pagamento', 'mensal', '{}'::jsonb, 4000, 'v', 'Titular Ficticio',
+             'titular@exemplo.com.br', '11999990000', now(), '0.1', 'p1', '127.0.0.1') RETURNING id`,
+    [clienteId],
+  );
+  const [{ id: assinaturaId }] = await consultar(
+    url,
+    `INSERT INTO assinatura (pedido_id, cliente_id, tipo, ciclo, valor_centavos, asaas_assinatura_id)
+     VALUES ($1, $2, 'contas', 'mensal', 4000, 'sub_ficticio_contas') RETURNING id`,
+    [pedidoId, clienteId],
+  );
+  return { pedidoId, assinaturaId };
+}
+
+const definicaoDe = async (url, nome) => (await consultar(
+  url, 'SELECT pg_get_constraintdef(oid) AS definicao FROM pg_constraint WHERE conname = $1', [nome],
+))[0].definicao;
+
+test('CIT-291 CA11: o CHECK do estado do pedido aceita expirado e os 9 estados anteriores', TAG_291, async (t) => {
+  const { nomeBanco, url } = await criarBancoTemporario();
+  t.after(() => removerBancoTemporario(nomeBanco));
+  await aplicarMigracoes(url, 'up', Infinity);
+
+  const definicao = await definicaoDe(url, 'pedido_estado_check');
+
+  for (const estado of [
+    'criando', 'aguardando_pagamento', 'falhou_na_criacao', 'aguardando_pagamento_do_dominio', 'aguardando_registro_de_dominio',
+    'pago', 'ativo', 'falha_no_provisionamento', 'cancelado', 'expirado',
+  ]) assert.ok(definicao.includes(`'${estado}'`), estado);
+});
+
+test('CIT-291 CA11: o CHECK da auditoria aceita pedido_expirado e mantém as ações anteriores', TAG_291, async (t) => {
+  const { nomeBanco, url } = await criarBancoTemporario();
+  t.after(() => removerBancoTemporario(nomeBanco));
+  await aplicarMigracoes(url, 'up', Infinity);
+
+  const definicao = await definicaoDe(url, 'auditoria_acao_check');
+
+  for (const acao of ['pedido_expirado', 'cancelamento_data_calculada', 'assinatura_alterada', 'cancelamento_solicitado', 'login']) {
+    assert.ok(definicao.includes(`'${acao}'`), acao);
+  }
+});
+
+test('CIT-291 CA11: o papel da aplicação atualiza as colunas da expiração, não apaga e as colunas nascem com os padrões', TAG_291, async (t) => {
+  const { nomeBanco, url } = await criarBancoTemporario();
+  t.after(() => removerBancoTemporario(nomeBanco));
+  await aplicarMigracoes(url, 'up', Infinity);
+  const papel = `${nomeBanco}_aplicacao`;
+  const privilegio = async (tabela, coluna, tipo) => (await consultar(
+    url, 'SELECT has_column_privilege($1, $2, $3, $4) AS tem', [papel, tabela, coluna, tipo],
+  ))[0].tem;
+
+  for (const coluna of COLUNAS_PEDIDO_291) assert.equal(await privilegio('pedido', coluna, 'UPDATE'), true, `UPDATE pedido.${coluna}`);
+  assert.equal(await privilegio('assinatura', 'expiracao_cobrancas', 'UPDATE'), true, 'UPDATE assinatura.expiracao_cobrancas');
+  for (const coluna of COLUNAS_PEDIDO_291.filter((c) => c !== 'expiracao_falhas')) {
+    assert.equal(await privilegio('pedido', coluna, 'INSERT'), false, `INSERT pedido.${coluna}`);
+  }
+  const [{ apaga }] = await consultar(url, 'SELECT has_table_privilege($1, $2, $3) AS apaga', [papel, 'pedido', 'DELETE']);
+  assert.equal(apaga, false);
+
+  const { pedidoId, assinaturaId } = await semearPedidoEAssinatura(url, '30000000991');
+  const [pedido] = await consultar(url, `SELECT expiracao_falhas, expiracao_cobrancas_removidas, expiracao_falha, expiracao_vencimento,
+                                                expiracao_tentada_em FROM pedido WHERE id = $1`, [pedidoId]);
+  assert.deepEqual(pedido, {
+    expiracao_falhas: 0, expiracao_cobrancas_removidas: 0, expiracao_falha: null, expiracao_vencimento: null, expiracao_tentada_em: null,
+  });
+  const [assinatura] = await consultar(url, 'SELECT expiracao_cobrancas FROM assinatura WHERE id = $1', [assinaturaId]);
+  assert.deepEqual(assinatura.expiracao_cobrancas, []);
+});
+
+for (const [rotulo, marcar, limpar] of [
+  ['pedido expirado', "UPDATE pedido SET estado = 'expirado' WHERE id = $1", "UPDATE pedido SET estado = 'aguardando_pagamento' WHERE id = $1"],
+  [
+    'corte gravado (expiracao_vencimento)',
+    "UPDATE pedido SET expiracao_vencimento = '2026-11-06' WHERE id = $1",
+    'UPDATE pedido SET expiracao_vencimento = NULL WHERE id = $1',
+  ],
+]) {
+  test(`CIT-291 CA11: o down é recusado (P0001) com ${rotulo} e as colunas continuam`, TAG_291, async (t) => {
+    const { nomeBanco, url } = await criarBancoTemporario();
+    t.after(() => removerBancoTemporario(nomeBanco));
+    await aplicarMigracoes(url, 'up', Infinity);
+    const { pedidoId } = await semearPedidoEAssinatura(url, '30000000992');
+    await consultar(url, marcar, [pedidoId]);
+
+    await assert.rejects(aplicarMigracoes(url, 'down', 1), (erro) => erro.code === 'P0001' || /down recusado/.test(erro.message));
+
+    assert.equal((await consultar(url, "SELECT 1 FROM information_schema.columns WHERE table_name = 'pedido' AND column_name = 'expiracao_vencimento'")).length, 1);
+    await consultar(url, limpar, [pedidoId]);
+    await assert.doesNotReject(aplicarMigracoes(url, 'down', 1), 'limpo, o down passa');
+  });
+}
+
+test('CIT-291 CA11: o down é recusado (P0001) com cobranças guardadas numa assinatura e passa depois de esvaziá-las', TAG_291, async (t) => {
+  const { nomeBanco, url } = await criarBancoTemporario();
+  t.after(() => removerBancoTemporario(nomeBanco));
+  await aplicarMigracoes(url, 'up', Infinity);
+  const { assinaturaId } = await semearPedidoEAssinatura(url, '30000000993');
+  await consultar(url, "UPDATE assinatura SET expiracao_cobrancas = ARRAY['pay_ficticio_1'] WHERE id = $1", [assinaturaId]);
+
+  await assert.rejects(aplicarMigracoes(url, 'down', 1), (erro) => erro.code === 'P0001' || /down recusado/.test(erro.message));
+
+  assert.equal((await consultar(url, "SELECT 1 FROM information_schema.columns WHERE table_name = 'assinatura' AND column_name = 'expiracao_cobrancas'")).length, 1);
+  await consultar(url, "UPDATE assinatura SET expiracao_cobrancas = '{}' WHERE id = $1", [assinaturaId]);
+  await assert.doesNotReject(aplicarMigracoes(url, 'down', 1));
+});
+
+test('CIT-291 CA11: o down limpo remove as colunas, devolve os CHECKs anteriores e o up reaplica', TAG_291, async (t) => {
+  const { nomeBanco, url } = await criarBancoTemporario();
+  t.after(() => removerBancoTemporario(nomeBanco));
+  await aplicarMigracoes(url, 'up', Infinity);
+
+  await aplicarMigracoes(url, 'down', 1);
+
+  const colunas = (await consultar(
+    url, "SELECT column_name FROM information_schema.columns WHERE table_name IN ('pedido', 'assinatura')",
+  )).map((c) => c.column_name);
+  for (const coluna of [...COLUNAS_PEDIDO_291, 'expiracao_cobrancas']) assert.ok(!colunas.includes(coluna), `${coluna} removida`);
+  assert.ok(!(await definicaoDe(url, 'pedido_estado_check')).includes("'expirado'"));
+  const acoes = await definicaoDe(url, 'auditoria_acao_check');
+  assert.ok(!acoes.includes("'pedido_expirado'"));
+  assert.ok(acoes.includes("'cancelamento_data_calculada'"), 'as ações anteriores continuam aceitas');
+
+  await aplicarMigracoes(url, 'up', Infinity);
+  assert.ok((await definicaoDe(url, 'pedido_estado_check')).includes("'expirado'"));
+  assert.ok((await definicaoDe(url, 'auditoria_acao_check')).includes("'pedido_expirado'"));
+});

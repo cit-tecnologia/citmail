@@ -263,6 +263,15 @@ test('CA4: pedido cancelado devolve 2 e não grava', async () => {
   assert.equal((await auditoriaDe(dominioIds, 'dominio_registrado_manualmente')).length, 0)
 })
 
+test('CIT-291 CA12: pedido expirado devolve 2 com o motivo pedido_expirado e não grava', { tag: '@CIT-291' }, async () => {
+  const { tarefaIds, dominioIds } = await semearComTarefas(banco.admin, { estado: 'expirado' })
+  const { codigo, saida, erro } = await registrar(tarefaIds[0])
+  assert.equal(codigo, 2)
+  assert.match(`${saida}${erro}`, /expirad/)
+  await nadaGravado()
+  assert.equal((await auditoriaDe(dominioIds, 'dominio_registrado_manualmente')).length, 0)
+})
+
 test('CA4: renovado sobre tarefa de registro devolve 2 e não grava', async () => {
   const { tarefaIds } = await semearUma()
   const { codigo } = await rodar(['renovado', tarefaIds[0], '--expira-em', EXPIRA, '--operador', OPERADOR])

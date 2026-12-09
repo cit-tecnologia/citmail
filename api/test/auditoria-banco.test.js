@@ -8,6 +8,7 @@ import {
   urlAdminTeste,
 } from './auxiliares.js';
 import { registrarAuditoria } from '../src/auditoria/servico.js';
+import { ACOES } from '../src/auditoria/vocabulario.js';
 
 async function criarBancoMigrado() {
   const { nomeBanco, url } = await criarBancoTemporario();
@@ -502,4 +503,42 @@ test('CA9: up falha se o papel da aplicação já existe como membro de outro pa
   await consultar(urlAdminTeste(), `GRANT pg_read_all_data TO "${papel}"`);
 
   await assert.rejects(aplicarMigracoes(url), /já existe com atributos ou herança não permitidos/);
+});
+
+// CIT-291 CA11: a ação `pedido_expirado` no CHECK e a paridade do vocabulário.
+
+test('CIT-291 CA11: o CHECK auditoria_acao_check lista exatamente as ações de vocabulario.js', { tag: '@CIT-291' }, async (t) => {
+  const { pool, fechar } = await criarBancoMigrado();
+  t.after(fechar);
+
+  const { rows: [{ definicao }] } = await pool.query(
+    "SELECT pg_get_constraintdef(oid) AS definicao FROM pg_constraint WHERE conname = 'auditoria_acao_check'",
+  );
+
+  const doBanco = [...definicao.matchAll(/'([a-z_]+)'/g)].map((m) => m[1]).sort();
+  assert.deepEqual(doBanco, [...ACOES].sort());
+});
+
+test('CIT-291 CA11: INSERT por SQL de pedido_expirado (sistema, pedido, sucesso) é aceito', { tag: '@CIT-291' }, async (t) => {
+  const { pool, fechar } = await criarBancoMigrado();
+  t.after(fechar);
+
+  await pool.query(
+    `INSERT INTO auditoria (autor_tipo, acao, alvo_tipo, alvo_id, resultado, detalhes)
+     VALUES ('sistema', 'pedido_expirado', 'pedido', '1', 'sucesso', '{"vencimento":"2026-11-06","cobrancasRemovidas":1}'::jsonb)`,
+  );
+
+  assert.equal(await contar(pool), 1);
+});
+
+test('CIT-291 CA11: ações anteriores ainda são aceitas pelo CHECK depois da migração da expiração', { tag: '@CIT-291' }, async (t) => {
+  const { pool, fechar } = await criarBancoMigrado();
+  t.after(fechar);
+
+  await pool.query(
+    `INSERT INTO auditoria (autor_tipo, acao, alvo_tipo, alvo_id, resultado)
+     VALUES ('sistema', 'cancelamento_data_calculada', 'assinatura', '1', 'sucesso')`,
+  );
+
+  assert.equal(await contar(pool), 1);
 });
