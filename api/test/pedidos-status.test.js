@@ -313,6 +313,7 @@ const ETAPAS_POR_ESTADO = [
   ['ativo', 'ativo'],
   ['falhou_na_criacao', 'erro_criacao'],
   ['cancelado', 'cancelado'],
+  ['expirado', 'expirado'],
 ];
 
 for (const [estado, etapa] of ETAPAS_POR_ESTADO) {
@@ -536,4 +537,44 @@ test('CA5: URL de fatura com host fora da allowlist em domínios omite faturaDom
   const corpo = (await consultar(token)).json();
 
   assert.ok(!('faturaDominioUrl' in corpo));
+});
+
+// ---------------------------------------------------------------------------
+// CIT-291 CA9 (API): etapa expirado, sem links de fatura
+// ---------------------------------------------------------------------------
+
+const TAG_291 = { tag: '@CIT-291' };
+
+test('CIT-291 CA9: pedido expirado com URLs de fatura gravadas responde 200 só com etapa e dominioNovo', TAG_291, async () => {
+  const { token, pedidoId } = await criarPedido(corpoComDominios());
+  await definirUrl(pedidoId, 'contas', FATURA_CONTAS);
+  await definirUrl(pedidoId, 'dominios', FATURA_DOMINIO);
+  await definirEstado(pedidoId, 'expirado');
+
+  const resposta = await consultar(token);
+
+  assert.equal(resposta.statusCode, 200);
+  assert.deepEqual(resposta.json(), { etapa: 'expirado', dominioNovo: true });
+});
+
+test('CIT-291 CA9: pedido expirado não vaza nenhuma URL de fatura no texto da resposta', TAG_291, async () => {
+  const { token, pedidoId } = await criarPedido();
+  await definirUrl(pedidoId, 'contas', FATURA_CONTAS);
+  await definirEstado(pedidoId, 'expirado');
+
+  const resposta = await consultar(token);
+
+  assert.ok(!resposta.body.includes('https://'));
+  assert.ok(!('faturaContasUrl' in resposta.json()));
+  assert.ok(!('faturaDominioUrl' in resposta.json()));
+});
+
+test('CIT-291 CA9: pedido expirado não consulta o Asaas para montar a resposta', TAG_291, async () => {
+  const { token, pedidoId } = await criarPedido();
+  await definirEstado(pedidoId, 'expirado');
+  const antes = stub.chamadas.length;
+
+  await consultar(token);
+
+  assert.equal(stub.chamadas.length, antes);
 });

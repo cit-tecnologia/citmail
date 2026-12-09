@@ -467,9 +467,11 @@ export function criarServicoPedidos({
       const atual = await noBanco(() => repositorio.rotacionarToken(pool, existente.id, hashDoToken(token)))
       // Sem linha: o estado lido não volta a `criando` nem passa a `falhou_na_criacao`; só por segurança.
       if (!atual) return EM_CRIACAO
+      // Expirado (também por corrida com a varredura): token novo, sem faturas removidas.
+      if (atual.estado === 'expirado') return { status: 201, corpo: { pedidoId: existente.id, estado: 'expirado', faturas: [], token } }
       return responderCriado(existente.id, atual.estado, atual.fatura_retida, token)
     }
-    if (!existente.expirado) return EM_CRIACAO
+    if (!existente.criacao_vencida) return EM_CRIACAO
     // Passo 7: posse atômica; a retomada perdedora recebe 409.
     const posse = await noBanco(() => repositorio.retomarPedido(pool, existente.id, prazoRetomadaMs))
     if (!posse) return EM_CRIACAO

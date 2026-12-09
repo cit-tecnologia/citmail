@@ -48,3 +48,16 @@ export function diasUteisEntre(inicio, fim) {
   }
   return dias
 }
+
+/**
+ * Data `AAAA-MM-DD` do `n`-ésimo dia útil estritamente depois de `data` (segunda a sexta, sem
+ * feriados; CIT-291). `n` 0 → a própria data.
+ */
+export function somarDiasUteis(data, n) {
+  let atual = data
+  for (let contados = 0; contados < n;) {
+    atual = somarDias(atual, 1)
+    if (ehDiaUtil(atual)) contados++
+  }
+  return atual
+}

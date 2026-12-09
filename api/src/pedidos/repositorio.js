@@ -9,7 +9,7 @@ export async function buscarPedidoPorChave(executor, chave, prazoCriandoMs) {
   const resultado = await executor.query(
     `SELECT p.id, p.estado, p.corpo_hash, p.contato_nome, p.contato_email, p.contato_telefone,
             p.falha_motivo, p.fatura_retida, c.documento,
-            (p.criando_desde < now() - $2 * interval '1 millisecond') AS expirado
+            (p.criando_desde < now() - $2 * interval '1 millisecond') AS criacao_vencida
        FROM pedido p JOIN cliente c ON c.id = p.cliente_id
       WHERE p.chave_idempotencia = $1`,
     [chave, prazoCriandoMs]

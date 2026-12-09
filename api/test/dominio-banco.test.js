@@ -143,7 +143,7 @@ async function comBancoMigrado(corpo) {
     await aplicarMigracoes(url)
     // A solicitação de senha (CIT-71), os dados cadastrais (CIT-87), a solicitação de cancelamento
     // (CIT-88), a quantidade da assinatura (CIT-83) e a data de cancelamento pendente (CIT-289) vêm depois: saem antes, e a da tarefa de domínio fica por último.
-    await aplicarMigracoes(url, 'down', 6)
+    await aplicarMigracoes(url, 'down', 7)
     const pool = new Pool({ connectionString: url, max: 2 })
     try {
       await corpo(url, pool)
@@ -180,7 +180,7 @@ const ESTRUTURA = `SELECT (to_regclass('tarefa_dominio') IS NOT NULL)::int
                                   (('pedido_dominio', 'registrado_em'), ('pedido_dominio', 'registro_expira_em'), ('pedido', 'dominio_registrado_em'))) AS n`
 
 async function recusaDown(url, pool) {
-  await assert.rejects(aplicarMigracoes(url, 'down', 1), (erro) => {
+  await assert.rejects(aplicarMigracoes(url, 'down', 2), (erro) => {
     assert.match(erro.message, /tarefas de domínio com registros: down recusado/)
     assert.equal(erro.code, 'P0001')
     return true
@@ -231,7 +231,7 @@ test('CA9: o down vazio remove a tabela e as colunas e restaura o CHECK sem a a�
   await comBancoMigrado(async (url, pool) => {
     await semearPedidoCru(pool)
     assert.equal((await pool.query(ESTRUTURA)).rows[0].n, 4)
-    await aplicarMigracoes(url, 'down', 1)
+    await aplicarMigracoes(url, 'down', 2)
     assert.equal((await pool.query(ESTRUTURA)).rows[0].n, 0)
     assert.equal(await codigoDeErro(pool.query(INSERT_AUDITORIA, ['dados_titular_consultados'])), '23514')
     assert.equal(await codigoDeErro(pool.query(INSERT_AUDITORIA, ['dominio_registrado_manualmente'])), undefined)
@@ -240,8 +240,8 @@ test('CA9: o down vazio remove a tabela e as colunas e restaura o CHECK sem a a�
 
 test('CA9: o up seguinte ao down recria a tabela, as colunas e a ação', async () => {
   await comBancoMigrado(async (url, pool) => {
-    await aplicarMigracoes(url, 'down', 1)
-    await aplicarMigracoes(url, 'up', 1)
+    await aplicarMigracoes(url, 'down', 2)
+    await aplicarMigracoes(url, 'up', 2)
     assert.equal((await pool.query(ESTRUTURA)).rows[0].n, 4)
     assert.equal(await codigoDeErro(pool.query(INSERT_AUDITORIA, ['dados_titular_consultados'])), undefined)
   })

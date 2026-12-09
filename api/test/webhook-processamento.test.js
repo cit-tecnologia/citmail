@@ -906,3 +906,138 @@ describe('CIT-83 CA11: valores aceitos no pagamento depois da alteração da ass
     assert.deepEqual(await pagar(pedido, 288), DIVERGENTE, '380 dias');
   });
 });
+
+// ---------------------------------------------------------------------------
+// CIT-291 CA3: pedido expirado não provisiona; pagamento alerta, vencimento só é ignorado
+// ---------------------------------------------------------------------------
+
+describe('CIT-291 CA3: pedido expirado', { tag: '@CIT-291' }, () => {
+  const ASSINATURAS = { contas: 'sub_contas_1', dominios: 'sub_dom_1' };
+
+  // Pagamento de contas ou de domínios do pedido, com o evento e o status pedidos.
+  async function brutoDoPagamento(pedido, tipo, evento) {
+    const status = { PAYMENT_OVERDUE: 'OVERDUE', PAYMENT_CONFIRMED: 'CONFIRMED', PAYMENT_RECEIVED: 'RECEIVED' }[evento];
+    const aberto = { evento, status };
+    if (tipo === 'contas') return brutoDeContas(pedido, { bruto: aberto, pagamento: { status } });
+    return brutoDeDominios(pedido, { bruto: aberto, pagamento: { status } });
+  }
+
+  async function semEfeitoNoPedido(pedido) {
+    const linha = await estadoDoPedido(banco.admin, pedido.pedidoId);
+    assert.equal(linha.estado, 'expirado');
+    assert.equal(linha.dominio_pago_em, null);
+    assert.deepEqual(await eventosPublicados(banco.admin), []);
+    assert.deepEqual(await contasDoTitular(banco.admin), []);
+  }
+
+  for (const evento of ['PAYMENT_CONFIRMED', 'PAYMENT_RECEIVED']) {
+    for (const tipo of ['contas', 'dominios']) {
+      test(`CA3: ${evento} de ${tipo} de pedido expirado fica ignorado pedido_expirado, com alerta, sem efeito e sem chamar o Asaas`, async () => {
+        const pedido = await semearPedido(banco.admin, { estado: 'expirado', assinaturas: ASSINATURAS });
+        const brutoId = await brutoDoPagamento(pedido, tipo, evento);
+        await processar(brutoId);
+
+        const bruto = await leituraDoBruto(banco.admin, brutoId);
+        assert.deepEqual([bruto.situacao, bruto.codigo], ['ignorado', 'pedido_expirado']);
+        await semEfeitoNoPedido(pedido);
+        assert.deepEqual(filas.estado.alertas, [alertaEsperado('pedido_expirado', brutoId, pedido.pedidoId)]);
+        assert.equal(stub.chamadas.length, 0);
+      });
+    }
+  }
+
+  for (const tipo of ['contas', 'dominios']) {
+    test(`CA3: PAYMENT_OVERDUE de ${tipo} de pedido expirado fica ignorado pedido_expirado, sem cobranca_vencida e sem alerta`, async () => {
+      const pedido = await semearPedido(banco.admin, { estado: 'expirado', assinaturas: ASSINATURAS });
+      const brutoId = await brutoDoPagamento(pedido, tipo, 'PAYMENT_OVERDUE');
+      await processar(brutoId);
+
+      const bruto = await leituraDoBruto(banco.admin, brutoId);
+      assert.deepEqual([bruto.situacao, bruto.codigo], ['ignorado', 'pedido_expirado']);
+      await semEfeitoNoPedido(pedido);
+      assert.deepEqual(filas.estado.alertas, []);
+    });
+  }
+
+  // `connect` é chamado depois da leitura sem trava e da conferência no Asaas, e antes do BEGIN: o pedido
+  // vira `expirado` nessa janela e só a checagem depois da trava o pega.
+  function handlerComExpiracaoNaJanela(pedidoId) {
+    const pool = {
+      query: (...args) => banco.app.query(...args),
+      connect: async () => {
+        await banco.admin.query("UPDATE pedido SET estado = 'expirado' WHERE id = $1", [pedidoId]);
+        return banco.app.connect();
+      }
+    };
+    return criarHandlerWebhook({
+      pool, asaas: criarClienteAsaas({ baseUrl: stub.baseUrl, apiKey: 'CHAVE-FICTICIA', timeoutMs: 1000 }), filas, log
+    });
+  }
+
+  for (const [tipo, evento] of [['contas', 'PAYMENT_RECEIVED'], ['contas', 'PAYMENT_CONFIRMED'], ['dominios', 'PAYMENT_RECEIVED']]) {
+    test(`CA3: ${evento} de ${tipo} de pedido que vira expirado entre a leitura e a trava fica ignorado pedido_expirado, com alerta e sem efeito`, async () => {
+      const pedido = await semearPedido(banco.admin, { assinaturas: ASSINATURAS });
+      const brutoId = await brutoDoPagamento(pedido, tipo, evento);
+      await handlerComExpiracaoNaJanela(pedido.pedidoId)({ log }, { brutoId });
+
+      const bruto = await leituraDoBruto(banco.admin, brutoId);
+      assert.deepEqual([bruto.situacao, bruto.codigo], ['ignorado', 'pedido_expirado']);
+      await semEfeitoNoPedido(pedido);
+      assert.deepEqual(filas.estado.alertas, [alertaEsperado('pedido_expirado', brutoId, pedido.pedidoId)]);
+    });
+  }
+
+  test('CA3: PAYMENT_OVERDUE de pedido que vira expirado entre a leitura e a trava fica ignorado pedido_expirado, sem alerta e sem cobranca_vencida', async () => {
+    const pedido = await semearPedido(banco.admin, { assinaturas: ASSINATURAS });
+    const brutoId = await brutoDoPagamento(pedido, 'contas', 'PAYMENT_OVERDUE');
+    await handlerComExpiracaoNaJanela(pedido.pedidoId)({ log }, { brutoId });
+
+    const bruto = await leituraDoBruto(banco.admin, brutoId);
+    assert.deepEqual([bruto.situacao, bruto.codigo], ['ignorado', 'pedido_expirado']);
+    await semEfeitoNoPedido(pedido);
+    assert.deepEqual(filas.estado.alertas, []);
+  });
+
+  // Eventos fora da lista de cobrança (dinheiro, disputa, cobrança nova) de pedido expirado alertam; vencimento,
+  // remoção e visualização, não.
+  for (const [evento, alerta] of [
+    ['PAYMENT_DUNNING_RECEIVED', true], ['PAYMENT_REFUNDED', true], ['PAYMENT_CREATED', true],
+    ['PAYMENT_DELETED', false], ['PAYMENT_BANK_SLIP_VIEWED', false], ['PAYMENT_CHECKOUT_VIEWED', false]
+  ]) {
+    test(`CA3: ${evento} de pedido expirado fica ignorado pedido_expirado ${alerta ? 'com' : 'sem'} alerta e sem efeito`, async () => {
+      const pedido = await semearPedido(banco.admin, { estado: 'expirado', assinaturas: ASSINATURAS });
+      const brutoId = await semearBruto(banco.admin, { evento, pagamentoId: 'pay_1', assinaturaId: 'sub_contas_1', status: 'RECEIVED' });
+      await processar(brutoId);
+
+      const bruto = await leituraDoBruto(banco.admin, brutoId);
+      assert.deepEqual([bruto.situacao, bruto.codigo], ['ignorado', 'pedido_expirado']);
+      await semEfeitoNoPedido(pedido);
+      assert.deepEqual(filas.estado.alertas, alerta ? [alertaEsperado('pedido_expirado', brutoId, pedido.pedidoId)] : []);
+    });
+  }
+
+  test('CA3: evento fora da lista de pedido que não está expirado segue evento_fora_da_lista, sem alerta', async () => {
+    await semearPedido(banco.admin, { assinaturas: ASSINATURAS });
+    const brutoId = await semearBruto(banco.admin, { evento: 'PAYMENT_DUNNING_RECEIVED', pagamentoId: 'pay_1', assinaturaId: 'sub_contas_1' });
+    await processar(brutoId);
+
+    const bruto = await leituraDoBruto(banco.admin, brutoId);
+    assert.deepEqual([bruto.situacao, bruto.codigo], ['ignorado', 'evento_fora_da_lista']);
+    assert.deepEqual(filas.estado.alertas, []);
+  });
+
+  test('CA3: PAYMENT_OVERDUE de cobrança removida com o pedido ainda aguardando_pagamento segue divergente pagamento_inexistente, com alerta', async () => {
+    const pedido = await semearPedido(banco.admin, { assinaturas: ASSINATURAS });
+    // Sem pagamento semeado no stub: o Asaas responde 404 (cobrança removida pela expiração em andamento).
+    const brutoId = await semearBruto(banco.admin, {
+      evento: 'PAYMENT_OVERDUE', pagamentoId: 'pay_removida', status: 'OVERDUE',
+      referenciaExterna: `pedido:${pedido.pedidoId}:contas`
+    });
+    await processar(brutoId);
+
+    const bruto = await leituraDoBruto(banco.admin, brutoId);
+    assert.deepEqual([bruto.situacao, bruto.codigo], ['divergente', 'pagamento_inexistente']);
+    assert.deepEqual(filas.estado.alertas, [alertaEsperado('pagamento_inexistente', brutoId, pedido.pedidoId)]);
+    assert.equal((await estadoDoPedido(banco.admin, pedido.pedidoId)).estado, 'aguardando_pagamento');
+  });
+});

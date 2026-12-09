@@ -1122,3 +1122,33 @@ test('CIT-233 CA8: com painel e domínios desligados e pedidos ligado fora de pr
   assert.equal(config.painelLimiteSegredo.length, 32);
   assert.equal(config.painelLimiteSegredoAleatorio, true);
 });
+
+// CIT-291 CA8: EXPIRACAO_HABILITADA (expiração do pedido não pago) nasce desligada em todos os ambientes.
+const TAG_291 = { tag: '@CIT-291' };
+
+test('CIT-291 CA8: EXPIRACAO_HABILITADA ausente ou vazia é false fora e dentro de produção', TAG_291, () => {
+  assert.equal(carregarConfigWorker({ ...AMBIENTE_WORKER, NODE_ENV: 'development' }).expiracaoHabilitada, false);
+  assert.equal(carregarConfigWorker({ ...AMBIENTE_WORKER, NODE_ENV: 'development', EXPIRACAO_HABILITADA: '' }).expiracaoHabilitada, false);
+  assert.equal(carregarConfigWorker(AMBIENTE_WORKER_PRODUCAO).expiracaoHabilitada, false);
+});
+
+test('CIT-291 CA8: EXPIRACAO_HABILITADA true liga e false desliga, sem depender de PAINEL_HABILITADO', TAG_291, () => {
+  const base = { ...AMBIENTE_WORKER, NODE_ENV: 'development', PAINEL_HABILITADO: 'false' };
+  const ligada = carregarConfigWorker({ ...base, EXPIRACAO_HABILITADA: 'true' });
+  assert.equal(ligada.expiracaoHabilitada, true);
+  assert.equal(ligada.painelHabilitado, false);
+  assert.equal(carregarConfigWorker({ ...base, EXPIRACAO_HABILITADA: 'false' }).expiracaoHabilitada, false);
+});
+
+test('CIT-291 CA8: EXPIRACAO_HABILITADA em produção pode ser ligada', TAG_291, () => {
+  assert.equal(carregarConfigWorker({ ...AMBIENTE_WORKER_PRODUCAO, EXPIRACAO_HABILITADA: 'true' }).expiracaoHabilitada, true);
+});
+
+for (const valor of ['talvez', 'sim', '1', 'TRUE']) {
+  test(`CIT-291 CA8: EXPIRACAO_HABILITADA com ${JSON.stringify(valor)} lança erro citando a variável`, TAG_291, () => {
+    assert.throws(
+      () => carregarConfigWorker({ ...AMBIENTE_WORKER, NODE_ENV: 'development', EXPIRACAO_HABILITADA: valor }),
+      (erro) => { assert.match(erro.message, /EXPIRACAO_HABILITADA inválida/); return true; },
+    );
+  });
+}

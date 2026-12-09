@@ -97,7 +97,8 @@ const ETAPAS = {
   falha_no_provisionamento: 'ativando',
   ativo: 'ativo',
   falhou_na_criacao: 'erro_criacao',
-  cancelado: 'cancelado'
+  cancelado: 'cancelado',
+  expirado: 'expirado'
 }
 const ETAPA_DESCONHECIDA = 'em_analise'
 

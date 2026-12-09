@@ -460,3 +460,40 @@ test('CIT-290 CA12: sem PAINEL_HABILITADO, o worker não cria a varredura da efe
   assert.ok(saida.includes('"worker iniciado"'), 'o worker subiu até o fim da configuração');
   assert.doesNotMatch(saida, /efetivação do cancelamento/);
 });
+
+// CIT-291 CA8: a varredura da expiração do pedido só existe com `EXPIRACAO_HABILITADA` e o adaptador do Asaas;
+// não depende de `PAINEL_HABILITADO` (contrato assumido: aviso com "expiração" e "adaptador do asaas" no texto).
+async function subirWorkerComExpiracao(t, extra) {
+  const aux = criarFilasTeste({ tentativas: 1, backoffMs: 300 });
+  t.after(aux.fechar);
+  const databaseUrl = await criarBancoParaWorker(t);
+  const env = {
+    PATH: process.env.PATH,
+    NODE_ENV: 'test',
+    REDIS_URL: urlRedisTeste(),
+    DATABASE_URL: databaseUrl,
+    FILA_PREFIXO: aux.prefixo,
+    OUTBOX_INTERVALO_MS: '100',
+    PAINEL_HABILITADO: 'false',
+    ...extra,
+  };
+  const { filho, obterSaida } = spawnWorker(env);
+  const encerrado = new Promise((resolve) => { filho.on('exit', resolve); });
+  t.after(() => { if (filho.exitCode === null) filho.kill('SIGKILL'); });
+  await aguardarCondicao(() => obterSaida().includes('"publicador iniciado"'), { timeoutMs: 15000 });
+  await aguardarCondicao(() => obterSaida().includes('"worker iniciado"'), { timeoutMs: 15000 });
+  filho.kill('SIGTERM');
+  await encerrado;
+  return obterSaida();
+}
+
+test('CIT-291 CA8: com EXPIRACAO_HABILITADA e sem adaptador do Asaas, mesmo sem PAINEL_HABILITADO, o worker avisa que a expiração não inicia', { timeout: 25000, tag: '@CIT-291' }, async (t) => {
+  const saida = await subirWorkerComExpiracao(t, { EXPIRACAO_HABILITADA: 'true' });
+  assert.match(saida, /expiração.*adaptador do asaas/);
+});
+
+test('CIT-291 CA8: sem EXPIRACAO_HABILITADA o worker não cria a varredura da expiração', { timeout: 25000, tag: '@CIT-291' }, async (t) => {
+  const saida = await subirWorkerComExpiracao(t, {});
+  assert.ok(saida.includes('"worker iniciado"'), 'o worker subiu até o fim da configuração');
+  assert.doesNotMatch(saida, /expiração/);
+});

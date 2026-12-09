@@ -97,3 +97,30 @@ test('CIT-88: escopo desconhecido → TypeError, sem gravar chave', TAG_88, asyn
   await assert.rejects(ctx.trava.liberar(CLIENTE, 'f'.repeat(32), 'outro'), TypeError);
   assert.deepEqual(await ctx.redis.keys(`${ctx.prefixo}:trava:*`), []);
 });
+
+// CIT-291 CA7: escopo `expiracao`, com o id do pedido no lugar do cliente.
+const TAG_291 = { tag: '@CIT-291' };
+const chaveExpiracao = () => `${ctx.prefixo}:trava:expiracao:${CLIENTE}`;
+
+test('CIT-291 CA7: escopo expiracao grava a própria chave, independente de dados e cancelamento', TAG_291, async () => {
+  const dados = await ctx.trava.adquirir(CLIENTE, 13000);
+  const cancelamento = await ctx.trava.adquirir(CLIENTE, 30000, 'cancelamento');
+  const expiracao = await ctx.trava.adquirir(CLIENTE, 60000, 'expiracao');
+  assert.match(expiracao, /^[0-9a-f]{32}$/);
+  assert.equal(await ctx.redis.get(chaveExpiracao()), expiracao);
+  assert.equal(await ctx.redis.get(chave()), dados);
+  assert.equal(await ctx.redis.get(chaveCancelamento()), cancelamento);
+  assert.equal(await ctx.trava.adquirir(CLIENTE, 60000, 'expiracao'), null);
+});
+
+test('CIT-291 CA7: o token da expiração só libera a trava da expiração', TAG_291, async () => {
+  const expiracao = await ctx.trava.adquirir(CLIENTE, 60000, 'expiracao');
+  assert.equal(await ctx.trava.liberar(CLIENTE, expiracao), false);
+  assert.equal(await ctx.trava.liberar(CLIENTE, expiracao, 'expiracao'), true);
+  assert.equal(await ctx.redis.exists(chaveExpiracao()), 0);
+});
+
+test('CIT-291 CA7: escopo desconhecido continua recusado com TypeError', TAG_291, async () => {
+  await assert.rejects(ctx.trava.adquirir(CLIENTE, 1000, 'x'), TypeError);
+  assert.deepEqual(await ctx.redis.keys(`${ctx.prefixo}:trava:*`), []);
+});
