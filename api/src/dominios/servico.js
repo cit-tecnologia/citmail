@@ -39,6 +39,10 @@ async function concluirTarefaDominio({
       await cliente.query('ROLLBACK')
       return { saida: 2, motivo: 'pedido_cancelado' }
     }
+    if (pedido.estado === 'expirado') {
+      await cliente.query('ROLLBACK')
+      return { saida: 2, motivo: 'pedido_expirado' }
+    }
     const travada = await travarTarefa(cliente, tarefaId)
     if (travada.concluida_em !== null) {
       await cliente.query('ROLLBACK')

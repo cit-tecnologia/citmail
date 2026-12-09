@@ -32,7 +32,7 @@ const STATUS_ESTORNO = new Set([
   'AWAITING_CHARGEBACK_REVERSAL'
 ])
 
-// Pedido nesses estados nunca recebe efeito de pagamento nem de vencimento.
+// `expirado` tem ramo próprio (pagamento alerta, vencimento não). Pedido nesses estados nunca recebe efeito de pagamento nem de vencimento.
 const ESTADOS_SEM_EFEITO = new Set(['falhou_na_criacao', 'cancelado'])
 
 // Alerta do resultado do bruto, depois do COMMIT: um por bruto (`alerta-wh-<brutoId>`).
@@ -131,6 +131,9 @@ export function criarHandlerWebhook({ pool, asaas, filas, log: logRaiz }) {
     }
     const pedidoId = assinatura.pedido_id
     if (assinatura.pedido_estado === 'criando') throw new Error('pedido em criação')
+    if (assinatura.pedido_estado === 'expirado') {
+      return terminar('ignorado', 'pedido_expirado', { alerta: EVENTOS_PAGO.has(bruto.evento), pedidoId })
+    }
     if (ESTADOS_SEM_EFEITO.has(assinatura.pedido_estado)) {
       return terminar('ignorado', `pedido_${assinatura.pedido_estado}`, { alerta: true, pedidoId })
     }
@@ -183,9 +186,11 @@ export function criarHandlerWebhook({ pool, asaas, filas, log: logRaiz }) {
       // Estado relido depois da trava: o pedido pode ter mudado desde a leitura sem trava.
       // `criando` lança (o ROLLBACK abaixo); cancelado ou falho não tem efeito.
       if (pedido.estado === 'criando') throw new Error('pedido em criação')
-      const resultado = ESTADOS_SEM_EFEITO.has(pedido.estado)
-        ? { situacao: 'ignorado', codigo: `pedido_${pedido.estado}`, alerta: `pedido_${pedido.estado}` }
-        : decisao.efeito === 'vencido'
+      const resultado = pedido.estado === 'expirado'
+        ? { situacao: 'ignorado', codigo: 'pedido_expirado', alerta: EVENTOS_PAGO.has(bruto.evento) ? 'pedido_expirado' : null }
+        : ESTADOS_SEM_EFEITO.has(pedido.estado)
+          ? { situacao: 'ignorado', codigo: `pedido_${pedido.estado}`, alerta: `pedido_${pedido.estado}` }
+          : decisao.efeito === 'vencido'
           ? await aplicarVencido(cliente, contexto, pedido)
           : assinatura.tipo === 'contas'
             ? await aplicarContasPagas(cliente, contexto, pedido)
