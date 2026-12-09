@@ -68,3 +68,4 @@ outro código, erro de rede ou > 5 s -> indisponível
 - Revisão prevista pela #48 (PoC Skymail): trocar para a Opção 3 se a Skymail ou um revendedor oferecer consulta e registro.
 - Revisão prevista pela #90: regras de nome, limite de taxa e duração do cache.
 - 2026-09-26: aceito pelo responsável (CIT-47). Itens em "Decisões em aberto" do README e revisões previstas pela #48 continuam valendo.
+- 2026-12-09: PoC da Skymail (CIT-48, `docs/spikes/CIT-48-skymail.md`). Mantém a Opção 1. A conta da revenda tem o produto "Registro de domínio nacional", e a OpenAPI documenta consulta e registro em `/domain-register/{provider}/...` (inclusive `/domain-register/{provider}/domain/{domain}/check`), mas nada disso foi chamado: a Opção 3 continua possível e não verificada, e a troca exige uma PoC própria, sem compra, antes da E4-H6.

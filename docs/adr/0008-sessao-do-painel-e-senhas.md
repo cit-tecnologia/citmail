@@ -107,3 +107,4 @@ const hash = await argon2.hash(senha, { type: argon2.argon2id, memoryCost: 19456
 - 2026-09-25: criação (CIT-47).
 - 2026-09-25: ajustes da revisão (CIT-47).
 - 2026-09-26: aceito pelo responsável (CIT-47). Itens em "Decisões em aberto" do README e revisões previstas pela #48 continuam valendo.
+- 2026-12-09: PoC da Skymail (CIT-48, `docs/spikes/CIT-48-skymail.md`). Confirma que o JWT da Skymail é só do servidor e não muda a sessão do painel. Detalhe do JWT: HS256 com payload `jti` (de `POST /auth/login`), assinado com a chave privada **decodificada de base64** (com a chave como texto, a API responde 403). O login levou de 0,4 s a 1,6 s; a expiração do `jti` não foi medida (cada execução fez login novo). O adaptador (#67) faz relogin uma vez ao receber 401 e registra a duração observada. A senha de caixa trocada por `PUT /mailbox/{m}` vale no webmail na primeira tentativa, e a antiga é recusada.
