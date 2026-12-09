@@ -10,6 +10,8 @@ name: Testes E2E
 on:
   pull_request:
     branches: [develop, main]
+    # edited: a troca de base de um PR para main reexecuta o job (trava dos Termos)
+    types: [opened, synchronize, reopened, edited]
   # reaproveitado por publicar-homologacao.yml (os checks exigidos pelo ruleset continuam vindo do pull_request)
   workflow_call:
 
@@ -19,7 +21,7 @@ permissions:
 jobs:
   playwright:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:

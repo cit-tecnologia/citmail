@@ -13,7 +13,7 @@
   <link rel="stylesheet" href="assets/fonts.css" />
   <link rel="stylesheet" href="assets/tokens.css" />
 
-  <link rel="stylesheet" href="assets/landing.css?v=1" />
+  <link rel="stylesheet" href="assets/landing.css?v=3" />
 </head>
 
 <body>
@@ -211,7 +211,7 @@
           <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#search"></use></svg> Buscar Domínio
         </div>
         <h2 class="mt-14">Consulte o domínio<br/>da sua empresa</h2>
-        <p>Digite o nome da empresa e veja se o domínio parece livre. A disponibilidade é confirmada na contratação.</p>
+        <p>Digite o nome da empresa e consulte a disponibilidade do domínio .com.br. O registro é confirmado na contratação.</p>
 
         <div class="domain-form">
           <div class="domain-prefix">@</div>
@@ -224,10 +224,6 @@
 
         <div class="tld-list">
           <span class="tld-chip active" data-tld=".com.br">.com.br</span>
-          <span class="tld-chip" data-tld=".net.br">.net.br</span>
-          <span class="tld-chip" data-tld=".org.br">.org.br</span>
-          <span class="tld-chip" data-tld=".adv.br">.adv.br</span>
-          <span class="tld-chip" data-tld=".med.br">.med.br</span>
         </div>
 
         <div class="domain-result" id="domainResult"></div>
@@ -294,7 +290,7 @@
               <div class="atc-qty-row">
                 <div class="qty-control">
                   <button class="qty-btn" data-qtd-tipo="5gb" data-qtd-delta="-1" aria-label="Diminuir">−</button>
-                  <input class="qty-input" id="qty5" type="number" value="0" min="0" max="999" data-qtd-tipo="5gb" />
+                  <input class="qty-input" id="qty5" type="number" value="0" min="0" max="500" data-qtd-tipo="5gb" />
                   <button class="qty-btn" data-qtd-tipo="5gb" data-qtd-delta="1"  aria-label="Aumentar">+</button>
                 </div>
                 <div class="atc-subtotal" id="sub5">R$ 0,00/mês</div>
@@ -326,7 +322,7 @@
               <div class="atc-qty-row">
                 <div class="qty-control">
                   <button class="qty-btn" data-qtd-tipo="25gb" data-qtd-delta="-1" aria-label="Diminuir">−</button>
-                  <input class="qty-input" id="qty25" type="number" value="0" min="0" max="999" data-qtd-tipo="25gb" />
+                  <input class="qty-input" id="qty25" type="number" value="0" min="0" max="500" data-qtd-tipo="25gb" />
                   <button class="qty-btn" data-qtd-tipo="25gb" data-qtd-delta="1"  aria-label="Aumentar">+</button>
                 </div>
                 <div class="atc-subtotal" id="sub25">R$ 0,00/mês</div>
@@ -358,7 +354,7 @@
               <div class="atc-qty-row">
                 <div class="qty-control">
                   <button class="qty-btn" data-qtd-tipo="50gb" data-qtd-delta="-1" aria-label="Diminuir">−</button>
-                  <input class="qty-input" id="qty50" type="number" value="0" min="0" max="999" data-qtd-tipo="50gb" />
+                  <input class="qty-input" id="qty50" type="number" value="0" min="0" max="500" data-qtd-tipo="50gb" />
                   <button class="qty-btn" data-qtd-tipo="50gb" data-qtd-delta="1"  aria-label="Aumentar">+</button>
                 </div>
                 <div class="atc-subtotal" id="sub50">R$ 0,00/mês</div>
@@ -658,7 +654,7 @@
             <span>Os dados são protegidos pela LGPD?</span>
             <div class="faq-icon"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#plus"></use></svg></div>
           </button>
-          <div class="faq-answer"><p>Sim. Tratamos os dados conforme a Lei Geral de Proteção de Dados (LGPD). As senhas do painel são guardadas com hash Argon2id e todas as conexões usam TLS. Para pedir acesso, correção ou exclusão dos seus dados, escreva para o encarregado: privacidade@cittecnologia.com.br.</p></div>
+          <div class="faq-answer"><p>Sim. Tratamos os dados conforme a Lei Geral de Proteção de Dados (LGPD). As senhas do painel são guardadas com hash Argon2id e todas as conexões usam TLS. Para pedir acesso, correção ou exclusão dos seus dados, escreva para o encarregado: privacidade@cittecnologia.com.br. Saiba mais na <a href="https://privacidade.cittecnologia.com.br/" target="_blank" rel="noopener noreferrer">Política de Privacidade<span class="sr-only"> (abre em nova aba)</span><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#external-link"></use></svg></a>.</p></div>
         </div>
 
       </div>
@@ -724,6 +720,10 @@
       </div>
       <div class="footer-bottom">
         <p>© 2026 CITMail · CIT TECNOLOGIA DA INFORMACAO LTDA - ME · CNPJ 22.080.376/0001-96</p>
+        <nav class="footer-legal" aria-label="Documentos legais">
+          <a href="termos.html">Termos de Uso</a>
+          <a href="https://privacidade.cittecnologia.com.br/" target="_blank" rel="noopener noreferrer">Política de Privacidade<span class="sr-only"> (abre em nova aba)</span><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#external-link"></use></svg></a>
+        </nav>
       </div>
     </div>
   </footer>
@@ -736,7 +736,7 @@
   <!-- ============================================================
        JAVASCRIPT
   ============================================================ -->
-  <script src="assets/precos.js?v=25"></script>
-  <script src="assets/landing.js?v=3"></script>
+  <script src="assets/precos.js?v=26"></script>
+  <script src="assets/landing.js?v=6"></script>
 </body>
 </html>

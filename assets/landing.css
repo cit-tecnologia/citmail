@@ -465,6 +465,18 @@ p   { line-height: var(--cit-leading-relaxed); color: var(--cit-text-secondary);
 .domain-taken     { background: var(--cit-red-50);   color: var(--cit-red-700);   border-color: rgba(192,57,43,.32); }
 .domain-available .icon, .domain-taken .icon { vertical-align: -.125em; margin-right: var(--cit-space-1); }
 .domain-loading { color: var(--cit-text-inverse-secondary); font-size: .8125rem; }
+.domain-indisponivel,
+.domain-neutro,
+.domain-invalido {
+  display: block; text-align: left;
+  padding: 8px 14px; border: 1px solid; border-radius: var(--cit-radius-sm);
+  font-weight: 600; font-size: .8125rem;
+}
+.domain-indisponivel,
+.domain-neutro  { background: var(--cit-warning-subtle); color: var(--cit-warning-strong); border-color: rgba(184,121,26,.32); }
+.domain-invalido { background: var(--cit-red-50); color: var(--cit-red-700); border-color: rgba(192,57,43,.32); }
+.domain-indisponivel .icon, .domain-neutro .icon, .domain-invalido .icon { vertical-align: -.125em; margin-right: var(--cit-space-1); }
+.domain-aviso { display: block; margin-top: var(--cit-space-1); font-weight: 400; }
 
 .tld-list {
   display: flex; flex-wrap: wrap; gap: 8px;
@@ -832,6 +844,9 @@ p   { line-height: var(--cit-leading-relaxed); color: var(--cit-text-secondary);
   font-size: 1rem; color: var(--cit-text-secondary); line-height: 1.6;
   overflow-wrap: anywhere;
 }
+.faq-answer a { color: var(--cit-text-link); text-decoration: underline; }
+.faq-answer a:hover { color: var(--cit-text-link-hover); }
+.faq-answer a .icon { margin-left: 4px; font-size: .8em; }
 
 /* =========================================================
    CTA FINAL — bloco azul CIT + malha
@@ -881,6 +896,13 @@ footer p { color: var(--cit-text-inverse-secondary); }
   align-items: center; justify-content: space-between;
 }
 .footer-bottom p { font-size: .8125rem; color: rgba(255,255,255,.56); }
+.footer-legal { display: flex; flex-wrap: wrap; gap: 8px 24px; }
+.footer-legal a {
+  color: var(--cit-text-inverse-secondary); text-decoration: none;
+  font-size: .8125rem; transition: color var(--transition);
+}
+.footer-legal a:hover, .footer-legal a[aria-current="page"] { color: white; }
+.footer-legal .icon { margin-left: 4px; font-size: .75rem; }
 
 @media (max-width: 900px) {
   .footer-grid { grid-template-columns: 1fr 1fr; }

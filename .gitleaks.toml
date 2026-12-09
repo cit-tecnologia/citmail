@@ -10,10 +10,10 @@ title = "CITMail"
 useDefault = true
 
 [[rules]]
-id = "citmail-skymail-private-key"
-description = "Chave privada da Skymail atribuída em texto"
-regex = '''SKYMAIL_PRIVATE_KEY\s*[:=]\s*(?:['"][^'"\s]{8,}['"]|[^\s'"$<{(,;]{8,})'''
-keywords = ["SKYMAIL_PRIVATE_KEY"]
+id = "citmail-credenciais-skymail"
+description = "Chave privada ou senha de administrador da Skymail (CITMAIL_PRIVATE_KEY, CITMAIL_ADMIN_PASSWORD) atribuída em texto"
+regex = '''CITMAIL_(?:PRIVATE_KEY|ADMIN_PASSWORD)\s*[:=]\s*(?:['"][^'"\s]{8,}['"]|[^\s'"$<{(,;]{8,})'''
+keywords = ["CITMAIL_PRIVATE_KEY", "CITMAIL_ADMIN_PASSWORD"]
 
 [[rules]]
 id = "citmail-skymail-admin-password"

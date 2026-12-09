@@ -10,13 +10,22 @@ export const camposSensiveis = [
   // Pedido (campos do checkout), em português.
   'senha', 'token', 'email', 'telefone', 'nome', 'cpf', 'cnpj', 'cpfCnpj', 'documento', 'razaoSocial',
   'nascimento', 'dataNascimento', 'cep', 'endereco', 'logradouro', 'numero', 'complemento', 'bairro', 'cidade',
+  // IP do aceite dos termos (CIT-62).
+  'ipAceite', 'ip_aceite',
   // ViaCEP.
   'localidade',
   // Credenciais em inglês.
   'password', 'authorization', 'accessToken', 'access_token', 'refreshToken', 'apiKey',
   // Cliente e pagamento do Asaas (`creditCard` traz o `creditCardToken`, que permite cobrar de novo).
   'name', 'phone', 'mobilePhone', 'company', 'postalCode', 'address', 'addressNumber', 'complement', 'province',
-  'cityName', 'additionalEmails', 'municipalInscription', 'stateInscription', 'creditCard', 'creditCardToken'
+  'cityName', 'additionalEmails', 'municipalInscription', 'stateInscription', 'creditCard', 'creditCardToken',
+  // E-mail transacional (CIT-65): mensagem do `nodemailer` e variáveis do modelo. Homônimos
+  // de outro contexto (ex.: `from`/`to` de um intervalo) também saem mascarados (ADR 0010).
+  'to', 'from', 'replyTo', 'destinatario', 'variaveis', 'html', 'text', 'subject', 'assunto',
+  // Senha do SMTP: `pass` no `auth` do `nodemailer` e `smtpSenha` na configuração do worker.
+  'pass', 'smtpSenha',
+  // Comentário livre da solicitação de cancelamento (CIT-88): só na tabela.
+  'comentario'
 ]
 
 export const caminhosMascarados = [

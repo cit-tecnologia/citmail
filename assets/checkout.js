@@ -1,5 +1,5 @@
-// Guarda de carga: sem assets/precos.js (ou com uma versão antiga, sem PRECOS.dominio) não há preço a exibir; avisa no lugar dos preços e do resumo e para aqui.
-if (typeof PRECOS === 'undefined' || !Number.isInteger(PRECOS.dominio)) {
+// Guarda de carga: sem assets/precos.js (ou com uma versão antiga, sem PRECOS.dominio ou PRECOS.limites) não há preço a exibir; avisa no lugar dos preços e do resumo e para aqui.
+if (typeof PRECOS === 'undefined' || !Number.isInteger(PRECOS.dominio) || !PRECOS.limites) {
   const avisoPrecos = '<div class="sum-empty" role="alert">Não foi possível carregar os preços. Recarregue a página.</div>';
   document.getElementById('step1').innerHTML = avisoPrecos;
   document.getElementById('sumAccountLines').innerHTML = avisoPrecos;
@@ -10,11 +10,8 @@ if (typeof PRECOS === 'undefined' || !Number.isInteger(PRECOS.dominio)) {
    DOMAIN & ADD-ONS STATE
 ================================================================ */
 let domainChoice  = null;   // 'new-br' | 'existing'
-let domPixSec     = 1800;
-let domPixIntvl   = null;
 const addonQtys   = { talk: 0, backup90: 0, backup365: 0, grupoEmail: 0, skybox: 0, extraDom: 0 };
 let   skyboxPlan  = null; // '50gb' | '100gb' | '1tb'
-let   extraDomPixVal = null; // centavos do último Pix gerado para os domínios extras
 
 /* ---- DOMAIN STEP ---- */
 const DOMAIN_OPTS = { 'new-br':'doptBr', 'existing':'doptExist' };
@@ -26,59 +23,270 @@ function selectDomainOpt(choice) {
   document.getElementById('domainNewPanel').style.display  = choice === 'new-br' ? 'block' : 'none';
   document.getElementById('domainExistPanel').style.display = choice === 'existing' ? 'block' : 'none';
   document.getElementById('step2Error').style.display = 'none';
-  if (choice === 'new-br') {
-    document.getElementById('domNewTld').textContent = '.com.br';
-    document.getElementById('domPixDesc').textContent = `Registrar domínio .com.br — R$ ${fmtCentavos(PRECOS.dominio)}/ano`;
-    document.getElementById('domPixCode').textContent = genFakePix(PRECOS.dominio / 100);
-    startDomPixTimer();
-  } else {
-    clearInterval(domPixIntvl);
-  }
+  limparErroDominio('fDomNew', 'err-dom-new');
+  limparErroDominio('fDomExist', 'err-dom-exist');
+  esquecerConsultaDominio();
+  if (choice === 'new-br') document.getElementById('domNewTld').textContent = '.com.br';
+  agendarOrcamento();
+}
+
+function limparErroDominio(campoId, erroId) {
+  const erro = document.getElementById(erroId);
+  erro.classList.remove('visible');
+  erro.textContent = '';
+  document.getElementById(campoId).removeAttribute('aria-invalid');
 }
 
 function onDomNewInput() {
-  document.getElementById('err-dom-new').classList.remove('visible');
+  limparErroDominio('fDomNew', 'err-dom-new');
+  esquecerConsultaDominio();
 }
 
-function genFakePix(val) {
-  return '00020126580014br.gov.bcb.pix0136a1b2c3d4-e5f6-7890-abcd-ef1234567890' +
-    '520400005303986540' + String(val).padStart(6,'0') +
-    '5802BR5912CITMail Ltda6009SaoPaulo62070503***6304' + Math.random().toString(36).slice(-4).toUpperCase();
+function onDomExistInput() {
+  limparErroDominio('fDomExist', 'err-dom-exist');
 }
 
-function startDomPixTimer() {
-  clearInterval(domPixIntvl);
-  domPixSec = 1800;
-  domPixIntvl = setInterval(() => {
-    domPixSec--;
-    if (domPixSec <= 0) { clearInterval(domPixIntvl); document.getElementById('domPixCountdown').textContent = 'Pix expirado. Selecione novamente.'; return; }
-    const m = Math.floor(domPixSec/60).toString().padStart(2,'0');
-    const s = (domPixSec%60).toString().padStart(2,'0');
-    document.getElementById('domPixCountdown').textContent = `Pix válido por ${m}:${s}`;
-  }, 1000);
+// Normaliza o que o cliente digitou: minúsculas, sem "www." inicial e sem ponto final (e, no novo domínio, sem ".com.br").
+function normalizarDominioNovo(v) {
+  return v.trim().toLowerCase().replace(/^www\./, '').replace(/\.$/, '').replace(/\.com\.br$/, '');
+}
+function normalizarDominioExistente(v) {
+  return v.trim().toLowerCase().replace(/^www\./, '').replace(/\.$/, '');
+}
+// .com.br: 2 a 26 caracteres a-z/0-9/hífen, sem hífen nas pontas, não só números, sem "--" nas posições 3-4 (posições contadas a partir de 1; no código, slice(2, 4) = índices 2-3).
+function dominioNovoValido(n) {
+  return /^[a-z0-9][a-z0-9-]{0,24}[a-z0-9]$/.test(n) && !/^[0-9]+$/.test(n) && n.slice(2, 4) !== '--';
+}
+function dominioExistenteValido(d) {
+  return /^(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(d);
 }
 
-function goStep2Next() {
+// Marca o campo com a mensagem de erro (sem focar: quem chama foca depois de mostrar o passo).
+function marcarCampoInvalido(campo, erroId, msg) {
+  showErr(erroId, msg);
+  campo.setAttribute('aria-invalid', 'true');
+}
+
+// Valida e normaliza o domínio principal (passo 2). Devolve o elemento a focar quando inválido, ou null.
+function validarDominioPrincipal() {
   const errEl = document.getElementById('step2Error');
-  if (!Object.keys(DOMAIN_OPTS).includes(domainChoice)) { errEl.style.display = 'flex'; return; }
+  if (!Object.keys(DOMAIN_OPTS).includes(domainChoice)) { errEl.style.display = 'flex'; return errEl; }
+  limparErroDominio('fDomNew', 'err-dom-new');
+  limparErroDominio('fDomExist', 'err-dom-exist');
   if (domainChoice === 'new-br') {
-    const name = document.getElementById('fDomNew').value.trim();
-    if (!name) { document.getElementById('err-dom-new').classList.add('visible'); return; }
-    document.getElementById('successWebmail').textContent = 'webmail.' + name + '.com.br';
+    const campo = document.getElementById('fDomNew');
+    const bruto = campo.value.trim();
+    const name = normalizarDominioNovo(bruto);
+    if (!bruto) { marcarCampoInvalido(campo, 'err-dom-new', 'Informe o nome do domínio.'); return campo; }
+    if (!dominioNovoValido(name)) { marcarCampoInvalido(campo, 'err-dom-new', 'Use de 2 a 26 letras, números ou hífen, sem hífen no início ou no fim e não só números.'); return campo; }
+    campo.value = name;
   }
   if (domainChoice === 'existing') {
-    const d = document.getElementById('fDomExist').value.trim();
-    if (!d) { document.getElementById('err-dom-exist').classList.add('visible'); return; }
-    document.getElementById('successWebmail').textContent = 'webmail.' + d;
+    const campo = document.getElementById('fDomExist');
+    const bruto = campo.value.trim();
+    const d = normalizarDominioExistente(bruto);
+    if (!bruto) { marcarCampoInvalido(campo, 'err-dom-exist', 'Informe seu domínio.'); return campo; }
+    if (!dominioExistenteValido(d)) { marcarCampoInvalido(campo, 'err-dom-exist', 'Domínio inválido. Ex.: minhaempresa.com.br'); return campo; }
+    campo.value = d;
   }
   errEl.style.display = 'none';
+  return null;
+}
+
+async function goStep2Next() {
+  const invalido = validarDominioPrincipal();
+  if (invalido) { invalido.focus(); return; }
+  const origem = origemApi();
+  // Só o .com.br novo no modo API consulta a disponibilidade; o resto (e o modo local) segue direto.
+  if (domainChoice !== 'new-br' || !origem) { goStep(3); return; }
+  const nome = document.getElementById('fDomNew').value;   // já normalizado pela validação
+  if (resultadoDominio && resultadoDominio.nome === nome) { aplicarSituacaoDominio(nome, resultadoDominio.situacao); return; }
+  invalidarConsultaDominio();
+  const seq = ++seqDominio;
+  const controlador = new AbortController();
+  controladorDominio = controlador;
+  const btn = document.getElementById('btnStep2Next');
+  btn.disabled = true;
+  mostrarStatusDominio('Verificando disponibilidade…', false);
+  // setTimeout + abort (e não AbortSignal.timeout) para o page.clock dos testes controlar o prazo.
+  const prazo = setTimeout(() => controlador.abort(), DOMINIO_TIMEOUT_MS);
+  let situacao = null;
+  try {
+    const r = await fetch(`${origem}/api/dominios/disponibilidade?nome=${encodeURIComponent(nome)}`, {
+      credentials: 'omit',
+      signal: controlador.signal,
+    });
+    if (r.status === 200) {
+      const d = await r.json().catch(() => null);
+      if (d && d.dominio === `${nome}.com.br` && SITUACOES_DOMINIO.includes(d.situacao)) situacao = d.situacao;
+    }
+  } catch {
+    situacao = null;
+  } finally {
+    clearTimeout(prazo);
+  }
+  // Resposta antiga (nome editado, opção trocada) ou o cliente saiu do passo 2 durante a consulta: ignora.
+  if (seq !== seqDominio) return;
+  if (currentStep !== 2) {
+    // Saiu do passo 2 durante a consulta: a resposta é descartada, mas o Continuar volta a valer.
+    controladorDominio = null;
+    btn.disabled = false;
+    return;
+  }
+  controladorDominio = null;
+  btn.disabled = false;
+  if (situacao === 'ocupado' || situacao === 'disponivel') resultadoDominio = { nome, situacao };
+  aplicarSituacaoDominio(nome, situacao);
+}
+
+/* ---- DISPONIBILIDADE DO DOMÍNIO NOVO (GET /api/dominios/disponibilidade) — só no modo API ---- */
+const DOMINIO_TIMEOUT_MS = 8000;
+const SITUACOES_DOMINIO = ['disponivel', 'ocupado', 'indisponivel'];
+let seqDominio = 0;                 // só a resposta da consulta mais recente vale
+let controladorDominio = null;      // AbortController da consulta em voo
+let resultadoDominio = null;        // { nome, situacao: 'ocupado' | 'disponivel' } da última consulta concluída
+
+// Ocupado: fica no passo 2 com a opção de usar o domínio como existente. Disponível ou sem resposta conclusiva
+// (indisponível, 429, 503, rede, prazo): avança; o #avisoDominioNovo já diz que a equipe confirma o registro.
+function aplicarSituacaoDominio(nome, situacao) {
+  if (situacao === 'ocupado') { mostrarStatusDominio(`${nome}.com.br já está registrado.`, true); return; }
+  ocultarStatusDominio();
   goStep(3);
+}
+
+function mostrarStatusDominio(texto, ocupado) {
+  const st = document.getElementById('dominioStatus');
+  document.getElementById('dominioStatusTexto').textContent = texto;
+  st.classList.toggle('alert-box', ocupado);
+  st.classList.toggle('alert-warn', ocupado);
+  document.getElementById('usarExistenteBtn').classList.toggle('is-hidden', !ocupado);
+  st.classList.remove('is-hidden');
+}
+
+function ocultarStatusDominio() {
+  const st = document.getElementById('dominioStatus');
+  st.classList.add('is-hidden');
+  st.classList.remove('alert-box', 'alert-warn');
+  document.getElementById('dominioStatusTexto').textContent = '';
+  document.getElementById('usarExistenteBtn').classList.add('is-hidden');
+}
+
+// Descarta a consulta em voo (a resposta dela não será aplicada) e reabilita o Continuar. Devolve se havia uma.
+function invalidarConsultaDominio() {
+  seqDominio++;
+  if (!controladorDominio) return false;
+  controladorDominio.abort();
+  controladorDominio = null;
+  document.getElementById('btnStep2Next').disabled = false;
+  return true;
+}
+
+// Nome editado ou opção trocada: esquece o resultado guardado e oculta o status.
+function esquecerConsultaDominio() {
+  invalidarConsultaDominio();
+  resultadoDominio = null;
+  ocultarStatusDominio();
+}
+
+function usarDominioExistente() {
+  const dominio = `${normalizarDominioNovo(document.getElementById('fDomNew').value)}.com.br`;
+  selectDomainOpt('existing');
+  const campo = document.getElementById('fDomExist');
+  campo.value = dominio;
+  campo.focus();
+}
+
+// Nome completo do domínio principal (novo: "<rótulo>.com.br"; existente: o nome normalizado), para comparar com os extras.
+function nomePrincipalCompleto() {
+  if (domainChoice === 'new-br') {
+    const n = normalizarDominioNovo(document.getElementById('fDomNew').value);
+    return n ? `${n}.com.br` : '';
+  }
+  if (domainChoice === 'existing') return normalizarDominioExistente(document.getElementById('fDomExist').value);
+  return '';
+}
+
+/* ---- DOMÍNIOS EXTRAS (um campo .com.br por unidade de addonQtys.extraDom, no padrão do #fDomNew) ---- */
+function camposExtras() {
+  return [...document.querySelectorAll('#domExtrasCampos input')];
+}
+
+function criarCampoExtra(i) {
+  const id = `fDomExtra${i}`;
+  const erroId = `err-dom-extra-${i}`;
+  const NS = 'http://www.w3.org/2000/svg';
+  const campo = elementoResumo('div', 'field');
+  const rotulo = elementoResumo('label', '', `Domínio extra ${i} `);
+  rotulo.htmlFor = id;
+  rotulo.appendChild(elementoResumo('span', 'req', '*'));
+  const linha = elementoResumo('div', 'domain-row');
+  const arroba = elementoResumo('div', 'domain-at');
+  const svg = document.createElementNS(NS, 'svg');
+  svg.setAttribute('class', 'icon mr-4');
+  svg.setAttribute('aria-hidden', 'true');
+  const use = document.createElementNS(NS, 'use');
+  use.setAttribute('href', 'assets/icons.svg#at-sign');
+  svg.appendChild(use);
+  arroba.appendChild(svg);
+  const input = document.createElement('input');
+  Object.assign(input, { type: 'text', id, placeholder: 'outraempresa', inputMode: 'text', spellcheck: false });
+  input.setAttribute('autocapitalize', 'none');
+  input.setAttribute('autocorrect', 'off');
+  input.setAttribute('aria-describedby', erroId);
+  input.addEventListener('input', () => limparErroDominio(id, erroId));
+  linha.append(arroba, input, elementoResumo('div', 'domain-tld', '.com.br'));
+  const erro = elementoResumo('span', 'field-error');
+  erro.id = erroId;
+  campo.append(rotulo, linha, erro);
+  return campo;
+}
+
+// Um campo por domínio extra: reduzir remove os últimos e mantém os primeiros; aumentar abre a seção para mostrar o campo novo.
+function sincronizarCamposExtras() {
+  const box = document.getElementById('domExtrasCampos');
+  const qtd = addonQtys.extraDom || 0;
+  const antes = box.children.length;
+  while (box.children.length > qtd) box.lastElementChild.remove();
+  while (box.children.length < qtd) box.appendChild(criarCampoExtra(box.children.length + 1));
+  box.hidden = qtd === 0;
+  if (qtd > antes) definirSecao('Dominio', true);
+}
+
+// Valida e normaliza os extras: vazio, inválido ou repetido (entre si ou com o principal). Devolve o 1º campo inválido, ou null.
+function validarDominiosExtras() {
+  const principal = nomePrincipalCompleto();
+  const vistos = new Set(principal ? [principal] : []);
+  let primeiro = null;
+  camposExtras().forEach((campo, i) => {
+    const erroId = `err-dom-extra-${i + 1}`;
+    limparErroDominio(campo.id, erroId);
+    const bruto = campo.value.trim();
+    const rotulo = normalizarDominioNovo(bruto);
+    let msg = '';
+    if (!bruto) msg = 'Informe o nome do domínio extra.';
+    else if (!dominioNovoValido(rotulo)) msg = 'Domínio inválido.';
+    else if (vistos.has(`${rotulo}.com.br`)) msg = 'Domínio repetido.';
+    if (msg) {
+      marcarCampoInvalido(campo, erroId, msg);
+      if (!primeiro) primeiro = campo;
+      return;
+    }
+    campo.value = rotulo;
+    vistos.add(`${rotulo}.com.br`);
+  });
+  return primeiro;
+}
+
+function goStep3Next() {
+  const invalido = validarDominiosExtras();
+  if (invalido) { invalido.focus(); return; }
+  goStep(4);
 }
 
 /* ---- ADD-ONS STEP ---- */
 // Tabela dos add-ons: nomes e rótulos (valores em centavos vêm de PRECOS, assets/precos.js) usados no passo 3, no painel de
 // selecionados e no resumo. `unidade` e `periodo` formam o texto do preço exibido ("/conta/mês").
-// Domínio extra é cobrado por ano via Pix separado e fica fora do total mensal.
+// Domínio extra é cobrado por ano na fatura de domínios e fica fora do total mensal.
 const ADDONS = {
   talk:       { nome: 'Talk',            rotuloCurto: 'Talk',         centavos: PRECOS.addons.talk,       unidade: 'conta',   periodo: 'mês', linha: 'adTalk',      sub: 'asTalk',      qtd: 'aqTalk' },
   backup90:   { nome: 'Backup 90 dias',  rotuloCurto: 'Backup 90d',   centavos: PRECOS.addons.backup90,   unidade: 'conta',   periodo: 'mês', linha: 'adBackup90',  sub: 'asBackup90',  qtd: 'aqBackup90' },
@@ -111,7 +319,7 @@ function rotuloAddon(key) {
   return key === 'skybox' && skyboxPlan ? `${a.rotuloCurto} ${a.planos[skyboxPlan].rotuloCurto}` : a.rotuloCurto;
 }
 // Linhas mensais com valor (Skybox só com plano e quantidade), usadas no painel de selecionados,
-// no resumo e no total. Domínio extra fica fora: é anual, com Pix próprio.
+// no resumo e no total. Domínio extra fica fora: é anual, com fatura própria.
 function linhasAddonsMensais() {
   return ADDONS_MENSAIS
     .filter(key => valorAddon(key) > 0)
@@ -180,9 +388,14 @@ function atualizarIndicadoresSecoes() {
   });
 }
 
+// Quantidade do add-on entre 0 e o teto (tetoAddon, assets/precos.js: depende do total de contas; sem contas, 0).
+function limitarAddon(key, q) {
+  return Math.min(Math.max(0, q), tetoAddon(key, totalAccounts()));
+}
+
 function addonChange(key, delta) {
-  let q = (addonQtys[key] || 0) + delta;
-  if (q < 0) q = 0;
+  const q = limitarAddon(key, (addonQtys[key] || 0) + delta);
+  if (q !== (addonQtys[key] || 0)) document.getElementById('addonsAjusteAviso').textContent = '';
   addonQtys[key] = q;
   const inp = document.getElementById(ADDONS[key].qtd);
   if (inp) inp.value = q;
@@ -190,9 +403,10 @@ function addonChange(key, delta) {
 }
 
 function addonInput(key, raw) {
-  const q = Math.max(0, parseInt(raw) || 0);
+  const q = limitarAddon(key, parseInt(raw) || 0);
+  if (q !== (addonQtys[key] || 0)) document.getElementById('addonsAjusteAviso').textContent = '';
   addonQtys[key] = q;
-  // O campo mostra o que é cobrado (ex.: -3 → 0, 2.7 → 2).
+  // O campo mostra o que é cobrado (ex.: -3 → 0, 2.7 → 2, acima do teto → teto).
   const inp = document.getElementById(ADDONS[key].qtd);
   if (inp) inp.value = q;
   refreshAddons();
@@ -209,6 +423,22 @@ function selectSkybox(plan) {
   refreshAddons();
 }
 
+// Leva cada add-on ao teto do total de contas atual e atualiza o max dos campos. Chamado quando as contas mudam
+// (e na carga): se algum add-on desceu, avisa em #addonsAjusteAviso; senão, limpa o aviso.
+// Não renderiza: quem chama renderiza em seguida (refreshAddons).
+function ajustarAddonsAoTeto() {
+  let ajustou = false;
+  Object.entries(ADDONS).forEach(([key, cfg]) => {
+    const teto = tetoAddon(key, totalAccounts());
+    if (addonQtys[key] > teto) { addonQtys[key] = teto; ajustou = true; }
+    const inp = document.getElementById(cfg.qtd);
+    if (inp) { inp.max = teto; inp.value = addonQtys[key]; }
+  });
+  document.getElementById('addonsAjusteAviso').textContent = ajustou
+    ? 'Os add-ons foram ajustados ao número de contas escolhido.'
+    : '';
+}
+
 function refreshAddons() {
   // Subtotal e estado ativo de cada linha (Skybox sem plano fica em R$ 0,00 e inativo)
   Object.entries(ADDONS).forEach(([key, cfg]) => {
@@ -218,22 +448,8 @@ function refreshAddons() {
     document.getElementById(cfg.linha)?.classList.toggle('active', val > 0);
   });
 
-  // Extra domain (anual, Pix separado)
-  const domQ   = addonQtys.extraDom || 0;
-  const domVal = valorAddon('extraDom');
-  const pixPanel = document.getElementById('extraDomPixPanel');
-  if (pixPanel) {
-    pixPanel.style.display = domQ > 0 ? 'block' : 'none';
-    if (domQ > 0) {
-      document.getElementById('extraDomPixTotal').textContent = `R$ ${fmtCentavos(domVal)}`;
-      // refreshAddons roda a cada add-on alterado: o código só é gerado de novo quando o valor muda,
-      // para o código já copiado continuar valendo.
-      if (domVal !== extraDomPixVal) {
-        document.getElementById('extraDomPixCode').textContent = genFakePix(domVal / 100);
-        extraDomPixVal = domVal;
-      }
-    }
-  }
+  // Domínios extras (anuais, na fatura de domínios): um campo de nome por unidade
+  sincronizarCamposExtras();
 
   // Subtotal summary panel
   const lines = linhasAddonsMensais();
@@ -252,38 +468,37 @@ function refreshAddons() {
   }
 
   updateSummary();
-  updateInstallments();
   atualizarIndicadoresSecoes();
+  agendarOrcamento();
 }
 
 /* ================================================================
    ACCOUNT TYPES DATA
 ================================================================ */
+// Mínimo por tipo vem de PRECOS.limites (assets/precos.js); o teto é PRECOS.limites.contasPorTipo.
 const ACCOUNT_DEFS = {
-  '5gb':  { min: 2, label: 'E-mail 5 GB', unitId:'ckUnit5',  qtyId:'ckQty5',  subId:'ckSub5',  discId:'ckDisc5',  cardId:'ckCard5'  },
-  '25gb': { min: 1, label: 'E-mail 25 GB', unitId:'ckUnit25', qtyId:'ckQty25', subId:'ckSub25', discId:'ckDisc25', cardId:'ckCard25' },
-  '50gb': { min: 1, label: 'E-mail 50 GB', unitId:'ckUnit50', qtyId:'ckQty50', subId:'ckSub50', discId:'ckDisc50', cardId:'ckCard50' },
+  '5gb':  { min: PRECOS.limites.minimoPorTipo['5gb'], label: 'E-mail 5 GB', unitId:'ckUnit5',  qtyId:'ckQty5',  subId:'ckSub5',  discId:'ckDisc5',  cardId:'ckCard5'  },
+  '25gb': { min: PRECOS.limites.minimoPorTipo['25gb'], label: 'E-mail 25 GB', unitId:'ckUnit25', qtyId:'ckQty25', subId:'ckSub25', discId:'ckDisc25', cardId:'ckCard25' },
+  '50gb': { min: PRECOS.limites.minimoPorTipo['50gb'], label: 'E-mail 50 GB', unitId:'ckUnit50', qtyId:'ckQty50', subId:'ckSub50', discId:'ckDisc50', cardId:'ckCard50' },
 };
 const ckQtys      = { '5gb': 0, '25gb': 0, '50gb': 0 };
 let annualBilling = false;
 // domainOk removed — domain handled in step 2
 let currentStep   = 1;
-let pixInterval   = null;
 
 /* ---- calc helpers ---- */
-// Valores em centavos inteiros (PRECOS e funções em assets/precos.js); fmtR só nas parcelas.
+// Valores em centavos inteiros (PRECOS e funções em assets/precos.js).
 function calcDiscount(qty)   { return percentualVolume(qty, annualBilling); }
-function fmtR(v)             { return v.toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2}); }
 function unitPriceCentavos(type) { return unitarioCobradoCentavos(type, ckQtys[type], annualBilling); }
 function addonsMonthly()     { return linhasAddonsMensais().reduce((s, l) => s + l.valor, 0); }
 function grandTotalCentavos() { return Object.keys(ACCOUNT_DEFS).reduce((s,t) => s + ckQtys[t]*unitPriceCentavos(t), 0) + addonsMonthly(); }
 function totalAccounts()     { return Object.values(ckQtys).reduce((a,b) => a+b, 0); }
 
-// quantidade inteira ≥ 0; abaixo do mínimo do tipo sobe ao mínimo, ou zera ao diminuir
-// regra duplicada em normalizeQty (index.html): manter as duas iguais
+// quantidade inteira entre 0 e o teto do tipo; abaixo do mínimo do tipo sobe ao mínimo, ou zera ao diminuir
+// regra duplicada em normalizeQty (landing.js): manter as duas iguais
 function ckNormalizeQty(type, raw, delta = 0) {
   const min = ACCOUNT_DEFS[type].min;
-  const q   = Math.max(0, parseInt(raw)||0);
+  const q   = Math.min(Math.max(0, parseInt(raw)||0), PRECOS.limites.contasPorTipo);
   if (q > 0 && q < min) return delta < 0 ? 0 : min;
   return q;
 }
@@ -292,17 +507,27 @@ function ckChangeQty(type, delta) {
   const q = ckNormalizeQty(type, ckQtys[type] + delta, delta);
   ckQtys[type] = q;
   document.getElementById(d.qtyId).value = q;
-  ckRefresh();
+  ajustarAddonsAoTeto();
+  renderContas();
+  refreshAddons();
 }
 function ckUpdateQty(type, raw) {
   const d = ACCOUNT_DEFS[type];
   const q = ckNormalizeQty(type, raw);
   ckQtys[type] = q;
   document.getElementById(d.qtyId).value = q;
-  ckRefresh();
+  ajustarAddonsAoTeto();
+  renderContas();
+  refreshAddons();
 }
 
 function ckRefresh() {
+  renderContas();
+  updateSummary();
+  agendarOrcamento();
+}
+
+function renderContas() {
   Object.entries(ACCOUNT_DEFS).forEach(([type, d]) => {
     const qty  = ckQtys[type];
     const unit = unitPriceCentavos(type);
@@ -332,8 +557,6 @@ function ckRefresh() {
       discEl.textContent = '';
     }
   });
-  updateSummary();
-  updateInstallments();
 }
 
 function toggleCycle() {
@@ -356,12 +579,16 @@ function goStep1Next() {
 // Mesmo limite dos dois @media (max-width: 960px) do CSS (grid em coluna única e resumo não fixo).
 const COLUNA_UNICA_MQ = '(max-width: 960px)';
 function goStep(n) {
+  // Estado ambíguo do pedido: a revisão não sai do lugar (o reenvio usa o corpo guardado).
+  if (pedidoAmbiguo && n !== 5) return;
+  // Sair do passo 2 durante a consulta de disponibilidade a descarta (voltar nunca leva ao passo 3 depois).
+  if (invalidarConsultaDominio()) ocultarStatusDominio();
   document.querySelectorAll('.step-panel').forEach(p => p.classList.remove('active'));
   document.getElementById('step' + n).classList.add('active');
   currentStep = n;
   updateStepBar(n);
   if (n === 3) abrirSecoesIniciais();
-  if (n === 5) generatePaymentData();
+  if (n === 5) renderRevisao();
   // Coluna única: o resumo fica no topo, então rola até a barra de etapas para o passo ficar à vista
   const behavior = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
   if (window.matchMedia(COLUNA_UNICA_MQ).matches) {
@@ -372,23 +599,23 @@ function goStep(n) {
 }
 
 function updateStepBar(n) {
-  for (let i = 1; i <= 6; i++) {
+  for (let i = 1; i <= 5; i++) {
     const sc = document.getElementById('sc' + i);
     const sl = document.getElementById('sl' + i);
     if (!sc) continue;
     sc.className = 'step-circle' + (i < n ? ' done' : i === n ? ' active' : '');
-    if (i < n || i === 6) sc.innerHTML = '<svg class="icon icon--step-check" aria-hidden="true"><use href="assets/icons.svg#check"></use></svg>';
+    if (i < n) sc.innerHTML = '<svg class="icon icon--step-check" aria-hidden="true"><use href="assets/icons.svg#check"></use></svg>';
     else sc.textContent = i;
     if (sl) sl.className = 'step-label' + (i < n ? ' done' : i === n ? ' active' : '');
   }
-  for (let i = 1; i <= 5; i++) {
+  for (let i = 1; i <= 4; i++) {
     const conn = document.getElementById('conn' + i);
     if (conn) conn.className = 'step-connector' + (i < n ? ' done' : '');
   }
 }
 
 /* ================================================================
-   SUMMARY & INSTALLMENTS (account-based)
+   SUMMARY (account-based)
 ================================================================ */
 // Cascata de um item do resumo: "de R$ T · −15% contratação −R$ A[ · −20% anual −R$ B | · −5% volume −R$ B]".
 // Só renderiza o resultado de cascataCentavos (assets/precos.js). Segmentos não quebram por dentro.
@@ -404,6 +631,7 @@ function htmlSumDisc(c) {
 }
 
 function updateSummary() {
+  if (ultimoOrcamentoConfirmado) { renderResumoApi(ultimoOrcamentoConfirmado.resposta); return; }
   const total = grandTotalCentavos();
   const linesEl = document.getElementById('sumAccountLines');
   document.getElementById('sumCycle').textContent = annualBilling ? 'Cobrança Anual' : 'Cobrança Mensal';
@@ -451,26 +679,277 @@ function updateSummary() {
     : '';
 }
 
-function updateInstallments() {
-  const total = grandTotalCentavos() / 100;
-  const sel   = document.getElementById('fInstallments');
-  if (!sel) return;
-  sel.innerHTML = '';
-  const maxInst = annualBilling ? 12 : 3;
-  for (let n = 1; n <= maxInst; n++) {
-    if (![1,2,3,6,12].includes(n)) continue;
-    const val = total > 0 ? fmtR(total / n) : '0,00';
-    const opt = document.createElement('option');
-    opt.value = n;
-    opt.textContent = `${n}× de R$ ${val} (sem juros)`;
-    sel.appendChild(opt);
+/* ================================================================
+   ORÇAMENTO DA API (POST /api/orcamento) — só quando a origem da página está em ORIGENS_API
+================================================================ */
+// Origem da página → origem da API. Fora do mapa (homologação, 127.0.0.1) o checkout fica no modo local.
+// As origens publicadas entram com a #57, junto do connect-src da CSP.
+const ORIGENS_API = Object.freeze({ 'http://localhost:4200': 'http://localhost:4200' });
+const ORCAMENTO_DEBOUNCE_MS = 300;
+const ORCAMENTO_TIMEOUT_MS  = 8000;
+const TIPOS_DOMINIO_API = { 'new-br': 'novo', 'existing': 'existente' };
+// Rótulos dos avulsos da resposta (cobrados à parte, por ano), com os nomes que o checkout já usa.
+const ROTULOS_AVULSOS = { dominio_principal: 'Domínio .com.br', dominio_extra: ADDONS.extraDom.rotuloCurto };
+const CAMPOS_TOTAIS = ['recorrente_mensal_centavos', 'recorrente_ciclo_centavos', 'tabela_mensal_centavos', 'economia_mensal_centavos', 'avulso_centavos'];
+
+// { corpo, versao_tabela, total_exibido_centavos, resposta } do último 200 válido; null desde a mudança até a nova confirmação.
+let ultimoOrcamentoConfirmado = null;
+let estadoOrcamento = 'local';      // 'local' | 'vazio' | 'pendente' | 'confirmado' | 'falha'
+let seqOrcamento = 0;               // só a resposta da sequência mais recente é aplicada
+let controladorOrcamento = null;    // AbortController da requisição em voo
+let temporizadorOrcamento = null;   // debounce
+let reenviosAuto = 0;               // novas tentativas automáticas após 400 (máx. 1 por mudança do usuário)
+let normalizandoOrcamento = false;  // true enquanto a página corrige campos por causa de um 400
+
+function origemApi() {
+  return Object.prototype.hasOwnProperty.call(ORIGENS_API, location.origin) ? ORIGENS_API[location.origin] : null;
+}
+
+// Corpo só com as chaves aceitas pelo schema da API (criarCorpoOrcamento, api/src/precos/rotas.js).
+function montarCorpoOrcamento() {
+  const corpo = { ciclo: annualBilling ? 'anual' : 'mensal', contas: {} };
+  Object.keys(ACCOUNT_DEFS).forEach(tipo => { if (ckQtys[tipo] > 0) corpo.contas[tipo] = ckQtys[tipo]; });
+  const addons = {};
+  ['talk', 'backup90', 'backup365', 'grupoEmail', 'extraDom'].forEach(key => { if (addonQtys[key] > 0) addons[key] = addonQtys[key]; });
+  if (skyboxPlan && addonQtys.skybox > 0) addons.skybox = { plano: skyboxPlan, quantidade: addonQtys.skybox };
+  if (Object.keys(addons).length) corpo.addons = addons;
+  if (TIPOS_DOMINIO_API[domainChoice]) corpo.dominio = { tipo: TIPOS_DOMINIO_API[domainChoice] };
+  return corpo;
+}
+
+function inteiroNaoNegativo(v) { return Number.isInteger(v) && v >= 0; }
+
+// 200 só vale com o formato esperado; qualquer desvio é tratado como falha.
+function validarRespostaOrcamento(r, ciclo) {
+  if (!r || typeof r !== 'object') return false;
+  if (typeof r.versao_tabela !== 'string' || !r.versao_tabela || r.ciclo !== ciclo) return false;
+  if (!Array.isArray(r.itens) || !Array.isArray(r.avulsos) || !r.totais || typeof r.totais !== 'object') return false;
+  if (!CAMPOS_TOTAIS.every(c => inteiroNaoNegativo(r.totais[c]))) return false;
+  return r.itens.every(it => it && typeof it === 'object'
+    && (it.tipo === 'conta' ? Object.prototype.hasOwnProperty.call(ACCOUNT_DEFS, it.chave)
+      : it.tipo === 'addon' && Object.prototype.hasOwnProperty.call(ADDONS, it.chave))
+    && (it.plano === undefined || (it.chave === 'skybox' && Object.prototype.hasOwnProperty.call(ADDONS.skybox.planos, it.plano)))
+    && inteiroNaoNegativo(it.quantidade) && inteiroNaoNegativo(it.subtotal_centavos) && inteiroNaoNegativo(it.tabela_centavos)
+    && Array.isArray(it.descontos)
+    && it.descontos.every(d => d && typeof d.rotulo === 'string' && inteiroNaoNegativo(d.valor_centavos)))
+    && r.avulsos.every(av => av && Object.prototype.hasOwnProperty.call(ROTULOS_AVULSOS, av.tipo)
+      && inteiroNaoNegativo(av.quantidade) && inteiroNaoNegativo(av.subtotal_centavos));
+}
+
+function definirEstadoOrcamento(estado) {
+  estadoOrcamento = estado;
+  const resumo = document.getElementById('orderSummary');
+  document.getElementById('orcamentoEstado').hidden = estado !== 'pendente' && estado !== 'falha';
+  document.getElementById('orcamentoStatus').textContent = estado === 'pendente' ? 'Confirmando o valor…' : '';
+  document.getElementById('orcamentoAlerta').hidden = estado !== 'falha';
+  // aria-busy só nos valores (não no card): o #orcamentoStatus (role=status) continua anunciável no pendente.
+  ['sumAccountLines', 'summaryTotal'].forEach(id => {
+    const el = document.getElementById(id);
+    if (estado === 'pendente') el.setAttribute('aria-busy', 'true');
+    else el.removeAttribute('aria-busy');
+  });
+  if (estado === 'confirmado') {
+    resumo.dataset.totalConfirmado = String(ultimoOrcamentoConfirmado.total_exibido_centavos);
+    resumo.dataset.versaoTabela = ultimoOrcamentoConfirmado.versao_tabela;
+  } else {
+    delete resumo.dataset.totalConfirmado;
+    delete resumo.dataset.versaoTabela;
   }
+}
+
+// Chamado a cada mudança da seleção: anula o confirmado, põe em pendente na hora e agenda o envio (debounce).
+// Durante a correção de um 400 só marca pendente: quem corrige envia a nova tentativa.
+function agendarOrcamento() {
+  if (!origemApi()) return;
+  clearTimeout(temporizadorOrcamento);
+  seqOrcamento++;
+  if (controladorOrcamento) { controladorOrcamento.abort(); controladorOrcamento = null; }
+  if (!normalizandoOrcamento) reenviosAuto = 0;
+  const tinhaConfirmado = ultimoOrcamentoConfirmado !== null;
+  ultimoOrcamentoConfirmado = null;
+  if (totalAccounts() === 0) {
+    definirEstadoOrcamento('vazio');
+  } else {
+    definirEstadoOrcamento('pendente');
+    if (!normalizandoOrcamento) temporizadorOrcamento = setTimeout(pedirOrcamento, ORCAMENTO_DEBOUNCE_MS);
+  }
+  if (tinhaConfirmado) updateSummary();
+}
+
+async function pedirOrcamento() {
+  const origem = origemApi();
+  if (!origem || totalAccounts() === 0) return;
+  clearTimeout(temporizadorOrcamento);
+  if (controladorOrcamento) controladorOrcamento.abort();
+  const seq = ++seqOrcamento;
+  const corpo = montarCorpoOrcamento();
+  const controlador = new AbortController();
+  controladorOrcamento = controlador;
+  definirEstadoOrcamento('pendente');
+  // setTimeout + abort (e não AbortSignal.timeout) para o page.clock dos testes controlar o prazo.
+  const prazo = setTimeout(() => controlador.abort(), ORCAMENTO_TIMEOUT_MS);
+  let status = 0;
+  let dados = null;
+  try {
+    const r = await fetch(`${origem}/api/orcamento`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(corpo),
+      credentials: 'omit',
+      signal: controlador.signal,
+    });
+    status = r.status;
+    dados = await r.json().catch(() => null);
+  } catch {
+    status = 0;
+  } finally {
+    clearTimeout(prazo);
+  }
+  if (seq !== seqOrcamento) return;   // resposta antiga (ou abortada por uma mais nova): ignora
+  controladorOrcamento = null;
+  if (status === 200 && validarRespostaOrcamento(dados, corpo.ciclo)) {
+    const t = dados.totais;
+    ultimoOrcamentoConfirmado = {
+      corpo,
+      versao_tabela: dados.versao_tabela,
+      total_exibido_centavos: t.recorrente_ciclo_centavos + t.avulso_centavos,
+      resposta: dados,
+    };
+    definirEstadoOrcamento('confirmado');
+    updateSummary();
+    return;
+  }
+  if (status === 400 && dados && dados.erro === 'validacao' && Array.isArray(dados.campos)) {
+    tratarValidacaoOrcamento(dados.campos);
+    return;
+  }
+  definirEstadoOrcamento('falha');
+}
+
+// 400 de validação: marca e normaliza os campos acusados (contas.<tipo>, addons.<chave>[.…]); se algo mudou e ainda não
+// houve nova tentativa automática nesta mudança do usuário, reenvia uma vez; senão, falha genérica.
+function tratarValidacaoOrcamento(campos) {
+  let mudou = false;
+  campos.forEach(c => {
+    if (!c || typeof c.campo !== 'string') return;
+    const [grupo, chave] = c.campo.split('.');
+    if (grupo === 'contas' && Object.prototype.hasOwnProperty.call(ACCOUNT_DEFS, chave)) {
+      const inp = document.getElementById(ACCOUNT_DEFS[chave].qtyId);
+      inp.setAttribute('aria-invalid', 'true');
+      const q = ckNormalizeQty(chave, ckQtys[chave]);
+      if (q !== ckQtys[chave]) { ckQtys[chave] = q; inp.value = q; mudou = true; }
+    } else if (grupo === 'addons' && Object.prototype.hasOwnProperty.call(ADDONS, chave)) {
+      const inp = document.getElementById(ADDONS[chave].qtd);
+      if (inp) inp.setAttribute('aria-invalid', 'true');
+      const atual = addonQtys[chave] || 0;
+      const q = limitarAddon(chave, atual);
+      if (q !== atual) { addonQtys[chave] = q; if (inp) inp.value = q; mudou = true; }
+    }
+  });
+  const reenviar = mudou && reenviosAuto < 1;
+  if (mudou) {
+    // Mostra os valores corrigidos também quando não há nova tentativa (ex.: 2º 400 acusando outro campo).
+    normalizandoOrcamento = true;
+    try {
+      ajustarAddonsAoTeto();
+      renderContas();
+      refreshAddons();
+    } finally {
+      normalizandoOrcamento = false;
+    }
+  }
+  if (!reenviar) { definirEstadoOrcamento('falha'); return; }
+  reenviosAuto++;
+  pedirOrcamento();
+}
+
+function tentarOrcamentoDeNovo() {
+  reenviosAuto = 0;
+  pedirOrcamento();
+}
+
+// Guarda de #btnSubmitCadastro e #btnIrPagamento: no modo API só avança com orçamento confirmado.
+function orcamentoLiberaAvanco() {
+  if (!origemApi() || ultimoOrcamentoConfirmado) return true;
+  const behavior = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
+  const bloco = document.getElementById('orcamentoEstado');
+  if (!bloco.hidden) bloco.scrollIntoView({ behavior, block: 'center' });
+  if (estadoOrcamento === 'falha') document.getElementById('btnOrcamentoRetry').focus({ preventScroll: true });
+  return false;
+}
+
+// Resumo a partir da resposta da API: mesmas classes e textos do modo local; dado da resposta só por textContent.
+function elementoResumo(tag, classe, texto) {
+  const el = document.createElement(tag);
+  if (classe) el.className = classe;
+  if (texto !== undefined) el.textContent = texto;
+  return el;
+}
+function linhaResumoApi(rotulo, valor) {
+  const linha = elementoResumo('div', 'sum-line');
+  linha.append(elementoResumo('span', '', rotulo), elementoResumo('span', '', `R$ ${fmtCentavos(valor)}`));
+  return linha;
+}
+function cascataResumoApi(tabela, descontos) {
+  const NS = 'http://www.w3.org/2000/svg';
+  const disc = elementoResumo('div', 'sum-disc');
+  const svg = document.createElementNS(NS, 'svg');
+  svg.setAttribute('class', 'icon');
+  svg.setAttribute('aria-hidden', 'true');
+  const use = document.createElementNS(NS, 'use');
+  use.setAttribute('href', 'assets/icons.svg#tag');
+  svg.appendChild(use);
+  disc.append(svg, ' ');
+  const primeiro = elementoResumo('span', 'sum-disc-seg', 'de ');
+  primeiro.appendChild(elementoResumo('s', '', `R$ ${fmtCentavos(tabela)}`));
+  disc.appendChild(primeiro);
+  descontos.forEach(d => {
+    disc.append(' · ', elementoResumo('span', 'sum-disc-seg', `${d.rotulo} −R$ ${fmtCentavos(d.valor_centavos)}`));
+  });
+  return disc;
+}
+function rotuloItemApi(it) {
+  if (it.tipo === 'conta') return `${it.quantidade}× ${ACCOUNT_DEFS[it.chave].label}`;
+  const a = ADDONS[it.chave];
+  const nome = it.chave === 'skybox' && it.plano ? `${a.rotuloCurto} ${a.planos[it.plano].rotuloCurto}` : a.rotuloCurto;
+  return `${nome} ×${it.quantidade}`;
+}
+function renderResumoApi(r) {
+  const anual = r.ciclo === 'anual';
+  const t = r.totais;
+  document.getElementById('sumCycle').textContent = anual ? 'Cobrança Anual' : 'Cobrança Mensal';
+  document.getElementById('sumTotal').textContent = `R$ ${fmtCentavos(t.recorrente_mensal_centavos)}`;
+  document.getElementById('sumPeriod').textContent = anual
+    ? `/mês · R$ ${fmtCentavos(t.recorrente_ciclo_centavos)}/ano`
+    : '/mês';
+  const linhas = [];
+  r.itens.filter(it => it.quantidade > 0).forEach(it => {
+    linhas.push(linhaResumoApi(rotuloItemApi(it), it.subtotal_centavos), cascataResumoApi(it.tabela_centavos, it.descontos));
+  });
+  // Avulsos (domínio principal e extras): cobrados à parte, por ano; entram no total do pedido.
+  if (linhas.length) {
+    r.avulsos.filter(av => av.quantidade > 0).forEach(av => {
+      const linha = linhaResumoApi(`${ROTULOS_AVULSOS[av.tipo]} ×${av.quantidade}`, av.subtotal_centavos);
+      linha.lastChild.textContent += '/ano';
+      linhas.push(linha);
+    });
+  }
+  const linesEl = document.getElementById('sumAccountLines');
+  if (linhas.length) linesEl.replaceChildren(...linhas);
+  else linesEl.replaceChildren(elementoResumo('div', 'sum-empty', 'Nenhuma conta selecionada'));
+  const economiaEl = document.getElementById('sumEconomia');
+  const economia = t.economia_mensal_centavos;
+  economiaEl.hidden = !linhas.length;
+  economiaEl.textContent = linhas.length
+    ? `Você economiza R$ ${fmtCentavos(economia)}/mês` + (anual ? ` (R$ ${fmtCentavos(economia * 12)}/ano)` : '')
+    : '';
 }
 
 /* ================================================================
    FORM — DOCUMENT TYPE
 ================================================================ */
 function setDocType(type) {
+  ['fCPF', 'fCNPJ'].forEach(id => limparMarcaCadastro(id));
   document.getElementById('btnCPF').classList.toggle('active', type === 'cpf');
   document.getElementById('btnCNPJ').classList.toggle('active', type === 'cnpj');
   document.getElementById('cpfRow').style.display  = type === 'cpf'  ? 'grid' : 'none';
@@ -525,25 +1004,6 @@ async function fetchCEP(cep) {
 }
 
 /* ================================================================
-   CARD FORMATTING
-================================================================ */
-function formatCard(el) {
-  let v = el.value.replace(/\D/g,'').slice(0,16);
-  el.value = v.replace(/(.{4})/g,'$1 ').trim();
-  const brands = { visa:'^4', master:'^5[1-5]', elo:'^(4011|4312|4389|4514|4576|5041|5066|5090|6277|6362|6363|6516)', amex:'^3[47]' };
-  const icon   = document.getElementById('cardBrandIcon');
-  for (const [brand, pattern] of Object.entries(brands)) {
-    if (new RegExp(pattern).test(v)) { icon.dataset.brand = brand; return; }
-  }
-  icon.dataset.brand = '';
-}
-function formatExpiry(el) {
-  let v = el.value.replace(/\D/g,'').slice(0,4);
-  if (v.length >= 2) v = v.slice(0,2) + '/' + v.slice(2);
-  el.value = v;
-}
-
-/* ================================================================
    STEP 4 — VALIDATE & SUBMIT (Cadastro)
 ================================================================ */
 function showErr(id, msg) {
@@ -554,25 +1014,30 @@ function clearErr(id) {
   const el = document.getElementById(id);
   if (el) el.classList.remove('visible');
 }
+// Campos do cadastro e o elemento de erro de cada um (marcados por um 400 do pedido).
+const ERROS_CADASTRO = { fNome: 'err-nome', fEmail: 'err-email', fTelefone: 'err-telefone', fCPF: 'err-cpf', fCNPJ: 'err-cnpj' };
+function limparMarcaCadastro(id) {
+  document.getElementById(id).removeAttribute('aria-invalid');
+  clearErr(ERROS_CADASTRO[id]);
+}
 
 function submitCadastro() {
   let ok = true;
   const nome  = document.getElementById('fNome').value.trim();
   const email = document.getElementById('fEmail').value.trim();
   const tel   = document.getElementById('fTelefone').value.trim();
-  const senha = document.getElementById('fSenha').value;
   const isCPF = document.getElementById('btnCPF').classList.contains('active');
   const cep   = document.getElementById('fCEP').value.trim();
   const terms = document.getElementById('termsCheck').checked;
 
+  ['fNome', 'fEmail', 'fTelefone', 'fCPF', 'fCNPJ'].forEach(id => limparMarcaCadastro(id));
   clearErr('err-nome'); clearErr('err-email'); clearErr('err-telefone');
-  clearErr('err-senha'); clearErr('err-cpf'); clearErr('err-cnpj');
+  clearErr('err-cpf'); clearErr('err-cnpj');
   clearErr('err-razao'); clearErr('err-cep');
 
   if (nome.split(' ').length < 2) { showErr('err-nome','Informe nome e sobrenome.'); ok = false; }
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { showErr('err-email','E-mail inválido.'); ok = false; }
   if (tel.replace(/\D/g,'').length < 10) { showErr('err-telefone','Telefone inválido.'); ok = false; }
-  if (senha.length < 8) { showErr('err-senha','Mínimo 8 caracteres.'); ok = false; }
   if (cep.replace(/\D/g,'').length < 8) { showErr('err-cep','CEP inválido.'); ok = false; }
   if (!terms) { alert('Aceite os Termos de Uso e a Política de Privacidade para continuar.'); ok = false; }
 
@@ -586,207 +1051,386 @@ function submitCadastro() {
   }
 
   if (!ok) return;
+  if (!orcamentoLiberaAvanco()) return;
 
-  document.getElementById('successEmail').textContent = email;
   goStep(5);
 }
 
 /* ================================================================
-   PAYMENT SELECTION
+   STEP 5 — REVISÃO
 ================================================================ */
-function selectPayment(type) {
-  document.querySelectorAll('.payment-option').forEach(el => el.classList.remove('selected'));
-  const map = { pix:'payPix', boleto:'payBoleto', card:'payCard' };
-  document.getElementById(map[type]).classList.add('selected');
-  const labels = { pix:'Pagar com Pix', boleto:'Gerar Boleto', card:'Pagar com Cartão' };
-  document.getElementById('btnPagarLabel').textContent = labels[type];
+// Domínio novo (principal ou extra) tem registro manual: o aviso de prazo aparece na revisão.
+function temDominioNovo() {
+  return domainChoice === 'new-br' || (addonQtys.extraDom || 0) > 0;
+}
+
+function itemRevisao(rotulo, valor) {
+  const item = elementoResumo('div', 'revisao-item');
+  item.append(elementoResumo('dt', 'revisao-rotulo', rotulo), elementoResumo('dd', 'revisao-valor', valor));
+  return item;
+}
+
+// Resumo do que foi preenchido, só por textContent (o total fica no resumo do pedido).
+function renderRevisao() {
+  const contas = Object.entries(ACCOUNT_DEFS).filter(([t]) => ckQtys[t] > 0).map(([t, d]) => `${ckQtys[t]}× ${d.label}`);
+  const addons = linhasAddonsMensais().map(l => `${l.rotulo} ×${l.qtd}`);
+  const principal = nomePrincipalCompleto();
+  const extras = camposExtras().map(c => normalizarDominioNovo(c.value)).filter(Boolean).map(r => `${r}.com.br`);
+  const isCPF = document.getElementById('btnCPF').classList.contains('active');
+  const valor = id => document.getElementById(id).value.trim() || '—';
+  const itens = [
+    itemRevisao('Contas', contas.join(', ') || '—'),
+    itemRevisao('Cobrança', annualBilling ? 'Anual' : 'Mensal'),
+    itemRevisao('Domínio', principal ? `${principal}${domainChoice === 'new-br' ? ' (registro novo)' : ' (domínio existente)'}` : '—'),
+  ];
+  if (extras.length) itens.push(itemRevisao('Domínios extras', extras.join(', ')));
+  if (addons.length) itens.push(itemRevisao('Add-ons', addons.join(', ')));
+  itens.push(
+    itemRevisao('Nome', valor('fNome')),
+    itemRevisao('E-mail', valor('fEmail')),
+    itemRevisao('Telefone', valor('fTelefone')),
+    isCPF ? itemRevisao('CPF', valor('fCPF')) : itemRevisao('CNPJ', valor('fCNPJ')),
+  );
+  document.getElementById('revisaoResumo').replaceChildren(...itens);
+  document.getElementById('revisaoAvisoDominio').hidden = !temDominioNovo();
+  // Erro de uma tentativa anterior sai ao voltar à revisão, salvo quando a edição está travada ou o envio, bloqueado.
+  if (!pedidoAmbiguo && !pedidoBloqueado) limparErroPedido();
+  atualizarBotaoPedido();
 }
 
 /* ================================================================
-   GENERATE PAYMENT DATA (Asaas integration point)
+   PEDIDO (POST /api/pedidos) — só no modo API (origemApi())
 ================================================================ */
-function generatePaymentData() {
-  /*
-   * INTEGRAÇÃO ASAAS — substituir por chamadas reais ao backend:
-   *
-   * 1. POST /backend/create-customer
-   *    Body: { nome, email, cpfCnpj, phone, address }
-   *    Retorna: { asaasCustomerId }
-   *
-   * 2. POST /backend/create-subscription
-   *    Body: { customerId, planId, cycle, billingType, value }
-   *    Retorna: { subscriptionId, pixQrCode, pixCopiaECola, boletoUrl, boletoBarCode }
-   *
-   * 3. Webhook: POST /backend/asaas-webhook
-   *    Evento: PAYMENT_CONFIRMED → provisionar serviço + liberar painel
-   */
+// Versões do aceite: iguais às vigentes na API (api/src/pedidos/aceite.js) e à de termos.html (#termosVersao).
+const VERSAO_TERMOS = '0.1';
+const VERSAO_PRIVACIDADE = 'externa-2026-11-23';
+// Hosts aceitos para a fatura (igualdade exata): fora deles o comprador não é levado à URL recebida.
+const HOSTS_FATURA = Object.freeze(['www.asaas.com', 'sandbox.asaas.com']);
+const PEDIDO_TIMEOUT_MS = 90000;
+const CONTATO_COMERCIAL = 'comercial@citmail.com.br';
+const PADRAO_TOKEN_PEDIDO = /^[A-Za-z0-9_-]{43}$/;   // token de acompanhamento do 201 (CIT-69, ADR 0016)
+const MSG_PEDIDO_GENERICA = 'Não foi possível gerar a fatura agora. Tente novamente.';
+const MSG_PEDIDO_AMBIGUO = 'Seu pedido pode já ter sido criado. Tente de novo para recuperar a fatura; não altere os dados.';
 
-  // Demo: populate with mock data
-  const price = grandTotalCentavos();
+// Regra da chave de idempotência (ADR 0014): a chave nasce no 1º envio e vive só em memória com o corpo enviado.
+// Falha definitiva → chave nova no próximo envio; ambígua (inclusive o 1º 500 interno) → mesma chave e mesmo corpo,
+// com a edição travada até um 201 ou uma resposta definitiva. O 2º 500 interno seguido na mesma chave é definitivo
+// (o servidor pode ter gravado a falha e repetir o 500): chave nova e edição destravada.
+let chavePedido = null;          // UUID em uso (null = o próximo envio gera outra)
+let corpoPedidoEnviado = null;   // JSON do último envio (reenviado byte a byte no estado ambíguo)
+let pedidoEnviando = false;      // guarda contra clique duplo (não depende só do disabled)
+let pedidoAmbiguo = false;       // o pedido pode já existir
+let pedidoBloqueado = false;     // sem novo envio pela página (404 ou chave reutilizada no ambíguo)
+let pedidoConcluido = false;     // 201 válido: nada de 2º pedido na mesma página
+let passoComErroPedido = null;   // 1º passo com campo acusado por um 400 (destino de #btnPedidoRevisar)
+let ultimoErroInterno = false;   // a resposta anterior desta chave foi 500 interno
 
-  document.getElementById('pixCode').textContent =
-    '00020126580014br.gov.bcb.pix0136a1b2c3d4-e5f6-7890-abcd-ef1234567890' +
-    '520400005303986540' + reaisTxt(price).padStart(7,'0') +
-    '5802BR5912CITMail Ltda6009Sao Paulo62070503***6304ABCD';
-
-  document.getElementById('boletoCode').textContent =
-    '34191.09008 05487.010103 0800' + reaisTxt(price) + '.000000 5 0000' + String(price).padStart(14,'0');
-
-  startPixTimer();
+function urlFaturaSegura(url) {
+  if (typeof url !== 'string') return null;
+  let u;
+  try { u = new URL(url); } catch { return null; }
+  if (u.protocol !== 'https:' || !HOSTS_FATURA.includes(u.hostname) || u.port !== '' || u.username !== '' || u.password !== '') return null;
+  return u.href;
 }
 
-let pixSeconds = 1800;
-function startPixTimer() {
-  clearInterval(pixInterval);
-  pixSeconds = 1800;
-  pixInterval = setInterval(() => {
-    pixSeconds--;
-    if (pixSeconds <= 0) { clearInterval(pixInterval); document.getElementById('pixCountdown').textContent = 'QR Code expirado. Gere um novo.'; return; }
-    const m = Math.floor(pixSeconds / 60).toString().padStart(2,'0');
-    const s = (pixSeconds % 60).toString().padStart(2,'0');
-    document.getElementById('pixCountdown').textContent = `QR Code válido por ${m}:${s}`;
-  }, 1000);
-}
-
-/* ================================================================
-   PROCESS PAYMENT
-================================================================ */
-async function processPayment() {
-  const overlay = document.getElementById('loadingOverlay');
-  const txt     = document.getElementById('loadingText');
-  const payPix  = document.getElementById('payPix').classList.contains('selected');
-  const payCard = document.getElementById('payCard').classList.contains('selected');
-
-  if (payCard) {
-    const num  = document.getElementById('fCardNum').value.replace(/\s/g,'');
-    const name = document.getElementById('fCardName').value.trim();
-    const exp  = document.getElementById('fCardExp').value;
-    const cvv  = document.getElementById('fCardCvv').value;
-    if (num.length < 16 || !name || exp.length < 5 || cvv.length < 3) {
-      alert('Preencha número, nome, validade e CVV do cartão.');
-      return;
-    }
-  }
-
-  txt.textContent = 'Processando pagamento…';
-  overlay.classList.add('active');
-
-  /*
-   * INTEGRAÇÃO ASAAS — ponto de chamada:
-   *
-   * Para PIX/Boleto: o pagamento foi gerado em generatePaymentData().
-   * Aqui apenas aguardamos confirmação via polling ou WebSocket.
-   *
-   * Para cartão:
-   * POST /backend/pay-with-card
-   * Body: { subscriptionId, cardNumber, holderName, expiryMonth, expiryYear, ccv, installments }
-   * Resposta: { success: true } ou { error: 'mensagem' }
-   *
-   * Após confirmação de qualquer método:
-   * POST /backend/provision-service
-   * Body: { customerId, subscriptionId, domain, planId }
-   * → cria domínio, caixas de e-mail, envia credenciais, libera acesso ao painel
-   */
-
-  // Demo: simulate API call delay
-  await new Promise(r => setTimeout(r, 2800));
-
-  txt.textContent = 'Ativando seu serviço…';
-  await new Promise(r => setTimeout(r, 1500));
-
-  overlay.classList.remove('active');
-  clearInterval(pixInterval);
-  goStep(6);
-}
-
-/* ================================================================
-   COPY HELPERS
-================================================================ */
-// Conteúdo original de cada botão de cópia e timer da restauração (um por botão).
-const conteudoOriginalCopia = new WeakMap();
-const temporizadorCopia = new WeakMap();
-// Geração do último clique por botão (ignora promessas antigas) e frame pendente da falha por aviso.
-const geracaoCopia = new WeakMap();
-const quadroAviso = new WeakMap();
-// Copia `texto` e dá feedback no botão. opcoes: codigo (elemento selecionado na falha),
-// aviso (região role="status" da falha), aoCopiar (substitui o feedback de sucesso do botão).
-function copiarComFeedback(botao, texto, opcoes = {}) {
-  if (!conteudoOriginalCopia.has(botao)) conteudoOriginalCopia.set(botao, botao.innerHTML);
-  const geracao = (geracaoCopia.get(botao) || 0) + 1;
-  geracaoCopia.set(botao, geracao);
-  function mostrarFeedback(icone, rotulo) {
-    clearTimeout(temporizadorCopia.get(botao));
-    botao.innerHTML = '<svg class="icon" aria-hidden="true"><use href="assets/icons.svg#' + icone + '"></use></svg> ' + rotulo;
-    temporizadorCopia.set(botao, setTimeout(() => { botao.innerHTML = conteudoOriginalCopia.get(botao); }, 2000));
-  }
-  function sucesso() {
-    if (opcoes.aviso) {
-      cancelAnimationFrame(quadroAviso.get(opcoes.aviso));
-      opcoes.aviso.textContent = '';
-    }
-    if (opcoes.aoCopiar) {
-      clearTimeout(temporizadorCopia.get(botao));
-      botao.innerHTML = conteudoOriginalCopia.get(botao);
-      opcoes.aoCopiar();
-    } else {
-      mostrarFeedback('check', 'Copiado');
-    }
-  }
-  function falha() {
-    mostrarFeedback('triangle-alert', 'Erro ao copiar');
-    if (opcoes.codigo) window.getSelection().selectAllChildren(opcoes.codigo);
-    if (opcoes.aviso) {
-      // Limpa e regrava no próximo frame para o leitor de tela reanunciar a mensagem.
-      const aviso = opcoes.aviso;
-      aviso.textContent = '';
-      cancelAnimationFrame(quadroAviso.get(aviso));
-      quadroAviso.set(aviso, requestAnimationFrame(() => {
-        aviso.textContent = 'Não foi possível copiar automaticamente. O código foi selecionado: copie com Ctrl+C (Cmd+C no Mac) ou, no celular, toque e segure.';
-      }));
-    }
-  }
-  // Chamada síncrona no clique (preserva o gesto do usuário); sem clipboard ou exceção = falha tratada.
-  let promessa;
-  try { promessa = navigator.clipboard.writeText(texto); } catch (err) { falha(); return; }
-  const atual = () => geracaoCopia.get(botao) === geracao;
-  promessa.then(() => { if (atual()) sucesso(); }, () => { if (atual()) falha(); });
-}
-// Abre o boleto numa página própria e aciona a impressão, onde o cliente escolhe "Salvar como PDF".
-// Escapa texto antes de ir para o HTML do pop-up (o código e o valor do boleto virão do Asaas).
-function escHtml(s) {
-  return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
-}
-function downloadBoleto() {
-  const code = escHtml(document.getElementById('boletoCode').textContent.trim());
-  const total = escHtml(document.getElementById('sumTotal').textContent.trim());
-  const w = window.open('', '_blank');
-  if (!w) { alert('Permita pop-ups deste site para baixar o boleto em PDF.'); return; }
-  // URL absoluta: o about:blank do pop-up não tem a base do checkout. Folha da mesma origem (CSP style-src 'self').
-  const folha = new URL('assets/boleto.css?v=1', document.baseURI).href;
-  w.document.write(`<!DOCTYPE html><html lang="pt-BR"><head><meta charset="UTF-8"><title>Boleto CITMail</title>
-    <link rel="stylesheet" href="${folha}">
-    </head><body><h1>Boleto CITMail</h1><p>Valor: ${total}</p><p>Linha digitável:<br><code>${code}</code></p>
-    <p>Compensação em até 3 dias úteis após o pagamento.</p></body></html>`);
-  w.document.close();
-  w.focus();
-  // Imprime uma única vez, depois que a folha carregar ou falhar (o load dispara também com a folha em cache);
-  // se a folha travar, imprime assim mesmo após 3 s.
-  const link = w.document.querySelector('link[rel="stylesheet"]');
-  let impresso = false;
-  const imprimir = () => {
-    if (impresso) return;
-    impresso = true;
-    w.print();
+// Corpo do pedido: o do orçamento + nomes dos domínios, cliente, chave, valores confirmados e aceite. Nenhum outro campo
+// (CEP, endereço, razão social e nascimento ficam só na tela).
+function montarCorpoPedido(chave) {
+  const corpo = montarCorpoOrcamento();
+  const isCPF = document.getElementById('btnCPF').classList.contains('active');
+  const digitos = id => document.getElementById(id).value.replace(/\D/g, '');
+  corpo.dominio = {
+    ...corpo.dominio,
+    nome: domainChoice === 'new-br'
+      ? normalizarDominioNovo(document.getElementById('fDomNew').value)
+      : normalizarDominioExistente(document.getElementById('fDomExist').value),
   };
-  link.addEventListener('load', imprimir, { once: true });
-  link.addEventListener('error', imprimir, { once: true });
-  setTimeout(imprimir, 3000);
+  const extras = camposExtras().map(c => normalizarDominioNovo(c.value));
+  if (extras.length) corpo.dominios_extras = extras;
+  corpo.cliente = {
+    nome: document.getElementById('fNome').value.trim(),
+    email: document.getElementById('fEmail').value.trim(),
+    telefone: digitos('fTelefone'),
+    documento: digitos(isCPF ? 'fCPF' : 'fCNPJ'),
+  };
+  corpo.chave_idempotencia = chave;
+  corpo.versao_tabela = ultimoOrcamentoConfirmado.versao_tabela;
+  corpo.total_exibido_centavos = ultimoOrcamentoConfirmado.total_exibido_centavos;
+  corpo.aceite = { termos: true, versao_termos: VERSAO_TERMOS, versao_privacidade: VERSAO_PRIVACIDADE };
+  return corpo;
 }
+
+// Pré-condições de um envio novo: domínios revalidados, aceite marcado e orçamento confirmado.
+function pedidoPodeSerEnviado() {
+  const principal = validarDominioPrincipal();
+  if (principal) { goStep(2); principal.focus(); return false; }
+  const extra = validarDominiosExtras();
+  if (extra) { goStep(3); extra.focus(); return false; }
+  const termos = document.getElementById('termsCheck');
+  if (!termos.checked) { goStep(4); termos.focus(); return false; }
+  return orcamentoLiberaAvanco();
+}
+
+function atualizarBotaoPedido() {
+  const btn = document.getElementById('btnIrPagamento');
+  btn.hidden = !origemApi() || pedidoConcluido || pedidoBloqueado;
+  btn.disabled = pedidoEnviando;
+  if (pedidoEnviando) btn.setAttribute('aria-busy', 'true');
+  else btn.removeAttribute('aria-busy');
+  document.getElementById('pedidoProgresso').textContent = pedidoEnviando ? 'Gerando sua fatura…' : '';
+  // Edição dos passos 1-4 travada durante o envio e no estado ambíguo (goStep também recusa).
+  document.querySelectorAll('#step5 [data-ir-passo]').forEach(b => { b.disabled = pedidoEnviando || pedidoAmbiguo; });
+}
+
+async function enviarPedido() {
+  const origem = origemApi();
+  if (!origem || pedidoEnviando || pedidoBloqueado || pedidoConcluido) return;
+  let corpoTexto;
+  if (pedidoAmbiguo) {
+    corpoTexto = corpoPedidoEnviado;   // mesmo corpo e mesma chave, sem remontar da tela
+  } else {
+    if (!pedidoPodeSerEnviado()) return;
+    if (!chavePedido) chavePedido = crypto.randomUUID();
+    corpoTexto = JSON.stringify(montarCorpoPedido(chavePedido));
+  }
+  corpoPedidoEnviado = corpoTexto;
+  pedidoEnviando = true;
+  // Esvazia as regiões vivas: o texto da resposta (mesmo que repetido) é anunciado de novo.
+  limparErroPedido();
+  document.getElementById('pedidoAviso').textContent = '';
+  atualizarBotaoPedido();
+  const controlador = new AbortController();
+  // setTimeout + abort (e não AbortSignal.timeout) para o page.clock dos testes controlar o prazo.
+  const prazo = setTimeout(() => controlador.abort(), PEDIDO_TIMEOUT_MS);
+  let status = 0;
+  let dados = null;
+  try {
+    const r = await fetch(`${origem}/api/pedidos`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: corpoTexto,
+      credentials: 'omit',
+      signal: controlador.signal,
+    });
+    status = r.status;
+    dados = await r.json().catch(() => null);
+  } catch {
+    status = 0;
+  } finally {
+    clearTimeout(prazo);
+  }
+  pedidoEnviando = false;
+  tratarRespostaPedido(status, dados);
+  atualizarBotaoPedido();
+}
+
+function respostaCriadaValida(d) {
+  return !!d && typeof d === 'object'
+    && ((typeof d.pedidoId === 'string' && d.pedidoId !== '') || Number.isInteger(d.pedidoId))
+    && Array.isArray(d.faturas)
+    && d.faturas.every(f => f && typeof f === 'object' && (f.tipo === 'contas' || f.tipo === 'dominios')
+      && (f.url === null || typeof f.url === 'string'));
+}
+
+// Classe da resposta (Decisão 8): o que não for reconhecido como definitivo ou retomável é ambíguo.
+function classificarRespostaPedido(status, d) {
+  const erro = d && typeof d === 'object' ? d.erro : undefined;
+  if (status === 201) return respostaCriadaValida(d) ? 'criado' : 'ambigua';
+  if (status === 404) return 'indisponivel';
+  if (status === 400 && erro === 'validacao') return 'validacao';
+  if (status === 409 && erro === 'total_divergente') return 'total';
+  if (status === 409 && erro === 'versao_termos_divergente') return 'termos';
+  if (status === 422 && erro === 'chave_reutilizada') return pedidoAmbiguo ? 'irrecuperavel' : 'definitiva';
+  if ((status === 502 || status === 504) && erro === 'asaas_indisponivel') return 'definitiva';
+  if (status === 500 && erro === 'interno') return ultimoErroInterno ? 'definitiva' : 'retomavel';
+  return 'ambigua';
+}
+
+function tratarRespostaPedido(status, d) {
+  const classe = classificarRespostaPedido(status, d);
+  ultimoErroInterno = classe === 'retomavel';
+  if (classe === 'criado') {
+    pedidoAmbiguo = false;
+    pedidoConcluido = true;
+    chavePedido = null;
+    limparMarcasPedido();
+    mostrarResultadoPedido(d);
+    return;
+  }
+  // Ambígua ou 1º 500 interno (o pedido pode estar em "criando"): mesma chave e mesmo corpo, edição travada.
+  if (classe === 'ambigua' || classe === 'retomavel') {
+    pedidoAmbiguo = true;
+    mostrarErroPedido(MSG_PEDIDO_GENERICA, { retry: true, ambiguo: true });
+    return;
+  }
+  if (classe === 'irrecuperavel') {   // sem chave nova silenciosa e sem novo envio pela página
+    pedidoBloqueado = true;
+    mostrarErroPedido(`Não conseguimos confirmar seu pedido. Fale com ${CONTATO_COMERCIAL} informando o e-mail do cadastro.`, {});
+    return;
+  }
+  const msgIndisponivel = `A contratação online está indisponível no momento. Fale com ${CONTATO_COMERCIAL}.`;
+  if (classe === 'indisponivel' && pedidoAmbiguo) {   // o pedido pode existir: mantém a chave e o aviso
+    pedidoBloqueado = true;
+    mostrarErroPedido(msgIndisponivel, { ambiguo: true });
+    return;
+  }
+  // Definitivas: nenhum pedido ficou pendente com esta chave; o próximo envio gera outra (e o corpo pode mudar).
+  chavePedido = null;
+  pedidoAmbiguo = false;
+  if (classe === 'indisponivel') {
+    pedidoBloqueado = true;
+    mostrarErroPedido(msgIndisponivel, {});
+  } else if (classe === 'validacao') {
+    const marcados = Array.isArray(d.campos) && marcarCamposPedido(d.campos);
+    if (marcados) mostrarErroPedido('Revise os dados destacados.', { revisar: true });
+    else mostrarErroPedido(MSG_PEDIDO_GENERICA, { retry: true });
+  } else if (classe === 'total') {
+    // O total mudou no servidor: refaz o orçamento na hora (sem debounce); o comprador confere e clica de novo.
+    ultimoOrcamentoConfirmado = null;
+    tentarOrcamentoDeNovo();
+    mostrarErroPedido('O valor foi atualizado. Confira o novo total e clique de novo em Ir para pagamento.', { foco: 'btnIrPagamento' });
+  } else if (classe === 'termos') {
+    document.getElementById('termsCheck').checked = false;
+    mostrarErroPedido('Os termos foram atualizados. Recarregue a página e aceite a versão nova.', {});
+  } else {
+    mostrarErroPedido(MSG_PEDIDO_GENERICA, { retry: true });
+  }
+}
+
+// #pedidoErro é a única região role="alert" do pedido: fica sempre no DOM e recebe o texto a cada resposta.
+function limparErroPedido() {
+  document.getElementById('pedidoErroTexto').textContent = '';
+  document.getElementById('pedidoAmbiguoAviso').textContent = '';
+  document.getElementById('btnPedidoRetry').hidden = true;
+  document.getElementById('btnPedidoRevisar').hidden = true;
+  document.getElementById('pedidoErro').classList.remove('pedido-erro--ativo');
+}
+
+// opcoes: retry (mostra "Tentar novamente"), revisar (mostra "Revisar dados"), ambiguo (acrescenta o aviso de que o
+// pedido pode já existir), foco (id a focar sem esses botões).
+function mostrarErroPedido(texto, opcoes) {
+  const retry = document.getElementById('btnPedidoRetry');
+  const revisar = document.getElementById('btnPedidoRevisar');
+  document.getElementById('pedidoErroTexto').textContent = texto;
+  document.getElementById('pedidoAmbiguoAviso').textContent = opcoes.ambiguo ? MSG_PEDIDO_AMBIGUO : '';
+  retry.hidden = !opcoes.retry;
+  revisar.hidden = !opcoes.revisar;
+  document.getElementById('pedidoErro').classList.add('pedido-erro--ativo');
+  atualizarBotaoPedido();
+  const foco = opcoes.retry ? retry : opcoes.revisar ? revisar : opcoes.foco && document.getElementById(opcoes.foco);
+  if (foco && !foco.hidden) foco.focus();
+}
+
+// Campo da tela para cada campo acusado num 400 do pedido: { el, erroId, passo } ou null.
+function campoDoErroPedido(nome) {
+  const isCPF = document.getElementById('btnCPF').classList.contains('active');
+  const cliente = {
+    'cliente': ['fNome', 'err-nome'], 'cliente.nome': ['fNome', 'err-nome'], 'cliente.email': ['fEmail', 'err-email'],
+    'cliente.telefone': ['fTelefone', 'err-telefone'],
+    'cliente.documento': isCPF ? ['fCPF', 'err-cpf'] : ['fCNPJ', 'err-cnpj'],
+  };
+  if (Object.prototype.hasOwnProperty.call(cliente, nome)) {
+    const [id, erroId] = cliente[nome];
+    return { el: document.getElementById(id), erroId, passo: 4 };
+  }
+  if (nome === 'dominio' || nome === 'dominio.nome') {
+    const [id, erroId] = domainChoice === 'existing' ? ['fDomExist', 'err-dom-exist'] : ['fDomNew', 'err-dom-new'];
+    return { el: document.getElementById(id), erroId, passo: 2 };
+  }
+  const extra = /^dominios_extras\.(\d+)$/.exec(nome);
+  const indice = extra ? Number(extra[1]) + 1 : (nome === 'dominios_extras' || nome === 'addons.extraDom' ? 1 : 0);
+  const el = indice ? document.getElementById(`fDomExtra${indice}`) : null;
+  return el ? { el, erroId: `err-dom-extra-${indice}`, passo: 3 } : null;
+}
+
+// Marca os campos acusados (aria-invalid e mensagem); devolve true se marcou algum.
+function marcarCamposPedido(campos) {
+  passoComErroPedido = null;
+  campos.forEach(c => {
+    const alvo = c && typeof c.campo === 'string' ? campoDoErroPedido(c.campo) : null;
+    if (!alvo) return;
+    marcarCampoInvalido(alvo.el, alvo.erroId, 'Confira este dado.');
+    if (passoComErroPedido === null || alvo.passo < passoComErroPedido) passoComErroPedido = alvo.passo;
+  });
+  return passoComErroPedido !== null;
+}
+
+// Tira as marcas de um 400 de todos os campos (depois de um 201).
+function limparMarcasPedido() {
+  passoComErroPedido = null;
+  Object.keys(ERROS_CADASTRO).forEach(id => limparMarcaCadastro(id));
+  limparErroDominio('fDomNew', 'err-dom-new');
+  limparErroDominio('fDomExist', 'err-dom-exist');
+  camposExtras().forEach((campo, i) => limparErroDominio(campo.id, `err-dom-extra-${i + 1}`));
+}
+
+function revisarDadosPedido() {
+  if (passoComErroPedido === null) return;
+  goStep(passoComErroPedido);
+  const marcado = document.querySelector(`#step${passoComErroPedido} [aria-invalid="true"]`);
+  if (marcado) marcado.focus();
+}
+
+// Bloco "Acompanhar pedido" (CIT-69): link para pedido.html#t=<token>, na mesma aba, e cópia da URL absoluta.
+function mostrarAcompanhamento(token) {
+  const link = document.getElementById('linkAcompanharPedido');
+  link.setAttribute('href', `pedido.html#t=${token}`);
+  document.getElementById('acompanharPedido').hidden = false;
+}
+
+async function copiarAcompanhamento() {
+  const link = document.getElementById('linkAcompanharPedido');
+  const botao = document.getElementById('btnCopiarAcompanhamento');
+  const url = link.href;   // absoluta
+  try {
+    await navigator.clipboard.writeText(url);
+    botao.querySelector('span').textContent = 'Link copiado';
+  } catch {
+    // Sem área de transferência: mostra a URL no próprio link e a seleciona para cópia manual.
+    link.textContent = url;
+    const selecao = window.getSelection();
+    if (selecao) selecao.selectAllChildren(link);
+  }
+}
+
+// 201 sem token (CIT-63): só a fatura das contas (segura) → vai para ela; com a de domínios → links em nova aba; sem
+// URL segura → aviso. Com token (CIT-69) não redireciona: painel com as faturas e, se o token for válido, o bloco
+// "Acompanhar pedido" em todos os ramos.
+function mostrarResultadoPedido(d) {
+  const contas = d.faturas.find(f => f.tipo === 'contas');
+  const dominios = d.faturas.find(f => f.tipo === 'dominios');
+  const urlContas = contas ? urlFaturaSegura(contas.url) : null;
+  const comToken = d.token !== undefined;
+  limparErroPedido();
+  if (typeof d.token === 'string' && PADRAO_TOKEN_PEDIDO.test(d.token)) mostrarAcompanhamento(d.token);
+  if (d.aviso === 'fatura_pendente' || !urlContas) {
+    document.getElementById('pedidoAviso').textContent =
+      `Pedido recebido. Número do pedido: ${d.pedidoId}. Se não receber a fatura por e-mail, fale com ${CONTATO_COMERCIAL}.`;
+    return;
+  }
+  if (!dominios && !comToken) {
+    location.assign(urlContas);
+    return;
+  }
+  const urlDominios = dominios ? urlFaturaSegura(dominios.url) : null;
+  const linkContas = document.getElementById('linkFaturaContas');
+  const linkDominios = document.getElementById('linkFaturaDominios');
+  linkContas.href = urlContas;
+  linkContas.hidden = false;
+  if (urlDominios) linkDominios.href = urlDominios;
+  else linkDominios.removeAttribute('href');
+  linkDominios.hidden = !urlDominios;
+  let textoFaturas = `Pedido recebido (número ${d.pedidoId}). Abra a fatura das contas abaixo para pagar.`;
+  if (urlDominios) textoFaturas = `Pedido recebido (número ${d.pedidoId}). Abra as faturas abaixo para pagar.`;
+  else if (dominios) textoFaturas = `Pedido recebido (número ${d.pedidoId}). Abra a fatura das contas abaixo para pagar; a do domínio foi enviada para o seu e-mail.`;
+  document.getElementById('pedidoFaturasTexto').textContent = textoFaturas;
+  document.getElementById('pedidoFaturas').hidden = false;
+  linkContas.focus();
+}
+
 /* ================================================================
    VÍNCULOS — cada controle recebe o seu listener no próprio elemento
-   (sem handler inline, por causa da CSP). Os aninhados (.pix-copy em
-   #payPix, copiar/#downloadBoleto em #payBoleto) disparam o interno e
-   depois o externo, por bubbling.
+   (sem handler inline, por causa da CSP).
 ================================================================ */
 document.querySelectorAll('button[data-qtd-conta]').forEach(el => {
   el.addEventListener('click', e => ckChangeQty(e.currentTarget.dataset.qtdConta, Number(e.currentTarget.dataset.qtdDelta)));
@@ -800,10 +1444,9 @@ document.querySelectorAll('[data-dominio-opcao]').forEach(el => {
   el.addEventListener('click', e => selectDomainOpt(e.currentTarget.dataset.dominioOpcao));
 });
 document.getElementById('fDomNew').addEventListener('input', () => onDomNewInput());
-document.getElementById('btnCopyDomPix').addEventListener('click', e =>
-  copiarComFeedback(e.currentTarget, document.getElementById('domPixCode').textContent,
-    { codigo: document.getElementById('domPixCode'), aviso: document.getElementById('domPixCopiaAviso') }));
+document.getElementById('fDomExist').addEventListener('input', () => onDomExistInput());
 document.getElementById('btnStep2Next').addEventListener('click', () => goStep2Next());
+document.getElementById('usarExistenteBtn').addEventListener('click', () => usarDominioExistente());
 document.querySelectorAll('[data-ir-passo]').forEach(el => {
   el.addEventListener('click', e => goStep(Number(e.currentTarget.dataset.irPasso)));
 });
@@ -819,26 +1462,30 @@ document.querySelectorAll('button[data-addon]').forEach(el => {
 document.querySelectorAll('input[data-addon]').forEach(el => {
   el.addEventListener('change', e => addonInput(e.currentTarget.dataset.addon, e.currentTarget.value));
 });
-document.getElementById('btnCopyExtraDomPix').addEventListener('click', e =>
-  copiarComFeedback(e.currentTarget, document.getElementById('extraDomPixCode').textContent,
-    { codigo: document.getElementById('extraDomPixCode'), aviso: document.getElementById('extraDomPixCopiaAviso') }));
+document.getElementById('btnStep3Next').addEventListener('click', () => goStep3Next());
 document.querySelectorAll('[data-doc-tipo]').forEach(el => {
   el.addEventListener('click', e => setDocType(e.currentTarget.dataset.docTipo));
 });
 document.getElementById('btnSubmitCadastro').addEventListener('click', () => submitCadastro());
-document.querySelectorAll('[data-pagamento]').forEach(el => {
-  el.addEventListener('click', e => selectPayment(e.currentTarget.dataset.pagamento));
+document.getElementById('btnIrPagamento').addEventListener('click', () => enviarPedido());
+document.getElementById('btnPedidoRetry').addEventListener('click', () => enviarPedido());
+document.getElementById('btnPedidoRevisar').addEventListener('click', () => revisarDadosPedido());
+document.getElementById('btnCopiarAcompanhamento').addEventListener('click', () => copiarAcompanhamento());
+document.getElementById('btnOrcamentoRetry').addEventListener('click', () => tentarOrcamentoDeNovo());
+// aria-invalid posto por um 400 da API só sai quando o usuário mexe no próprio campo (digitando ou nos botões − / +).
+document.querySelectorAll('input[data-qtd-conta], input[data-addon]').forEach(el => {
+  el.addEventListener('input', e => e.currentTarget.removeAttribute('aria-invalid'));
 });
-document.getElementById('btnCopyPix').addEventListener('click', e =>
-  copiarComFeedback(e.currentTarget, document.getElementById('pixCode').textContent,
-    { codigo: document.getElementById('pixCode'), aviso: document.getElementById('pixCopiaAviso') }));
-document.getElementById('btnCopyBoleto').addEventListener('click', e =>
-  copiarComFeedback(e.currentTarget, document.getElementById('boletoCode').textContent.trim(),
-    { codigo: document.getElementById('boletoCode'), aviso: document.getElementById('boletoCopiaAviso'), aoCopiar: () => alert('Código do boleto copiado.') }));
-document.getElementById('downloadBoleto').addEventListener('click', () => downloadBoleto());
-document.getElementById('fCardNum').addEventListener('input', e => formatCard(e.currentTarget));
-document.getElementById('fCardExp').addEventListener('input', e => formatExpiry(e.currentTarget));
-document.getElementById('btnPagar').addEventListener('click', () => processPayment());
+document.querySelectorAll('button[data-qtd-conta]').forEach(el => {
+  el.addEventListener('click', e => document.getElementById(ACCOUNT_DEFS[e.currentTarget.dataset.qtdConta]?.qtyId)?.removeAttribute('aria-invalid'));
+});
+document.querySelectorAll('button[data-addon]').forEach(el => {
+  el.addEventListener('click', e => document.getElementById(ADDONS[e.currentTarget.dataset.addon]?.qtd)?.removeAttribute('aria-invalid'));
+});
+// aria-invalid posto por um 400 do pedido nos dados do cadastro sai quando o usuário edita o campo.
+['fNome', 'fEmail', 'fTelefone', 'fCPF', 'fCNPJ'].forEach(id => {
+  document.getElementById(id).addEventListener('input', e => e.currentTarget.removeAttribute('aria-invalid'));
+});
 
 /* ================================================================
    INIT — read qty5, qty25, qty50, cycle from URL params
@@ -868,6 +1515,12 @@ document.getElementById('btnPagar').addEventListener('click', () => processPayme
   preencherTextosAddons();
   document.getElementById('doptBrPreco').textContent = `R$ ${fmtCentavos(PRECOS.dominio)}`;
   abrirSecoesIniciais();
-  ckRefresh();
+  ajustarAddonsAoTeto();
+  renderContas();
+  refreshAddons();
   updateStepBar(1);
+  // Modo local (homologação, 127.0.0.1): contratação online em breve, sem envio do pedido.
+  const modoLocal = !origemApi();
+  ['avisoEmBreve', 'avisoEmBreveCadastro', 'revisaoEmBreve'].forEach(id => { document.getElementById(id).hidden = !modoLocal; });
+  atualizarBotaoPedido();
 })();

@@ -1,6 +1,6 @@
 # CITMail
 
-Site estático (HTML/CSS/JS puro): `index.html` (landing), `login.html`, `checkout.html`, `painel.html`. Publicado sem build pelo GitHub Pages a partir de `main` em `https://cittecnologia.github.io/citmail/` (subcaminho `/citmail/`: recursos locais sempre com caminho relativo).
+Site estático (HTML/CSS/JS puro): `index.html` (landing), `login.html`, `checkout.html`, `painel.html`. Publicado sem build: homologação em `https://novo.citmail.com.br` (a partir de `develop`); produção será só `https://citmail.com.br` (a partir de `main`, publicação ainda a definir). Recursos locais sempre com caminho relativo: o site precisa funcionar em qualquer pasta, e o servidor de desenvolvimento usa o subcaminho `/citmail/` para denunciar caminho absoluto.
 Identidade visual segue o Brandbook CIT (https://github.com/cittecnologia/brandbook-cit); tokens em `assets/tokens.css`.
 Gestão de tarefas no Taiga, projeto CITMAIL (slug `citmail`, id interno 1). Pontuação das histórias no papel **Front** (demais papéis com `?`).
 Ícones: sprite `assets/icons.svg` (biblioteca do Brandbook CIT + complementos Lucide + marcas parceiras), usado via `<svg class="icon"><use href="assets/icons.svg#nome"></use></svg>`. Por causa do sprite externo, abrir as páginas por HTTP, não por `file://`.
@@ -8,12 +8,12 @@ Gestão de tarefas no Taiga, projeto CITMAIL (slug `citmail`, id interno 1). Pon
 ## Ambiente
 
 - Requisitos: Node ≥ 20.19. Setup: `npm ci` e `npx playwright install chromium`.
-- Servidor de desenvolvimento: Vite, `npm run dev` → `http://127.0.0.1:4200/citmail/` (config em `vite.config.js`: mesmo subcaminho do Pages, arquivo inexistente responde 404). O Vite só serve os arquivos; não há build.
+- Servidor de desenvolvimento: Vite, `npm run dev` → `http://127.0.0.1:4200/citmail/` (config em `vite.config.js`: subcaminho `/citmail/`, arquivo inexistente responde 404). O Vite só serve os arquivos; não há build.
 - Testes E2E: Playwright, `npm test` (sobe o Vite sozinho; perfis desktop e mobile). Specs em `tests/`, organizadas por página/funcionalidade (não por história); usar a fixture `erros` de `tests/fixtures.js` e marcar a história com tag (`{ tag: '@CIT-12' }`, filtrável com `npx playwright test --grep @CIT-12`).
 - Nos testes, APIs de terceiros (ViaCEP etc.) são mockadas com `page.route`; usar só dados fictícios. Nunca anexar `test-results/` ou `playwright-report/` a PR ou Taiga.
 - CI: `.github/workflows/testes.yml` roda três jobs em todo PR para `develop` e `main`, todos exigidos para o merge: `playwright` (`npm test`), `api` (`npm --prefix api run lint` e `npm --prefix api test` com PostgreSQL de serviço) e `segredos` (gitleaks, versão e SHA-256 fixados no workflow, com as regras de `.gitleaks.toml`, só nos commits do PR). É reaproveitado pela homologação via `workflow_call` (lá `segredos` fica pulado). Actions fixadas por SHA com comentário da versão.
 - Scan de segredos local, antes do push: `gitleaks git --config .gitleaks.toml --redact --log-opts="origin/develop..HEAD"` (esperado: `no leaks found`). Achado real não se corrige com allowlist: vira issue com rotação da credencial.
-- Homologação: `.github/workflows/publicar-homologacao.yml`, a cada push na `develop`, roda os testes, envia só `*.html` e `assets/` por rsync para a VPS (`/var/www/novo.citmail.com.br`; apaga o resto, exceto `.well-known/`) e faz o smoke em `https://novo.citmail.com.br`. Execução manual ("Run workflow") só publica na `develop`; em outra branch roda só os testes. Para republicar, usar execução manual, não re-run de execução antiga (publicaria commit antigo). Produção continua no GitHub Pages.
+- Homologação: `.github/workflows/publicar-homologacao.yml`, a cada push na `develop`, roda os testes, envia só `*.html` e `assets/` por rsync para a VPS (`/var/www/novo.citmail.com.br`; apaga o resto, exceto `.well-known/` e `api-homolog/`) e faz o smoke em `https://novo.citmail.com.br`. Execução manual ("Run workflow") só publica na `develop`; em outra branch roda só os testes. Para republicar, usar execução manual, não re-run de execução antiga (publicaria commit antigo). Produção (`citmail.com.br`) ainda sem publicação.
 - Environment `homologacao`: deployment branches só `develop` (é o que protege os secrets; o nível do repositório não tem secrets nem variables); secrets `SSH_HOST`, `USER_PASSWORD`, `SSH_KNOWN_HOSTS` (gerado com `ssh-keyscan -p <porta> <mesmo valor de SSH_HOST>`, impressão digital conferida na VPS); variables `SSH_PORT`, `SSH_USER`.
 - Segredos: só em environment do GitHub ou em arquivo de ambiente com `chmod 600` no servidor; nunca no repositório (público) nem em `.env` commitado (`.env`, `.env.*` e `.envrc` estão no `.gitignore`, exceto `.env.example`). Chave de terceiro sem consumidor ainda (ex.: Skymail) fica no gerenciador de senhas do time; o secret nasce no environment quando um workflow ou servidor a usar. Agentes não leem `.env`, `.env.*` nem `.envrc`, em nenhuma pasta: a ferramenta Read é negada em `.claude/settings.json`, e pelo shell (`cat`, `grep`, `source`) também não, por regra de conduta; só o processo que usa o segredo lê. Asaas, banco e SMTP seguem a mesma regra (CIT-53).
 - Testes contra um site publicado (não sobe o Vite): PowerShell `$env:CITMAIL_BASE_URL='<url>'; npx playwright test tests/paginas.spec.js`; bash `CITMAIL_BASE_URL=<url> npx playwright test tests/paginas.spec.js`. Não copiar para PR ou Taiga logs com dados da VPS.
@@ -24,7 +24,7 @@ Git Flow (AVH) já inicializado no repositório. Nunca commitar direto em `main`
 
 | Branch | Origem | Destino | Uso |
 |---|---|---|---|
-| `main` | — | — | Produção (GitHub Pages). Só recebe PR de `release/*` e `hotfix/*`; tag `vX.Y.Z` após o merge. |
+| `main` | — | — | Produção (`citmail.com.br`). Só recebe PR de `release/*` e `hotfix/*`; tag `vX.Y.Z` após o merge. |
 | `develop` | `main` | — | Integração da próxima versão. |
 | `feature/CIT-<nº história>-<slug>` | `develop` (ou a branch da história de que depende) | `develop` | **Uma branch por história** do Taiga; tarefas viram commits. Ex.: `feature/CIT-12-migrar-login`. |
 | `bugfix/CIT-<nº issue>-<slug>` | `develop` | `develop` | Correção de issue do Taiga que não exige hotfix (ainda não lançada, ou em produção sem urgência). |

@@ -1,6 +1,6 @@
 name: Publicar homologação
 
-# Publica a develop em https://novo.citmail.com.br (VPS) depois dos testes. Produção continua no GitHub Pages (main).
+# Publica a develop em https://novo.citmail.com.br (VPS) depois dos testes. Produção (main) será https://citmail.com.br, com publicação ainda a definir.
 # Environment "homologacao" (deployment branches: só develop): secrets SSH_HOST, USER_PASSWORD, SSH_KNOWN_HOSTS; variables SSH_PORT, SSH_USER.
 # Para republicar, use "Run workflow" na develop: re-run de execução antiga publicaria um commit antigo.
 
@@ -55,7 +55,7 @@ jobs:
           cp ./*.html dist/
           cp -r assets dist/
           find dist -name '.*' -exec rm -rf {} +
-          test -f dist/index.html && test -f dist/checkout.html && test -f dist/assets/icons.svg && test -f dist/assets/precos.js && test -f dist/assets/landing.js && test -f dist/assets/checkout.js && test -f dist/login.html && test -f dist/painel.html && test -f dist/assets/login.js && test -f dist/assets/painel.js && test -f dist/assets/fonts.css && test -f dist/assets/tokens.css && test -f dist/assets/landing.css && test -f dist/assets/checkout.css && test -f dist/assets/login.css && test -f dist/assets/painel.css && test -f dist/assets/boleto.css && test -f dist/assets/fonts/montserrat-600.woff2 && test -f dist/assets/fonts/montserrat-700.woff2 && test -f dist/assets/fonts/montserrat-800.woff2 && test -f dist/assets/fonts/poppins-400.woff2 && test -f dist/assets/fonts/poppins-500.woff2 && test -f dist/assets/fonts/poppins-600.woff2
+          test -f dist/index.html && test -f dist/checkout.html && test -f dist/assets/icons.svg && test -f dist/assets/precos.js && test -f dist/assets/landing.js && test -f dist/assets/checkout.js && test -f dist/login.html && test -f dist/painel.html && test -f dist/termos.html && test -f dist/pedido.html && test -f dist/definir-senha.html && test -f dist/assets/definir-senha.js && test -f dist/assets/definir-senha.css && test -f dist/assets/login.js && test -f dist/assets/painel.js && test -f dist/assets/fonts.css && test -f dist/assets/tokens.css && test -f dist/assets/landing.css && test -f dist/assets/checkout.css && test -f dist/assets/login.css && test -f dist/assets/painel.css && test -f dist/assets/termos.css && test -f dist/assets/pedido.css && test -f dist/assets/pedido.js && test -f dist/assets/fonts/montserrat-600.woff2 && test -f dist/assets/fonts/montserrat-700.woff2 && test -f dist/assets/fonts/montserrat-800.woff2 && test -f dist/assets/fonts/poppins-400.woff2 && test -f dist/assets/fonts/poppins-500.woff2 && test -f dist/assets/fonts/poppins-600.woff2
           find dist -type f | sort
 
       - name: Instala sshpass
@@ -91,9 +91,11 @@ jobs:
           printf '%s\n' "$SSH_KNOWN_HOSTS" > "$known_hosts"
           chmod 600 "$known_hosts"
 
-          # destino fixo; --delete-delay + --delay-updates trocam os arquivos no fim; .well-known/ (certificado) é preservado
+          # destino fixo; --delete-delay + --delay-updates trocam os arquivos no fim; .well-known/ (certificado) e api-homolog/
+          # (de outro dono na VPS: apagá-lo dava Permission denied e derrubava a publicação, CIT-315) são preservados
           rsync -rt -O --delete-delay --delay-updates --itemize-changes \
             --filter 'P /.well-known/' \
+            --filter 'P /api-homolog/' \
             -e "sshpass -e ssh -p $SSH_PORT -o UserKnownHostsFile=$known_hosts -o StrictHostKeyChecking=yes -o ConnectTimeout=15 -o PubkeyAuthentication=no -o PreferredAuthentications=password,keyboard-interactive -o NumberOfPasswordPrompts=1" \
             dist/ "$SSH_USER@$SSH_HOST:/var/www/novo.citmail.com.br/"
 
@@ -108,7 +110,7 @@ jobs:
 
       - name: Conteúdo publicado igual ao commit
         run: |
-          for arquivo in index.html checkout.html assets/icons.svg assets/precos.js assets/landing.js assets/checkout.js login.html painel.html assets/login.js assets/painel.js assets/fonts.css assets/tokens.css assets/landing.css assets/checkout.css assets/login.css assets/painel.css assets/boleto.css assets/fonts/montserrat-600.woff2 assets/fonts/montserrat-700.woff2 assets/fonts/montserrat-800.woff2 assets/fonts/poppins-400.woff2 assets/fonts/poppins-500.woff2 assets/fonts/poppins-600.woff2; do
+          for arquivo in index.html checkout.html assets/icons.svg assets/precos.js assets/landing.js assets/checkout.js login.html painel.html termos.html pedido.html definir-senha.html assets/definir-senha.js assets/definir-senha.css assets/login.js assets/painel.js assets/fonts.css assets/tokens.css assets/landing.css assets/checkout.css assets/login.css assets/painel.css assets/termos.css assets/pedido.css assets/pedido.js assets/fonts/montserrat-600.woff2 assets/fonts/montserrat-700.woff2 assets/fonts/montserrat-800.woff2 assets/fonts/poppins-400.woff2 assets/fonts/poppins-500.woff2 assets/fonts/poppins-600.woff2; do
             esperado=$(sha256sum "$arquivo" | cut -d' ' -f1)
             publicado=$(curl -fsS --retry 3 --retry-all-errors -H 'Cache-Control: no-cache' "${HOMOLOGACAO_URL}${arquivo}" | sha256sum | cut -d' ' -f1)
             echo "$arquivo: commit $esperado, publicado $publicado"

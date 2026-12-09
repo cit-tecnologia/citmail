@@ -1,6 +1,6 @@
-// Guarda de carga: sem assets/precos.js não há preço a exibir; avisa no lugar da calculadora.
+// Guarda de carga: sem assets/precos.js (ou com uma versão antiga, sem PRECOS.limites) não há preço a exibir; avisa no lugar da calculadora.
 // Só as funções da calculadora saem cedo (precosOk); header, menu, FAQ, busca e fade-in seguem.
-const precosOk = typeof PRECOS !== 'undefined';
+const precosOk = typeof PRECOS !== 'undefined' && !!PRECOS.limites;
 if (!precosOk) {
   document.querySelector('#pricing .calc-wrapper').innerHTML =
     '<p class="discount-info" role="alert">Não foi possível carregar os preços. Recarregue a página.</p>';
@@ -45,17 +45,18 @@ function setBilling(mode) {
 // ---- CALCULADORA DE CONTAS ----
 // Preços e descontos vêm de assets/precos.js (fonte única, mesma regra do checkout).
 const ACCOUNT_TYPES = {
-  '5gb':  { min:2, inputId:'qty5', subId:'sub5',  discTagId:'discTag5',  cardId:'card5',  unitId:'unitPrice5',  bdId:'breakdown5',  origId:'origPrice5',  finalId:'finalPrice5',  savId:'saving5'  },
-  '25gb': { min:1, inputId:'qty25', subId:'sub25', discTagId:'discTag25', cardId:'card25', unitId:'unitPrice25', bdId:'breakdown25', origId:'origPrice25', finalId:'finalPrice25', savId:'saving25' },
-  '50gb': { min:1, inputId:'qty50', subId:'sub50', discTagId:'discTag50', cardId:'card50', unitId:'unitPrice50', bdId:'breakdown50', origId:'origPrice50', finalId:'finalPrice50', savId:'saving50' },
+  '5gb':  { inputId:'qty5', subId:'sub5',  discTagId:'discTag5',  cardId:'card5',  unitId:'unitPrice5',  bdId:'breakdown5',  origId:'origPrice5',  finalId:'finalPrice5',  savId:'saving5'  },
+  '25gb': { inputId:'qty25', subId:'sub25', discTagId:'discTag25', cardId:'card25', unitId:'unitPrice25', bdId:'breakdown25', origId:'origPrice25', finalId:'finalPrice25', savId:'saving25' },
+  '50gb': { inputId:'qty50', subId:'sub50', discTagId:'discTag50', cardId:'card50', unitId:'unitPrice50', bdId:'breakdown50', origId:'origPrice50', finalId:'finalPrice50', savId:'saving50' },
 };
 const quantities = { '5gb': 0, '25gb': 0, '50gb': 0 };
 
-// quantidade inteira ≥ 0; abaixo do mínimo do tipo sobe ao mínimo, ou zera ao diminuir
-// regra duplicada em ckNormalizeQty (checkout.html): manter as duas iguais
+// quantidade inteira entre 0 e o teto do tipo; abaixo do mínimo do tipo sobe ao mínimo, ou zera ao diminuir
+// regra duplicada em ckNormalizeQty (checkout.js): manter as duas iguais. Mínimo e teto vêm de PRECOS.limites,
+// lidos aqui (e não no ACCOUNT_TYPES) para a página não quebrar sem assets/precos.js.
 function normalizeQty(type, raw, delta = 0) {
-  const min = ACCOUNT_TYPES[type].min;
-  const q   = Math.max(0, parseInt(raw) || 0);
+  const min = PRECOS.limites.minimoPorTipo[type];
+  const q   = Math.min(Math.max(0, parseInt(raw) || 0), PRECOS.limites.contasPorTipo);
   if (q > 0 && q < min) return delta < 0 ? 0 : min;
   return q;
 }
@@ -194,50 +195,138 @@ function recalcSummary() {
 }
 
 // ---- DOMAIN SEARCH ----
-let selectedTld = '.com.br';
-document.querySelectorAll('.tld-chip').forEach(chip => {
-  chip.addEventListener('click', () => {
-    document.querySelectorAll('.tld-chip').forEach(c => c.classList.remove('active'));
-    chip.classList.add('active');
-    selectedTld = chip.dataset.tld;
-    document.getElementById('domainSuffix').textContent = selectedTld;
-  });
-});
+// Origem da página → origem da API. Fora do mapa (homologação, 127.0.0.1) a busca fica no modo local, sem consulta.
+// As origens publicadas entram com a #57, junto do connect-src da CSP.
+const ORIGENS_API = Object.freeze({ 'http://localhost:4200': 'http://localhost:4200' });
+const DOMINIO_TIMEOUT_MS = 8000;
+function origemApi() {
+  return Object.prototype.hasOwnProperty.call(ORIGENS_API, location.origin) ? ORIGENS_API[location.origin] : null;
+}
 
-function checkDomain() {
-  const input = document.getElementById('domainInput').value.trim().toLowerCase()
-    .replace(/[^a-z0-9-]/g, '');
+// Regras de nome duplicadas de checkout.js (e de api/src/pedidos/dominio.js): manter as três iguais (dominio-paridade.test.js).
+function normalizarDominioNovo(v) {
+  return v.trim().toLowerCase().replace(/^www\./, '').replace(/\.$/, '').replace(/\.com\.br$/, '');
+}
+function normalizarDominioExistente(v) {
+  return v.trim().toLowerCase().replace(/^www\./, '').replace(/\.$/, '');
+}
+function dominioNovoValido(n) {
+  return /^[a-z0-9][a-z0-9-]{0,24}[a-z0-9]$/.test(n) && !/^[0-9]+$/.test(n) && n.slice(2, 4) !== '--';
+}
+function dominioExistenteValido(d) {
+  return /^(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(d);
+}
+
+let seqDominio = 0;            // só a resposta da consulta mais recente é aplicada
+let controladorDominio = null; // AbortController da consulta em voo
+
+// Monta um estado em #domainResult só com textContent (o nome digitado nunca vira HTML).
+function mostrarEstadoDominio(classe, icone, partes) {
+  const span = document.createElement('span');
+  span.className = classe;
+  if (icone) {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('class', icone === 'loader-circle' ? 'icon icon-spin' : 'icon');
+    svg.setAttribute('aria-hidden', 'true');
+    const use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
+    use.setAttribute('href', `assets/icons.svg#${icone}`);
+    svg.append(use);
+    span.append(svg, ' ');
+  }
+  span.append(...partes);
+  document.getElementById('domainResult').replaceChildren(span);
+}
+function nomeForte(nome) {
+  const strong = document.createElement('strong');
+  strong.textContent = nome;
+  return strong;
+}
+function mostrarIndisponivel(texto) {
+  mostrarEstadoDominio('domain-indisponivel', 'info', [texto]);
+}
+function mostrarLivre(nome) {
+  const aviso = document.createElement('span');
+  aviso.className = 'domain-aviso';
+  aviso.textContent = 'O registro é feito pela nossa equipe depois do pagamento e pode levar alguns dias úteis; o e-mail não fica ativo na hora.';
+  const contratar = document.createElement('a');
+  contratar.href = '#pricing';
+  contratar.className = 'domain-contratar';
+  contratar.textContent = 'Contratar →';
+  mostrarEstadoDominio('domain-available', 'check', [nomeForte(nome), ' está livre.', aviso, contratar]);
+}
+
+function cancelarConsultaDominio() {
+  seqDominio++;
+  if (controladorDominio) controladorDominio.abort();
+  controladorDominio = null;
+}
+
+async function checkDomain() {
+  const bruto = document.getElementById('domainInput').value;
   const result = document.getElementById('domainResult');
-  if (!input) { result.innerHTML = ''; return; }
+  cancelarConsultaDominio();
+  if (!bruto.trim()) { result.replaceChildren(); return; }
 
-  result.innerHTML = '<span class="domain-loading"><svg class="icon icon-spin" aria-hidden="true"><use href="assets/icons.svg#loader-circle"></use></svg> Verificando disponibilidade…</span>';
-
-  // Simulate async check (replace with real API call)
-  setTimeout(() => {
-    const full = input + selectedTld;
-    // Demo: domains containing "citmail" or "test" are "taken"
-    const taken = input.includes('citmail') || input === 'google' || input === 'microsoft';
-    const strong = document.createElement('strong');
-    strong.textContent = full;
-    const span = document.createElement('span');
-    span.className = taken ? 'domain-taken' : 'domain-available';
-    span.innerHTML = `<svg class="icon" aria-hidden="true"><use href="assets/icons.svg#${taken ? 'x' : 'check'}"></use></svg> `;
-    span.append(strong, taken
-      ? ' parece já estar registrado. Tente outro nome ou extensão.'
-      : ' parece disponível. A confirmação é feita na contratação. ');
-    if (!taken) {
-      const contratar = document.createElement('a');
-      contratar.href = '#pricing';
-      contratar.className = 'domain-contratar';
-      contratar.textContent = 'Contratar →';
-      span.append(contratar);
+  const nome = normalizarDominioNovo(bruto);
+  if (!dominioNovoValido(nome)) {
+    if (dominioExistenteValido(normalizarDominioExistente(bruto))) {
+      mostrarEstadoDominio('domain-invalido', 'info', ['Por enquanto vendemos só domínios .com.br.']);
+    } else {
+      mostrarEstadoDominio('domain-invalido', 'info', ['Use de 2 a 26 letras, números ou hífen, sem hífen no início ou no fim e não só números.']);
     }
-    result.replaceChildren(span);
-  }, 1200);
+    return;
+  }
+
+  const origem = origemApi();
+  if (!origem) {
+    mostrarEstadoDominio('domain-neutro', 'info', ['Confirmamos a disponibilidade do domínio na contratação.']);
+    return;
+  }
+
+  const seq = seqDominio;
+  const controlador = new AbortController();
+  controladorDominio = controlador;
+  const prazo = setTimeout(() => controlador.abort(), DOMINIO_TIMEOUT_MS);
+  mostrarEstadoDominio('domain-loading', 'loader-circle', ['Verificando disponibilidade…']);
+  try {
+    const resp = await fetch(`${origem}/api/dominios/disponibilidade?nome=${encodeURIComponent(nome)}`, { signal: controlador.signal });
+    if (seq !== seqDominio) return;
+    if (resp.status === 429) {
+      const corpo = await resp.json().catch(() => ({}));
+      if (seq !== seqDominio) return;
+      const s = Number.isFinite(corpo.esperaSegundos) ? Math.max(1, Math.ceil(corpo.esperaSegundos)) : null;
+      mostrarIndisponivel(s ? `Muitas consultas seguidas. Tente de novo em ${s} s.` : 'Muitas consultas seguidas. Tente de novo em instantes.');
+      return;
+    }
+    // 404: consulta desligada na API (DOMINIOS_HABILITADO); mesmo texto do modo local.
+    if (resp.status === 404) {
+      mostrarEstadoDominio('domain-neutro', 'info', ['Confirmamos a disponibilidade do domínio na contratação.']);
+      return;
+    }
+    const corpo = resp.ok ? await resp.json().catch(() => null) : null;
+    if (seq !== seqDominio) return;
+    // Só vale a resposta do nome consultado e com situação conhecida; o resto cai no indisponível.
+    const dados = corpo && corpo.dominio === `${nome}.com.br` && ['disponivel', 'ocupado', 'indisponivel'].includes(corpo.situacao) ? corpo : null;
+    if (dados && dados.situacao === 'ocupado') {
+      mostrarEstadoDominio('domain-taken', 'x', [nomeForte(`${nome}.com.br`), ' já está registrado. Se ele é seu, escolha "Usar domínio existente" na contratação.']);
+    } else if (dados && dados.situacao === 'disponivel') {
+      mostrarLivre(`${nome}.com.br`);
+    } else {
+      mostrarIndisponivel('Não foi possível verificar agora; confirmamos na contratação.');
+    }
+  } catch {
+    if (seq === seqDominio) mostrarIndisponivel('Não foi possível verificar agora; confirmamos na contratação.');
+  } finally {
+    clearTimeout(prazo);
+  }
 }
 
 document.getElementById('domainInput').addEventListener('keydown', e => {
   if (e.key === 'Enter') checkDomain();
+});
+document.getElementById('domainInput').addEventListener('input', () => {
+  cancelarConsultaDominio();
+  document.getElementById('domainResult').replaceChildren();
 });
 
 // ---- FAQ ACCORDION ----

@@ -63,6 +63,9 @@ Data: 2026-09-25
 | 0011 | [0011-alertas-da-equipe.md](0011-alertas-da-equipe.md) | Canal de alerta da equipe | aceito | 2026-09-25 |
 | 0012 | [0012-fonte-unica-de-precos.md](0012-fonte-unica-de-precos.md) | Fonte única de preços com o servidor como autoridade | aceito | 2026-09-25 |
 | 0013 | [0013-seguranca-transversal-e-observabilidade.md](0013-seguranca-transversal-e-observabilidade.md) | Segurança transversal e observabilidade | aceito | 2026-09-25 |
+| 0014 | [0014-criacao-do-pedido-no-asaas.md](0014-criacao-do-pedido-no-asaas.md) | Criação do pedido no Asaas | proposto | 2026-11-23 |
+| 0015 | [0015-webhook-do-asaas.md](0015-webhook-do-asaas.md) | Webhook do Asaas | proposto | 2026-11-23 |
+| 0016 | [0016-status-do-pedido-por-token.md](0016-status-do-pedido-por-token.md) | Status do pedido por token | proposto | 2026-11-24 |
 
 Hoje nenhum ADR está `aceito`: todos têm alguma parte proposta. Passam a `aceito` quando o responsável confirmar o que falta.
 
@@ -99,17 +102,25 @@ Pendências que não foram fechadas dentro do timebox do spike (3 dias úteis, a
 
 | Decisão | Dono | Prazo |
 |---|---|---|
-| Subdomínio da API de homologação (ex.: `api.novo.citmail.com.br` ou `api-homolog.citmail.com.br`); afeta CORS, certificado e cookie (ADR 0007). | responsável | 2026-10-01 |
 | Provedor do backup fora da VPS; o ADR 0006 já decide o tipo (armazenamento de objetos, cifra assimétrica, bloqueio de objeto), falta o provedor. | responsável | na E2-H7 |
 | Código da API neste repositório público em `api/` ou em repositório separado; a proposta do ADR 0002 é `api/` aqui. Confirmar, porque muda o CI (E2-H4) e o deploy (E2-H5 em diante). | responsável | 2026-10-01 |
 | `assets/precos.js` gerado a partir da tabela do servidor ou continua manual com teste de paridade; a proposta do ADR 0012 é manual no MVP. Confirmar. | responsável | 2026-10-01 |
-| Nome do evento de desativação da E3-H7 (proposta: `assinatura_cancelada`), se o cancelamento feito pela equipe no fim do ciclo (E5-H10) também o publica, e quem efetiva o cancelamento no mvp (anexo de eventos, divergência 1). | responsável | 2026-10-01 |
-| Origem que serve o painel depois da migração da landing (`citmail.com.br/painel` estático ou `painel.citmail.com.br`); afeta o cookie `SameSite` (ADR 0007 e 0008). A proposta aceita as duas, desde que fiquem sob `citmail.com.br`. | responsável | 2026-10-01 |
-| Painel de produção sem história: migrar a landing para `citmail.com.br` (criar a história; a E2-H6 a deixa fora do escopo) ou publicar o painel antes em `painel.citmail.com.br` (ADR 0007). | responsável | 2026-10-01 |
+| Conta do titular `cancelada` e o consumidor do evento `assinatura_cancelada` (desativação das caixas, #42, e e-mail de cancelamento efetivado, #45 e E7-H8). O nome do evento foi confirmado e a efetivação do cancelamento solicitado pelo titular existe desde a CIT-290 (varredura do worker, ADR 0014, emenda da decisão 5; anexo de eventos, divergência 1 fechada); a conta do titular não muda de estado, e o link de pagar das faturas em `cancelamento_solicitado` e a renovação D-30 do domínio seguem sem história. A conferência das premissas S1 a S7 do Asaas no sandbox (P16, ADR 0014) bloqueia ligar o painel em produção (wiki `pendencias-validacao`). | responsável | 2026-10-01; S1 a S7 antes de ligar o painel em produção |
+| Origem que serve o painel em produção (`citmail.com.br/painel` estático ou `painel.citmail.com.br`); afeta o cookie `SameSite` (ADR 0007 e 0008). A proposta aceita as duas, desde que fiquem sob `citmail.com.br`. | responsável | 2026-10-01 |
+| Produção sem história: publicar o site em `citmail.com.br` (criar a história; a E2-H6 a deixa fora do escopo) ou publicar o painel antes em `painel.citmail.com.br` (ADR 0007). | responsável | 2026-10-01 |
 | Confirmar o evento `cobranca_paga` (pagamentos seguintes ao 1º, para a reativação da E4-H5) e o critério novo na E3-H4 (anexo de eventos). | responsável | 2026-10-01 |
 | `fatura_criada` emitido pela E3-H4 para a E7-H4 (anexo de eventos, divergência 9). | responsável | quando a E7-H4 sair da pendência |
-| `falhou_na_criacao`: nova tentativa com a mesma chave de idempotência e tratamento de assinatura órfã no Asaas (anexo de modelo de dados). | planner da E3-H2 | no plano da E3-H2 |
-| Expiração de pedido `aguardando_pagamento` nunca pago (anexo de modelo de dados). | responsável | 2026-10-01 |
+| ~~`falhou_na_criacao`: nova tentativa com a mesma chave de idempotência e tratamento de assinatura órfã no Asaas (anexo de modelo de dados).~~ Fechada pelo [ADR 0014](0014-criacao-do-pedido-no-asaas.md) (CIT-61): a mesma chave devolve a mesma falha; nova tentativa com chave nova; compensação das assinaturas e log `assinatura órfã`. | planner da E3-H2 | fechada em 2026-11-23 |
+| ~~Limite de taxa do `POST /api/pedidos`; até lá a rota fica desligada em produção (`PEDIDOS_HABILITADO`, ADR 0014).~~ Fechada pela CIT-233 ([ADR 0013](0013-seguranca-transversal-e-observabilidade.md), item 4, e [ADR 0014](0014-criacao-do-pedido-no-asaas.md), decisão 7): 10 por IP, 30 por prefixo IPv6 /48 e teto global de 300 por 15 min, com o limitador da CIT-78; a rota segue desligada em produção até a #62 e a #57. | responsável | fechada em 2026-12-05 |
+| Retomada automática de pedido em `criando` por job no worker, em vez de só por novo envio com a mesma chave (ADR 0014). | responsável | depois da E3-H4 |
+| Reconciliação de assinatura órfã no Asaas (`DELETE` de compensação que falhou ou `POST` com timeout sem confirmação), hoje só no log `assinatura órfã` (ADR 0014). | responsável | depois da E3-H4 |
+| Cliente do Asaas reaproveitado (achado pelo documento) com notificações do Asaas ligadas: a API não o altera (ADR 0014, decisão 8). | responsável | até a E7 |
+| Confirmar no sandbox do Asaas as premissas P1–P8 do ADR 0014 (sobretudo o filtro por `externalReference`, itens `deleted`, `phone`/`mobilePhone` e a cobrança disponível na criação). | responsável | na #57 |
+| ~~Expiração de pedido `aguardando_pagamento` nunca pago (anexo de modelo de dados).~~ Fechada pela CIT-291 ([ADR 0014](0014-criacao-do-pedido-no-asaas.md), emenda da decisão 5): `V + 7 dias corridos + 3 úteis`, sem feriados; falta ligar `EXPIRACAO_HABILITADA` depois da conferência E1 a E4 (P17). | responsável | na #57 |
+| Limpeza do evento bruto do Asaas (`asaas_webhook_evento`) após 90 dias, com papel próprio (o da aplicação não tem `DELETE`); índice por `recebido_em` já criado ([ADR 0015](0015-webhook-do-asaas.md), CIT-64). História própria, no épico #41. | responsável | história a abrir |
+| Confirmar no sandbox do Asaas o formato do `id` do evento do webhook, o `value` do 1º pagamento e os status da matriz do [ADR 0015](0015-webhook-do-asaas.md) (CIT-64, CA16). | responsável | na #57 |
+| Registros SPF, DKIM e DMARC do domínio remetente do e-mail transacional (DMARC em `p=none` no início, [ADR 0010](0010-email-transacional.md)); sem eles, nenhum envio real sai pelo SMTP da Skymail (CIT-65, CA5). | responsável | na #57 |
+| Limpeza de `email_envio` após 90 dias, com papel próprio (o da aplicação não tem `DELETE`); índice por `criado_em` já criado ([ADR 0010](0010-email-transacional.md), CIT-65). História própria, no épico #45. | responsável | história a abrir |
 | Retenções propostas: evento bruto do Asaas (90 dias, ADR 0005), auditoria (IP em claro por 6 meses, registro por 5 anos, ADR 0013) e sessão (até 8 h, ADR 0008). | responsável | 2026-10-01 |
 
 ## Ajustes de critérios em outras histórias
@@ -120,8 +131,8 @@ Ajustes que os ADRs pedem em critérios de aceite de outras histórias, para o P
 |---|---|---|---|
 | E2-H5 | 1 | Trocar `https://novo.citmail.com.br/api/health` pela URL do subdomínio da API de homologação (a definir). | ADR 0007 |
 | E2-H5 | 3 | A API não fica no host do rsync do site: o critério passa a conferir que o rsync do site e o deploy da API não se afetam. | ADR 0007 |
-| E3-H2 | 1 | `POST /api/pedidos` recebe `total_exibido_centavos` e a versão da tabela; total divergente responde 409 `total_divergente` com o total correto. | ADR 0012 |
-| E3-H2 | 4 e 6 | Rever depois da decisão sobre `falhou_na_criacao` (nova tentativa com a mesma chave, assinatura órfã). | Anexo de modelo de dados |
+| E3-H2 | 1 | `POST /api/pedidos` recebe `total_exibido_centavos` e a versão da tabela; total divergente responde 409 `total_divergente` com o total correto. **Aplicado** (CIT-61). | ADR 0012 |
+| E3-H2 | 4 e 6 | Rever depois da decisão sobre `falhou_na_criacao` (nova tentativa com a mesma chave, assinatura órfã). **Aplicado** (CIT-61, ADR 0014). | Anexo de modelo de dados |
 | E3-H3 | novo | Com 409 `total_divergente`, o checkout mostra o novo total e pede nova confirmação. | ADR 0012 |
 | E3-H4 | 1 | Token do cabeçalho `asaas-access-token` comparado em tempo constante. | ADR 0005 |
 | E3-H4 | novo | Antes de mudar estado, a API consulta o pagamento no Asaas e confere pagamento, valor e pedido; divergência não muda estado e gera alerta. | ADR 0005 |
@@ -131,10 +142,10 @@ Ajustes que os ADRs pedem em critérios de aceite de outras histórias, para o P
 | E4-H5 | 2 | A reativação é disparada por `cobranca_paga`. | Anexo de eventos |
 | E4-H4 | 1 | Aceita `dominio_pago` com o pedido ainda `aguardando_pagamento`: abre a tarefa sem mudar o estado. | Anexo de modelo de dados |
 | E4-H4 | 2 | Só enfileira o provisionamento com as contas pagas; antes disso, só grava o registro. | Anexo de modelo de dados |
-| E5-H2 | 1 | Publica só `solicitacaoId` (tabela de solicitação de senha), sem gerar o token. | Anexo de eventos |
-| E7-H3 | 1 e 2 | O job gera o token no envio e grava só o hash; o link leva o token no fragmento da URL. | Anexo de eventos, ADR 0008 |
+| E5-H2 | 1 | Publica só `solicitacaoId` (tabela de solicitação de senha), sem gerar o token. **Aplicado** (CIT-71): critério reescrito no Taiga; a solicitação nasce sem token. | Anexo de eventos |
+| E7-H3 | 1 e 2 | O job gera o token no envio e grava só o hash; o link leva o token no fragmento da URL. O envio chama `emitirToken(executor, solicitacaoId)` (CIT-71) com o contrato do ADR 0008: executor em autocommit, `null` vira `nao_enviado` sem nova tentativa, token só em memória, `enviada_em` gravado por quem envia, conta `cancelada` também dá `null`, e, quando o pedido bate no limite, o envio reemite o token da solicitação aberta mais recente. **Aplicado** (CIT-72): consumidor `email_definicao_senha`, modelos `senha_primeiro_acesso` e `senha_redefinicao` e reemissão no "esqueci" (ADR 0008, revisão de 2026-11-25). O critério 3 (`conta_ativada` com webmail, caixas e link do painel) saiu da história para uma nova, dependente da #68 e da #48. | Anexo de eventos, ADR 0008 |
 | E6-H7 | 1 | Incluir o registro manual de domínio pela equipe (E4-H4) nas ações auditadas. | ADR 0013 |
-| E2-H6 | 3 | CORS aceita duas origens em produção até a migração da landing: `https://cittecnologia.github.io` e `https://citmail.com.br`. | ADR 0007 |
+| E2-H6 | 3 | CORS aceita em produção só `https://citmail.com.br` (sem GitHub Pages, revisão de 2026-12-08). | ADR 0007 |
 
 ## Como propor ou revisar um ADR
 
@@ -148,4 +159,4 @@ Ajustes que os ADRs pedem em critérios de aceite de outras histórias, para o P
 
 ## Regra de placeholders para dados da VPS
 
-Este repositório é público. Nenhum ADR, anexo ou este índice cita host, IP, porta, usuário de deploy ou credencial reais da VPS. Use sempre placeholders: `<host-da-vps>`, `<porta-ssh>`, `<usuario-de-deploy>`, `<usuario-de-servico>`. Os únicos nomes de host permitidos em `docs/` são os públicos: `citmail.com.br` e subdomínios, `citflow.com.br` (domínio da CIT usado na PoC da Skymail, #48), `skymail.net.br` e `emailemnuvem.com.br` e subdomínios (API, NS e marca branca da Skymail, #48), `cittecnologia.github.io`, `registro.br` e `rdap.registro.br`, `github.com`, `letsencrypt.org`, `telegram.org`, e domínios de documentação de bibliotecas citadas. Valores reais (host, porta, usuário) ficam só nos secrets e variables do ambiente `homologacao`/`producao` do GitHub e em arquivo `chmod 600` no servidor, nunca neste repositório.
+Este repositório é público. Nenhum ADR, anexo ou este índice cita host, IP, porta, usuário de deploy ou credencial reais da VPS. Use sempre placeholders: `<host-da-vps>`, `<porta-ssh>`, `<usuario-de-deploy>`, `<usuario-de-servico>`. Os únicos nomes de host permitidos em `docs/` são os públicos: `citmail.com.br` e subdomínios, `citflow.com.br` (domínio da CIT usado na PoC da Skymail, #48), `skymail.net.br` e `emailemnuvem.com.br` e subdomínios (API, NS e marca branca da Skymail, #48), `registro.br` e `rdap.registro.br`, `github.com`, `letsencrypt.org`, `telegram.org`, e domínios de documentação de bibliotecas citadas. Valores reais (host, porta, usuário) ficam só nos secrets e variables do ambiente `homologacao`/`producao` do GitHub e em arquivo `chmod 600` no servidor, nunca neste repositório.

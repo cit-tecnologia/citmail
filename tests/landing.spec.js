@@ -3,7 +3,7 @@ import { test, expect } from './fixtures.js';
 // CIT-22: guarda de carga (assets/precos.js não carrega) — espera erro de propósito, por isso usa o
 // `test` puro do Playwright em vez da fixture `erros` (que falharia com qualquer erro registrado).
 import { test as testSemErros } from '@playwright/test';
-import { readFileSync } from 'node:fs';
+import { readFileSync, existsSync } from 'node:fs';
 
 // CIT-15: ajuste de textos e componentes da landing (index.html).
 // Cada teste roda nos dois perfis configurados em playwright.config.js (desktop e mobile).
@@ -26,8 +26,8 @@ async function corSucesso(page) {
 
 // ---------------------------------------------------------------------------------------------------
 // CIT-50: literais aprovados da landing (plano .omc/plans/CIT-50.md, seção "Textos finais"), num lugar só.
-// Quem altera estas constantes: #48 (recursos da PoC Skymail: backup, IA, agenda, Talk, armazenamento),
-// #109 (depoimentos reais) e #51 (links de Privacidade/Termos no rodapé e frase da Política no FAQ).
+// Quem altera estas constantes: #48 (recursos da PoC Skymail: backup, IA, agenda, Talk, armazenamento)
+// e #109 (depoimentos reais).
 // ---------------------------------------------------------------------------------------------------
 
 // Promessas fora do lançamento: nenhum item pode casar no texto visível, na meta ou em aria-label/alt/title.
@@ -71,9 +71,9 @@ const PAINEL_ITENS = [
 ];
 const CARD50_STORAGE = '50 GB por caixa · IMAP/POP3/SMTP · Webmail';
 const BUSCA_H2 = 'Consulte o domínio da sua empresa';
-const BUSCA_P = 'Digite o nome da empresa e veja se o domínio parece livre. A disponibilidade é confirmada na contratação.';
-const BUSCA_LIVRE = 'empresaficticia50.com.br parece disponível. A confirmação é feita na contratação.';
-const BUSCA_OCUPADO = 'citmail.com.br parece já estar registrado. Tente outro nome ou extensão.';
+const BUSCA_P = 'Digite o nome da empresa e consulte a disponibilidade do domínio .com.br. O registro é confirmado na contratação.';
+// CIT-90: no modo local (127.0.0.1, sem API) a busca não consulta nem simula; o resultado é só este aviso neutro.
+const BUSCA_NEUTRO = 'Confirmamos a disponibilidade do domínio na contratação.';
 const MARKETPLACE_SUBTITULO = 'E-mail Registrado e Microsoft 365 sob consulta, contratados junto com o e-mail.';
 const FEATURE_DESCRICOES = {
   0: 'Use o domínio que a empresa já tem ou peça o registro de um novo na contratação. Configuramos DNS, MX, SPF, DKIM e DMARC.',
@@ -97,12 +97,9 @@ const FAQ_LITERAIS = [
   ['Como funciona o suporte técnico?', 'Por ticket no painel e por e-mail, em dias úteis, das 08h00 às 18h00.'],
   ['O serviço é compatível com Outlook, Gmail e Apple Mail?', 'Sim. O serviço usa IMAP, POP3 e SMTP e funciona com Outlook, Apple Mail, Thunderbird, Gmail App e outros clientes. As configurações chegam por e-mail após a ativação.'],
   ['Posso cancelar quando quiser?', 'Sim. Não há fidelidade nem multa. Você pede o cancelamento pelo painel; o serviço segue ativo até o fim do ciclo já pago e não há nova cobrança. Na primeira contratação, você pode desistir em até 7 dias e recebe de volta o valor pago (Código de Defesa do Consumidor, art. 49).'],
-  // #51: a resposta 8 (índice 7) volta a citar a Política de Privacidade; reescrever o literal.
-  ['Os dados são protegidos pela LGPD?', 'Sim. Tratamos os dados conforme a Lei Geral de Proteção de Dados (LGPD). As senhas do painel são guardadas com hash Argon2id e todas as conexões usam TLS. Para pedir acesso, correção ou exclusão dos seus dados, escreva para o encarregado: privacidade@cittecnologia.com.br.'],
+  ['Os dados são protegidos pela LGPD?', 'Sim. Tratamos os dados conforme a Lei Geral de Proteção de Dados (LGPD). As senhas do painel são guardadas com hash Argon2id e todas as conexões usam TLS. Para pedir acesso, correção ou exclusão dos seus dados, escreva para o encarregado: privacidade@cittecnologia.com.br. Saiba mais na Política de Privacidade (abre em nova aba).'],
 ];
-// #51: tira 'Política de Privacidade' e 'Termos de Uso' desta lista (os links voltam ao rodapé).
-const RODAPE_TEXTOS_REMOVIDOS = ['Sobre nós', 'Blog', 'Parceiros', 'Política de Privacidade', 'Termos de Uso'];
-// #51: a coluna passa a ter também os links de Privacidade e Termos (acrescentar aqui, com o href das páginas novas).
+const RODAPE_TEXTOS_REMOVIDOS = ['Sobre nós', 'Blog', 'Parceiros'];
 const RODAPE_SUPORTE = [
   { texto: 'FAQ', href: '#faq' },
   { texto: 'Painel do Cliente', href: 'login.html' },
@@ -211,15 +208,13 @@ test.describe('landing — recursos e domínio', { tag: '@CIT-15' }, () => {
     await expect(prefixo.locator('svg')).toHaveCount(0);
   });
 
-  test('chip .com foi removido e o .com.br continua ativo', async ({ page, erros }) => {
+  test('CA-L7 só o chip .com.br existe e continua ativo', { tag: '@CIT-90' }, async ({ page, erros }) => {
     await page.goto('index.html');
-    await expect(page.locator('.tld-chip[data-tld=".com"]')).toHaveCount(0);
-    // guarda de regressão: os demais chips continuam presentes e o .com.br segue selecionado
+    await expect(page.locator('.tld-chip')).toHaveCount(1);
     await expect(page.locator('.tld-chip[data-tld=".com.br"]')).toHaveClass(/active/);
-    await expect(page.locator('.tld-chip[data-tld=".net.br"]')).toHaveCount(1);
-    await expect(page.locator('.tld-chip[data-tld=".org.br"]')).toHaveCount(1);
-    await expect(page.locator('.tld-chip[data-tld=".adv.br"]')).toHaveCount(1);
-    await expect(page.locator('.tld-chip[data-tld=".med.br"]')).toHaveCount(1);
+    for (const tld of ['.com', '.net.br', '.org.br', '.adv.br', '.med.br']) {
+      await expect(page.locator(`.tld-chip[data-tld="${tld}"]`)).toHaveCount(0);
+    }
   });
 });
 
@@ -974,21 +969,14 @@ test.describe('landing — CIT-50: promessas do lançamento', { tag: '@CIT-50' }
     await expect(page.locator('#domain-search .domain-search-inner > p').first()).toHaveText(BUSCA_P);
   });
 
-  test('busca por domínio fictício mostra "parece disponível" com o link Contratar', async ({ page, erros }) => {
+  test('CA-L6 busca no modo local mostra só o aviso neutro, sem simular livre nem ocupado', { tag: '@CIT-90' }, async ({ page, erros }) => {
     await page.goto('index.html');
-    await page.locator('#domainInput').fill('empresaficticia50');
-    await page.locator('#domainCheckBtn').click();
-    const livre = page.locator('#domainResult .domain-available');
-    await expect(livre).toContainText(BUSCA_LIVRE);
-    await expect(livre.locator('a')).toHaveText('Contratar →');
-    await expect(livre.locator('a')).toHaveAttribute('href', '#pricing');
-  });
-
-  test('busca por "citmail" mostra "parece já estar registrado"', async ({ page, erros }) => {
-    await page.goto('index.html');
-    await page.locator('#domainInput').fill('citmail');
-    await page.locator('#domainCheckBtn').click();
-    await expect(page.locator('#domainResult .domain-taken')).toContainText(BUSCA_OCUPADO);
+    for (const nome of ['empresaficticia50', 'citmail']) {
+      await page.locator('#domainInput').fill(nome);
+      await page.locator('#domainCheckBtn').click();
+      await expect(page.locator('#domainResult .domain-neutro')).toContainText(BUSCA_NEUTRO);
+      await expect(page.locator('#domainResult .domain-available, #domainResult .domain-taken')).toHaveCount(0);
+    }
   });
 });
 
@@ -1061,7 +1049,7 @@ test.describe('landing — CIT-50: rodapé e links', { tag: '@CIT-50' }, () => {
     expect(links, `a[href="#"] ${estado}`).toEqual([]);
   }
 
-  test('rodapé não tem os links Sobre nós, Blog, Parceiros, Privacidade e Termos', async ({ page, erros }) => {
+  test('rodapé não tem os links Sobre nós, Blog e Parceiros', async ({ page, erros }) => {
     await page.goto('index.html');
     const textos = (await page.locator('footer a').allInnerTexts()).map(t => t.trim());
     for (const removido of RODAPE_TEXTOS_REMOVIDOS) {
@@ -1118,7 +1106,7 @@ test.describe('landing — CIT-50: rodapé e links', { tag: '@CIT-50' }, () => {
 
     await page.locator('#domainInput').fill('empresaficticia50');
     await page.locator('#domainCheckBtn').click();
-    await expect(page.locator('#domainResult .domain-available')).toBeVisible();
+    await expect(page.locator('#domainResult .domain-neutro')).toBeVisible();
     await semHrefVazio(page, 'depois da busca de domínio');
   });
 
@@ -1237,4 +1225,146 @@ test.describe('landing — CIT-50: mobile', { tag: '@CIT-50' }, () => {
       }
     });
   }
+});
+
+// CIT-59 CA5: teto de 500 contas por tipo na landing (limite lido de PRECOS.limites) e guarda sem PRECOS.limites.
+test.describe('landing — CIT-59: teto de quantidade de contas (CA5)', { tag: '@CIT-59' }, () => {
+  for (const tipo of ['5', '25', '50']) {
+    test(`CA5 digitar 900 em #qty${tipo} limita a 500 e o href do CTA leva qty${tipo}=500`, async ({ page, erros }) => {
+      await page.goto('index.html');
+      const input = page.locator(`#qty${tipo}`);
+      await input.fill('900');
+      await input.press('Tab');
+      await expect(input).toHaveValue('500');
+      await expect(page.locator('#calcCtaBtn')).toHaveAttribute('href', new RegExp(`qty${tipo}=500`));
+    });
+
+    test(`CA5 #qty${tipo} exibe max="500"`, async ({ page, erros }) => {
+      await page.goto('index.html');
+      await expect(page.locator(`#qty${tipo}`)).toHaveAttribute('max', '500');
+    });
+  }
+
+  test('CA5 o botão Aumentar com 500 contas de 5 GB mantém 500', async ({ page, erros }) => {
+    await page.goto('index.html');
+    const input = page.locator('#qty5');
+    await input.fill('500');
+    await input.press('Tab');
+    await page.locator('#card5').getByRole('button', { name: 'Aumentar' }).click();
+    await expect(input).toHaveValue('500');
+  });
+
+  test('CA5 o mínimo de 2 contas de 5 GB continua valendo (fill 1 vira 2)', async ({ page, erros }) => {
+    await page.goto('index.html');
+    const input = page.locator('#qty5');
+    await input.fill('1');
+    await input.press('Tab');
+    await expect(input).toHaveValue('2');
+  });
+
+  // Viewport explícito: o perfil mobile do projeto é Pixel 7 (412 px), então 375 e 320 são definidos aqui.
+  for (const largura of [1280, 375, 320]) {
+    test(`CA5 largura ${largura}px: 500 contas em cada tipo sem rolagem horizontal`, async ({ page, erros }) => {
+      await page.setViewportSize({ width: largura, height: largura === 1280 ? 900 : 800 });
+      await page.goto('index.html');
+      await page.evaluate(() => document.fonts.ready);
+      for (const tipo of ['5', '25', '50']) {
+        const input = page.locator(`#qty${tipo}`);
+        await input.fill('900');
+        await input.press('Tab');
+        await expect(input).toHaveValue('500');
+      }
+      const m = await page.evaluate(() => ({ sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth }));
+      expect(m.sw, `${largura}px: rolagem horizontal do documento`).toBeLessThanOrEqual(m.cw);
+    });
+  }
+});
+
+// CIT-59 CA5: sem PRECOS.limites a landing mostra o aviso de preços indisponíveis e não lança erro de script.
+// Usa `test` puro: a fixture `erros` falharia com o 4xx/console de um precos.js adulterado de propósito, e o
+// que importa aqui é a ausência de pageerror, conferida à mão.
+testSemErros.describe('landing — CIT-59: guarda sem PRECOS.limites (CA5)', { tag: '@CIT-59' }, () => {
+  testSemErros('CA5 guarda: sem PRECOS.limites mostra o aviso no lugar da calculadora e não dá pageerror', async ({ page }) => {
+    const pageerrors = /** @type {string[]} */ ([]);
+    page.on('pageerror', err => pageerrors.push(err.message));
+    const fonte = readFileSync(new URL('../assets/precos.js', import.meta.url), 'utf8');
+    const body = fonte + '\ndelete PRECOS.limites;';
+    await page.route('**/assets/precos.js*', route => route.fulfill({ contentType: 'application/javascript', body }));
+    await page.goto('index.html');
+
+    await expect(page.locator('#pricing .calc-wrapper .discount-info[role="alert"]')).toHaveText(
+      'Não foi possível carregar os preços. Recarregue a página.'
+    );
+    await page.evaluate(() => { setBilling('annual'); toggleBilling(); changeQty('5gb', 1); updateQty('25gb', '3'); recalcAll(); });
+    expect(pageerrors, 'não deveria haver pageerror com a guarda de carga').toEqual([]);
+  });
+});
+
+// CIT-51: links de Termos de Uso e Política de Privacidade na landing
+test.describe('landing — CIT-51: links legais', { tag: '@CIT-51' }, () => {
+  const POLITICA = 'https://privacidade.cittecnologia.com.br/';
+
+  test('CA3 rodapé tem a nav "Documentos legais" com Termos de Uso e Política de Privacidade (abre em nova aba)', async ({ page, erros }) => {
+    await page.goto('index.html');
+    await expect(page.locator('.footer-bottom nav.footer-legal')).toHaveAttribute('aria-label', 'Documentos legais');
+    await expect(page.locator('.footer-bottom .footer-legal a')).toHaveText(['Termos de Uso', 'Política de Privacidade (abre em nova aba)']);
+  });
+
+  test('CA3 link Termos de Uso do rodapé aponta para termos.html na mesma aba', async ({ page, erros }) => {
+    await page.goto('index.html');
+    const termos = page.locator('.footer-bottom .footer-legal a').first();
+    await expect(termos).toHaveAttribute('href', 'termos.html');
+    await expect(termos).not.toHaveAttribute('target', /.*/);
+  });
+
+  test('CA3 clicar em Termos de Uso no rodapé abre termos.html com o h1 dos termos', async ({ page, erros }) => {
+    await page.goto('index.html');
+    await page.locator('.footer-bottom .footer-legal a', { hasText: 'Termos de Uso' }).click();
+    await expect(page).toHaveURL(/termos\.html$/);
+    await expect(page.locator('h1')).toHaveText('Termos de Uso da CITMail');
+  });
+
+  test('CA3 FAQ 8 termina com a frase da Política de Privacidade', async ({ page, erros }) => {
+    await page.goto('index.html');
+    await expect(page.locator('#faq .faq-item:nth-child(8) .faq-answer p')).toHaveText(FAQ_LITERAIS[7][1]);
+  });
+
+  for (const [nome, seletor] of [['rodapé', '.footer-bottom .footer-legal a:has-text("Política de Privacidade")'], ['FAQ 8', '#faq .faq-item:nth-child(8) .faq-answer a']]) {
+    test(`CA2 link da Política no ${nome} é externo, abre em nova aba e tem o ícone external-link`, async ({ page, erros }) => {
+      await page.goto('index.html');
+      const link = page.locator(seletor);
+      await expect(link).toHaveCount(1);
+      await expect(link).toHaveAttribute('href', POLITICA);
+      await expect(link).toHaveAttribute('target', '_blank');
+      await expect(link).toHaveAttribute('rel', /noopener/);
+      await expect(link).toHaveAttribute('rel', /noreferrer/);
+      await expect(link.locator('.sr-only')).toHaveText(' (abre em nova aba)');
+      const icone = link.locator('svg.icon use[href$="#external-link"]');
+      await expect(icone).toHaveCount(1);
+      await expect(link.locator('svg.icon')).toHaveAttribute('aria-hidden', 'true');
+    });
+  }
+
+  test('CA2 privacidade.html não existe e a landing não requisita o domínio da Política', async ({ page, erros }) => {
+    expect(existsSync(new URL('../privacidade.html', import.meta.url))).toBe(false);
+    const externas = [];
+    page.on('request', req => { if (req.url().includes('privacidade.cittecnologia')) externas.push(req.url()); });
+    await page.goto('index.html');
+    await page.locator('#faq .faq-item:nth-child(8) .faq-question').click();
+    expect(externas).toEqual([]);
+  });
+
+  test('CA5 rodapé da landing a 320 px sem transbordo com a nav de documentos legais', async ({ page, erros }, testInfo) => {
+    test.skip(testInfo.project.name !== 'mobile', 'CA5 só no perfil mobile');
+    await page.setViewportSize({ width: 320, height: 800 });
+    await page.goto('index.html');
+    const m = await page.evaluate(() => {
+      const fb = /** @type {HTMLElement} */ (document.querySelector('.footer-bottom'));
+      const fl = /** @type {HTMLElement} */ (document.querySelector('.footer-bottom .footer-legal')).getBoundingClientRect();
+      return { excesso: fb.scrollWidth - fb.clientWidth, esq: fl.x, dir: fl.x + fl.width, largura: window.innerWidth };
+    });
+    expect(m.excesso, '.footer-bottom transborda').toBeLessThanOrEqual(0);
+    expect(m.esq).toBeGreaterThanOrEqual(0);
+    expect(m.dir).toBeLessThanOrEqual(m.largura);
+  });
 });

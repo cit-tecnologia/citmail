@@ -1,11 +1,36 @@
-// Processo do worker da fila (ADR 0006; CIT-56): `npm run worker`. Não usa banco nem
-// CORS; o token do Telegram só existe aqui (menor privilégio).
+// Processo do worker da fila (ADR 0006; CIT-56): `npm run worker`. Roda os jobs, os
+// consumidores de eventos e o publicador do outbox (CIT-166), que lê o banco, e, com
+// `WEBHOOK_ASAAS_HABILITADO`, o enfileirador e o handler do webhook do Asaas (CIT-64), e
+// o enfileirador e o handler do e-mail transacional (CIT-65) e o laço das tarefas de
+// domínio (CIT-77), em todos os ambientes; com `PAINEL_HABILITADO`, o consumidor do primeiro
+// acesso e o job do "esqueci a senha" (CIT-71), o consumidor do e-mail do link (CIT-72) e o
+// do alerta de cancelamento (CIT-88); com o adaptador do Asaas, a varredura de reconciliação das
+// alterações de assinatura pendentes (CIT-83); com `PAINEL_HABILITADO`, a varredura da data dos
+// cancelamentos registrados sem data (CIT-289: cálculo só com o adaptador, alerta sempre); com
+// `EXPIRACAO_HABILITADA` e o adaptador, a expiração do pedido não pago (CIT-291).
+// Sem CORS; o token do Telegram só existe aqui (menor privilégio).
 import { carregarConfigWorker } from './config.js'
 import { criarLogger } from './log.js'
-import { criarConexaoWorker } from './fila/conexao.js'
+import { criarPool } from './banco.js'
+import { criarConexaoProdutor, criarConexaoWorker } from './fila/conexao.js'
 import { criarFilas } from './fila/filas.js'
-import { criarWorkers } from './fila/worker.js'
+import { criarWorkers, handlersPadrao } from './fila/worker.js'
 import { criarEnvioTelegram } from './alertas/telegram.js'
+import { consumidoresDoAmbiente, criarHandlersDeConsumidores } from './eventos/consumidores.js'
+import { iniciarPublicador } from './eventos/publicador.js'
+import { criarClienteAsaas } from './asaas/cliente.js'
+import { criarHandlerWebhook, iniciarEnfileiradorWebhook, JOB_WEBHOOK } from './asaas/webhook-processamento.js'
+import { criarHandlerEmail, JOB_EMAIL } from './email/servico.js'
+import { iniciarEnfileiradorEmail } from './email/enfileirador.js'
+import { modelosDoAmbiente } from './email/modelos/index.js'
+import { criarTransporte } from './email/transporte.js'
+import { iniciarTarefasDominio } from './dominios/laco.js'
+import { criarHandlersSenha } from './senhas/job-esqueci.js'
+import { criarTrava } from './painel/trava.js'
+import { iniciarReconciliacaoAssinaturas } from './assinaturas/reconciliacao.js'
+import { iniciarCalculoDatasCancelamento } from './painel/data-cancelamento.js'
+import { iniciarEfetivacaoCancelamentos } from './painel/efetivacao-cancelamento.js'
+import { iniciarExpiracaoPedidos } from './pedidos/expiracao.js'
 
 let config
 try {
@@ -16,27 +41,145 @@ try {
 }
 
 const log = criarLogger({ level: config.logLevel })
-const conexao = criarConexaoWorker(config.redisUrl)
-const filas = criarFilas({
-  conexao,
+const pool = criarPool(config.databaseUrl, log)
+const opcoesFilas = {
   prefixo: config.filaPrefixo,
   tentativas: config.filaTentativas,
   backoffMs: config.filaBackoffMs,
   log
-})
+}
+const conexao = criarConexaoWorker(config.redisUrl)
+const filas = criarFilas({ conexao, ...opcoesFilas })
+
+// O publicador usa conexão de produtor (falha rápida com o Redis fora) e filas
+// próprias: o `addBulk` não fica preso esperando a reconexão dos workers.
+const conexaoProdutor = criarConexaoProdutor(config.redisUrl)
+const filasPublicador = criarFilas({ conexao: conexaoProdutor, ...opcoesFilas })
+
+// O publicador e os handlers usam o mesmo registro: consumidor sem handler iria a `failed`.
+// O alerta do cancelamento (CIT-88) enfileira pelas filas do publicador (falha rápida).
+const consumidores = consumidoresDoAmbiente({ painelHabilitado: config.painelHabilitado, filas: filasPublicador })
+const handlersConsumidores = criarHandlersDeConsumidores({ pool, consumidores })
+// "Esqueci a senha" (CIT-71): alerta da última tentativa pelas filas do publicador (falha rápida).
+const handlersSenha = criarHandlersSenha({ pool, filas: filasPublicador, painelHabilitado: config.painelHabilitado })
+// Webhook do Asaas (ADR 0015): registrado também em produção; os alertas do handler vão
+// pelas filas do publicador (falha rápida, prazo de 2 s). Sem chave (só fora de produção),
+// o handler lança e o bruto fica para reenvio.
+// O adaptador também serve a reconciliação das alterações de assinatura (CIT-83).
+const asaas = config.asaasApiKey
+  ? criarClienteAsaas({ baseUrl: config.asaasBaseUrl, apiKey: config.asaasApiKey, timeoutMs: config.asaasTimeoutMs })
+  : undefined
+const handlersWebhook = {}
+if (config.webhookAsaasHabilitado) {
+  if (!asaas) log.warn('webhook do asaas sem ASAAS_API_KEY: os jobs vão falhar até a configuração')
+  handlersWebhook[JOB_WEBHOOK] = criarHandlerWebhook({ pool, asaas, filas: filasPublicador, log })
+}
+// E-mail transacional (ADR 0010): `teste_exemplo` só fora de produção. Desligado (padrão
+// até haver credencial, #57), o job grava `nao_enviado`; em produção, a partida avisa.
+const transporteEmail = criarTransporte(config)
+if (config.nodeEnv === 'production' && !transporteEmail.ligado) log.warn('e-mail desligado em produção')
+const handlersEmail = {
+  [JOB_EMAIL]: criarHandlerEmail({
+    pool,
+    modelos: modelosDoAmbiente(config.nodeEnv),
+    transporte: transporteEmail,
+    remetente: config.emailRemetente,
+    responderPara: config.emailResponderPara,
+    // Base do link de senha (CIT-72): só com `PAINEL_HABILITADO`; sem ela, `SEM_URL_PAINEL`.
+    painelUrlBase: config.painelUrlBase,
+    log
+  })
+}
 const workers = criarWorkers({
   conexao,
   filas,
   prefixo: config.filaPrefixo,
   log,
   nodeEnv: config.nodeEnv,
+  handlers: config.nodeEnv === 'production'
+    ? { ...handlersConsumidores, ...handlersWebhook, ...handlersEmail, ...handlersSenha }
+    : { ...handlersPadrao, ...handlersConsumidores, ...handlersWebhook, ...handlersEmail, ...handlersSenha },
   enviarAlerta: criarEnvioTelegram({ token: config.telegramBotToken, chatId: config.telegramChatId, log })
 })
 log.info({ prefixo: config.filaPrefixo }, 'worker iniciado')
 
-// `workers.close()` espera o job ativo terminar e os alertas em curso serem enfileirados
-// antes de fechar as filas e a conexão. Um segundo sinal durante o encerramento é
-// ignorado (a unidade systemd mata o processo após `TimeoutStopSec`).
+const publicador = iniciarPublicador({
+  pool,
+  filas: filasPublicador,
+  consumidores,
+  log,
+  intervaloMs: config.outboxIntervaloMs
+})
+const enfileiradorWebhook = config.webhookAsaasHabilitado
+  ? iniciarEnfileiradorWebhook({ pool, filas: filasPublicador, log, intervaloMs: config.outboxIntervaloMs })
+  : null
+const enfileiradorEmail = iniciarEnfileiradorEmail({
+  pool,
+  filas: filasPublicador,
+  log,
+  intervaloMs: config.outboxIntervaloMs,
+  paradoHoras: config.emailParadoHoras
+})
+const tarefasDominio = iniciarTarefasDominio({
+  pool,
+  filas: filasPublicador,
+  log,
+  intervaloMs: config.dominioTarefasIntervaloMs
+})
+// Reconciliação das alterações de assinatura (CIT-83): trava `cancelamento` do cliente na conexão
+// de produtor (mesmo prefixo da API), alertas pelas filas do publicador.
+const reconciliacaoAssinaturas = asaas
+  ? iniciarReconciliacaoAssinaturas({
+    pool,
+    asaas,
+    trava: criarTrava({ redis: conexaoProdutor, prefixo: config.filaPrefixo }),
+    filas: filasPublicador,
+    log
+  })
+  : null
+if (!reconciliacaoAssinaturas) log.warn('reconciliação de assinaturas sem adaptador do asaas: desligada')
+// Data dos cancelamentos registrados sem data (CIT-289): mesma trava `cancelamento` do POST; sem
+// adaptador, só o alerta da equipe (código `sem_adaptador`).
+const datasCancelamento = config.painelHabilitado
+  ? iniciarCalculoDatasCancelamento({
+    pool,
+    asaas: asaas ?? null,
+    trava: criarTrava({ redis: conexaoProdutor, prefixo: config.filaPrefixo }),
+    filas: filasPublicador,
+    log
+  })
+  : null
+if (datasCancelamento && !asaas) log.warn('data do cancelamento sem adaptador do asaas: só o alerta')
+// Efetivação dos cancelamentos na data de encerramento (CIT-290): mesma trava `cancelamento`; sem
+// adaptador, só o alerta da equipe (código `sem_adaptador`).
+const efetivacaoCancelamentos = config.painelHabilitado
+  ? iniciarEfetivacaoCancelamentos({
+    pool,
+    asaas: asaas ?? null,
+    trava: criarTrava({ redis: conexaoProdutor, prefixo: config.filaPrefixo }),
+    filas: filasPublicador,
+    log
+  })
+  : null
+if (efetivacaoCancelamentos && !asaas) log.warn('efetivação do cancelamento sem adaptador do asaas: só o alerta')
+// Expiração do pedido não pago (CIT-291): com `EXPIRACAO_HABILITADA` e o adaptador do Asaas (sem ele, não
+// inicia e avisa), independente de `PAINEL_HABILITADO`; trava `expiracao` por pedido.
+const expiracaoPedidos = iniciarExpiracaoPedidos({
+  pool,
+  asaas: asaas ?? null,
+  habilitada: config.expiracaoHabilitada,
+  trava: criarTrava({ redis: conexaoProdutor, prefixo: config.filaPrefixo }),
+  filas: filasPublicador,
+  log,
+  timeoutMs: config.asaasTimeoutMs
+})
+
+// Ordem: o publicador, os enfileiradores (webhook e e-mail), o laço das tarefas de domínio, a
+// reconciliação de assinaturas, as varreduras da data e da efetivação do cancelamento e a da expiração
+// do pedido param de criar jobs; `workers.close()` espera o job ativo terminar
+// e os alertas em curso serem enfileirados; depois filas, pool e conexões. Um segundo
+// sinal durante o encerramento é ignorado (a unidade systemd mata o processo após
+// `TimeoutStopSec`).
 let encerrando = false
 for (const sinal of ['SIGTERM', 'SIGINT']) {
   process.on(sinal, async () => {
@@ -45,8 +188,22 @@ for (const sinal of ['SIGTERM', 'SIGINT']) {
     log.info({ sinal }, 'encerrando')
     let codigo = 0
     try {
+      await publicador.close()
+      await enfileiradorWebhook?.close()
+      await enfileiradorEmail.close()
+      await tarefasDominio.close()
+      await reconciliacaoAssinaturas?.close()
+      await datasCancelamento?.close()
+      await efetivacaoCancelamentos?.close()
+      await expiracaoPedidos?.close()
       await workers.close()
       await filas.close()
+      // Com o Redis fora, o `close()` das filas do produtor pode falhar: a conexão
+      // é derrubada de qualquer jeito.
+      await filasPublicador.close().catch((erro) => log.warn({ erro: erro?.name }, 'falha ao fechar filas do publicador'))
+      transporteEmail.close()
+      conexaoProdutor.disconnect()
+      await pool.end()
       await conexao.quit()
     } catch (erro) {
       codigo = 1

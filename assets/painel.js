@@ -1,13 +1,43 @@
+/* ── SESSÃO (ADR 0008; CIT-70) ── */
+// Origem da página → origem da API. Cópia de assets/checkout.js (paridade por teste): as cópias mudam juntas, e com o
+// connect-src da CSP (#57). Fora do mapa (homologação, 127.0.0.1) o painel volta ao login sem pintar nada.
+const ORIGENS_API = Object.freeze({ 'http://localhost:4200': 'http://localhost:4200' });
+const SESSAO_TIMEOUT_MS = 15000;
+const MSG_RESUMO_FALHA = 'Não foi possível carregar o resumo agora.';
+
+// 429 { erro: 'muitas_tentativas', esperaSegundos } (CIT-78; resumo na CIT-73): minutos arredondados para cima; corpo
+// fora do formato, "alguns minutos". Cópia de assets/login.js e assets/definir-senha.js: as três mudam juntas.
+function mensagemLimite(espera) {
+  if (!Number.isInteger(espera) || espera < 1 || espera > 3600) return 'Muitas tentativas. Tente de novo em alguns minutos.';
+  const minutos = Math.max(1, Math.ceil(espera / 60));
+  return `Muitas tentativas. Tente de novo em ${minutos} ${minutos === 1 ? 'minuto' : 'minutos'}.`;
+}
+
+function origemApi() {
+  return Object.prototype.hasOwnProperty.call(ORIGENS_API, location.origin) ? ORIGENS_API[location.origin] : null;
+}
+
+// Regra da URL de fatura do Asaas. Cópia de api/src/pedidos/fatura.js, assets/checkout.js e assets/pedido.js (paridade
+// por teste, api/test/fatura-paridade.test.js): as quatro mudam juntas.
+const HOSTS_FATURA = Object.freeze(['www.asaas.com', 'sandbox.asaas.com']);
+
+function urlFaturaSegura(url) {
+  if (typeof url !== 'string') return null;
+  let u;
+  try { u = new URL(url); } catch { return null; }
+  if (u.protocol !== 'https:' || !HOSTS_FATURA.includes(u.hostname) || u.port !== '' || u.username !== '' || u.password !== '') return null;
+  return u.href;
+}
+
+const origem = origemApi();
+if (!origem) location.replace('login.html');
+
 /* ── NAVIGATION ── */
 const SECTION_TITLES = {
   dashboard: 'Dashboard',
-  email: 'E-mail',
   financeiro: 'Financeiro',
-  produtos: 'Meus Produtos',
-  marketplace: 'Marketplace',
-  dns: 'DNS',
-  configuracoes: 'Configurações',
-  suporte: 'Suporte',
+  dados: 'Dados cadastrais',
+  cancelamento: 'Cancelamento',
 };
 
 function navigate(id) {
@@ -18,6 +48,9 @@ function navigate(id) {
   const navItem = document.querySelector(`.nav-item[data-section="${id}"]`);
   if (navItem) navItem.classList.add('active');
   document.getElementById('topbarTitle').textContent = SECTION_TITLES[id] || id;
+  if (id === 'financeiro' && !faturasCarregadas) carregarFaturas();
+  if (id === 'dados') abrirDados();
+  if (id === 'cancelamento') abrirCancelamento();
   closeSidebar();
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
@@ -31,40 +64,9 @@ function closeSidebar() {
   document.getElementById('sidebar').classList.remove('open');
   document.getElementById('sidebarBackdrop').classList.remove('open');
 }
-
-/* ── TABS ── */
-function switchTab(btn, panelId) {
-  const section = btn.closest('.section');
-  section.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
-  section.querySelectorAll('.tab-panel').forEach(p => p.classList.remove('active'));
-  btn.classList.add('active');
-  document.getElementById(panelId).classList.add('active');
-}
-
-/* ── MODALS ── */
-function openModal(id) {
-  document.getElementById(id).classList.add('open');
-  document.body.style.overflow = 'hidden';
-}
-function closeModal(id) {
-  document.getElementById(id).classList.remove('open');
-  document.body.style.overflow = '';
-}
-document.querySelectorAll('.modal-overlay').forEach(overlay => {
-  overlay.addEventListener('click', e => {
-    if (e.target === overlay) closeModal(overlay.id);
-  });
-});
 document.addEventListener('keydown', e => {
-  if (e.key !== 'Escape') return;
-  document.querySelectorAll('.modal-overlay.open').forEach(overlay => closeModal(overlay.id));
-  closeSidebar();
+  if (e.key === 'Escape') closeSidebar();
 });
-
-/* ── SELEÇÃO DE PLANO (modal servidor) ── */
-function selectPlanOpt(label) {
-  label.parentElement.querySelectorAll('.plan-opt').forEach(o => o.classList.toggle('selected', o === label));
-}
 
 /* ── ESCAPE de texto em HTML montado por innerHTML ── */
 function esc(v) {
@@ -86,311 +88,902 @@ function showToast(msg, type = 'info') {
   }, 3800);
 }
 
-/* ── DEMO: personalize sidebar with URL name param ── */
-(function init() {
-  const params = new URLSearchParams(window.location.search);
-  const name = params.get('nome') || 'João da Silva';
-  const initials = name.split(' ').map(w => w[0]).slice(0,2).join('').toUpperCase();
-  document.getElementById('sidebarName').textContent = name;
-  document.getElementById('sidebarInitials').textContent = initials;
-  document.getElementById('topbarAvatar').textContent = initials;
-})();
+/* ── USUÁRIO DA SESSÃO (só por textContent) ── */
+function preencherUsuario(email) {
+  const inicial = (Array.from(email)[0] || '').toUpperCase();
+  document.getElementById('painelEmail').textContent = email;
+  document.getElementById('sidebarName').textContent = email;
+  document.getElementById('sidebarInitials').textContent = inicial;
+  document.getElementById('topbarAvatar').textContent = inicial;
+}
 
-/* ── DNS MANAGEMENT ── */
-const dnsData = {
-  'empresa.com.br': {
-    status: 'active',
-    lastCheck: '5 minutos atrás',
-    records: [
-      { id:1,  type:'A',     host:'@',            value:'177.126.48.201',                                          ttl:'300',  priority:null },
-      { id:2,  type:'MX',    host:'@',            value:'mail.citmail.com.br',                                     ttl:'3600', priority:'10' },
-      { id:3,  type:'MX',    host:'@',            value:'mail2.citmail.com.br',                                    ttl:'3600', priority:'20' },
-      { id:4,  type:'TXT',   host:'@',            value:'v=spf1 include:citmail.com.br ~all',                      ttl:'3600', priority:null },
-      { id:5,  type:'TXT',   host:'_dmarc',       value:'v=DMARC1; p=quarantine; rua=mailto:dmarc@citmail.com.br',ttl:'3600', priority:null },
-      { id:6,  type:'TXT',   host:'_domainkey',   value:'v=DKIM1; k=rsa; p=MIGfMA0GCSqGSIb3DQEBAQUAA4G…',        ttl:'3600', priority:null },
-      { id:7,  type:'CNAME', host:'webmail',      value:'webmail.citmail.com.br',                                  ttl:'3600', priority:null },
-      { id:8,  type:'CNAME', host:'autodiscover', value:'autodiscover.citmail.com.br',                             ttl:'3600', priority:null },
-    ]
-  },
-  'empresa.com': {
-    status: 'propagating',
-    lastCheck: '10 minutos atrás',
-    records: [
-      { id:9,  type:'A',     host:'@',   value:'177.126.48.201',                     ttl:'300',  priority:null },
-      { id:10, type:'MX',    host:'@',   value:'mail.citmail.com.br',                ttl:'3600', priority:'10' },
-      { id:11, type:'TXT',   host:'@',   value:'v=spf1 include:citmail.com.br ~all', ttl:'3600', priority:null },
-      { id:12, type:'CNAME', host:'www', value:'empresa.com.br',                     ttl:'3600', priority:null },
-    ]
+// Esconde o painel e apaga o e-mail, o resumo e as faturas: estado de antes de GET /sessao responder 200. As gerações
+// sobem para a resposta de uma consulta ainda pendente ser descartada (corrida e bfcache).
+function ocultarPainel() {
+  document.body.classList.add('sessao-pendente');
+  preencherUsuario('');
+  geracaoResumo++;
+  consultandoResumo = false;
+  document.getElementById('btnResumoTentar').disabled = false;
+  limparResumo();
+  document.getElementById('resumoErro').hidden = true;
+  geracaoFaturas++;
+  consultandoFaturas = false;
+  faturasCarregadas = false;
+  document.getElementById('faturasTentar').disabled = false;
+  limparFaturas();
+  document.getElementById('faturasIndisponivel').hidden = true;
+  geracaoDados++;
+  consultandoDados = false;
+  enviandoDados = false;
+  dadosCarregados = false;
+  document.getElementById('dadosTentar').disabled = false;
+  document.getElementById('dadosSalvar').disabled = false;
+  ['dadosCarregando', 'dadosIndisponivel', 'dadosAviso'].forEach(id => { document.getElementById(id).hidden = true; });
+  // Formulário sujo fica (a volta do bfcache não o sobrescreve); limpo, é apagado como o resto.
+  if (!dadosSujo()) limparDados();
+  geracaoCancelamento++;
+  consultandoCancelamento = false;
+  enviandoCancelamento = false;
+  cancelamentoCarregado = false;
+  document.getElementById('cancelamento-tentar').disabled = false;
+  document.getElementById('cancelamento-confirmar').disabled = false;
+  ['cancelamento-carregando', 'cancelamento-indisponivel', 'cancelamento-aviso'].forEach(id => { document.getElementById(id).hidden = true; });
+  limparCancelamentoAberto();
+  // Mesma regra dos dados: formulário preenchido fica (a volta do bfcache não o apaga); vazio, a seção é apagada.
+  if (!cancelamentoSujo()) limparCancelamento();
+}
+
+// setTimeout + abort (e não AbortSignal.timeout) para o page.clock dos testes controlar o prazo.
+async function chamarApi(caminho, opcoes) {
+  const controlador = new AbortController();
+  const prazo = setTimeout(() => controlador.abort(), SESSAO_TIMEOUT_MS);
+  let status = 0;
+  let dados = null;
+  try {
+    const r = await fetch(`${origem}${caminho}`, { ...opcoes, credentials: 'include', cache: 'no-store', signal: controlador.signal });
+    status = r.status;
+    // O corpo só é lido no 200 e no 201, no 400 e no 409 (código do erro) e no 429 (espera do limite).
+    dados = [200, 201, 400, 409, 429].includes(status) ? await r.json().catch(() => null) : null;
+  } catch {
+    status = 0;
+  } finally {
+    clearTimeout(prazo);
   }
-};
-let activeDnsDomain = 'empresa.com.br';
-let dnsActiveTypeFilter = 'Todos';
-let dnsNextId = 30;
-
-function dnsInit() {
-  const tabsEl = document.getElementById('dnsDomainTabs');
-  tabsEl.innerHTML = Object.keys(dnsData).map(d => {
-    const s = dnsData[d].status;
-    const dotClass = s === 'active' ? 'active' : s === 'propagating' ? 'propagating' : 'error';
-    const label = s === 'active' ? 'Ativo' : s === 'propagating' ? 'Propagando' : 'Erro';
-    return `<button class="domain-tab ${d === activeDnsDomain ? 'active' : ''}" data-dns-dominio="${esc(d)}">
-      <span class="domain-status-dot ${dotClass}"></span>
-      <span>${esc(d)}</span>
-      <span class="domain-tab-status">${label}</span>
-    </button>`;
-  }).join('');
-  dnsRenderTypeFilters();
-  dnsUpdatePropCard();
-  dnsRender();
+  return { status, dados };
 }
 
-function dnsSwitchDomain(domain) {
-  activeDnsDomain = domain;
-  dnsActiveTypeFilter = 'Todos';
-  dnsInit();
-}
-
-function dnsUpdatePropCard() {
-  const d = dnsData[activeDnsDomain];
-  const iconEl  = document.getElementById('dnsPropIcon');
-  const titleEl = document.getElementById('dnsPropTitle');
-  const subEl   = document.getElementById('dnsPropSub');
-  if (d.status === 'active') {
-    iconEl.className = 'stat-icon green';
-    iconEl.innerHTML = '<svg class="icon" aria-hidden="true"><use href="assets/icons.svg#circle-check"></use></svg>';
-    titleEl.textContent = 'DNS Ativo e Propagado';
-    subEl.textContent   = `Todos os registros estão respondendo corretamente. Última verificação: ${d.lastCheck}.`;
-  } else if (d.status === 'propagating') {
-    iconEl.className = 'stat-icon yellow';
-    iconEl.innerHTML = '<svg class="icon" aria-hidden="true"><use href="assets/icons.svg#clock"></use></svg>';
-    titleEl.textContent = 'Propagação em andamento';
-    subEl.textContent   = `Alterações recentes ainda podem estar propagando (até 48h). Última verificação: ${d.lastCheck}.`;
-  } else {
-    iconEl.className = 'stat-icon red';
-    iconEl.innerHTML = '<svg class="icon" aria-hidden="true"><use href="assets/icons.svg#circle-alert"></use></svg>';
-    titleEl.textContent = 'Problema detectado';
-    subEl.textContent   = `Um ou mais registros não estão respondendo. Última verificação: ${d.lastCheck}.`;
-  }
-}
-
-function dnsRenderTypeFilters() {
-  const records = dnsData[activeDnsDomain].records;
-  const types = ['Todos', ...new Set(records.map(r => r.type))];
-  document.getElementById('dnsTypeFilters').innerHTML = types.map(t =>
-    `<button class="dns-filter-chip ${t === dnsActiveTypeFilter ? 'active' : ''}" data-dns-tipo="${esc(t)}">${esc(t)}</button>`
-  ).join('');
-}
-
-function dnsSetFilter(type) {
-  dnsActiveTypeFilter = type;
-  dnsRenderTypeFilters();
-  dnsRender();
-}
-
-function dnsRender() {
-  const search  = (document.getElementById('dnsSearch')?.value || '').toLowerCase();
-  const records = dnsData[activeDnsDomain].records;
-  document.getElementById('dnsActiveDomainLabel').textContent = activeDnsDomain;
-  const filtered = records.filter(r => {
-    const matchType   = dnsActiveTypeFilter === 'Todos' || r.type === dnsActiveTypeFilter;
-    const matchSearch = !search || r.host.toLowerCase().includes(search) || r.value.toLowerCase().includes(search) || r.type.toLowerCase().includes(search);
-    return matchType && matchSearch;
-  });
-  document.getElementById('dnsRecordCount').textContent = `${filtered.length} de ${records.length} registro${records.length !== 1 ? 's' : ''}`;
-  const body  = document.getElementById('dnsTableBody');
-  const empty = document.getElementById('dnsEmpty');
-  if (!filtered.length) {
-    body.innerHTML = '';
-    empty.style.display = 'block';
+// GET /api/painel/sessao: 200 mostra o painel; 401 volta ao login; demais respostas e rede, tela de erro.
+let consultandoSessao = false;
+async function carregarSessao() {
+  if (consultandoSessao) return;
+  consultandoSessao = true;
+  ocultarPainel();
+  document.getElementById('painelErro').classList.add('is-hidden');
+  const { status, dados } = await chamarApi('/api/painel/sessao', { method: 'GET' });
+  consultandoSessao = false;
+  if (status === 200 && dados && typeof dados.email === 'string' && dados.email !== '') {
+    preencherUsuario(dados.email);
+    document.body.classList.remove('sessao-pendente');
+    carregarResumo();
+    // bfcache: a seção Financeiro aberta na volta recarrega as faturas apagadas no pagehide.
+    if (document.getElementById('sec-financeiro').classList.contains('active') && !faturasCarregadas) carregarFaturas();
+    if (document.getElementById('sec-dados').classList.contains('active')) abrirDados();
+    if (document.getElementById('sec-cancelamento').classList.contains('active')) abrirCancelamento();
     return;
   }
-  empty.style.display = 'none';
-  body.innerHTML = filtered.map(r => {
-    const ttlLabel = r.ttl === '300' ? '5min' : r.ttl === '1800' ? '30min' : r.ttl === '3600' ? '1h' : r.ttl === '21600' ? '6h' : r.ttl === '86400' ? '24h' : r.ttl;
-    return `<div class="dns-table-row">
-      <span class="rt rt-${esc(r.type)}">${esc(r.type)}</span>
-      <span class="dns-host" title="${esc(r.host)}">${esc(r.host)}</span>
-      <span class="dns-val" title="${esc(r.value)}">${esc(r.value)}</span>
-      <span class="dns-ttl">${esc(ttlLabel)}</span>
-      <span class="dns-prio">${esc(r.priority || '—')}</span>
-      <div class="dns-actions">
-        <button class="dns-btn dns-btn-edit" aria-label="Editar" data-tip="Editar" data-dns-acao="editar" data-dns-id="${r.id}"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#pencil"></use></svg></button>
-        <button class="dns-btn dns-btn-del" aria-label="Excluir" data-tip="Excluir" data-dns-acao="excluir" data-dns-id="${r.id}"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#trash-2"></use></svg></button>
-      </div>
-    </div>`;
-  }).join('');
-}
-
-function dnsOpenAddRecord() {
-  document.getElementById('modalDnsTitle').innerHTML = '<svg class="icon mr-8" aria-hidden="true"><use href="assets/icons.svg#plus"></use></svg>Adicionar Registro';
-  document.getElementById('dnsRType').value  = 'A';
-  document.getElementById('dnsRHost').value  = '';
-  document.getElementById('dnsRValue').value = '';
-  document.getElementById('dnsRTtl').value   = '3600';
-  document.getElementById('dnsRPrio').value  = '10';
-  document.getElementById('dnsREditId').value = '';
-  dnsTogglePriority();
-  openModal('modalDnsRecord');
-}
-
-function dnsOpenEditRecord(id) {
-  const records = dnsData[activeDnsDomain].records;
-  const r = records.find(x => x.id === id);
-  if (!r) return;
-  document.getElementById('modalDnsTitle').innerHTML = '<svg class="icon mr-8" aria-hidden="true"><use href="assets/icons.svg#pencil"></use></svg>Editar Registro';
-  document.getElementById('dnsRType').value  = r.type;
-  document.getElementById('dnsRHost').value  = r.host;
-  document.getElementById('dnsRValue').value = r.value;
-  document.getElementById('dnsRTtl').value   = r.ttl;
-  document.getElementById('dnsRPrio').value  = r.priority || '10';
-  document.getElementById('dnsREditId').value = id;
-  dnsTogglePriority();
-  openModal('modalDnsRecord');
-}
-
-function dnsTogglePriority() {
-  const type = document.getElementById('dnsRType').value;
-  const show = type === 'MX' || type === 'SRV';
-  document.getElementById('dnsRPrioField').style.display = show ? 'block' : 'none';
-  const hints = { A:'Ex: 177.126.48.201', AAAA:'Ex: 2001:db8::1', CNAME:'Ex: destino.exemplo.com.br', MX:'Ex: mail.citmail.com.br', TXT:'Ex: v=spf1 include:... ~all', NS:'Ex: ns1.citmail.com.br', SRV:'Ex: 10 20 443 srv.exemplo.com', CAA:'Ex: 0 issue "letsencrypt.org"' };
-  document.getElementById('dnsRValueHint').textContent = hints[type] || '';
-}
-
-function dnsSaveRecord() {
-  const type  = document.getElementById('dnsRType').value.trim();
-  const host  = document.getElementById('dnsRHost').value.trim();
-  const value = document.getElementById('dnsRValue').value.trim();
-  const ttl   = document.getElementById('dnsRTtl').value;
-  const prio  = document.getElementById('dnsRPrio').value;
-  const editId = parseInt(document.getElementById('dnsREditId').value) || null;
-  if (!host || !value) { showToast('Preencha Host e Valor.', 'error'); return; }
-  const records = dnsData[activeDnsDomain].records;
-  const priority = (type === 'MX' || type === 'SRV') ? prio : null;
-  if (editId) {
-    const idx = records.findIndex(r => r.id === editId);
-    if (idx > -1) records[idx] = { id: editId, type, host, value, ttl, priority };
-    showToast('Registro DNS atualizado.', 'success');
-  } else {
-    records.push({ id: dnsNextId++, type, host, value, ttl, priority });
-    showToast('Registro DNS adicionado. A propagação leva até 48h.', 'success');
+  if (status === 401) {
+    location.replace('login.html');
+    return;
   }
-  closeModal('modalDnsRecord');
-  dnsRenderTypeFilters();
-  dnsRender();
+  document.getElementById('painelErro').classList.remove('is-hidden');
 }
 
-function dnsDeleteRecord(id) {
-  const records = dnsData[activeDnsDomain].records;
-  const idx = records.findIndex(r => r.id === id);
-  if (idx === -1) return;
-  const r = records[idx];
-  if (!confirm(`Excluir registro ${r.type} "${r.host}" → ${r.value}?`)) return;
-  records.splice(idx, 1);
-  dnsRenderTypeFilters();
-  dnsRender();
-  showToast('Registro excluído.', 'success');
+/* ── RESUMO DO DASHBOARD (CIT-73) ── */
+// Cópia dos rótulos de api/src/pedidos/estados.js (paridade por teste): as duas mudam juntas.
+const ROTULOS_PAINEL = Object.freeze({
+  contas: Object.freeze({ '5gb': 'Conta 5 GB', '25gb': 'Conta 25 GB', '50gb': 'Conta 50 GB' }),
+  addons: Object.freeze({
+    talk: 'Talk',
+    backup90: 'Backup 90 dias',
+    backup365: 'Backup 365 dias',
+    grupoEmail: 'Grupo de E-mail',
+  }),
+  skybox: Object.freeze({ '50gb': 'Skybox 50 GB', '100gb': 'Skybox 100 GB', '1tb': 'Skybox 1 TB' }),
+});
+const TIPOS_CONTA = ['5gb', '25gb', '50gb'];
+const EM_USO_PENDENTE = 'disponível após a ativação das caixas';
+const CONTATO_COMERCIAL = 'mailto:comercial@citmail.com.br';
+
+// Texto, classe do alerta e ação por estado; `ativa` não mostra alerta.
+const ALERTAS_ESTADO = Object.freeze({
+  em_ativacao: { classe: 'alert-blue', icone: 'info', texto: 'Estamos ativando seu serviço. As caixas aparecem aqui assim que estiverem prontas.' },
+  dominio_pendente: { classe: 'alert-blue', icone: 'info', texto: 'O pagamento do domínio ainda não foi confirmado.' },
+  suspensa: { classe: 'alert-error', icone: 'circle-alert', texto: 'Sua conta está suspensa.', acao: { texto: 'Falar com o comercial', href: CONTATO_COMERCIAL } },
+  sem_servico: { classe: 'alert-blue', icone: 'info', texto: 'Você ainda não tem um serviço ativo.', acao: { texto: 'Contratar o CITMail', href: 'checkout.html' } },
+});
+const ESTADOS_RESUMO = new Set(['ativa', ...Object.keys(ALERTAS_ESTADO)]);
+
+let geracaoResumo = 0;
+let consultandoResumo = false;
+
+const formatoReais = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
+function formatarReais(centavos) {
+  return formatoReais.format(centavos / 100).replace(/[  ]/g, ' ');
 }
 
-function dnsCheckProp() {
-  showToast('Verificando propagação DNS…', 'info');
-  const d = dnsData[activeDnsDomain];
-  d.lastCheck = 'agora mesmo';
-  setTimeout(() => {
-    d.status = 'active';
-    dnsUpdatePropCard();
-    dnsInit();
-    showToast('DNS propagado. Todos os registros estão respondendo.', 'success');
-  }, 2200);
+// AAAA-MM-DD → DD/MM/AAAA sem Date (new Date('2026-12-10') cairia em 09/12 no fuso do Brasil).
+function formatarData(iso) {
+  const m = typeof iso === 'string' ? /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso) : null;
+  return m ? `${m[3]}/${m[2]}/${m[1]}` : null;
+}
+
+function inteiroNaoNegativo(v) {
+  return Number.isInteger(v) && v >= 0;
+}
+
+function definirTexto(id, texto) {
+  const el = document.getElementById(id);
+  el.textContent = texto || '';
+  el.hidden = !texto;
+}
+
+// Esconde os cartões e o alerta e apaga o que foi pintado: a cópia do bfcache não guarda dados do cliente.
+function limparResumo() {
+  document.getElementById('resumo').hidden = true;
+  document.getElementById('alertaEstado').hidden = true;
+  document.getElementById('alertaEstadoTexto').textContent = '';
+  document.getElementById('alertaEstadoAcaoLugar').textContent = '';
+  ['resumoDominio', 'resumoExtras', 'resumoDominioVence', 'faturaValor', 'faturaVencimento', 'faturaStatus'].forEach(id => {
+    document.getElementById(id).textContent = '';
+  });
+  document.querySelectorAll('#cardContas .resumo-linha .contratadas, #cardContas .resumo-linha .em-uso').forEach(el => {
+    el.textContent = '';
+  });
+  document.getElementById('resumoAddons').textContent = '';
+}
+
+function pintarAlerta(estado, dominio) {
+  const alerta = document.getElementById('alertaEstado');
+  const cfg = ALERTAS_ESTADO[estado];
+  if (!cfg) return;
+  alerta.classList.remove('alert-blue', 'alert-error');
+  alerta.classList.add(cfg.classe);
+  document.getElementById('alertaEstadoIcone').setAttribute('href', `assets/icons.svg#${cfg.icone}`);
+  document.getElementById('alertaEstadoTexto').textContent = cfg.texto;
+  let acao = cfg.acao;
+  let nota = null;
+  if (estado === 'dominio_pendente') {
+    const url = urlFaturaSegura(dominio ? dominio.fatura_dominio_url : null);
+    if (url) acao = { texto: 'Pagar o domínio', href: url, externo: true };
+    else nota = 'A fatura do domínio foi enviada por e-mail.';
+  }
+  const lugar = document.getElementById('alertaEstadoAcaoLugar');
+  if (acao) {
+    const a = document.createElement('a');
+    a.id = 'alertaEstadoAcao';
+    a.href = acao.href;
+    a.textContent = acao.texto;
+    if (acao.externo) {
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+    }
+    lugar.appendChild(a);
+  } else if (nota) {
+    const span = document.createElement('span');
+    span.id = 'alertaEstadoAcao';
+    span.textContent = nota;
+    lugar.appendChild(span);
+  }
+  alerta.hidden = false;
+}
+
+function pintarDominio(dominio) {
+  const card = document.getElementById('cardDominio');
+  if (!dominio || typeof dominio.principal !== 'string') {
+    card.hidden = true;
+    return;
+  }
+  card.hidden = false;
+  document.getElementById('resumoDominio').textContent = dominio.principal;
+  const extras = inteiroNaoNegativo(dominio.extras) ? dominio.extras : 0;
+  definirTexto('resumoExtras', extras === 0 ? '' : extras === 1 ? '+ 1 domínio extra' : `+ ${extras} domínios extras`);
+  const vence = formatarData(dominio.vencimento);
+  definirTexto('resumoDominioVence', vence ? `Vence em ${vence}` : '');
+}
+
+function pintarContas(contas) {
+  TIPOS_CONTA.forEach(tipo => {
+    const linha = document.querySelector(`#cardContas .resumo-linha[data-tipo="${tipo}"]`);
+    const item = contas && contas[tipo] ? contas[tipo] : {};
+    linha.querySelector('.rotulo').textContent = ROTULOS_PAINEL.contas[tipo];
+    linha.querySelector('.contratadas').textContent = String(inteiroNaoNegativo(item.contratadas) ? item.contratadas : 0);
+    linha.querySelector('.em-uso').textContent = inteiroNaoNegativo(item.em_uso) ? String(item.em_uso) : EM_USO_PENDENTE;
+  });
+}
+
+function pintarAddons(addons) {
+  const lista = document.getElementById('resumoAddons');
+  lista.textContent = '';
+  (Array.isArray(addons) ? addons : []).forEach(a => {
+    if (!a || !Number.isInteger(a.quantidade) || a.quantidade < 1) return;
+    const rotulo = a.chave === 'skybox'
+      ? (Object.prototype.hasOwnProperty.call(ROTULOS_PAINEL.skybox, a.plano) ? ROTULOS_PAINEL.skybox[a.plano] : null)
+      : (Object.prototype.hasOwnProperty.call(ROTULOS_PAINEL.addons, a.chave) ? ROTULOS_PAINEL.addons[a.chave] : null);
+    if (!rotulo) return;
+    const li = document.createElement('li');
+    li.className = 'resumo-linha';
+    li.textContent = `${rotulo} × ${a.quantidade}`;
+    lista.appendChild(li);
+  });
+  lista.hidden = lista.children.length === 0;
+  document.getElementById('resumoSemAddons').hidden = lista.children.length > 0;
+}
+
+function pintarFatura(fatura) {
+  const disponivel = fatura.disponivel === true;
+  const vencimento = formatarData(fatura.vencimento);
+  const temCobranca = disponivel && inteiroNaoNegativo(fatura.valor_centavos) && vencimento !== null;
+  document.getElementById('faturaIndisponivel').hidden = disponivel;
+  document.getElementById('faturaNenhuma').hidden = !disponivel || temCobranca;
+  document.getElementById('faturaDados').hidden = !temCobranca;
+  if (!temCobranca) return;
+  document.getElementById('faturaValor').textContent = formatarReais(fatura.valor_centavos);
+  document.getElementById('faturaVencimento').textContent = vencimento;
+  const status = document.getElementById('faturaStatus');
+  const vencida = fatura.status === 'vencida';
+  status.textContent = vencida ? 'Vencida' : 'Em aberto';
+  status.classList.toggle('is-vencida', vencida);
+}
+
+function resumoValido(d) {
+  return !!d && typeof d === 'object' && ESTADOS_RESUMO.has(d.estado)
+    && !!d.contas && typeof d.contas === 'object' && Array.isArray(d.addons)
+    && !!d.fatura && typeof d.fatura === 'object';
+}
+
+function pintarResumo(d) {
+  const semServico = d.estado === 'sem_servico';
+  pintarAlerta(d.estado, d.dominio);
+  pintarDominio(semServico ? null : d.dominio);
+  pintarContas(d.contas);
+  pintarAddons(d.addons);
+  document.getElementById('cardContas').hidden = semServico;
+  document.getElementById('cardAddons').hidden = semServico;
+  pintarFatura(d.fatura);
+  document.getElementById('resumo').hidden = false;
+}
+
+// GET /api/painel/resumo, só depois do 200 da sessão: 200 pinta os cartões; 401 volta ao login; demais respostas e
+// rede, #resumoErro sem esconder o resto do painel. Resposta de geração antiga é descartada.
+async function carregarResumo() {
+  if (consultandoResumo) return;
+  consultandoResumo = true;
+  const geracao = ++geracaoResumo;
+  const btn = document.getElementById('btnResumoTentar');
+  btn.disabled = true;
+  limparResumo();
+  const { status, dados } = await chamarApi('/api/painel/resumo', { method: 'GET' });
+  if (geracao !== geracaoResumo) return;
+  consultandoResumo = false;
+  btn.disabled = false;
+  if (status === 200 && resumoValido(dados)) {
+    document.getElementById('resumoErro').hidden = true;
+    document.getElementById('resumoErroMsg').textContent = MSG_RESUMO_FALHA;
+    pintarResumo(dados);
+    return;
+  }
+  if (status === 401) {
+    ocultarPainel();
+    location.replace('login.html');
+    return;
+  }
+  document.getElementById('resumoErroMsg').textContent = status === 429 ? mensagemLimite(dados?.esperaSegundos) : MSG_RESUMO_FALHA;
+  document.getElementById('resumoErro').hidden = false;
+}
+
+/* ── FATURAS (CIT-86) ── */
+const MSG_FATURAS_FALHA = 'Não foi possível consultar as faturas agora.';
+const ROTULOS_ESTADO_FATURA = Object.freeze({
+  paga: 'Paga',
+  pendente: 'Pendente',
+  vencida: 'Vencida',
+  estornada: 'Estornada',
+  em_processamento: 'Em processamento',
+});
+const ESTADOS_PAGAVEIS = new Set(['pendente', 'vencida']);
+
+let geracaoFaturas = 0;
+let consultandoFaturas = false;
+let faturasCarregadas = false;   // uma carga por exibição do painel; "Tentar novamente" recarrega
+
+// Apaga a lista e as notas: a cópia do bfcache não guarda dados do cliente.
+function limparFaturas() {
+  document.getElementById('faturasLista').textContent = '';
+  ['faturasLista', 'faturasCabecalho', 'faturasCarregando', 'faturasVazia', 'faturasExcesso', 'faturasMaisAntigas'].forEach(id => {
+    document.getElementById(id).hidden = true;
+  });
+}
+
+function campoFatura(rotulo, campo, texto) {
+  const div = document.createElement('div');
+  div.className = 'fatura-campo';
+  const r = document.createElement('span');
+  r.className = 'fatura-rotulo';
+  r.textContent = rotulo;
+  const v = document.createElement('span');
+  v.className = 'fatura-valor';
+  v.dataset.campo = campo;
+  v.textContent = texto;
+  div.append(r, v);
+  return div;
+}
+
+function linkFatura(classe, texto, url) {
+  const a = document.createElement('a');
+  a.className = `btn fatura-acao ${classe}`;
+  a.href = url;
+  a.target = '_blank';
+  a.rel = 'noopener noreferrer';
+  a.textContent = texto;
+  return a;
+}
+
+// Item fora do formato → null (ignorado). Tudo por textContent; link só com estado pagável/pago e URL aprovada.
+function criarItemFatura(f) {
+  if (!f || typeof f !== 'object') return null;
+  const emissao = formatarData(f.emissao);
+  const vencimento = formatarData(f.vencimento);
+  if (!emissao || !vencimento || typeof f.descricao !== 'string' || f.descricao === ''
+    || !inteiroNaoNegativo(f.valor_centavos) || !Object.prototype.hasOwnProperty.call(ROTULOS_ESTADO_FATURA, f.estado)) return null;
+
+  const li = document.createElement('li');
+  li.className = 'fatura-item';
+  li.append(
+    campoFatura('Emissão', 'data', emissao),
+    campoFatura('Descrição', 'descricao', f.descricao),
+    campoFatura('Valor', 'valor', formatarReais(f.valor_centavos)),
+    campoFatura('Vencimento', 'vencimento', vencimento),
+  );
+
+  const estado = campoFatura('Estado', 'estado', ROTULOS_ESTADO_FATURA[f.estado]);
+  const status = estado.querySelector('[data-campo="estado"]');
+  status.classList.add('fatura-status', `is-${f.estado}`);
+  const pagoEm = f.estado === 'paga' ? formatarData(f.pago_em) : null;
+  if (pagoEm) {
+    const nota = document.createElement('span');
+    nota.className = 'fatura-pago-em';
+    nota.dataset.campo = 'pago-em';
+    nota.textContent = `Paga em ${pagoEm}`;
+    estado.appendChild(nota);
+  }
+  li.appendChild(estado);
+
+  const acoes = document.createElement('div');
+  acoes.className = 'fatura-acoes';
+  if (ESTADOS_PAGAVEIS.has(f.estado)) {
+    const pagar = urlFaturaSegura(f.pagar_url);
+    const boleto = urlFaturaSegura(f.boleto_url);
+    if (pagar) acoes.appendChild(linkFatura('fatura-pagar', 'Pagar', pagar));
+    if (boleto) acoes.appendChild(linkFatura('fatura-boleto', 'Boleto', boleto));
+  } else if (f.estado === 'paga') {
+    const comprovante = urlFaturaSegura(f.comprovante_url);
+    if (comprovante) acoes.appendChild(linkFatura('fatura-comprovante', 'Comprovante', comprovante));
+  }
+  li.appendChild(acoes);
+  return li;
+}
+
+function pintarFaturas(d) {
+  if (d.excesso === true) {
+    document.getElementById('faturasExcesso').hidden = false;
+    return;
+  }
+  const lista = document.getElementById('faturasLista');
+  d.faturas.forEach(f => {
+    const li = criarItemFatura(f);
+    if (li) lista.appendChild(li);
+  });
+  const vazia = lista.children.length === 0;
+  document.getElementById('faturasVazia').hidden = !vazia;
+  lista.hidden = vazia;
+  document.getElementById('faturasCabecalho').hidden = vazia;
+  document.getElementById('faturasMaisAntigas').hidden = d.ha_mais_antigas !== true;
+}
+
+// GET /api/painel/faturas, só ao abrir a seção Financeiro: 200 pinta a lista; 401 volta ao login; demais respostas e
+// rede, #faturasIndisponivel sem afetar o dashboard. Resposta de geração antiga é descartada.
+async function carregarFaturas() {
+  if (consultandoFaturas) return;
+  consultandoFaturas = true;
+  faturasCarregadas = true;
+  const geracao = ++geracaoFaturas;
+  const btn = document.getElementById('faturasTentar');
+  const erro = document.getElementById('faturasIndisponivel');
+  btn.disabled = true;
+  limparFaturas();
+  document.getElementById('faturasCarregando').hidden = !erro.hidden;
+  const { status, dados } = await chamarApi('/api/painel/faturas', { method: 'GET' });
+  if (geracao !== geracaoFaturas) return;
+  consultandoFaturas = false;
+  btn.disabled = false;
+  document.getElementById('faturasCarregando').hidden = true;
+  if (status === 200 && dados && typeof dados === 'object' && Array.isArray(dados.faturas)) {
+    erro.hidden = true;
+    document.getElementById('faturasErroMsg').textContent = MSG_FATURAS_FALHA;
+    pintarFaturas(dados);
+    return;
+  }
+  if (status === 401) {
+    ocultarPainel();
+    location.replace('login.html');
+    return;
+  }
+  document.getElementById('faturasErroMsg').textContent = status === 429 ? mensagemLimite(dados?.esperaSegundos) : MSG_FATURAS_FALHA;
+  erro.hidden = false;
+}
+
+/* ── DADOS CADASTRAIS (CIT-87) ── */
+const MSG_DADOS_FALHA = 'Não foi possível carregar seus dados agora.';
+const MSG_SALVAR_FALHA = 'Não foi possível salvar agora. Tente de novo.';
+const AVISOS_DADOS = Object.freeze({
+  cadastro_em_conferencia: 'Seu cadastro está em conferência.',
+  cadastro_anonimizado: 'Seu cadastro não pode mais ser alterado.',
+});
+// Mesmo conjunto de caracteres de api/src/painel/contato.js (letras, marcas, dígitos, espaço e .,'&/()-).
+const NOME_PERMITIDO = /^[\p{L}\p{M}\p{N} .,'&/()-]+$/u;
+// Invisíveis que passam como letra ou marca (CGJ e preenchimentos do hangul), recusados como na API.
+const NOME_INVISIVEIS = /[\u034F\u115F\u1160\u3164\uFFA0]/u;
+
+let geracaoDados = 0;
+let consultandoDados = false;
+let enviandoDados = false;
+let dadosCarregados = false;   // uma carga por exibição do painel; "Tentar novamente" recarrega
+let dadosBase = null;          // { nome, nomeCampo, telefoneCampo }: o que foi carregado (null = formulário vazio)
+
+// Cópia de maskPhone de assets/checkout.js.
+function maskPhone(v) {
+  const n = v.replace(/\D/g,'').slice(0,11);
+  if (n.length <= 10) return n.replace(/(\d{2})(\d{4})(\d{0,4})/,'($1) $2-$3');
+  return n.replace(/(\d{2})(\d{5})(\d{0,4})/,'($1) $2-$3');
+}
+
+function normalizarNome(nome) {
+  return nome.normalize('NFC').trim().replace(/\s+/g, ' ');
+}
+
+function dadosSujo() {
+  return dadosBase !== null && (document.getElementById('dadosNome').value !== dadosBase.nomeCampo
+    || document.getElementById('dadosTelefone').value !== dadosBase.telefoneCampo);
+}
+
+function erroDados(campo, mostrar) {
+  document.getElementById(`err-dados-${campo}`).hidden = !mostrar;
+  const input = document.getElementById(campo === 'nome' ? 'dadosNome' : 'dadosTelefone');
+  if (mostrar) input.setAttribute('aria-invalid', 'true');
+  else input.removeAttribute('aria-invalid');
+}
+
+// Apaga campos e leitura: a cópia do bfcache não guarda dados do cliente.
+function limparDados() {
+  dadosBase = null;
+  document.getElementById('dadosConteudo').hidden = true;
+  ['dadosNome', 'dadosTelefone'].forEach(id => { document.getElementById(id).value = ''; });
+  ['dadosEmail', 'dadosDocumento'].forEach(id => { document.getElementById(id).textContent = ''; });
+  erroDados('nome', false);
+  erroDados('telefone', false);
+}
+
+function dadosValidos(d) {
+  return !!d && typeof d === 'object' && ['nome', 'telefone', 'email', 'documento'].every(k => typeof d[k] === 'string');
+}
+
+// Tudo por value/textContent; o formulário fica limpo (igual ao carregado).
+function pintarDados(d) {
+  const nome = document.getElementById('dadosNome');
+  const telefone = document.getElementById('dadosTelefone');
+  nome.value = d.nome;
+  telefone.value = maskPhone(d.telefone);
+  dadosBase = { nome: d.nome, nomeCampo: nome.value, telefoneCampo: telefone.value };
+  document.getElementById('dadosEmail').textContent = d.email;
+  document.getElementById('dadosDocumentoRotulo').textContent = d.tipo_pessoa === 'juridica' ? 'CNPJ' : 'CPF';
+  document.getElementById('dadosDocumento').textContent = d.documento;
+  erroDados('nome', false);
+  erroDados('telefone', false);
+  document.getElementById('dadosConteudo').hidden = false;
+}
+
+// Ao abrir a seção: carrega uma vez por exibição; formulário sujo (volta do bfcache) fica como está.
+function abrirDados() {
+  if (dadosCarregados) return;
+  if (dadosSujo()) {
+    dadosCarregados = true;
+    return;
+  }
+  carregarDados();
+}
+
+// GET /api/painel/dados: 200 pinta o formulário; 401 volta ao login; demais respostas e rede, #dadosIndisponivel.
+// Resposta de geração antiga é descartada.
+async function carregarDados() {
+  if (consultandoDados) return;
+  consultandoDados = true;
+  dadosCarregados = true;
+  const geracao = ++geracaoDados;
+  const btn = document.getElementById('dadosTentar');
+  const erro = document.getElementById('dadosIndisponivel');
+  btn.disabled = true;
+  limparDados();
+  document.getElementById('dadosAviso').hidden = true;
+  document.getElementById('dadosCarregando').hidden = !erro.hidden;
+  const { status, dados } = await chamarApi('/api/painel/dados', { method: 'GET' });
+  if (geracao !== geracaoDados) return;
+  consultandoDados = false;
+  btn.disabled = false;
+  document.getElementById('dadosCarregando').hidden = true;
+  if (status === 200 && dadosValidos(dados)) {
+    erro.hidden = true;
+    document.getElementById('dadosErroMsg').textContent = MSG_DADOS_FALHA;
+    pintarDados(dados);
+    return;
+  }
+  if (status === 401) {
+    ocultarPainel();
+    location.replace('login.html');
+    return;
+  }
+  document.getElementById('dadosErroMsg').textContent = status === 429 ? mensagemLimite(dados?.esperaSegundos) : MSG_DADOS_FALHA;
+  erro.hidden = false;
+}
+
+// POST /api/painel/dados com { nome, telefone }. Validação local igual à da API: telefone sempre com 10 ou 11
+// dígitos; nome com 2 a 100 caracteres, 2 palavras com letra, caracteres permitidos e sem invisíveis só quando muda.
+async function salvarDados() {
+  if (enviandoDados || dadosBase === null) return;
+  const nome = normalizarNome(document.getElementById('dadosNome').value);
+  const telefone = document.getElementById('dadosTelefone').value.replace(/\D/g, '');
+  // O gravado pode não estar em NFC: compara normalizado, como a API.
+  const nomeMudou = nome !== normalizarNome(dadosBase.nome);
+  const nomeOk = !nomeMudou || ([...nome].length >= 2 && [...nome].length <= 100
+    && nome.split(' ').filter(p => /\p{L}/u.test(p)).length >= 2
+    && NOME_PERMITIDO.test(nome) && !NOME_INVISIVEIS.test(nome));
+  const telefoneOk = /^[0-9]{10,11}$/.test(telefone);
+  erroDados('nome', !nomeOk);
+  erroDados('telefone', !telefoneOk);
+  document.getElementById('dadosAviso').hidden = true;
+  if (!nomeOk || !telefoneOk) {
+    document.getElementById(nomeOk ? 'dadosTelefone' : 'dadosNome').focus();
+    return;
+  }
+
+  enviandoDados = true;
+  const geracao = ++geracaoDados;
+  const btn = document.getElementById('dadosSalvar');
+  btn.disabled = true;
+  const { status, dados } = await chamarApi('/api/painel/dados', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ nome, telefone }),
+  });
+  // Envio tardio (depois do pagehide ou de outra carga) não altera a tela.
+  if (geracao !== geracaoDados) return;
+  enviandoDados = false;
+  btn.disabled = false;
+  if (status === 200 && dadosValidos(dados)) {
+    pintarDados(dados);
+    showToast('Dados atualizados.', 'success');
+    return;
+  }
+  if (status === 401) {
+    ocultarPainel();
+    location.replace('login.html');
+    return;
+  }
+  const codigo = dados && typeof dados.erro === 'string' ? dados.erro : '';
+  if (status === 400 && Array.isArray(dados?.campos) && (dados.campos.includes('nome') || dados.campos.includes('telefone'))) {
+    erroDados('nome', dados.campos.includes('nome'));
+    erroDados('telefone', dados.campos.includes('telefone'));
+    return;
+  }
+  if (status === 409 && Object.prototype.hasOwnProperty.call(AVISOS_DADOS, codigo)) {
+    document.getElementById('dadosAvisoTexto').textContent = AVISOS_DADOS[codigo];
+    document.getElementById('dadosAviso').hidden = false;
+    return;
+  }
+  if (status === 409 && codigo === 'cadastro_em_alteracao') {
+    showToast('Já há uma alteração em andamento. Tente de novo em instantes.', 'info');
+    return;
+  }
+  showToast(status === 429 ? mensagemLimite(dados?.esperaSegundos) : MSG_SALVAR_FALHA, 'error');
+}
+
+/* ── CANCELAMENTO (CIT-88) ── */
+const MSG_CANCELAMENTO_FALHA = 'Não foi possível consultar o cancelamento agora.';
+const MSG_SOLICITAR_FALHA = 'Não foi possível solicitar agora. Tente de novo ou fale com o suporte.';
+const MOTIVOS_CANCELAMENTO = Object.freeze({
+  preco: 'Preço',
+  outro_provedor: 'Mudança para outro provedor',
+  encerrou_atividade: 'Encerramento da atividade',
+  insatisfacao: 'Insatisfação com o serviço',
+  problema_tecnico: 'Problema técnico',
+  outro: 'Outro motivo',
+});
+
+let geracaoCancelamento = 0;
+let consultandoCancelamento = false;
+let enviandoCancelamento = false;
+let cancelamentoCarregado = false;   // uma carga por exibição do painel; "Tentar novamente" recarrega
+
+function cancelamentoSujo() {
+  return document.getElementById('cancelamento-motivo').value !== ''
+    || document.getElementById('cancelamento-comentario').value !== '';
+}
+
+function erroCancelamento(campo, mostrar) {
+  document.getElementById(`err-cancelamento-${campo}`).hidden = !mostrar;
+  const el = document.getElementById(`cancelamento-${campo}`);
+  if (mostrar) el.setAttribute('aria-invalid', 'true');
+  else el.removeAttribute('aria-invalid');
+}
+
+function atualizarContador() {
+  document.getElementById('cancelamento-contador').textContent = `${document.getElementById('cancelamento-comentario').value.length}/500`;
+}
+
+// Mostra uma etapa do cartão (form, confirmacao ou aberto) e esconde as outras.
+function etapaCancelamento(etapa) {
+  document.getElementById('cancelamento-form').hidden = etapa !== 'form';
+  document.getElementById('cancelamento-confirmacao').hidden = etapa !== 'confirmacao';
+  document.getElementById('cancelamento-aberto').hidden = etapa !== 'aberto';
+  document.getElementById('cancelamento-conteudo').hidden = false;
+}
+
+function avisoCancelamento(texto, comSuporte) {
+  document.getElementById('cancelamento-aviso-texto').textContent = texto;
+  document.getElementById('cancelamento-aviso-suporte').hidden = !comSuporte;
+  document.getElementById('cancelamento-aviso').hidden = false;
+}
+
+// Apaga protocolo e datas: a cópia do bfcache não guarda dados do cliente.
+function limparCancelamentoAberto() {
+  ['cancelamento-protocolo', 'cancelamento-encerra-em', 'cancelamento-dominios'].forEach(id => {
+    document.getElementById(id).textContent = '';
+  });
+  document.getElementById('cancelamento-dominios').hidden = true;
+  document.getElementById('cancelamento-data-pendente').textContent = '';
+  document.getElementById('cancelamento-data-pendente').hidden = true;
+  document.getElementById('cancelamento-encerra-texto').hidden = false;
+  document.getElementById('cancelamento-aberto').hidden = true;
+}
+
+// Volta o formulário ao início (etapa 1 vazia) e esconde o cartão.
+function limparCancelamento() {
+  document.getElementById('cancelamento-motivo').value = '';
+  document.getElementById('cancelamento-comentario').value = '';
+  document.getElementById('cancelamento-resumo-motivo').textContent = '';
+  atualizarContador();
+  erroCancelamento('motivo', false);
+  erroCancelamento('comentario', false);
+  limparCancelamentoAberto();
+  document.getElementById('cancelamento-form').hidden = false;
+  document.getElementById('cancelamento-confirmacao').hidden = true;
+  document.getElementById('cancelamento-conteudo').hidden = true;
+}
+
+// { protocolo, encerra_em, dominios_encerra_em? } ou { protocolo, data_pendente: true } (data em cálculo) do GET, do 201
+// ou do 409; fora do formato → false (nada pintado).
+function pintarCancelamentoAberto(d) {
+  const encerra = d && typeof d === 'object' ? formatarData(d.encerra_em) : null;
+  const pendente = !encerra && d?.data_pendente === true;
+  if ((!encerra && !pendente) || typeof d.protocolo !== 'string' || d.protocolo === '') return false;
+  limparCancelamento();
+  document.getElementById('cancelamento-protocolo').textContent = d.protocolo;
+  if (pendente) {
+    document.getElementById('cancelamento-encerra-texto').hidden = true;
+    definirTexto('cancelamento-data-pendente', 'Data de encerramento em cálculo. Você receberá a data por e-mail.');
+    document.getElementById('cancelamento-data-pendente').hidden = false;
+  } else {
+    document.getElementById('cancelamento-encerra-em').textContent = encerra;
+  }
+  const dominios = formatarData(d.dominios_encerra_em);
+  definirTexto('cancelamento-dominios', dominios ? `Domínios: ativos até ${dominios}` : '');
+  document.getElementById('cancelamento-aviso').hidden = true;
+  etapaCancelamento('aberto');
+  return true;
+}
+
+// Ao abrir a seção: carrega uma vez por exibição; formulário preenchido (volta do bfcache) fica como está.
+function abrirCancelamento() {
+  if (cancelamentoCarregado) return;
+  if (cancelamentoSujo()) {
+    cancelamentoCarregado = true;
+    return;
+  }
+  carregarCancelamento();
+}
+
+// GET /api/painel/cancelamento: 200 mostra a etapa 1 ou o estado aberto; 401 volta ao login; demais respostas e rede,
+// #cancelamento-indisponivel. Resposta de geração antiga é descartada.
+async function carregarCancelamento() {
+  if (consultandoCancelamento) return;
+  consultandoCancelamento = true;
+  cancelamentoCarregado = true;
+  const geracao = ++geracaoCancelamento;
+  const btn = document.getElementById('cancelamento-tentar');
+  const erro = document.getElementById('cancelamento-indisponivel');
+  btn.disabled = true;
+  limparCancelamento();
+  document.getElementById('cancelamento-aviso').hidden = true;
+  document.getElementById('cancelamento-carregando').hidden = !erro.hidden;
+  const { status, dados } = await chamarApi('/api/painel/cancelamento', { method: 'GET' });
+  if (geracao !== geracaoCancelamento) return;
+  consultandoCancelamento = false;
+  btn.disabled = false;
+  document.getElementById('cancelamento-carregando').hidden = true;
+  if (status === 200 && dados && (dados.aberta === false || (dados.aberta === true && pintarCancelamentoAberto(dados)))) {
+    erro.hidden = true;
+    document.getElementById('cancelamento-erro-msg').textContent = MSG_CANCELAMENTO_FALHA;
+    if (dados.aberta === false) etapaCancelamento('form');
+    return;
+  }
+  if (status === 401) {
+    ocultarPainel();
+    location.replace('login.html');
+    return;
+  }
+  document.getElementById('cancelamento-erro-msg').textContent = status === 429 ? mensagemLimite(dados?.esperaSegundos) : MSG_CANCELAMENTO_FALHA;
+  erro.hidden = false;
+}
+
+// Etapa 1 → 2: motivo obrigatório; comentário obrigatório (sem contar espaços) em "Outro motivo".
+function continuarCancelamento() {
+  const motivo = document.getElementById('cancelamento-motivo').value;
+  const motivoOk = Object.prototype.hasOwnProperty.call(MOTIVOS_CANCELAMENTO, motivo);
+  const comentarioOk = motivo !== 'outro' || document.getElementById('cancelamento-comentario').value.trim() !== '';
+  erroCancelamento('motivo', !motivoOk);
+  erroCancelamento('comentario', motivoOk && !comentarioOk);
+  if (!motivoOk || !comentarioOk) {
+    document.getElementById(motivoOk ? 'cancelamento-comentario' : 'cancelamento-motivo').focus();
+    return;
+  }
+  document.getElementById('cancelamento-resumo-motivo').textContent = MOTIVOS_CANCELAMENTO[motivo];
+  etapaCancelamento('confirmacao');
+  document.getElementById('cancelamento-confirmacao-titulo').focus();
+}
+
+function voltarCancelamento() {
+  etapaCancelamento('form');
+  document.getElementById('cancelamento-motivo').focus();
+}
+
+// POST /api/painel/cancelamento com { motivo, comentario? } (comentário vazio não vai; \r\n vira \n). Em toda falha
+// o formulário fica com o que foi preenchido.
+async function confirmarCancelamento() {
+  if (enviandoCancelamento) return;
+  const motivo = document.getElementById('cancelamento-motivo').value;
+  const comentario = document.getElementById('cancelamento-comentario').value.replace(/\r\n?/g, '\n');
+  const corpo = comentario.trim() === '' ? { motivo } : { motivo, comentario };
+
+  enviandoCancelamento = true;
+  const geracao = ++geracaoCancelamento;
+  const btn = document.getElementById('cancelamento-confirmar');
+  btn.disabled = true;
+  document.getElementById('cancelamento-aviso').hidden = true;
+  const { status, dados } = await chamarApi('/api/painel/cancelamento', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(corpo),
+  });
+  // Envio tardio (depois do pagehide ou de outra carga) não altera a tela.
+  if (geracao !== geracaoCancelamento) return;
+  if (status === 0) {
+    // Sem resposta (rede ou prazo): a solicitação pode ter sido gravada. Confere pelo GET sem apagar o formulário;
+    // aberta → estado aberto; senão, o aviso de falha abaixo.
+    const lida = await chamarApi('/api/painel/cancelamento', { method: 'GET' });
+    if (geracao !== geracaoCancelamento) return;
+    if (lida.status === 200 && lida.dados?.aberta === true && pintarCancelamentoAberto(lida.dados)) {
+      enviandoCancelamento = false;
+      btn.disabled = false;
+      return;
+    }
+  }
+  enviandoCancelamento = false;
+  btn.disabled = false;
+  const codigo = dados && typeof dados.erro === 'string' ? dados.erro : '';
+  if (status === 201 || (status === 409 && codigo === 'cancelamento_ja_solicitado')) {
+    // Corpo fora do formato: a solicitação existe; o GET a mostra.
+    if (!pintarCancelamentoAberto(dados)) carregarCancelamento();
+    return;
+  }
+  if (status === 401) {
+    ocultarPainel();
+    location.replace('login.html');
+    return;
+  }
+  // 400 da regra (`['comentario']`) ou do schema (`[{ campo, mensagem }]`).
+  const campos = status === 400 && Array.isArray(dados?.campos)
+    ? dados.campos.map(c => (typeof c === 'string' ? c : c?.campo)).filter(c => c === 'motivo' || c === 'comentario')
+    : [];
+  if (campos.length > 0) {
+    etapaCancelamento('form');
+    erroCancelamento('motivo', campos.includes('motivo'));
+    erroCancelamento('comentario', campos.includes('comentario'));
+    document.getElementById(`cancelamento-${campos[0]}`).focus();
+    return;
+  }
+  if (status === 409 && codigo === 'cancelamento_em_andamento') {
+    showToast('Já há uma solicitação em andamento. Tente de novo em instantes.', 'info');
+    return;
+  }
+  if (status === 409 && codigo === 'sem_servico_ativo') {
+    avisoCancelamento('Não há serviço ativo para cancelar.', false);
+    return;
+  }
+  if (status === 429) {
+    avisoCancelamento(mensagemLimite(dados?.esperaSegundos), false);
+    return;
+  }
+  avisoCancelamento(MSG_SOLICITAR_FALHA, true);
+}
+
+// POST /api/painel/logout: 204 volta ao login; 403, 5xx ou rede mantêm o painel com um aviso.
+let saindo = false;
+async function sair() {
+  if (saindo) return;
+  saindo = true;
+  const btn = document.getElementById('btnSair');
+  btn.disabled = true;
+  const { status } = await chamarApi('/api/painel/logout', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: '{}',
+  });
+  if (status === 204) {
+    ocultarPainel();
+    location.replace('login.html');
+    return;
+  }
+  saindo = false;
+  btn.disabled = false;
+  showToast('Não foi possível sair. Tente novamente.', 'error');
 }
 
 /* ================================================================
-   VÍNCULOS — sem handler inline, por causa da CSP. Atributos genéricos
-   (modelo de assets/checkout.js); navigate sempre pelo nome dentro de
-   arrow, para pegar o wrapper do fim do arquivo.
+   VÍNCULOS — sem handler inline, por causa da CSP.
 ================================================================ */
-const MODAIS = ['modalDnsRecord', 'modalNovaContaEmail', 'modalNovoTicket', 'modalVerTicket', 'modalContratarConsultoria', 'modalContratarServidor'];
-
 document.querySelectorAll('.nav-item[data-section]').forEach(el => {
   el.addEventListener('click', e => navigate(e.currentTarget.dataset.section));
 });
-document.querySelectorAll('[data-ir-para]').forEach(el => {
-  el.addEventListener('click', e => navigate(e.currentTarget.dataset.irPara));
-});
-document.querySelectorAll('[data-abrir-modal]').forEach(el => {
-  el.addEventListener('click', e => {
-    const id = e.currentTarget.dataset.abrirModal;
-    if (MODAIS.includes(id)) openModal(id);
-  });
-});
-// Antes dos toasts: nos compostos, fecha o modal e depois mostra o toast.
-document.querySelectorAll('[data-fechar-modal]').forEach(el => {
-  el.addEventListener('click', e => {
-    const id = e.currentTarget.dataset.fecharModal;
-    if (MODAIS.includes(id)) closeModal(id);
-  });
-});
-document.querySelectorAll('[data-toast]').forEach(el => {
-  const evento = el.matches('input[type="checkbox"]') ? 'change' : 'click';
-  el.addEventListener(evento, e => showToast(e.currentTarget.dataset.toast, e.currentTarget.dataset.toastTipo));
-});
-// Ticket: só a 1ª linha e o 1º olho abrem o modal (comportamento anterior).
-document.querySelectorAll('[data-ver-ticket]').forEach(el => {
-  el.addEventListener('click', e => {
-    if (e.currentTarget.dataset.verTicket === 'olho') e.stopPropagation();
-    openModal('modalVerTicket');
-  });
-});
-document.querySelectorAll('[data-aba]').forEach(el => {
-  el.addEventListener('click', e => {
-    const panelId = e.currentTarget.dataset.aba;
-    if (!panelId.startsWith('tab-') || !document.getElementById(panelId)) return;
-    switchTab(e.currentTarget, panelId);
-  });
-});
-document.querySelectorAll('[data-plano-opcao]').forEach(el => {
-  el.addEventListener('click', e => selectPlanOpt(e.currentTarget));
-});
 document.getElementById('sidebarToggle').addEventListener('click', () => toggleSidebar());
 document.getElementById('sidebarBackdrop').addEventListener('click', () => closeSidebar());
-document.getElementById('btnDnsAdd').addEventListener('click', () => dnsOpenAddRecord());
-document.getElementById('btnDnsCheckProp').addEventListener('click', () => dnsCheckProp());
-document.getElementById('btnDnsSave').addEventListener('click', () => dnsSaveRecord());
-document.getElementById('dnsRType').addEventListener('change', () => dnsTogglePriority());
-document.getElementById('dnsSearch').addEventListener('input', () => dnsRender());
+document.getElementById('btnSair').addEventListener('click', () => sair());
+document.getElementById('btnPainelTentar').addEventListener('click', () => carregarSessao());
+document.getElementById('btnResumoTentar').addEventListener('click', () => carregarResumo());
+document.getElementById('faturasTentar').addEventListener('click', () => carregarFaturas());
+document.getElementById('dadosTentar').addEventListener('click', () => carregarDados());
+document.getElementById('dadosTelefone').addEventListener('input', e => { e.target.value = maskPhone(e.target.value); });
+document.getElementById('formDados').addEventListener('submit', e => {
+  e.preventDefault();
+  salvarDados();
+});
+document.getElementById('cancelamento-tentar').addEventListener('click', () => carregarCancelamento());
+document.getElementById('cancelamento-comentario').addEventListener('input', () => atualizarContador());
+document.getElementById('cancelamento-form').addEventListener('submit', e => {
+  e.preventDefault();
+  continuarCancelamento();
+});
+document.getElementById('cancelamento-voltar').addEventListener('click', () => voltarCancelamento());
+document.getElementById('cancelamento-confirmar').addEventListener('click', () => confirmarCancelamento());
 
-// DNS: o conteúdo é recriado por innerHTML a cada render, então a delegação
-// fica no contêiner, vinculada uma vez aqui (nunca em dnsInit), limitada a
-// ele e com o valor validado antes de agir.
-document.getElementById('dnsDomainTabs').addEventListener('click', e => {
-  const alvo = e.target.closest('[data-dns-dominio]');
-  if (!alvo || !e.currentTarget.contains(alvo)) return;
-  const dominio = alvo.dataset.dnsDominio;
-  if (!Object.prototype.hasOwnProperty.call(dnsData, dominio)) return;
-  dnsSwitchDomain(dominio);
-});
-document.getElementById('dnsTypeFilters').addEventListener('click', e => {
-  const alvo = e.target.closest('[data-dns-tipo]');
-  if (!alvo || !e.currentTarget.contains(alvo)) return;
-  const tipo = alvo.dataset.dnsTipo;
-  const tipos = ['Todos', ...dnsData[activeDnsDomain].records.map(r => r.type)];
-  if (!tipos.includes(tipo)) return;
-  dnsSetFilter(tipo);
-});
-document.getElementById('dnsTableBody').addEventListener('click', e => {
-  const alvo = e.target.closest('[data-dns-acao]');
-  if (!alvo || !e.currentTarget.contains(alvo)) return;
-  const v = alvo.dataset.dnsId;
-  if (!/^\d+$/.test(v || '')) return;
-  const id = Number(v);
-  if (!dnsData[activeDnsDomain].records.some(r => r.id === id)) return;
-  const acao = alvo.dataset.dnsAcao;
-  if (acao === 'editar') dnsOpenEditRecord(id);
-  else if (acao === 'excluir') dnsDeleteRecord(id);
-});
-
-// Init DNS when section becomes visible
-const _origNavigate = navigate;
-navigate = function(id) {
-  _origNavigate(id);
-  if (id === 'dns') dnsInit();
-};
+if (origem) {
+  carregarSessao();
+  // bfcache: a cópia guardada sai sem o e-mail, o resumo nem as faturas e, ao voltar, a sessão é consultada de novo.
+  // (consultandoSessao volta a false para o pageshow reconsultar mesmo com o fetch da ida ainda pendente)
+  window.addEventListener('pagehide', () => { consultandoSessao = false; ocultarPainel(); });
+  window.addEventListener('pageshow', e => {
+    if (!e.persisted) return;
+    saindo = false;
+    document.getElementById('btnSair').disabled = false;
+    carregarSessao();
+  });
+}

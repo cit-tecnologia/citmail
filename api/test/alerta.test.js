@@ -17,7 +17,7 @@ import assert from 'node:assert/strict';
 import { setTimeout as esperar } from 'node:timers/promises';
 import { criarCapturaDeLog, criarFilasTeste } from './auxiliares.js';
 import { criarLogger } from '../src/log.js';
-import { criarEnvioTelegram } from '../src/alertas/telegram.js';
+import { criarEnvioTelegram, montarTextoAlerta } from '../src/alertas/telegram.js';
 
 const UUID_FICTICIO = '00000000-0000-4000-8000-000000000001';
 const TOKEN_FICTICIO = 'TOKEN-FICTICIO';
@@ -259,4 +259,392 @@ test('CA5/CA2(h): sem token/chatId, criarEnvioTelegram só loga "alerta sem tele
   assert.equal(linha.jobId, 'job-ficticio-ca5');
   assert.equal(linha.job, 'sempreFalha');
   assert.equal(linha.pedido, UUID_FICTICIO);
+});
+
+// CIT-64: alerta do resultado do webhook do Asaas (`tipo: 'webhook'`), com ids validados.
+const UUID_PEDIDO_WEBHOOK = '00000000-0000-4000-8000-0000000000aa';
+
+test('CA10: montarTextoAlerta do webhook leva só o código e os ids validados', () => {
+  assert.equal(
+    montarTextoAlerta({ tipo: 'webhook', codigo: 'valor_divergente', brutoId: UUID_FICTICIO, pedidoId: UUID_PEDIDO_WEBHOOK }),
+    `Webhook do Asaas: codigo=valor_divergente bruto=${UUID_FICTICIO} pedido=${UUID_PEDIDO_WEBHOOK}`
+  );
+});
+
+for (const codigo of ['Com Espaco', 'valor divergente\nTOKEN', '9comeca_com_numero', 'a'.repeat(49), undefined, 42]) {
+  test(`CA10: codigo fora do padrão (${JSON.stringify(codigo)}) vira "-" no texto do webhook`, () => {
+    const texto = montarTextoAlerta({ tipo: 'webhook', codigo, brutoId: UUID_FICTICIO, pedidoId: null });
+    assert.match(texto, /codigo=- bruto=/);
+  });
+}
+
+for (const [campo, valor] of [['brutoId', 'nao-e-uuid'], ['brutoId', undefined], ['pedidoId', 'nao-e-uuid'], ['pedidoId', null]]) {
+  test(`CA10: ${campo} ${JSON.stringify(valor)} vira "-" no texto do webhook`, () => {
+    const dados = { tipo: 'webhook', codigo: 'estornado', brutoId: UUID_FICTICIO, pedidoId: UUID_PEDIDO_WEBHOOK, [campo]: valor };
+    const texto = montarTextoAlerta(dados);
+    const rotulo = campo === 'brutoId' ? 'bruto' : 'pedido';
+    assert.ok(texto.includes(`${rotulo}=-`), texto);
+  });
+}
+
+test('CA10: o formato de job esgotado segue igual ao anterior', () => {
+  assert.equal(
+    montarTextoAlerta({ jobId: 'job-1', job: 'asaas_webhook', pedidoId: UUID_FICTICIO }),
+    `Job falhou: job=job-1 tipo=asaas_webhook pedido=${UUID_FICTICIO}`
+  );
+});
+
+test('CA10: enviarAlerta com payload de webhook faz um POST ao Telegram só com o texto do webhook', async () => {
+  const captura = criarCapturaDeLog();
+  const log = criarLogger({ level: 'info', stream: captura.stream });
+  const fetchFalso = criarFetchFalso(async () => ({ ok: true, status: 200 }));
+  const enviarAlerta = criarEnvioTelegram({ token: TOKEN_FICTICIO, chatId: CHAT_FICTICIO, fetch: fetchFalso, log });
+
+  await enviarAlerta({ tipo: 'webhook', codigo: 'estornado', brutoId: UUID_FICTICIO, pedidoId: UUID_PEDIDO_WEBHOOK });
+
+  assert.equal(fetchFalso.chamadas.length, 1);
+  const corpo = JSON.parse(fetchFalso.chamadas[0].opcoes.body);
+  assert.equal(corpo.chat_id, CHAT_FICTICIO);
+  assert.equal(corpo.text, `Webhook do Asaas: codigo=estornado bruto=${UUID_FICTICIO} pedido=${UUID_PEDIDO_WEBHOOK}`);
+  assert.ok(!captura.texto().includes(TOKEN_FICTICIO));
+});
+
+test('CA10: sem token/chatId, o alerta de webhook só loga os ids validados e nunca chama fetch', async () => {
+  const captura = criarCapturaDeLog();
+  const log = criarLogger({ level: 'info', stream: captura.stream });
+  const fetchFalso = criarFetchFalso(async () => ({ ok: true, status: 200 }));
+  const enviarAlerta = criarEnvioTelegram({ token: undefined, chatId: undefined, fetch: fetchFalso, log });
+
+  await enviarAlerta({ tipo: 'webhook', codigo: 'Inválido!', brutoId: UUID_FICTICIO, pedidoId: 'nao-e-uuid' });
+
+  assert.equal(fetchFalso.chamadas.length, 0);
+  const linha = captura.linhas().find((l) => l.msg === 'alerta sem telegram');
+  assert.ok(linha, 'esperava a linha "alerta sem telegram"');
+  assert.equal(linha.tipo, 'webhook');
+  assert.equal(linha.codigo, '-');
+  assert.equal(linha.bruto, UUID_FICTICIO);
+  assert.equal(linha.pedido, '-');
+});
+
+test('CA10: o alerta de webhook enfileirado na fila alertas chega ao Telegram com o texto do webhook', async (t) => {
+  const { filas, log, criarWorkers, fechar } = criarFilasTeste({ alertaTentativas: 1 });
+  t.after(fechar);
+  const fetchFalso = criarFetchFalso(async () => ({ ok: true, status: 200 }));
+  criarWorkers({ enviarAlerta: criarEnvioTelegram({ token: TOKEN_FICTICIO, chatId: CHAT_FICTICIO, fetch: fetchFalso, log }) });
+
+  await filas.alertas.add('webhook', { tipo: 'webhook', codigo: 'estornado', brutoId: UUID_FICTICIO, pedidoId: null }, { jobId: 'alerta-wh-teste' });
+  await aguardarCondicao(() => fetchFalso.chamadas.length === 1);
+  assert.match(JSON.parse(fetchFalso.chamadas[0].opcoes.body).text, /^Webhook do Asaas: codigo=estornado /);
+});
+
+test('CA10: alerta de webhook que esgota loga "alerta falhou" com o brutoId (UUID) e sem jobId', async (t) => {
+  const { filas, captura, criarWorkers, fechar } = criarFilasTeste({ alertaTentativas: 1, alertaBackoffMs: 20 });
+  t.after(fechar);
+  criarWorkers({ enviarAlerta: async () => { throw new Error('telegram fora do ar'); } });
+
+  await filas.alertas.add('webhook', { tipo: 'webhook', codigo: 'estornado', brutoId: UUID_FICTICIO, pedidoId: null }, { jobId: 'alerta-wh-falha' });
+  await aguardarCondicao(() => captura.linhas().some((l) => l.msg === 'alerta falhou'));
+
+  const linha = captura.linhas().find((l) => l.msg === 'alerta falhou');
+  assert.equal(linha.brutoId, UUID_FICTICIO);
+  assert.equal(linha.jobId, undefined);
+});
+
+test('CA10: o brutoId que não é UUID vira "-" no log de "alerta falhou"', async (t) => {
+  const { filas, captura, criarWorkers, fechar } = criarFilasTeste({ alertaTentativas: 1, alertaBackoffMs: 20 });
+  t.after(fechar);
+  criarWorkers({ enviarAlerta: async () => { throw new Error('telegram fora do ar'); } });
+
+  await filas.alertas.add('webhook', { tipo: 'webhook', codigo: 'estornado', brutoId: 'texto-livre', pedidoId: null }, { jobId: 'alerta-wh-falha2' });
+  await aguardarCondicao(() => captura.linhas().some((l) => l.msg === 'alerta falhou'));
+  assert.equal(captura.linhas().find((l) => l.msg === 'alerta falhou').brutoId, '-');
+});
+
+test('CA2(d): alerta de job esgotado que falha segue logando o jobId', async (t) => {
+  const { filas, captura, criarWorkers, fechar } = criarFilasTeste({ alertaTentativas: 1, alertaBackoffMs: 20 });
+  t.after(fechar);
+  criarWorkers({ enviarAlerta: async () => { throw new Error('telegram fora do ar'); } });
+
+  await filas.alertas.add('job_esgotado', { jobId: 'job-ficticio-log', job: 'x', pedidoId: undefined });
+  await aguardarCondicao(() => captura.linhas().some((l) => l.msg === 'alerta falhou'));
+  assert.equal(captura.linhas().find((l) => l.msg === 'alerta falhou').jobId, 'job-ficticio-log');
+});
+
+// CIT-65, CA9: alerta `email_parado` (e-mail pendente há mais de `EMAIL_PARADO_HORAS`), só com o id do envio.
+test('CA9: montarTextoAlerta do e-mail parado leva só o id do envio validado', () => {
+  assert.equal(montarTextoAlerta({ tipo: 'email_parado', envioId: UUID_FICTICIO }), `E-mail parado: envio=${UUID_FICTICIO}`);
+  assert.equal(montarTextoAlerta({ tipo: 'email_parado', envioId: 'x' }), 'E-mail parado: envio=-');
+  assert.equal(montarTextoAlerta({ tipo: 'email_parado', envioId: 'fulano@exemplo.test' }), 'E-mail parado: envio=-');
+  assert.equal(montarTextoAlerta({ tipo: 'email_parado' }), 'E-mail parado: envio=-');
+});
+
+test('CA9: enviarAlerta com payload de e-mail parado faz um POST ao Telegram só com o texto do e-mail parado', async () => {
+  const fetchFalso = criarFetchFalso(async () => ({ ok: true, status: 200 }));
+  const enviarAlerta = criarEnvioTelegram({ token: TOKEN_FICTICIO, chatId: CHAT_FICTICIO, fetch: fetchFalso });
+  await enviarAlerta({ tipo: 'email_parado', envioId: UUID_FICTICIO });
+  assert.equal(fetchFalso.chamadas.length, 1);
+  assert.equal(JSON.parse(fetchFalso.chamadas[0].opcoes.body).text, `E-mail parado: envio=${UUID_FICTICIO}`);
+});
+
+test('CA9: sem token/chatId, o alerta de e-mail parado só loga o id validado e nunca chama fetch', async () => {
+  const captura = criarCapturaDeLog();
+  const log = criarLogger({ level: 'info', stream: captura.stream });
+  const fetchFalso = criarFetchFalso(async () => ({ ok: true, status: 200 }));
+  const enviarAlerta = criarEnvioTelegram({ token: undefined, chatId: undefined, fetch: fetchFalso, log });
+
+  await enviarAlerta({ tipo: 'email_parado', envioId: 'fulano@exemplo.test' });
+
+  assert.equal(fetchFalso.chamadas.length, 0);
+  const linha = captura.linhas().find((l) => l.msg === 'alerta sem telegram');
+  assert.equal(linha.tipo, 'email_parado');
+  assert.equal(linha.envio, '-');
+  assert.ok(!captura.texto().includes('fulano@exemplo.test'));
+});
+
+test('CA9: alerta de e-mail parado que esgota loga "alerta falhou" com o envioId (UUID) e sem jobId', async (t) => {
+  const { filas, captura, criarWorkers, fechar } = criarFilasTeste({ alertaTentativas: 1, alertaBackoffMs: 20 });
+  t.after(fechar);
+  let falhou;
+  const registrado = new Promise((resolver) => { falhou = resolver; });
+  const workers = criarWorkers({ enviarAlerta: async () => { throw new Error('telegram fora do ar'); } });
+  workers.alertas.on('failed', () => setImmediate(falhou));
+
+  await filas.alertas.add('email_parado', { tipo: 'email_parado', envioId: UUID_FICTICIO }, { jobId: 'alerta-email-falha' });
+  await registrado;
+  await workers.alertas.close();
+  await workers.jobs.close();
+
+  const linha = captura.linhas().find((l) => l.msg === 'alerta falhou');
+  assert.ok(linha, 'esperava a linha "alerta falhou"');
+  assert.equal(linha.envioId, UUID_FICTICIO);
+  assert.equal(linha.jobId, undefined);
+});
+
+// CIT-77, CA2: alerta `dominio` (tarefa de registro ou renovação), só com códigos e ids validados.
+test('CA2: montarTextoAlerta de domínio leva o código, a tarefa e o pedido', () => {
+  assert.equal(
+    montarTextoAlerta({ tipo: 'dominio', codigo: 'tarefa_registro', tarefaId: null, pedidoId: UUID_FICTICIO }),
+    `Domínio: codigo=tarefa_registro tarefa=- pedido=${UUID_FICTICIO}`
+  );
+  assert.equal(
+    montarTextoAlerta({ tipo: 'dominio', codigo: 'lembrete_registro', tarefaId: UUID_FICTICIO, pedidoId: UUID_FICTICIO }),
+    `Domínio: codigo=lembrete_registro tarefa=${UUID_FICTICIO} pedido=${UUID_FICTICIO}`
+  );
+});
+
+test('CA2: montarTextoAlerta de domínio troca código fora da lista e id inválido por "-"', () => {
+  assert.equal(
+    montarTextoAlerta({ tipo: 'dominio', codigo: 'fulano@exemplo.test', tarefaId: 'x', pedidoId: 'ficticio-um.exemplo.test' }),
+    'Domínio: codigo=- tarefa=- pedido=-'
+  );
+});
+
+test('CA2: cada código de domínio permitido passa intacto', () => {
+  for (const codigo of ['tarefa_registro', 'tarefa_registro_contas_pendentes', 'lembrete_registro', 'renovacao_paga', 'renovacao_pendente']) {
+    assert.equal(montarTextoAlerta({ tipo: 'dominio', codigo, pedidoId: UUID_FICTICIO }), `Domínio: codigo=${codigo} tarefa=- pedido=${UUID_FICTICIO}`);
+  }
+});
+
+test('CA2: enviarAlerta de domínio faz um POST ao Telegram só com o texto do domínio', async () => {
+  const fetchFalso = criarFetchFalso(async () => ({ ok: true, status: 200 }));
+  const enviarAlerta = criarEnvioTelegram({ token: TOKEN_FICTICIO, chatId: CHAT_FICTICIO, fetch: fetchFalso });
+  await enviarAlerta({ tipo: 'dominio', codigo: 'renovacao_paga', tarefaId: UUID_FICTICIO, pedidoId: UUID_FICTICIO });
+  assert.equal(fetchFalso.chamadas.length, 1);
+  assert.equal(JSON.parse(fetchFalso.chamadas[0].opcoes.body).text, `Domínio: codigo=renovacao_paga tarefa=${UUID_FICTICIO} pedido=${UUID_FICTICIO}`);
+});
+
+test('CA2: sem token/chatId, o alerta de domínio só loga os campos validados e nunca chama fetch', async () => {
+  const captura = criarCapturaDeLog();
+  const log = criarLogger({ level: 'info', stream: captura.stream });
+  const fetchFalso = criarFetchFalso(async () => ({ ok: true, status: 200 }));
+  const enviarAlerta = criarEnvioTelegram({ token: undefined, chatId: undefined, fetch: fetchFalso, log });
+
+  await enviarAlerta({ tipo: 'dominio', codigo: 'codigo-hostil', tarefaId: 'fulano@exemplo.test', pedidoId: UUID_FICTICIO });
+
+  assert.equal(fetchFalso.chamadas.length, 0);
+  const linha = captura.linhas().find((l) => l.msg === 'alerta sem telegram');
+  assert.equal(linha.tipo, 'dominio');
+  assert.equal(linha.codigo, '-');
+  assert.equal(linha.tarefa, '-');
+  assert.equal(linha.pedido, UUID_FICTICIO);
+  assert.ok(!captura.texto().includes('fulano@exemplo.test'));
+});
+
+// CIT-88: alerta `cancelamento` (solicitação de cancelamento pelo titular), só com ids, protocolo e data.
+const PROTOCOLO_FICTICIO = 'CAN-20261201-7K3M9QX2';
+const UUID_CONTA = '00000000-0000-4000-8000-000000000088';
+
+test('CIT-88: montarTextoAlerta do cancelamento é exato; protocolo, data ou ids fora do formato viram -', { tag: '@CIT-88' }, () => {
+  assert.equal(
+    montarTextoAlerta({
+      tipo: 'cancelamento', solicitacaoId: UUID_FICTICIO, contaId: UUID_CONTA, protocolo: PROTOCOLO_FICTICIO, encerraEm: '2026-12-10',
+    }),
+    `Cancelamento solicitado: protocolo=${PROTOCOLO_FICTICIO} solicitacao=${UUID_FICTICIO} conta=${UUID_CONTA} encerra=2026-12-10`,
+  );
+  assert.equal(
+    montarTextoAlerta({
+      tipo: 'cancelamento', solicitacaoId: 'x', contaId: 'fulano@exemplo.test', protocolo: 'CAN-2026-ILOU', encerraEm: '10/12/2026',
+    }),
+    'Cancelamento solicitado: protocolo=- solicitacao=- conta=- encerra=-',
+  );
+  assert.equal(montarTextoAlerta({ tipo: 'cancelamento' }), 'Cancelamento solicitado: protocolo=- solicitacao=- conta=- encerra=-');
+});
+
+test('CIT-88: sem token/chatId, o alerta de cancelamento só loga os campos validados', { tag: '@CIT-88' }, async () => {
+  const captura = criarCapturaDeLog();
+  const log = criarLogger({ level: 'info', stream: captura.stream });
+  const fetchFalso = criarFetchFalso(async () => ({ ok: true, status: 200 }));
+  const enviarAlerta = criarEnvioTelegram({ token: undefined, chatId: undefined, fetch: fetchFalso, log });
+
+  await enviarAlerta({
+    tipo: 'cancelamento', solicitacaoId: UUID_FICTICIO, contaId: UUID_CONTA, protocolo: 'texto livre', encerraEm: '2026-12-10',
+  });
+
+  assert.equal(fetchFalso.chamadas.length, 0);
+  const { tipo, protocolo, solicitacao, conta, encerra } = captura.linhas().find((l) => l.msg === 'alerta sem telegram');
+  assert.deepStrictEqual(
+    { tipo, protocolo, solicitacao, conta, encerra },
+    { tipo: 'cancelamento', protocolo: '-', solicitacao: UUID_FICTICIO, conta: UUID_CONTA, encerra: '2026-12-10' },
+  );
+  assert.ok(!captura.texto().includes('texto livre'));
+});
+
+// CIT-83: alerta `assinatura` (alteração da quantidade de contas pendente ou falha), só com o
+// código da lista fechada e ids validados.
+const UUID_ASSINATURA = '00000000-0000-4000-8000-000000000083';
+const CODIGOS_ASSINATURA = [
+  'asaas_indisponivel', 'resposta_invalida', 'banco_apos_asaas', 'cas_apos_asaas', 'marca_falhou',
+  'valor_desconhecido', 'assinatura_inativa', 'pendente_antiga',
+];
+
+test('CIT-83 CA5: montarTextoAlerta da assinatura é exato; código fora da lista ou id fora do UUID viram -', { tag: '@CIT-83' }, () => {
+  for (const codigo of CODIGOS_ASSINATURA) {
+    assert.equal(
+      montarTextoAlerta({ tipo: 'assinatura', codigo, alteracaoId: UUID_FICTICIO, assinaturaId: UUID_ASSINATURA }),
+      `Assinatura: codigo=${codigo} alteracao=${UUID_FICTICIO} assinatura=${UUID_ASSINATURA}`,
+    );
+  }
+  assert.equal(
+    montarTextoAlerta({ tipo: 'assinatura', codigo: 'valor_divergente', alteracaoId: 'x', assinaturaId: 'sub_stub_contas' }),
+    'Assinatura: codigo=- alteracao=- assinatura=-',
+  );
+  assert.equal(montarTextoAlerta({ tipo: 'assinatura' }), 'Assinatura: codigo=- alteracao=- assinatura=-');
+});
+
+test('CIT-83 CA5: sem token/chatId, o alerta da assinatura só loga os campos validados', { tag: '@CIT-83' }, async () => {
+  const captura = criarCapturaDeLog();
+  const log = criarLogger({ level: 'info', stream: captura.stream });
+  const fetchFalso = criarFetchFalso(async () => ({ ok: true, status: 200 }));
+  const enviarAlerta = criarEnvioTelegram({ token: undefined, chatId: undefined, fetch: fetchFalso, log });
+
+  await enviarAlerta({ tipo: 'assinatura', codigo: 'texto livre', alteracaoId: UUID_FICTICIO, assinaturaId: 'sub_stub_contas' });
+
+  assert.equal(fetchFalso.chamadas.length, 0);
+  const { tipo, codigo, alteracao, assinatura } = captura.linhas().find((l) => l.msg === 'alerta sem telegram');
+  assert.deepStrictEqual(
+    { tipo, codigo, alteracao, assinatura },
+    { tipo: 'assinatura', codigo: '-', alteracao: UUID_FICTICIO, assinatura: '-' },
+  );
+  assert.ok(!captura.texto().includes('sub_stub_contas'));
+});
+
+test('CIT-83: alerta da assinatura que esgota loga "alerta falhou" com o alteracaoId (UUID) e sem jobId', { tag: '@CIT-83' }, async (t) => {
+  const { filas, captura, criarWorkers, fechar } = criarFilasTeste({ alertaTentativas: 1, alertaBackoffMs: 20 });
+  t.after(fechar);
+  let falhou;
+  const registrado = new Promise((resolver) => { falhou = resolver; });
+  const workers = criarWorkers({ enviarAlerta: async () => { throw new Error('telegram fora do ar'); } });
+  workers.alertas.on('failed', () => setImmediate(falhou));
+
+  await filas.alertas.add('assinatura', {
+    tipo: 'assinatura', codigo: 'asaas_indisponivel', alteracaoId: UUID_FICTICIO, assinaturaId: UUID_ASSINATURA,
+  }, { jobId: 'alerta-assinatura-falha' });
+  await registrado;
+  await workers.alertas.close();
+  await workers.jobs.close();
+
+  const linha = captura.linhas().find((l) => l.msg === 'alerta falhou');
+  assert.ok(linha, 'esperava a linha "alerta falhou"');
+  assert.equal(linha.alteracaoId, UUID_FICTICIO);
+  assert.equal(linha.jobId, undefined);
+});
+
+// CIT-290: alertas `cancelamento_efetivacao` (efetivação do cancelamento não concluída) e
+// `cancelamento_pendencia_financeira` (dívida ou cobrança paga após o encerramento), só com ids, protocolo e código.
+const UUID_SOLICITACAO_290 = '00000000-0000-4000-8000-000000000290';
+const TAG_290 = { tag: '@CIT-290' };
+
+test('CIT-290: montarTextoAlerta da efetivação é exato; protocolo, ids, código e falhas fora do formato viram -', TAG_290, () => {
+  assert.equal(
+    montarTextoAlerta({
+      tipo: 'cancelamento_efetivacao', codigo: 'http_5xx', solicitacaoId: UUID_SOLICITACAO_290, contaId: UUID_CONTA,
+      protocolo: PROTOCOLO_FICTICIO, falhas: 3,
+    }),
+    `Cancelamento não efetivado: protocolo=${PROTOCOLO_FICTICIO} solicitacao=${UUID_SOLICITACAO_290} conta=${UUID_CONTA} codigo=http_5xx falhas=3`,
+  );
+  const hostil = montarTextoAlerta({
+    tipo: 'cancelamento_efetivacao', codigo: 'Fulano@exemplo.test', solicitacaoId: 'x', contaId: 'fulano@exemplo.test',
+    protocolo: 'texto livre', falhas: 'muitas',
+  });
+  assert.equal(hostil, 'Cancelamento não efetivado: protocolo=- solicitacao=- conta=- codigo=- falhas=-');
+  assert.ok(!hostil.includes('exemplo.test'));
+});
+
+test('CIT-290: montarTextoAlerta da pendência financeira leva só o código e os ids validados', TAG_290, () => {
+  const texto = montarTextoAlerta({
+    tipo: 'cancelamento_pendencia_financeira', codigo: 'divida_em_aberto', assinaturaId: UUID_ASSINATURA,
+    solicitacaoId: UUID_SOLICITACAO_290, protocolo: PROTOCOLO_FICTICIO,
+  });
+  assert.match(texto, /divida_em_aberto/);
+  assert.ok(texto.includes(UUID_ASSINATURA));
+  const hostil = montarTextoAlerta({
+    tipo: 'cancelamento_pendencia_financeira', codigo: 'Fulano@exemplo.test', assinaturaId: 'fulano@exemplo.test',
+    solicitacaoId: 'x', protocolo: 'texto livre',
+  });
+  assert.ok(!hostil.includes('exemplo.test'));
+  assert.ok(!hostil.includes('texto livre'));
+});
+
+test('CIT-290: sem token/chatId, o alerta da efetivação só loga os campos validados', TAG_290, async () => {
+  const captura = criarCapturaDeLog();
+  const log = criarLogger({ level: 'info', stream: captura.stream });
+  const fetchFalso = criarFetchFalso(async () => ({ ok: true, status: 200 }));
+  const enviarAlerta = criarEnvioTelegram({ token: undefined, chatId: undefined, fetch: fetchFalso, log });
+  await enviarAlerta({
+    tipo: 'cancelamento_efetivacao', codigo: 'http_5xx', solicitacaoId: UUID_SOLICITACAO_290, contaId: UUID_CONTA,
+    protocolo: 'texto livre', falhas: 3,
+  });
+  assert.equal(fetchFalso.chamadas.length, 0);
+  const linha = captura.linhas().find((l) => l.msg === 'alerta sem telegram');
+  assert.equal(linha.tipo, 'cancelamento_efetivacao');
+  assert.equal(linha.codigo, 'http_5xx');
+  assert.ok(!captura.texto().includes('texto livre'));
+});
+
+for (const [tipo, campo, esperado] of [
+  ['cancelamento_efetivacao', 'solicitacaoId', 'solicitacaoId'],
+  ['cancelamento_pendencia_financeira', 'assinaturaId', 'assinaturaId'],
+]) {
+  test(`CIT-290: alerta ${tipo} que esgota loga "alerta falhou" com ${esperado} (UUID) e sem jobId`, TAG_290, async (t) => {
+    const { filas, captura, criarWorkers, fechar } = criarFilasTeste({ alertaTentativas: 1, alertaBackoffMs: 20 });
+    t.after(fechar);
+    criarWorkers({ enviarAlerta: async () => { throw new Error('telegram fora do ar'); } });
+
+    await filas.alertas.add(tipo, { tipo, codigo: 'http_5xx', [campo]: UUID_FICTICIO }, { jobId: `alerta-${tipo}-falha` });
+    await aguardarCondicao(() => captura.linhas().some((l) => l.msg === 'alerta falhou'));
+
+    const linha = captura.linhas().find((l) => l.msg === 'alerta falhou');
+    assert.equal(linha[esperado], UUID_FICTICIO);
+    assert.equal(linha.jobId, undefined);
+  });
+}
+
+test('CIT-291 CA2: o texto do alerta expiracao_fatura_paga traz o código status_desconhecido e só o id local do pedido', { tag: '@CIT-291' }, () => {
+  const texto = montarTextoAlerta({
+    tipo: 'expiracao_fatura_paga', codigo: 'status_desconhecido', pedidoId: '00000000-0000-4000-8000-000000000001',
+  });
+
+  assert.match(texto, /pedido=00000000-0000-4000-8000-000000000001/);
+  assert.match(texto, /codigo=status_desconhecido/);
+  assert.doesNotMatch(texto, /codigo=-/);
 });

@@ -2,6 +2,9 @@
 // das variáveis de ambiente. Cada processo exige só o que usa (CIT-56).
 // As mensagens de erro citam o nome da variável, nunca o valor.
 
+import { randomBytes } from 'node:crypto'
+import { PRIVACIDADE_PROVISORIA, TERMOS_MINUTA } from './pedidos/aceite.js'
+
 const AMBIENTES = ['production', 'development', 'test']
 
 function origemExata(origem) {
@@ -51,26 +54,298 @@ function lerFila(env) {
   }
 }
 
-// Configuração da API. `REDIS_URL` é opcional: sem ela não há fila nem rota de exemplo
-// de job (a #64 a torna obrigatória em produção). Não lê Telegram.
-export function carregarConfig(env = process.env) {
+function lerBooleano(env, nome, padrao) {
+  const valor = env[nome]
+  if (valor === undefined || valor === '') return padrao
+  if (valor === 'true') return true
+  if (valor === 'false') return false
+  throw new Error(`${nome} inválida: use true ou false`)
+}
+
+// Pedido no Asaas (ADR 0014; CIT-61). A rota nasce desligada em produção até o aceite
+// (#62) e o limite de taxa (E6-H4). Ligada em produção, chave e URL são obrigatórias, e
+// a URL só pode ser `https://` num dos hosts do Asaas; fora dela, chave sem URL é erro
+// (sem URL padrão que aponte para produção).
+// Termos em minuta ou Política com rótulo provisório (CIT-62): ligada em produção, a API
+// não sobe, salvo com a liberação explícita `TERMOS_MINUTA_ACEITA=true`, só para a
+// homologação (a partida loga `warn`, app.js). A produção real nunca a usa.
+// `TERMOS_MINUTA_ACEITA` é validada sempre, mesmo sem uso.
+const HOSTS_ASAAS = ['api.asaas.com', 'api-sandbox.asaas.com']
+
+// Chave, URL e timeout do Asaas, com a mesma validação na API (pedidos) e no worker
+// (webhook, CIT-64). `obrigatorio`: em produção, chave e URL não podem faltar.
+function lerCredenciaisAsaas(env, producao, obrigatorio) {
+  const asaasApiKey = (env.ASAAS_API_KEY ?? '').trim() || undefined
+  const asaasBaseUrl = (env.ASAAS_BASE_URL ?? '').trim() || undefined
+  const asaasTimeoutMs = lerInteiro(env, 'ASAAS_TIMEOUT_MS', 10000, 1000, 30000)
+
+  if (obrigatorio && producao) {
+    if (!asaasApiKey) throw new Error('ASAAS_API_KEY não definida')
+    if (!asaasBaseUrl) throw new Error('ASAAS_BASE_URL não definida')
+  }
+  if (asaasApiKey && !asaasBaseUrl) {
+    throw new Error('ASAAS_BASE_URL não definida: obrigatória com ASAAS_API_KEY')
+  }
+  if (asaasBaseUrl) {
+    let url
+    try {
+      url = new URL(asaasBaseUrl)
+    } catch {
+      throw new Error('ASAAS_BASE_URL inválida: informe uma URL')
+    }
+    if (producao ? url.protocol !== 'https:' : !['https:', 'http:'].includes(url.protocol)) {
+      throw new Error(producao ? 'ASAAS_BASE_URL inválida: use https://' : 'ASAAS_BASE_URL inválida: use http:// ou https://')
+    }
+    // `url.host` inclui a porta: porta explícita ou credencial na URL também são recusadas.
+    if (producao && (!HOSTS_ASAAS.includes(url.host) || url.username || url.password)) {
+      throw new Error(`ASAAS_BASE_URL inválida: em produção, use o host ${HOSTS_ASAAS.join(' ou ')}`)
+    }
+  }
+  return { asaasApiKey, asaasBaseUrl, asaasTimeoutMs }
+}
+
+// Pedidos (ADR 0014). `pedidosHabilitado` também decide, em `carregarConfig`, a exigência de
+// `REDIS_URL` e `PAINEL_LIMITE_SEGREDO` em produção (limitador da criação, CIT-233).
+function lerAsaas(env, nodeEnv, termosMinuta, privacidadeProvisoria) {
+  const producao = nodeEnv === 'production'
+  const pedidosHabilitado = lerBooleano(env, 'PEDIDOS_HABILITADO', !producao)
+  const termosMinutaAceita = lerBooleano(env, 'TERMOS_MINUTA_ACEITA', false)
+  const { asaasApiKey, asaasBaseUrl, asaasTimeoutMs } = lerCredenciaisAsaas(env, producao, pedidosHabilitado)
+
+  const aceiteProvisorio = pedidosHabilitado && producao && (termosMinuta === true || privacidadeProvisoria === true)
+  if (aceiteProvisorio && !termosMinutaAceita) {
+    throw new Error(
+      'PEDIDOS_HABILITADO recusada em produção: termos de uso em minuta ou política de privacidade provisória; ' +
+      'TERMOS_MINUTA_ACEITA=true só em homologação (CIT-62)'
+    )
+  }
+  // Liberação em uso: a partida loga `warn` (app.js).
+  const aceiteLiberado = aceiteProvisorio && termosMinutaAceita
+  return { pedidosHabilitado, asaasApiKey, asaasBaseUrl, asaasTimeoutMs, aceiteLiberado }
+}
+
+// Webhook do Asaas na API (ADR 0015; CIT-64). A rota nasce desligada em produção e
+// ligada fora dela. Ligada em produção, `ASAAS_WEBHOOK_TOKEN` é obrigatório, com ao
+// menos 32 caracteres; fora dela, sem token, a rota responde 503. Só a API recebe o token.
+const TOKEN_WEBHOOK_MIN = 32
+
+function lerWebhook(env, nodeEnv) {
+  const producao = nodeEnv === 'production'
+  const webhookAsaasHabilitado = lerBooleano(env, 'WEBHOOK_ASAAS_HABILITADO', !producao)
+  const asaasWebhookToken = (env.ASAAS_WEBHOOK_TOKEN ?? '').trim() || undefined
+  if (webhookAsaasHabilitado && producao) {
+    if (!asaasWebhookToken) throw new Error('ASAAS_WEBHOOK_TOKEN não definida')
+    if (asaasWebhookToken.length < TOKEN_WEBHOOK_MIN) {
+      throw new Error(`ASAAS_WEBHOOK_TOKEN inválida: use ao menos ${TOKEN_WEBHOOK_MIN} caracteres`)
+    }
+  }
+  return { webhookAsaasHabilitado, asaasWebhookToken }
+}
+
+// E-mail transacional no worker (ADR 0010; CIT-65). `EMAIL_TRANSPORTE` nasce `desligado`
+// em todos os ambientes até haver credencial (#57): o job grava `nao_enviado` (em produção,
+// a partida do worker loga `warn`). `smtp` exige host, usuário e senha; exige TLS
+// (`requireTLS`) sempre que o host não for de loopback, e em produção recusa host de loopback. Remetente e Reply-To não aceitam
+// caractere de controle (CR/LF quebrariam o cabeçalho).
+const TRANSPORTES_EMAIL = ['desligado', 'smtp']
+const REMETENTE_PADRAO = 'CITMail <naoresponda@citmail.com.br>'
+// eslint-disable-next-line no-control-regex -- recusar caractere de controle é o objetivo
+const CONTROLE = /[\u0000-\u001f\u007f]/
+
+// Loopback ou endereço não especificado, nas formas que o resolvedor aceita: `localhost`
+// (e `*.localhost`), IPv4 127/8 abreviado (`127.1`) ou não, `0`/`0.0.0.0`, IPv6 `::1` e
+// `::` por extenso ou não e o IPv4 mapeado (`::ffff:127.0.0.1`). O `URL` normaliza as formas.
+function hostLoopback(host) {
+  let normalizado
+  try {
+    normalizado = new URL(`http://${host.includes(':') && !host.startsWith('[') ? `[${host}]` : host}`).hostname.toLowerCase()
+  } catch {
+    return false
+  }
+  if (normalizado === 'localhost' || normalizado.endsWith('.localhost')) return true
+  if (/^127\.\d+\.\d+\.\d+$/.test(normalizado) || normalizado === '0.0.0.0') return true
+  if (normalizado === '[::1]' || normalizado === '[::]') return true
+  // IPv4 mapeado em IPv6: o `URL` o escreve em hexadecimal (`[::ffff:7f00:1]`).
+  const mapeado = /^\[::ffff:([0-9a-f]{1,4}):[0-9a-f]{1,4}\]$/.exec(normalizado)
+  if (mapeado) return mapeado[1].padStart(4, '0').startsWith('7f') || /^0{1,4}$/.test(mapeado[1])
+  return false
+}
+
+function lerEnderecoEmail(env, nome, padrao) {
+  const valor = (env[nome] ?? '').trim()
+  if (!valor) return padrao
+  if (CONTROLE.test(valor)) throw new Error(`${nome} inválida: sem quebra de linha nem caractere de controle`)
+  if (!valor.includes('@')) throw new Error(`${nome} inválida: informe um endereço de e-mail`)
+  return valor
+}
+
+function lerEmail(env, nodeEnv) {
+  const producao = nodeEnv === 'production'
+  const emailTransporte = (env.EMAIL_TRANSPORTE ?? '').trim() || 'desligado'
+  if (!TRANSPORTES_EMAIL.includes(emailTransporte)) {
+    throw new Error(`EMAIL_TRANSPORTE inválida: use ${TRANSPORTES_EMAIL.join(' ou ')}`)
+  }
+  const email = {
+    emailTransporte,
+    emailRemetente: lerEnderecoEmail(env, 'EMAIL_REMETENTE', REMETENTE_PADRAO),
+    emailResponderPara: lerEnderecoEmail(env, 'EMAIL_RESPONDER_PARA', undefined),
+    emailParadoHoras: lerInteiro(env, 'EMAIL_PARADO_HORAS', 6, 1, 72)
+  }
+  if (emailTransporte !== 'smtp') return email
+
+  const smtpHost = (env.SMTP_HOST ?? '').trim()
+  if (!smtpHost) throw new Error('SMTP_HOST não definida')
+  const smtpUsuario = (env.SMTP_USUARIO ?? '').trim()
+  if (!smtpUsuario) throw new Error('SMTP_USUARIO não definida')
+  const smtpSenha = env.SMTP_SENHA ?? ''
+  if (!smtpSenha) throw new Error('SMTP_SENHA não definida')
+  if (producao && hostLoopback(smtpHost)) {
+    throw new Error('SMTP_HOST inválida: em produção, use um host fora do loopback')
+  }
+  return {
+    ...email,
+    smtpHost,
+    smtpPorta: lerInteiro(env, 'SMTP_PORTA', 587, 1, 65535),
+    smtpUsuario,
+    smtpSenha,
+    smtpTimeoutMs: lerInteiro(env, 'SMTP_TIMEOUT_MS', 10000, 1000, 60000),
+    // TLS exigido em todo host fora do loopback (a senha nunca sai em claro pela rede).
+    smtpRequireTls: !hostLoopback(smtpHost)
+  }
+}
+
+// Lista de origens exatas separadas por vírgula (CORS_ORIGENS e PAINEL_ORIGENS); vazia é permitido aqui.
+function lerOrigens(env, nome) {
+  const origens = (env[nome] ?? '')
+    .split(',')
+    .map((origem) => origem.trim())
+    .filter(Boolean)
+  if (origens.some((origem) => origem.includes('*'))) {
+    throw new Error(`${nome} não aceita curinga (*): informe as origens exatas`)
+  }
+  if (!origens.every(origemExata)) {
+    throw new Error(`${nome} inválida: cada item deve ser uma origem exata (esquema://host[:porta], sem caminho nem barra final)`)
+  }
+  return origens
+}
+
+// Login do painel (ADR 0008; CIT-70). Desligado em produção e ligado fora dela. Ligado em
+// produção, a API não sobe: o limitador de tentativas já existe (CIT-78, ADR 0013), e a
+// trava continua até o Redis e o papel de banco de produção, o transporte de e-mail de
+// produção (CIT-57) e a liberação do responsável. Fora de produção, sem `REDIS_URL`, as
+// rotas respondem 503. `PAINEL_ORIGENS` (origens com cookie e as únicas aceitas no
+// `Origin` do login e do logout) é subconjunto de `CORS_ORIGENS`.
+// A mesma trava vale para o worker (CIT-71), com a mesma mensagem.
+function lerPainelHabilitado(env, nodeEnv) {
+  const producao = nodeEnv === 'production'
+  const painelHabilitado = lerBooleano(env, 'PAINEL_HABILITADO', !producao)
+  if (painelHabilitado && producao) {
+    throw new Error(
+      'PAINEL_HABILITADO recusada em produção: faltam o Redis e o papel de banco de produção, ' +
+      'o transporte de e-mail de produção (CIT-57) e a liberação do responsável'
+    )
+  }
+  return painelHabilitado
+}
+
+const PAINEL_URL_BASE_DEV = 'http://127.0.0.1:4200/citmail/'
+
+/**
+ * URL da pasta das páginas do painel, base do link de senha (CIT-72; só o worker lê).
+ * Absoluta, com o caminho terminado em `/`, sem query, fragmento nem credenciais; `https:`
+ * fora de `development` e `test` (lá também `http:`). Ausente: o padrão do Vite em
+ * `development` e `test`; fora deles, obrigatória. Com `PAINEL_HABILITADO` recusada em
+ * produção, o ramo de produção fica dormente até a liberação do painel em produção (CIT-57 e
+ * decisão do responsável).
+ */
+export function lerPainelUrlBase(env, nodeEnv) {
+  const desenvolvimento = nodeEnv === 'development' || nodeEnv === 'test'
+  const valor = (env.PAINEL_URL_BASE ?? '').trim()
+  if (!valor) {
+    if (desenvolvimento) return PAINEL_URL_BASE_DEV
+    throw new Error('PAINEL_URL_BASE não definida')
+  }
+  const invalida = new Error(
+    'PAINEL_URL_BASE inválida: use URL absoluta com / no fim, sem query, fragmento nem credenciais ' +
+    '(https fora de development e test)'
+  )
+  let url
+  try {
+    url = new URL(valor)
+  } catch {
+    throw invalida
+  }
+  const protocolos = desenvolvimento ? ['https:', 'http:'] : ['https:']
+  if (!protocolos.includes(url.protocol) || url.username || url.password || !url.pathname.endsWith('/') ||
+      valor.includes('?') || valor.includes('#')) {
+    throw invalida
+  }
+  return url.href
+}
+
+/**
+ * Segredo do HMAC das chaves do limitador de tentativas (CIT-78, ADR 0008; só a API lê, e
+ * só com `PAINEL_HABILITADO` ou, desde a CIT-90 e a CIT-233, `DOMINIOS_HABILITADO` ou
+ * `PEDIDOS_HABILITADO`). base64url que decodifica para ao menos 32 bytes. Obrigatória
+ * em produção (dormente enquanto a flag for recusada lá). Fora dela, ausente: 32 bytes
+ * aleatórios por partida, com `painelLimiteSegredoAleatorio` (o app loga `warn` fora de `test`).
+ */
+export function lerPainelLimiteSegredo(env, nodeEnv) {
+  const valor = (env.PAINEL_LIMITE_SEGREDO ?? '').trim()
+  if (!valor) {
+    if (nodeEnv === 'production') throw new Error('PAINEL_LIMITE_SEGREDO não definida')
+    return { painelLimiteSegredo: randomBytes(32), painelLimiteSegredoAleatorio: true }
+  }
+  const segredo = /^[A-Za-z0-9_-]+$/.test(valor) ? Buffer.from(valor, 'base64url') : null
+  if (!segredo || segredo.length < 32) {
+    throw new Error('PAINEL_LIMITE_SEGREDO inválida: use ao menos 32 bytes em base64url')
+  }
+  return { painelLimiteSegredo: segredo, painelLimiteSegredoAleatorio: false }
+}
+
+// Consulta de disponibilidade de domínio (CIT-90, ADR 0009): ligada por padrão fora de
+// produção, sem recusa lá. Ligada em produção, exige `REDIS_URL` (limitador e cache).
+function lerDominios(env, nodeEnv, redisUrl) {
+  const dominiosHabilitado = lerBooleano(env, 'DOMINIOS_HABILITADO', nodeEnv !== 'production')
+  if (dominiosHabilitado && nodeEnv === 'production' && !redisUrl) {
+    throw new Error('REDIS_URL não definida')
+  }
+  return { dominiosHabilitado }
+}
+
+// `precisaSegredo`: domínios (CIT-90) ou pedidos (CIT-233) ligados também usam o limitador.
+function lerPainel(env, nodeEnv, corsOrigens, precisaSegredo) {
+  const painelHabilitado = lerPainelHabilitado(env, nodeEnv)
+  const painelOrigens = lerOrigens(env, 'PAINEL_ORIGENS')
+  if (!painelOrigens.every((origem) => corsOrigens.includes(origem))) {
+    throw new Error('PAINEL_ORIGENS inválida: cada origem deve estar também em CORS_ORIGENS')
+  }
+  return {
+    painelHabilitado,
+    painelOrigens,
+    ...(painelHabilitado || precisaSegredo ? lerPainelLimiteSegredo(env, nodeEnv) : {})
+  }
+}
+
+// Configuração da API. `REDIS_URL` é opcional: sem ela não há fila, rota de exemplo de job
+// nem sessão do painel (503). Em produção, a API só usa o Redis com `DOMINIOS_HABILITADO`
+// (CIT-90) ou `PEDIDOS_HABILITADO` (CIT-233, limitador da criação de pedido); com qualquer
+// das duas, ela e `PAINEL_LIMITE_SEGREDO` são obrigatórias: o painel (CIT-70) fica recusado até a liberação dele em
+// produção; o webhook do Asaas (CIT-64) só grava no banco, e quem enfileira é o worker. Não lê Telegram. `termosMinuta` e
+// `privacidadeProvisoria` são injetáveis para os testes (padrão: as constantes de
+// pedidos/aceite.js).
+export function carregarConfig(
+  env = process.env,
+  { termosMinuta = TERMOS_MINUTA, privacidadeProvisoria = PRIVACIDADE_PROVISORIA } = {}
+) {
   const databaseUrl = (env.DATABASE_URL ?? '').trim()
   if (!databaseUrl) {
     throw new Error('DATABASE_URL não definida')
   }
 
-  const corsOrigens = (env.CORS_ORIGENS ?? '')
-    .split(',')
-    .map((origem) => origem.trim())
-    .filter(Boolean)
+  const corsOrigens = lerOrigens(env, 'CORS_ORIGENS')
   if (corsOrigens.length === 0) {
     throw new Error('CORS_ORIGENS vazia: informe a lista exata de origens permitidas')
-  }
-  if (corsOrigens.some((origem) => origem.includes('*'))) {
-    throw new Error('CORS_ORIGENS não aceita curinga (*): informe as origens exatas')
-  }
-  if (!corsOrigens.every(origemExata)) {
-    throw new Error('CORS_ORIGENS inválida: cada item deve ser uma origem exata (esquema://host[:porta], sem caminho nem barra final)')
   }
 
   const nodeEnv = lerNodeEnv(env)
@@ -80,6 +355,14 @@ export function carregarConfig(env = process.env) {
     throw new Error('PORT inválida')
   }
 
+  const fila = lerFila(env)
+  const dominios = lerDominios(env, nodeEnv, fila.redisUrl)
+  const asaas = lerAsaas(env, nodeEnv, termosMinuta, privacidadeProvisoria)
+  // CIT-233: a criação de pedido usa o limitador (Redis e segredo), como os domínios.
+  if (asaas.pedidosHabilitado && nodeEnv === 'production' && !fila.redisUrl) {
+    throw new Error('REDIS_URL não definida')
+  }
+
   return {
     databaseUrl,
     host: env.HOST || '127.0.0.1',
@@ -87,7 +370,11 @@ export function carregarConfig(env = process.env) {
     corsOrigens,
     logLevel: env.LOG_LEVEL || 'info',
     nodeEnv,
-    ...lerFila(env)
+    ...fila,
+    ...asaas,
+    ...lerWebhook(env, nodeEnv),
+    ...dominios,
+    ...lerPainel(env, nodeEnv, corsOrigens, dominios.dominiosHabilitado || asaas.pedidosHabilitado)
   }
 }
 
@@ -101,15 +388,52 @@ export function carregarConfigFila(env = process.env) {
   return { nodeEnv, logLevel: env.LOG_LEVEL || 'info', ...fila }
 }
 
-// Configuração do worker: a da fila mais o Telegram (ADR 0011), obrigatório em produção.
-// Só este processo recebe o token (menor privilégio).
+// Configuração da CLI de tarefas de domínio (CIT-77, `npm run dominio`): só o banco (sem
+// CORS, Redis nem Telegram). Mesmo `DATABASE_URL` da aplicação.
+export function carregarConfigBanco(env = process.env) {
+  const nodeEnv = lerNodeEnv(env)
+  const databaseUrl = (env.DATABASE_URL ?? '').trim()
+  if (!databaseUrl) {
+    throw new Error('DATABASE_URL não definida')
+  }
+  return { nodeEnv, logLevel: env.LOG_LEVEL || 'info', databaseUrl }
+}
+
+// Configuração do worker: a da fila, o banco (outbox de eventos, CIT-166) e o Telegram
+// (ADR 0011), obrigatório em produção. Só este processo recebe o token (menor privilégio).
+// Com `WEBHOOK_ASAAS_HABILITADO` (mesmo padrão da API), lê também chave, URL e timeout do
+// Asaas (conferência do pagamento, CIT-64), obrigatórios em produção; nunca o token do webhook.
+// Lê também o transporte e o remetente do e-mail transacional (CIT-65, `lerEmail`) e o
+// intervalo do laço das tarefas de domínio (CIT-77, `DOMINIO_TAREFAS_INTERVALO_MS`) e
+// `PAINEL_HABILITADO` (CIT-71: consumidor do primeiro acesso e job do "esqueci a senha"),
+// com a mesma trava da API (`lerPainelHabilitado`: desligada por padrão e recusada em produção),
+// e, só com ela, `PAINEL_URL_BASE` (CIT-72, `lerPainelUrlBase`: base do link de senha).
 export function carregarConfigWorker(env = process.env) {
   const config = carregarConfigFila(env)
+  const databaseUrl = (env.DATABASE_URL ?? '').trim()
+  if (!databaseUrl) {
+    throw new Error('DATABASE_URL não definida')
+  }
+  const outboxIntervaloMs = lerInteiro(env, 'OUTBOX_INTERVALO_MS', 2000, 100, 60000)
+  const dominioTarefasIntervaloMs = lerInteiro(env, 'DOMINIO_TAREFAS_INTERVALO_MS', 300000, 60000, 3600000)
   const telegramBotToken = (env.TELEGRAM_BOT_TOKEN ?? '').trim() || undefined
   const telegramChatId = (env.TELEGRAM_CHAT_ID ?? '').trim() || undefined
   if (config.nodeEnv === 'production') {
     if (!telegramBotToken) throw new Error('TELEGRAM_BOT_TOKEN não definida')
     if (!telegramChatId) throw new Error('TELEGRAM_CHAT_ID não definida')
   }
-  return { ...config, telegramBotToken, telegramChatId }
+  const webhookAsaasHabilitado = lerBooleano(env, 'WEBHOOK_ASAAS_HABILITADO', config.nodeEnv !== 'production')
+  const asaas = webhookAsaasHabilitado ? lerCredenciaisAsaas(env, config.nodeEnv === 'production', true) : {}
+  const painelHabilitado = lerPainelHabilitado(env, config.nodeEnv)
+  // Expiração do pedido não pago (CIT-291): desligada por padrão em todos os ambientes; só roda com
+  // o adaptador do Asaas (independe de `PAINEL_HABILITADO`).
+  const expiracaoHabilitada = lerBooleano(env, 'EXPIRACAO_HABILITADA', false)
+  return {
+    ...config, databaseUrl, outboxIntervaloMs, dominioTarefasIntervaloMs, telegramBotToken, telegramChatId,
+    webhookAsaasHabilitado, ...asaas,
+    painelHabilitado,
+    expiracaoHabilitada,
+    ...(painelHabilitado ? { painelUrlBase: lerPainelUrlBase(env, config.nodeEnv) } : {}),
+    ...lerEmail(env, config.nodeEnv)
+  }
 }
