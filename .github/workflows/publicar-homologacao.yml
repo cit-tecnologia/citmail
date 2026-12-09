@@ -91,9 +91,11 @@ jobs:
           printf '%s\n' "$SSH_KNOWN_HOSTS" > "$known_hosts"
           chmod 600 "$known_hosts"
 
-          # destino fixo; --delete-delay + --delay-updates trocam os arquivos no fim; .well-known/ (certificado) é preservado
+          # destino fixo; --delete-delay + --delay-updates trocam os arquivos no fim; .well-known/ (certificado) e api-homolog/
+          # (de outro dono na VPS: apagá-lo dava Permission denied e derrubava a publicação, CIT-315) são preservados
           rsync -rt -O --delete-delay --delay-updates --itemize-changes \
             --filter 'P /.well-known/' \
+            --filter 'P /api-homolog/' \
             -e "sshpass -e ssh -p $SSH_PORT -o UserKnownHostsFile=$known_hosts -o StrictHostKeyChecking=yes -o ConnectTimeout=15 -o PubkeyAuthentication=no -o PreferredAuthentications=password,keyboard-interactive -o NumberOfPasswordPrompts=1" \
             dist/ "$SSH_USER@$SSH_HOST:/var/www/novo.citmail.com.br/"
 
