@@ -339,7 +339,7 @@ test.describe('CIT-70 modo API', { tag: '@CIT-70' }, () => {
   });
 });
 
-// Modo local (127.0.0.1, baseURL padrão; também é o comportamento do GitHub Pages e da homologação).
+// Modo local (127.0.0.1, baseURL padrão; também é o comportamento da homologação).
 test.describe('CIT-70 modo local', { tag: '@CIT-70' }, () => {
   /** Páginas que o teste abriu falando com /api/. @param {import('@playwright/test').Page} page */
   function requisicoesApi(page) {

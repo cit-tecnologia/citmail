@@ -109,7 +109,7 @@ for (const { arquivo, titulo } of paginas) {
   });
 }
 
-// CIT-70: sem a API (modo local: Pages, homologação, 127.0.0.1) o painel não tem sessão e vai para o login.
+// CIT-70: sem a API (modo local: homologação, 127.0.0.1) o painel não tem sessão e vai para o login.
 // Roda também contra CITMAIL_BASE_URL (smoke da homologação); por isso não fixa o subcaminho /citmail/.
 test('painel.html sem sessão redireciona para login.html, com os assets do painel servidos', { tag: ['@CIT-70', '@CIT-158', '@CIT-152'] }, async ({ page, baseURL, erros }) => {
   await page.goto('painel.html', { waitUntil: 'networkidle' });

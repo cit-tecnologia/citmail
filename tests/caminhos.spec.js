@@ -2,7 +2,7 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { test, expect } from '@playwright/test';
 
-// Em produção o site fica em subcaminho (cittecnologia.github.io/citmail/), então caminhos locais precisam ser relativos.
+// O site precisa funcionar em qualquer pasta (o servidor de desenvolvimento usa o subcaminho /citmail/), então caminhos locais precisam ser relativos.
 // O Vite reescreve "/assets/..." para "/citmail/assets/..." ao servir o HTML, por isso a checagem é feita no arquivo original.
 const raiz = new URL('../', import.meta.url);
 const paginas = readdirSync(raiz).filter(nome => nome.endsWith('.html'));
@@ -18,7 +18,7 @@ test.describe('caminhos relativos', { tag: '@CIT-12' }, () => {
 });
 
 // CIT-52: assets/fonts.css usa url("fonts/...") relativo à própria folha; um caminho absoluto
-// quebraria no GitHub Pages (subcaminho /citmail/).
+// quebraria fora da raiz (subcaminho /citmail/ do servidor de desenvolvimento).
 test.describe('caminhos relativos em CSS', { tag: '@CIT-52' }, () => {
   const pastaAssets = new URL('../assets/', import.meta.url);
   const arquivosCss = readdirSync(pastaAssets).filter(nome => nome.endsWith('.css'));

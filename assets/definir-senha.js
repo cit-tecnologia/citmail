@@ -10,7 +10,7 @@ if (fragmento) history.replaceState(null, '', location.pathname);
 let token = (PADRAO_TOKEN.exec(fragmento) || [])[1] || null;
 
 // Origem da página → origem da API. Cópia de assets/checkout.js (paridade por teste): as cópias mudam juntas, e com o
-// connect-src da CSP (#57). Fora do mapa (Pages, homologação, 127.0.0.1) a página fica no modo local, sem requisição.
+// connect-src da CSP (#57). Fora do mapa (homologação, 127.0.0.1) a página fica no modo local, sem requisição.
 const ORIGENS_API = Object.freeze({ 'http://localhost:4200': 'http://localhost:4200' });
 const REQUISICAO_TIMEOUT_MS = 15000;
 const REGRA_SENHA = 'Use de 12 a 128 caracteres, diferente do seu e-mail.';

@@ -1,6 +1,6 @@
 name: Publicar homologação
 
-# Publica a develop em https://novo.citmail.com.br (VPS) depois dos testes. Produção continua no GitHub Pages (main).
+# Publica a develop em https://novo.citmail.com.br (VPS) depois dos testes. Produção (main) será https://citmail.com.br, com publicação ainda a definir.
 # Environment "homologacao" (deployment branches: só develop): secrets SSH_HOST, USER_PASSWORD, SSH_KNOWN_HOSTS; variables SSH_PORT, SSH_USER.
 # Para republicar, use "Run workflow" na develop: re-run de execução antiga publicaria um commit antigo.
 

@@ -195,7 +195,7 @@ function recalcSummary() {
 }
 
 // ---- DOMAIN SEARCH ----
-// Origem da página → origem da API. Fora do mapa (Pages, homologação, 127.0.0.1) a busca fica no modo local, sem consulta.
+// Origem da página → origem da API. Fora do mapa (homologação, 127.0.0.1) a busca fica no modo local, sem consulta.
 // As origens publicadas entram com a #57, junto do connect-src da CSP.
 const ORIGENS_API = Object.freeze({ 'http://localhost:4200': 'http://localhost:4200' });
 const DOMINIO_TIMEOUT_MS = 8000;

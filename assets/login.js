@@ -16,7 +16,7 @@ function togglePassword() {
 }
 
 // Origem da página → origem da API. Cópia de assets/checkout.js (paridade por teste): as cópias mudam juntas, e com o
-// connect-src da CSP (#57). Fora do mapa (Pages, homologação, 127.0.0.1) o login fica no modo local, sem formulário.
+// connect-src da CSP (#57). Fora do mapa (homologação, 127.0.0.1) o login fica no modo local, sem formulário.
 const ORIGENS_API = Object.freeze({ 'http://localhost:4200': 'http://localhost:4200' });
 const LOGIN_TIMEOUT_MS = 15000;
 const MSG_CREDENCIAIS = 'E-mail ou senha incorretos.';

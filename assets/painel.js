@@ -1,6 +1,6 @@
 /* ── SESSÃO (ADR 0008; CIT-70) ── */
 // Origem da página → origem da API. Cópia de assets/checkout.js (paridade por teste): as cópias mudam juntas, e com o
-// connect-src da CSP (#57). Fora do mapa (Pages, homologação, 127.0.0.1) o painel volta ao login sem pintar nada.
+// connect-src da CSP (#57). Fora do mapa (homologação, 127.0.0.1) o painel volta ao login sem pintar nada.
 const ORIGENS_API = Object.freeze({ 'http://localhost:4200': 'http://localhost:4200' });
 const SESSAO_TIMEOUT_MS = 15000;
 const MSG_RESUMO_FALHA = 'Não foi possível carregar o resumo agora.';
