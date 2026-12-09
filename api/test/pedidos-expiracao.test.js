@@ -1008,3 +1008,72 @@ test('CIT-291 CA7: deveParar interrompe o lote entre um pedido e outro', TAG, as
   assert.equal(estados.filter((e) => e === 'expirado').length, 1);
   assert.equal(estados.filter((e) => e === 'aguardando_pagamento').length, 2);
 });
+
+// ---------------------------------------------------------------------------
+// 2º ciclo da revisão: "Dar novo prazo" depois de expiração parcial e assinatura viva com listagem 404
+// ---------------------------------------------------------------------------
+
+test('CIT-291 CA4: depois de "Dar novo prazo" numa expiração parcial, a cobrança nova dentro do prazo não é removida e o pedido só expira depois do novo limite', TAG, async () => {
+  const { pedidoId, subs } = await semear({ tipos: ['contas', 'dominios'] });
+  stub.limpar();
+  // `contas` já removida e marcada, com ids guardadas; `dominios` em conflito, com ids guardadas e o corte gravado.
+  stub.semearAssinatura({ id: subs.contas, externalReference: `pedido:${pedidoId}:contas`, deleted: true });
+  stub.semearAssinatura({ id: subs.dominios, externalReference: `pedido:${pedidoId}:dominios` });
+  cobranca('pay_ficticio_dominios_nova', subs.dominios, '2026-11-17');
+  await admin.query(
+    `UPDATE assinatura SET asaas_encerrada_em = now(), asaas_encerramento = 'removida',
+            expiracao_cobrancas = ARRAY['pay_ficticio_contas_velha'], expiracao_cobrancas_confirmadas = ARRAY['pay_ficticio_contas_velha']
+      WHERE pedido_id = $1 AND tipo = 'contas'`,
+    [pedidoId],
+  );
+  await admin.query(
+    "UPDATE assinatura SET expiracao_cobrancas = ARRAY['pay_ficticio_dominios_velha'] WHERE pedido_id = $1 AND tipo = 'dominios'",
+    [pedidoId],
+  );
+  await admin.query(
+    `UPDATE pedido SET expiracao_falha = 'conflito', expiracao_vencimento = $2, expiracao_cobrancas_removidas = 1,
+            expiracao_tentada_em = $3::timestamptz - interval '3 days' WHERE id = $1`,
+    [pedidoId, V, instanteDe(HOJE)],
+  );
+  // Procedimento "Dar novo prazo" do ADR 0014.
+  await admin.query(
+    `UPDATE pedido SET expiracao_falha = NULL, expiracao_falhas = 0, expiracao_vencimento = NULL,
+            expiracao_cobrancas_removidas = 0, expiracao_tentada_em = NULL WHERE id = $1`,
+    [pedidoId],
+  );
+  await admin.query(
+    "UPDATE assinatura SET expiracao_cobrancas = '{}', expiracao_cobrancas_confirmadas = '{}' WHERE pedido_id = $1 AND asaas_encerrada_em IS NULL",
+    [pedidoId],
+  );
+
+  await ciclo();
+
+  assert.equal(todosDeletes().length, 0, 'a cobrança nova está dentro do prazo');
+  const linha = await pedido(pedidoId);
+  assert.equal(linha.estado, 'aguardando_pagamento');
+  assert.equal(linha.expiracao_vencimento, null);
+
+  await ciclo('2026-11-28');
+
+  assert.deepEqual(stub.cobrancasRemovidas(), ['pay_ficticio_dominios_nova']);
+  assert.equal(deletesDeAssinatura(subs.dominios).length, 1);
+  assert.equal((await pedido(pedidoId)).estado, 'expirado');
+});
+
+test('CIT-291 CA4: pedido em andamento com a assinatura viva no Asaas e a listagem 404 → resposta_invalida, sem marca e sem expirar', TAG, async () => {
+  const { pedidoId } = await semear();
+  cobranca('pay_ficticio_contas_1', SUB.contas, V);
+  await admin.query(
+    "UPDATE pedido SET expiracao_vencimento = $2, expiracao_tentada_em = $3::timestamptz - interval '11 minutes' WHERE id = $1",
+    [pedidoId, V, instanteDe(HOJE)],
+  );
+  stub.definir('GET /subscriptions/{id}/payments', { status: 404 });
+
+  await ciclo();
+
+  const linha = await pedido(pedidoId);
+  assert.equal(linha.expiracao_falha, 'resposta_invalida');
+  assert.equal(linha.estado, 'aguardando_pagamento');
+  assert.equal((await assinaturas(pedidoId)).contas.asaas_encerrada_em, null);
+  assert.equal(deletesDeAssinatura().length, 0);
+});
