@@ -1790,3 +1790,103 @@ test('CIT-87: o pedido grava o nome em NFD como veio, sem NFC, no pedido e no cl
   const [cliente] = await linhas('SELECT nome FROM cliente WHERE id = $1', [pedido.cliente_id]);
   assert.equal(cliente.nome, nomeNfd);
 });
+
+// ---------------------------------------------------------------------------
+// CIT-291 CA13: repetição da chave de um pedido expirado (token novo, sem faturas removidas)
+// ---------------------------------------------------------------------------
+
+const TAG_291 = { tag: '@CIT-291' };
+
+const forcarEstado = (pedidoId, estado, extra = '') => ambiente.pool.query(
+  `UPDATE pedido SET estado = $2${extra} WHERE id = $1`, [pedidoId, estado],
+);
+
+test('CIT-291 CA13: repetir a chave de um pedido expirado responde 201 com estado expirado, sem faturas e com token novo', TAG_291, async () => {
+  const corpo = corpoComDominios();
+  const original = await enviar(corpo);
+  assert.equal(original.status, 201);
+  await forcarEstado(original.corpo.pedidoId, 'expirado');
+
+  const repeticao = await enviar(corpo);
+
+  assert.equal(repeticao.status, 201);
+  assert.equal(repeticao.corpo.estado, 'expirado');
+  assert.equal(repeticao.corpo.pedidoId, original.corpo.pedidoId);
+  assert.deepEqual(repeticao.corpo.faturas, []);
+  assert.match(repeticao.corpo.token, TOKEN_PADRAO);
+  assert.notEqual(repeticao.corpo.token, original.corpo.token);
+});
+
+test('CIT-291 CA13: a resposta do pedido expirado não traz nenhuma URL nem aviso de fatura retida', TAG_291, async () => {
+  const corpo = montarCorpo();
+  const original = await enviar(corpo);
+  await forcarEstado(original.corpo.pedidoId, 'expirado', ', fatura_retida = true');
+
+  const repeticao = await enviar(corpo);
+
+  assert.equal(repeticao.status, 201);
+  assert.ok(!JSON.stringify(repeticao.corpo).includes('https://'));
+  assert.ok(!('aviso' in repeticao.corpo));
+});
+
+test('CIT-291 CA13: a repetição de um pedido expirado não consulta as faturas no Asaas', TAG_291, async () => {
+  const corpo = montarCorpo();
+  const original = await enviar(corpo);
+  await forcarEstado(original.corpo.pedidoId, 'expirado');
+  const chamadasAntes = stub.chamadas.length;
+
+  await enviar(corpo);
+
+  assert.equal(stub.chamadas.length, chamadasAntes);
+});
+
+test('CIT-291 CA13: o token da repetição de um pedido expirado vale na página de status e o anterior deixa de valer', TAG_291, async () => {
+  const corpo = montarCorpo();
+  const original = await enviar(corpo);
+  await forcarEstado(original.corpo.pedidoId, 'expirado');
+
+  const repeticao = await enviar(corpo);
+
+  const consultar = (token) => ambiente.app.inject({ method: 'POST', url: '/api/pedidos/status', payload: { token } });
+  const novo = await consultar(repeticao.corpo.token);
+  assert.equal(novo.statusCode, 200);
+  assert.equal(novo.json().etapa, 'expirado');
+  assert.equal((await consultar(original.corpo.token)).statusCode, 404);
+});
+
+test('CIT-291 CA13: pedido que vira expirado entre a leitura e a rotação do token recebe a mesma resposta', TAG_291, async () => {
+  const corpo = montarCorpo();
+  const original = await enviar(corpo);
+  const pedidoId = original.corpo.pedidoId;
+  // O pool do app extra expira o pedido logo antes de a rotação do token chegar ao banco: a leitura inicial
+  // ainda vê `aguardando_pagamento`.
+  const pool = new Proxy(ambiente.pool, {
+    get(alvo, propriedade) {
+      if (propriedade === 'query') {
+        return async (texto, ...resto) => {
+          if (typeof texto === 'string' && /SET token_hash/.test(texto)) await forcarEstado(pedidoId, 'expirado');
+          return alvo.query(texto, ...resto);
+        };
+      }
+      const valor = alvo[propriedade];
+      return typeof valor === 'function' ? valor.bind(alvo) : valor;
+    },
+  });
+  const app = construirApp(criarConfigTeste({ asaasTimeoutMs: 1000 }), {
+    pool,
+    logStream: criarCapturaDeLog().stream,
+    asaas: adaptador(1000),
+    pedidos: { agora: () => AGORA, limitador: limitadorPermissivo },
+  });
+  appsExtras.push(app);
+  const chamadasAntes = stub.chamadas.length;
+
+  const repeticao = await enviar(corpo, app);
+
+  assert.equal(repeticao.status, 201);
+  assert.equal(repeticao.corpo.estado, 'expirado');
+  assert.deepEqual(repeticao.corpo.faturas, []);
+  assert.match(repeticao.corpo.token, TOKEN_PADRAO);
+  assert.ok(!JSON.stringify(repeticao.corpo).includes('https://'));
+  assert.equal(stub.chamadas.length, chamadasAntes);
+});

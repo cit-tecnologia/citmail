@@ -42,6 +42,7 @@ const LOG_MUDO = { info() {} }
 const MOTIVOS = {
   tarefa_inexistente: [1, 'tarefa inexistente'],
   pedido_cancelado: [2, 'pedido cancelado: nada gravado'],
+  pedido_expirado: [2, 'pedido expirado: nada gravado'],
   tarefa_concluida: [2, 'tarefa já concluída: nada gravado']
 }
 

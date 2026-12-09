@@ -8,6 +8,7 @@ import {
   urlAdminTeste,
 } from './auxiliares.js';
 import { registrarAuditoria } from '../src/auditoria/servico.js';
+import { ACOES } from '../src/auditoria/vocabulario.js';
 
 async function criarBancoMigrado() {
   const { nomeBanco, url } = await criarBancoTemporario();
@@ -275,7 +276,7 @@ test('CA9: migração cria um papel por banco, tem down com guarda e é reaplic�
     await poolA.end();
   }
   // As migrações mais recentes (eventos, CIT-166, pedidos, CIT-61, aceite, CIT-62, webhook, CIT-64, token do pedido, CIT-69, e-mail, CIT-65, tarefa de domínio, CIT-77, solicitação de senha, CIT-71, dados cadastrais, CIT-87, solicitação de cancelamento, CIT-88, quantidade da assinatura, CIT-83, e data de cancelamento pendente, CIT-289) vêm depois da auditoria: saem primeiro.
-  await aplicarMigracoes(a.url, 'down', 13);
+  await aplicarMigracoes(a.url, 'down', 14);
   await assert.rejects(aplicarMigracoes(a.url, 'down', 1), /auditoria com registros/);
   const aposRecusa = await consultar(
     a.url,
@@ -285,7 +286,7 @@ test('CA9: migração cria um papel por banco, tem down com guarda e é reaplic�
   assert.equal(aposRecusa.rows[0].total, 1);
 
   // down com a tabela vazia apaga tabela e função, mas não o papel.
-  await aplicarMigracoes(b.url, 'down', 13);
+  await aplicarMigracoes(b.url, 'down', 14);
   await assert.doesNotReject(aplicarMigracoes(b.url, 'down', 1));
   const aposDown = await consultar(
     b.url,
@@ -443,7 +444,7 @@ test('CA9: down que concorre com um INSERT ainda não confirmado espera e recusa
   const { pool, url, fechar } = await criarBancoMigrado();
   t.after(fechar);
   // As migrações mais recentes (eventos, CIT-166, pedidos, CIT-61, aceite, CIT-62, webhook, CIT-64, token do pedido, CIT-69, e-mail, CIT-65, tarefa de domínio, CIT-77, solicitação de senha, CIT-71, dados cadastrais, CIT-87, solicitação de cancelamento, CIT-88, quantidade da assinatura, CIT-83, e data de cancelamento pendente, CIT-289) vêm depois da auditoria: saem primeiro.
-  await aplicarMigracoes(url, 'down', 13);
+  await aplicarMigracoes(url, 'down', 14);
 
   const client = await pool.connect();
   let down;
@@ -502,4 +503,42 @@ test('CA9: up falha se o papel da aplicação já existe como membro de outro pa
   await consultar(urlAdminTeste(), `GRANT pg_read_all_data TO "${papel}"`);
 
   await assert.rejects(aplicarMigracoes(url), /já existe com atributos ou herança não permitidos/);
+});
+
+// CIT-291 CA11: a ação `pedido_expirado` no CHECK e a paridade do vocabulário.
+
+test('CIT-291 CA11: o CHECK auditoria_acao_check lista exatamente as ações de vocabulario.js', { tag: '@CIT-291' }, async (t) => {
+  const { pool, fechar } = await criarBancoMigrado();
+  t.after(fechar);
+
+  const { rows: [{ definicao }] } = await pool.query(
+    "SELECT pg_get_constraintdef(oid) AS definicao FROM pg_constraint WHERE conname = 'auditoria_acao_check'",
+  );
+
+  const doBanco = [...definicao.matchAll(/'([a-z_]+)'/g)].map((m) => m[1]).sort();
+  assert.deepEqual(doBanco, [...ACOES].sort());
+});
+
+test('CIT-291 CA11: INSERT por SQL de pedido_expirado (sistema, pedido, sucesso) é aceito', { tag: '@CIT-291' }, async (t) => {
+  const { pool, fechar } = await criarBancoMigrado();
+  t.after(fechar);
+
+  await pool.query(
+    `INSERT INTO auditoria (autor_tipo, acao, alvo_tipo, alvo_id, resultado, detalhes)
+     VALUES ('sistema', 'pedido_expirado', 'pedido', '1', 'sucesso', '{"vencimento":"2026-11-06","cobrancasRemovidas":1}'::jsonb)`,
+  );
+
+  assert.equal(await contar(pool), 1);
+});
+
+test('CIT-291 CA11: ações anteriores ainda são aceitas pelo CHECK depois da migração da expiração', { tag: '@CIT-291' }, async (t) => {
+  const { pool, fechar } = await criarBancoMigrado();
+  t.after(fechar);
+
+  await pool.query(
+    `INSERT INTO auditoria (autor_tipo, acao, alvo_tipo, alvo_id, resultado)
+     VALUES ('sistema', 'cancelamento_data_calculada', 'assinatura', '1', 'sucesso')`,
+  );
+
+  assert.equal(await contar(pool), 1);
 });

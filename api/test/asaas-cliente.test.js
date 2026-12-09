@@ -815,3 +815,26 @@ test('CIT-290: removerAssinatura marca a assinatura como removida no stub: GET p
   const erro = await erroDe(adaptador().listarFaturas('sub_stub_contas'));
   assert.equal(erro.status, 404);
 });
+
+// ---------------------------------------------------------------------------
+// CIT-291: removerAssinatura com 404 tratado como já removida (expiração do pedido)
+// ---------------------------------------------------------------------------
+
+const TAG_291 = { tag: '@CIT-291' };
+
+test('CIT-291: removerAssinatura com 200 devolve jaRemovida false', TAG_291, async () => {
+  stub.semearAssinatura({ id: 'sub_ficticio_1', externalReference: 'pedido:p1:contas' });
+  assert.deepStrictEqual(await adaptador().removerAssinatura('sub_ficticio_1'), { jaRemovida: false });
+});
+
+test('CIT-291: removerAssinatura com 404 devolve jaRemovida true, sem erro', TAG_291, async () => {
+  stub.definir('DELETE /subscriptions/{id}', { status: 404 });
+  assert.deepStrictEqual(await adaptador().removerAssinatura('sub_ficticio_1'), { jaRemovida: true });
+});
+
+test('CIT-291: removerAssinatura com 400 e 503 continua lançando http_4xx e http_5xx', TAG_291, async () => {
+  stub.definir('DELETE /subscriptions/{id}', { status: 400 });
+  assert.equal((await erroDe(adaptador().removerAssinatura('sub_ficticio_1'))).tipo, 'http_4xx');
+  stub.definir('DELETE /subscriptions/{id}', { status: 503 });
+  assert.equal((await erroDe(adaptador().removerAssinatura('sub_ficticio_1'))).tipo, 'http_5xx');
+});

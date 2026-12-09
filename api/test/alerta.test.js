@@ -638,3 +638,13 @@ for (const [tipo, campo, esperado] of [
     assert.equal(linha.jobId, undefined);
   });
 }
+
+test('CIT-291 CA2: o texto do alerta expiracao_fatura_paga traz o código status_desconhecido e só o id local do pedido', { tag: '@CIT-291' }, () => {
+  const texto = montarTextoAlerta({
+    tipo: 'expiracao_fatura_paga', codigo: 'status_desconhecido', pedidoId: '00000000-0000-4000-8000-000000000001',
+  });
+
+  assert.match(texto, /pedido=00000000-0000-4000-8000-000000000001/);
+  assert.match(texto, /codigo=status_desconhecido/);
+  assert.doesNotMatch(texto, /codigo=-/);
+});
