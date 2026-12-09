@@ -19,7 +19,7 @@ ALTER TABLE pedido ADD CONSTRAINT pedido_estado_check CHECK (estado IN (
 ALTER TABLE pedido ADD COLUMN expiracao_tentada_em timestamptz;
 ALTER TABLE pedido ADD COLUMN expiracao_falhas integer NOT NULL DEFAULT 0 CHECK (expiracao_falhas >= 0);
 ALTER TABLE pedido ADD COLUMN expiracao_falha text CHECK (expiracao_falha IS NULL OR expiracao_falha IN (
-  'fatura_paga', 'em_analise_de_risco',
+  'fatura_paga', 'em_analise_de_risco', 'status_desconhecido',
   'http_5xx', 'http_429', 'timeout', 'rede', 'resposta_invalida', 'banco', 'cobranca_restante',
   'assinatura_nao_removida', 'orcamento_esgotado',
   'sem_cobranca', 'faturas_demais', 'remocao_recusada', 'assinatura_removida_fora', 'conflito'
@@ -30,8 +30,10 @@ ALTER TABLE pedido ADD COLUMN expiracao_vencimento date;
 ALTER TABLE pedido ADD COLUMN expiracao_cobrancas_removidas integer NOT NULL DEFAULT 0 CHECK (expiracao_cobrancas_removidas >= 0);
 
 -- Ids das cobranças já vistas na assinatura (união entre ciclos), para remover de novo sem
--- depender da listagem do Asaas.
+-- depender da listagem do Asaas; `expiracao_cobrancas_confirmadas`: as já confirmadas removidas
+-- na retomada (progresso entre ciclos, sem consultá-las de novo).
 ALTER TABLE assinatura ADD COLUMN expiracao_cobrancas text[] NOT NULL DEFAULT '{}';
+ALTER TABLE assinatura ADD COLUMN expiracao_cobrancas_confirmadas text[] NOT NULL DEFAULT '{}';
 
 CREATE INDEX pedido_expiracao_varredura_idx ON pedido (expiracao_tentada_em NULLS FIRST, criado_em, id)
   WHERE estado = 'aguardando_pagamento';
@@ -55,7 +57,7 @@ BEGIN
     'expiracao_parcial_alertada_em, expiracao_vencimento, expiracao_cobrancas_removidas) ON pedido TO %I',
     papel
   );
-  EXECUTE format('GRANT UPDATE (expiracao_cobrancas) ON assinatura TO %I', papel);
+  EXECUTE format('GRANT UPDATE (expiracao_cobrancas, expiracao_cobrancas_confirmadas) ON assinatura TO %I', papel);
 END
 $$;
 
@@ -68,7 +70,8 @@ LOCK TABLE pedido, assinatura, auditoria IN ACCESS EXCLUSIVE MODE;
 DO $$
 BEGIN
   IF EXISTS (SELECT 1 FROM pedido WHERE estado = 'expirado' OR expiracao_vencimento IS NOT NULL)
-     OR EXISTS (SELECT 1 FROM assinatura WHERE cardinality(expiracao_cobrancas) > 0)
+     OR EXISTS (SELECT 1 FROM assinatura WHERE cardinality(expiracao_cobrancas) > 0
+                                           OR cardinality(expiracao_cobrancas_confirmadas) > 0)
      OR EXISTS (SELECT 1 FROM auditoria WHERE acao = 'pedido_expirado') THEN
     RAISE EXCEPTION 'pedidos expirados: down recusado' USING ERRCODE = 'P0001';
   END IF;
@@ -79,7 +82,7 @@ DO $$
 DECLARE
   papel text := current_database() || '_aplicacao';
 BEGIN
-  EXECUTE format('REVOKE UPDATE (expiracao_cobrancas) ON assinatura FROM %I', papel);
+  EXECUTE format('REVOKE UPDATE (expiracao_cobrancas, expiracao_cobrancas_confirmadas) ON assinatura FROM %I', papel);
   EXECUTE format(
     'REVOKE UPDATE (expiracao_tentada_em, expiracao_falhas, expiracao_falha, expiracao_alertada_em, '
     'expiracao_parcial_alertada_em, expiracao_vencimento, expiracao_cobrancas_removidas) ON pedido FROM %I',
@@ -97,6 +100,7 @@ ALTER TABLE auditoria ADD CONSTRAINT auditoria_acao_check CHECK (acao IN (
 ));
 
 DROP INDEX pedido_expiracao_varredura_idx;
+ALTER TABLE assinatura DROP COLUMN expiracao_cobrancas_confirmadas;
 ALTER TABLE assinatura DROP COLUMN expiracao_cobrancas;
 ALTER TABLE pedido DROP COLUMN expiracao_cobrancas_removidas;
 ALTER TABLE pedido DROP COLUMN expiracao_vencimento;

@@ -8,7 +8,8 @@
 // pedido `expirado`, assinaturas `cancelada` e uma única auditoria `pedido_expirado`. Pagamento detectado
 // depois do corte gravado → `conflito` (permanente). Alertas: `expiracao_pedido` (1 por dia),
 // `expiracao_fatura_paga` (1 por dia) e `expiracao_pagamento_parcial` (1 por pedido). Log só com códigos
-// e contagens: nunca e-mail, token nem ids do Asaas.
+// e contagens: nunca e-mail, token nem ids do Asaas. Status fora de `STATUS_SEGUROS` falha fechado:
+// `status_desconhecido` (aborto com alerta) antes do corte, `conflito` depois.
 import { randomUUID } from 'node:crypto'
 import { registrarAuditoria } from '../auditoria/servico.js'
 import { comPrazo } from '../fila/prazo.js'
@@ -36,7 +37,7 @@ export const CHAMADAS_POR_ASSINATURA = 12
 export const PIOR_CASO_BANCO_MS = 120000
 export const FALHAS_PARA_ALERTA = 3
 // Vocabulário fechado de `expiracao_falha` (CHECK da migração 1796200000000).
-export const ABORTOS = Object.freeze(['fatura_paga', 'em_analise_de_risco'])
+export const ABORTOS = Object.freeze(['fatura_paga', 'em_analise_de_risco', 'status_desconhecido'])
 export const FALHAS_TRANSITORIAS = Object.freeze([
   'http_5xx', 'http_429', 'timeout', 'rede', 'resposta_invalida', 'banco', 'cobranca_restante',
   'assinatura_nao_removida', 'orcamento_esgotado'
@@ -48,7 +49,10 @@ export const FALHAS_PERMANENTES = Object.freeze([
 const STATEMENT_TIMEOUT_MS = 1500
 const LOCK_TIMEOUT_MS = 1000
 const ERROS_ASAAS = new Set(['http_5xx', 'timeout', 'rede', 'resposta_invalida'])
-const ABERTAS = new Set(['PENDING', 'OVERDUE'])
+// Únicos status com que o pedido expira (as cobranças em aberto, removidas). Qualquer outro, inclusive
+// `REFUNDED` e afins (houve dinheiro: decisão da equipe) e status futuro do Asaas, impede a expiração.
+export const STATUS_SEGUROS = Object.freeze(['PENDING', 'OVERDUE'])
+const ABERTAS = new Set(STATUS_SEGUROS)
 const PAGAS = new Set(['RECEIVED', 'CONFIRMED', 'RECEIVED_IN_CASH', 'DUNNING_RECEIVED'])
 const EM_ANALISE = 'AWAITING_RISK_ANALYSIS'
 
@@ -126,7 +130,8 @@ async function marcarTentativa(pool, pedidoId, instante, retentativaMs, recuoMs)
 // Assinaturas do pedido, `contas` primeiro.
 async function lerAssinaturas(pool, pedidoId) {
   const { rows } = await pool.query(
-    `SELECT id, tipo, asaas_assinatura_id, estado, asaas_encerrada_em IS NOT NULL AS encerrada, expiracao_cobrancas
+    `SELECT id, tipo, asaas_assinatura_id, estado, asaas_encerrada_em IS NOT NULL AS encerrada, expiracao_cobrancas,
+            expiracao_cobrancas_confirmadas
        FROM assinatura WHERE pedido_id = $1
       ORDER BY (tipo <> 'contas'), id`,
     [pedidoId]
@@ -217,6 +222,7 @@ async function listar(asaas, chamar, asaasId) {
 function situacaoDePagamento(itens) {
   if (itens.some((item) => PAGAS.has(item.status))) return 'fatura_paga'
   if (itens.some((item) => item.status === EM_ANALISE)) return 'em_analise_de_risco'
+  if (itens.some((item) => !ABERTAS.has(item.status))) return 'status_desconhecido'
   return null
 }
 
@@ -227,14 +233,15 @@ const idsAbertas = (itens) => itens.filter((item) => ABERTAS.has(item.status)).m
  * instante, ou o próprio instante) só nos testes: define `hoje` (data de São Paulo) e os instantes
  * gravados e comparados pela varredura. `ganchos` só nos testes: `aposFase2({ pedidoId })` (depois da
  * remoção das cobranças) e `antesDaFinal({ pedidoId })` (antes da transação final); exceção num gancho
- * conta como falha `banco`.
+ * conta como falha `banco`. `deveParar()` verdadeiro interrompe o lote entre um pedido e outro.
  *
  * @returns {Promise<{ expirados: number, naoVencidos: number, abortados: number, falhas: number,
  *   puladas: number, alertados: number, parciaisAlertados: number }>}
  */
 export async function expirarPedidos({
   pool, asaas, trava, filas, log, lote = LOTE_PADRAO, timeoutMs = TIMEOUT_PADRAO_MS,
-  retentativaMs = RETENTATIVA_PADRAO_MS, recuoMs = RECUO_PADRAO_MS, agora = () => new Date(), ganchos = {}
+  retentativaMs = RETENTATIVA_PADRAO_MS, recuoMs = RECUO_PADRAO_MS, agora = () => new Date(), ganchos = {},
+  deveParar = () => false
 }) {
   const resultado = { expirados: 0, naoVencidos: 0, abortados: 0, falhas: 0, puladas: 0, alertados: 0, parciaisAlertados: 0 }
   let instante
@@ -256,6 +263,7 @@ export async function expirarPedidos({
     }
     // Um pedido com erro não derruba os outros.
     for (const item of elegiveis) {
+      if (deveParar()) break
       try {
         await expirarUm({ ...contexto, pedidoId: item.id })
       } catch (err) {
@@ -303,7 +311,11 @@ async function expirarUm(contexto) {
       log.warn({ codigo: 'expiracao_falha', tipo: desfecho, erro: desfecho === 'banco' ? err?.code ?? err?.name : undefined },
         'pedido não expirado')
     }
-    await registrarDesfecho({ ...contexto, desfecho })
+    try {
+      await registrarDesfecho({ ...contexto, desfecho })
+    } catch (err) {
+      log.warn({ codigo: err?.code ?? err?.name }, 'desfecho da expiração do pedido não gravado')
+    }
   } finally {
     try {
       await trava.liberar(pedidoId, token, 'expiracao')
@@ -315,7 +327,8 @@ async function expirarUm(contexto) {
 }
 
 // Fases 1 a 3 e a transação final (Decisão 4 do plano). Devolve `expirado`, `nao_vencido`, `saiu` (o
-// pedido deixou de ser elegível sem nada removido), um aborto (`fatura_paga`, `em_analise_de_risco`) ou
+// pedido deixou de ser elegível sem nada removido), um aborto (`fatura_paga`, `em_analise_de_risco`,
+// `status_desconhecido`) ou
 // lança `FalhaExpiracao`/erro do Asaas ou do banco.
 async function processar({ pool, asaas, chamar, estado, pedido, hoje, ganchos }) {
   const assinaturas = await lerAssinaturas(pool, pedido.id)
@@ -331,8 +344,9 @@ async function processar({ pool, asaas, chamar, estado, pedido, hoje, ganchos })
     const itens = lida.removida ? null : await listar(asaas, chamar, assinatura.asaas_assinatura_id)
     if (itens) {
       listadas.set(assinatura.id, itens)
-    } else if (assinatura.expiracao_cobrancas.length > 0) {
-      // Removida no Asaas entre o DELETE e o CAS de um ciclo anterior: retomada pelas ids guardadas.
+    } else if (emAndamento) {
+      // Removida no Asaas depois do corte (entre o DELETE e o CAS de um ciclo anterior): retomada pelas
+      // ids guardadas (talvez nenhuma, se não havia cobrança em aberto no corte) e marca pelo CAS.
       retomadas.add(assinatura.id)
     } else {
       throw new FalhaExpiracao('assinatura_removida_fora')
@@ -360,10 +374,15 @@ async function processar({ pool, asaas, chamar, estado, pedido, hoje, ganchos })
 
   // Fase 2: remoção das cobranças de todas as assinaturas antes de qualquer DELETE de assinatura.
   const usadas = new Map()
-  const remover = (assinatura, ids) => removerCobrancas({ pool, asaas, chamar, pedidoId: pedido.id, assinatura, ids, usadas })
+  const remover = (assinatura, ids, confirmar = false) =>
+    removerCobrancas({ pool, asaas, chamar, pedidoId: pedido.id, assinatura, ids, usadas, confirmar })
   for (const assinatura of pendentes) {
     if (listadas.has(assinatura.id)) await remover(assinatura, idsAbertas(listadas.get(assinatura.id)))
-    else if (retomadas.has(assinatura.id)) await remover(assinatura, assinatura.expiracao_cobrancas)
+    else if (retomadas.has(assinatura.id)) {
+      // Retomada: só as ids ainda não confirmadas removidas (progresso entre ciclos).
+      const confirmadas = new Set(assinatura.expiracao_cobrancas_confirmadas)
+      await remover(assinatura, assinatura.expiracao_cobrancas.filter((id) => !confirmadas.has(id)), true)
+    }
   }
   // Nova listagem: paga ou em análise → conflito; cobrança gerada no meio → união e remoção (mesmo teto).
   for (const assinatura of pendentes) {
@@ -403,29 +422,51 @@ async function processar({ pool, asaas, chamar, estado, pedido, hoje, ganchos })
   return transacaoFinal(pool, pedido.id)
 }
 
-// Remove as cobranças em aberto da assinatura até o teto do ciclo. 404 = já removida (não conta);
-// recusa → `buscarPagamento`: paga ou em análise → `conflito` (o corte já foi gravado); outro status ou
-// inexistente → `remocao_recusada` (nunca vale como removida).
-async function removerCobrancas({ pool, asaas, chamar, pedidoId, assinatura, ids, usadas }) {
-  for (const id of ids) {
-    const usadasAqui = usadas.get(assinatura.id) ?? 0
-    if (usadasAqui >= TETO_COBRANCAS_POR_CICLO) throw new FalhaExpiracao('cobranca_restante')
-    usadas.set(assinatura.id, usadasAqui + 1)
-    let removida
-    try {
-      removida = await chamar((opcoes) => asaas.removerCobranca(id, opcoes))
-    } catch (err) {
-      if (!recusa(err)) throw err
-      await conferirRecusa(asaas, chamar, id)
-    }
-    if (removida && !removida.jaRemovida) {
+// Remove as cobranças em aberto da assinatura até o teto do ciclo. 404 = já removida (não conta no teto,
+// só no orçamento de chamadas); recusa → `buscarPagamento`: paga ou em análise → `conflito` (o corte já
+// foi gravado); outro status ou inexistente → `remocao_recusada` (nunca vale como removida). `confirmar`
+// (retomada): as ids removidas ou 404 entram em `expiracao_cobrancas_confirmadas`, também quando o ciclo
+// para no meio, e o ciclo seguinte não as consulta de novo.
+async function removerCobrancas({ pool, asaas, chamar, pedidoId, assinatura, ids, usadas, confirmar }) {
+  const confirmadas = []
+  let erro = null
+  try {
+    for (const id of ids) {
+      const usadasAqui = usadas.get(assinatura.id) ?? 0
+      if (usadasAqui >= TETO_COBRANCAS_POR_CICLO) throw new FalhaExpiracao('cobranca_restante')
+      let removida
+      try {
+        removida = await chamar((opcoes) => asaas.removerCobranca(id, opcoes))
+      } catch (err) {
+        if (!recusa(err)) throw err
+        await conferirRecusa(asaas, chamar, id)
+      }
+      confirmadas.push(id)
+      if (removida.jaRemovida) continue
+      usadas.set(assinatura.id, usadasAqui + 1)
       // Limite inferior (uma queda entre o DELETE e este UPDATE o deixa abaixo do real): só informativo.
       await pool.query(
         'UPDATE pedido SET expiracao_cobrancas_removidas = expiracao_cobrancas_removidas + 1 WHERE id = $1',
         [pedidoId]
       )
     }
+  } catch (err) {
+    erro = err
   }
+  if (confirmar && confirmadas.length > 0) {
+    try {
+      await pool.query(
+        `UPDATE assinatura SET expiracao_cobrancas_confirmadas =
+           ARRAY(SELECT DISTINCT x FROM unnest(expiracao_cobrancas_confirmadas || $2::text[]) x ORDER BY x)
+          WHERE id = $1`,
+        [assinatura.id, confirmadas]
+      )
+    } catch (err) {
+      // A falha original do ciclo prevalece; sem ela, a do banco.
+      erro ??= err
+    }
+  }
+  if (erro) throw erro
 }
 
 async function conferirRecusa(asaas, chamar, id) {
@@ -507,7 +548,9 @@ async function registrarDesfecho({ pool, filas, log, hoje, pedidoId, desfecho, r
     return
   }
   resultado.falhas += 1
-  if (FALHAS_PERMANENTES.includes(desfecho)) {
+  if (desfecho === 'conflito') {
+    await registrarConflito(pool, pedidoId)
+  } else if (FALHAS_PERMANENTES.includes(desfecho)) {
     await pool.query('UPDATE pedido SET expiracao_falha = $2 WHERE id = $1', [pedidoId, desfecho])
   } else {
     await pool.query(
@@ -515,6 +558,29 @@ async function registrarDesfecho({ pool, filas, log, hoje, pedidoId, desfecho, r
       [pedidoId, desfecho]
     )
   }
+}
+
+// `conflito` e a auditoria `pedido_expirado` com `resultado: 'falha'` na mesma transação, uma vez por
+// ocorrência: o UPDATE condicional não regrava (nem audita de novo) um `conflito` já gravado.
+async function registrarConflito(pool, pedidoId) {
+  await emTransacao(pool, async (conexao) => {
+    const { rows: [pedido] } = await conexao.query(
+      `UPDATE pedido SET expiracao_falha = 'conflito'
+        WHERE id = $1 AND expiracao_falha IS DISTINCT FROM 'conflito'
+        RETURNING expiracao_cobrancas_removidas`,
+      [pedidoId]
+    )
+    if (!pedido) return
+    await registrarAuditoria(conexao, {
+      autor: { tipo: 'sistema', id: null },
+      acao: 'pedido_expirado',
+      alvo: { tipo: 'pedido', id: pedidoId },
+      resultado: 'falha',
+      ip: null,
+      requestId: `worker-expiracao-pedido-${randomUUID()}`,
+      detalhes: { codigo: 'conflito', cobrancasRemovidas: pedido.expiracao_cobrancas_removidas }
+    })
+  })
 }
 
 // Transitória a partir da FALHAS_PARA_ALERTA-ésima seguida (pedido ainda aguardando pagamento) ou
@@ -605,7 +671,7 @@ async function alertarParciais({ pool, filas, log, lote, instante, resultado }) 
  * Inicia o laço, na forma de `iniciarEfetivacaoCancelamentos`: um ciclo logo ao iniciar e os seguintes a
  * cada `intervaloMs` depois do fim do anterior. Desligada (`habilitada` falsa) → null; sem adaptador do
  * Asaas → null e aviso no log. Independe de `PAINEL_HABILITADO`. `agora`, `ganchos` e `aoCiclo` só nos
- * testes. `close()` cancela o próximo ciclo e espera o que estiver em curso.
+ * testes. `close()` cancela o próximo ciclo e espera o que estiver em curso, que para entre um pedido e outro.
  *
  * @returns {{ close: () => Promise<void> } | null}
  */
@@ -626,8 +692,11 @@ export function iniciarExpiracaoPedidos({
   async function rodar() {
     try {
       const resultado = await expirarPedidos({
-        pool, asaas, trava, filas, log, lote, timeoutMs, retentativaMs, recuoMs, agora, ganchos
+        pool, asaas, trava, filas, log, lote, timeoutMs, retentativaMs, recuoMs, agora, ganchos,
+        deveParar: () => parado
       })
+      // Só contagens; ciclo sem nada a fazer não loga.
+      if (Object.values(resultado).some((n) => n !== 0)) log.info(resultado, 'ciclo da expiração dos pedidos')
       aoCiclo?.(resultado)
     } catch (err) {
       log.error({ erro: err?.name }, 'ciclo da expiração dos pedidos falhou')

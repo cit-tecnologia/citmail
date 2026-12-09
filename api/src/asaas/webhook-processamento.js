@@ -32,7 +32,15 @@ const STATUS_ESTORNO = new Set([
   'AWAITING_CHARGEBACK_REVERSAL'
 ])
 
-// `expirado` tem ramo próprio (pagamento alerta, vencimento não). Pedido nesses estados nunca recebe efeito de pagamento nem de vencimento.
+// Pedido `expirado` (CIT-291): todo evento de cobrança dele alerta, menos estes (vencimento e os gerados
+// pela própria remoção ou pela visualização, sem dinheiro). Falha fechado: evento novo ou de dinheiro ou
+// disputa (pago, `PAYMENT_DUNNING_*`, `PAYMENT_CHARGEBACK_*`, `PAYMENT_REFUND*`, cobrança criada etc.) alerta.
+const EVENTOS_EXPIRADO_SEM_ALERTA = new Set([
+  'PAYMENT_OVERDUE', 'PAYMENT_DELETED', 'PAYMENT_BANK_SLIP_VIEWED', 'PAYMENT_CHECKOUT_VIEWED'
+])
+const alertaDoExpirado = (evento) => !EVENTOS_EXPIRADO_SEM_ALERTA.has(evento)
+
+// `expirado` tem ramo próprio (alerta pela lista acima). Pedido nesses estados nunca recebe efeito de pagamento nem de vencimento.
 const ESTADOS_SEM_EFEITO = new Set(['falhou_na_criacao', 'cancelado'])
 
 // Alerta do resultado do bruto, depois do COMMIT: um por bruto (`alerta-wh-<brutoId>`).
@@ -112,6 +120,11 @@ export function criarHandlerWebhook({ pool, asaas, filas, log: logRaiz }) {
     }
 
     if (!(EVENTOS_PAGO.has(bruto.evento) || bruto.evento === EVENTO_VENCIDO) || !bruto.pagamento_id) {
+      // Evento fora da lista de cobrança de pedido expirado: `pedido_expirado`, com alerta pela lista.
+      const daAssinatura = bruto.assinatura_id ? await buscarAssinaturaPorAsaasId(pool, bruto.assinatura_id) : null
+      if (daAssinatura?.pedido_estado === 'expirado') {
+        return terminar('ignorado', 'pedido_expirado', { alerta: alertaDoExpirado(bruto.evento), pedidoId: daAssinatura.pedido_id })
+      }
       return terminar('ignorado', 'evento_fora_da_lista')
     }
 
@@ -132,7 +145,7 @@ export function criarHandlerWebhook({ pool, asaas, filas, log: logRaiz }) {
     const pedidoId = assinatura.pedido_id
     if (assinatura.pedido_estado === 'criando') throw new Error('pedido em criação')
     if (assinatura.pedido_estado === 'expirado') {
-      return terminar('ignorado', 'pedido_expirado', { alerta: EVENTOS_PAGO.has(bruto.evento), pedidoId })
+      return terminar('ignorado', 'pedido_expirado', { alerta: alertaDoExpirado(bruto.evento), pedidoId })
     }
     if (ESTADOS_SEM_EFEITO.has(assinatura.pedido_estado)) {
       return terminar('ignorado', `pedido_${assinatura.pedido_estado}`, { alerta: true, pedidoId })
@@ -187,7 +200,7 @@ export function criarHandlerWebhook({ pool, asaas, filas, log: logRaiz }) {
       // `criando` lança (o ROLLBACK abaixo); cancelado ou falho não tem efeito.
       if (pedido.estado === 'criando') throw new Error('pedido em criação')
       const resultado = pedido.estado === 'expirado'
-        ? { situacao: 'ignorado', codigo: 'pedido_expirado', alerta: EVENTOS_PAGO.has(bruto.evento) ? 'pedido_expirado' : null }
+        ? { situacao: 'ignorado', codigo: 'pedido_expirado', alerta: alertaDoExpirado(bruto.evento) ? 'pedido_expirado' : null }
         : ESTADOS_SEM_EFEITO.has(pedido.estado)
           ? { situacao: 'ignorado', codigo: `pedido_${pedido.estado}`, alerta: `pedido_${pedido.estado}` }
           : decisao.efeito === 'vencido'
