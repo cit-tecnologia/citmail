@@ -79,7 +79,9 @@ const CAIXA_EXISTENTE_EXCLUSAO = [['DELETE', `/mailbox/${CAIXA_EX}`], ['DELETE',
 const DNS_BASE = [['POST', '/auth/login'], ['GET', `/domain/${DOMINIO_EX}`]]
 const DNS_ENTRADAS = ['GET', `/dns/${DOMINIO_EX}/entry`]
 const DNS_DKIM = `/smtp-out/dkim/${DOMINIO_EX}/${SELETOR_DKIM}`
-const PADRAO_ENTRADA_DNS = new RegExp(`^/dns/${DOMINIO_EX}/entry/([0-9]+)$`)
+// Id de entrada: numérico (exemplo da OpenAPI) ou hexadecimal de 32 caracteres (o que a API real devolve, 2026-12-09).
+const ID_ENTRADA_DNS = '([0-9]+|[0-9a-f]{32})'
+const PADRAO_ENTRADA_DNS = new RegExp(`^/dns/${DOMINIO_EX}/entry/${ID_ENTRADA_DNS}$`)
 // A única query aceita no modo: a paginação da leitura da zona (números validados).
 const CONSULTA_ENTRADAS_DNS = /^page=[1-9][0-9]?&per_page=[1-9][0-9]{0,2}$/
 
@@ -168,7 +170,7 @@ export const CAMINHOS_PERMITIDOS = {
     DNS_ENTRADAS,
     ['GET', DNS_DKIM],
     ['DELETE', DNS_DKIM],
-    ['DELETE', `/dns/${DOMINIO_EX}/entry/[0-9]+`]
+    ['DELETE', `/dns/${DOMINIO_EX}/entry/${ID_ENTRADA_DNS}`]
   ]),
   'existing-domain dns-baseline': lista([...DNS_BASE, DNS_ENTRADAS, ['GET', DNS_DKIM]]),
   // Vigia de cobrança: período aberto da revenda antes e depois (só leitura).

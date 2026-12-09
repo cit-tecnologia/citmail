@@ -3069,3 +3069,16 @@ test('DNS (9, 13): POSTs sem reenvio em 429; período aberto da revenda maior de
   assert.match((await d.rodar(['existing-domain', 'dns-setup', d.confirmar])).erro.message, /período aberto da revenda ilegível \(HTTP 500\); nada foi feito no DNS/);
   assert.equal(d.escritas().length, 0);
 });
+
+test('DNS: id de entrada hexadecimal de 32 caracteres (formato da API real) é aceito no DELETE só se estiver em dns.criadas', () => {
+  const criada = 'a'.repeat(16) + '0123456789abcdef';
+  const base = 'f'.repeat(32);
+  const contexto = { dnsCriadas: [criada], dnsLinhaDeBase: [base] };
+  verificarRequisicao('existing-domain cleanup', 'DELETE', `/dns/citflow.com.br/entry/${criada}`, null, contexto);
+  assert.throws(() => verificarRequisicao('existing-domain cleanup', 'DELETE', `/dns/citflow.com.br/entry/${base}`, null, contexto), /linha de base/);
+  assert.throws(() => verificarRequisicao('existing-domain cleanup', 'DELETE', `/dns/citflow.com.br/entry/${'b'.repeat(32)}`, null, contexto), /dns\.criadas/);
+  for (const id of [criada.toUpperCase(), criada.slice(1), `${criada}0`, `${criada.slice(0, 31)}g`, `../${criada}`, `${criada}/`]) {
+    assert.throws(() => verificarRequisicao('existing-domain cleanup', 'DELETE', `/dns/citflow.com.br/entry/${id}`, null, { dnsCriadas: [id], dnsLinhaDeBase: [] }), { name: 'ErroDeTrava' });
+  }
+  assert.throws(() => verificarRequisicao('existing-domain dns-setup', 'DELETE', `/dns/citflow.com.br/entry/${criada}`, null, contexto), { name: 'ErroDeTrava' });
+});
