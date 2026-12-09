@@ -314,6 +314,8 @@ async function expirarUm(contexto) {
     try {
       await registrarDesfecho({ ...contexto, desfecho })
     } catch (err) {
+      // Falha engolida: `expiracao_falhas` não é incrementado neste ciclo; o recuo já foi gravado por
+      // `marcarTentativa`, então o pedido só volta à seleção depois dele.
       log.warn({ codigo: err?.code ?? err?.name }, 'desfecho da expiração do pedido não gravado')
     }
   } finally {
@@ -334,7 +336,9 @@ async function processar({ pool, asaas, chamar, estado, pedido, hoje, ganchos })
   const assinaturas = await lerAssinaturas(pool, pedido.id)
   const pendentes = assinaturas.filter((a) => a.estado === 'ativa' && !a.encerrada).slice(0, TETO_ASSINATURAS)
   estado.orcamento = CHAMADAS_POR_ASSINATURA * Math.max(1, pendentes.length)
-  let emAndamento = pedido.vencimento !== null || assinaturas.some((a) => a.expiracao_cobrancas.length > 0)
+  // Em andamento: corte gravado (vencimento) ou ids guardadas numa assinatura ainda sem marca de encerramento
+  // (as marcadas não contam: "Dar novo prazo" no ADR 0014 só zera as ids das sem `asaas_encerrada_em`).
+  let emAndamento = pedido.vencimento !== null || assinaturas.some((a) => !a.encerrada && a.expiracao_cobrancas.length > 0)
 
   // Fase 1: leitura e corte.
   const listadas = new Map()
@@ -347,6 +351,8 @@ async function processar({ pool, asaas, chamar, estado, pedido, hoje, ganchos })
     } else if (emAndamento) {
       // Removida no Asaas depois do corte (entre o DELETE e o CAS de um ciclo anterior): retomada pelas
       // ids guardadas (talvez nenhuma, se não havia cobrança em aberto no corte) e marca pelo CAS.
+      // Assinatura viva com listagem 404 não é retomada (a fase 3 a marcaria sem removê-la).
+      if (!lida.removida) throw new FalhaExpiracao('resposta_invalida')
       retomadas.add(assinatura.id)
     } else {
       throw new FalhaExpiracao('assinatura_removida_fora')
