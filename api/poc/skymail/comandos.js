@@ -22,12 +22,19 @@ import { BASE_PADRAO, criarCliente } from './cliente.js'
 import { gerarToken } from './jwt.js'
 import {
   bloquearPoc,
+  coincideNomeETipo,
+  compararComLinhaDeBase,
   confirmarPoc,
   confirmarPocComStatus,
   dadosDe,
+  descreverEntradaDns,
+  divergenciasDaLinhaDeBase,
+  dkimTalvezConfigurado,
+  esperadaNoPasso,
   fotografar,
   lerContratos,
   lerDetalheProduto,
+  lerEntradasDns,
   lerLicencaPremium,
   lerPeriodo,
   limpar,
@@ -60,6 +67,7 @@ import {
   exigirTeto,
   idsDoDominio,
   LIMITE_CAIXAS_DOMINIO_EXISTENTE,
+  motivosDeBloqueioDns,
   PADRAO_CAIXA_EXISTENTE,
   PRODUTO_DOMINIO_EXISTENTE,
   produtoPremiumDosMailProducts,
@@ -67,16 +75,20 @@ import {
   PRODUTOS_DO_DOMINIO,
   produtosDoDominioDoEstoque,
   recusarSegredoEmArgumento,
+  registroDominioExistente,
+  SELETOR_DKIM,
   verificarRequisicao
 } from './travas.js'
 
 // Subcomandos da PoC Skymail (CIT-48). Cada um lê o manifesto, faz um passo,
 // grava o resultado e sai; nenhum espera humano. Os de escrita exigem
 // `--confirm=<AAAA-MM-DD de hoje>`; `cleanup`, `password`, `dry-run`, `status`,
-// `inspect-domain`, `check-secrets`, `existing-domain status` e
-// `existing-domain cleanup` não.
+// `inspect-domain`, `check-secrets`, `existing-domain status`,
+// `existing-domain cleanup`, `existing-domain dns-baseline` e
+// `existing-domain dns-check` não.
 
-// Modo domínio existente (citmail.com.br, decisão de 2026-11-18): `existing-domain <ação>`.
+// Modo domínio existente (citflow.com.br desde 2026-12-09; antes citmail.com.br,
+// decisão de 2026-11-18): `existing-domain <ação>`.
 export const SUBCOMANDOS_DOMINIO_EXISTENTE = [
   'existing-domain create-mailbox',
   'existing-domain change-password',
@@ -84,7 +96,10 @@ export const SUBCOMANDOS_DOMINIO_EXISTENTE = [
   'existing-domain reactivate',
   'existing-domain delete-mailbox',
   'existing-domain status',
-  'existing-domain cleanup'
+  'existing-domain cleanup',
+  'existing-domain dns-baseline',
+  'existing-domain dns-setup',
+  'existing-domain dns-check'
 ]
 export const ESCRITAS = [
   'create-client',
@@ -100,7 +115,7 @@ export const ESCRITAS = [
   'delete-mailbox',
   'block-client',
   'unblock-client',
-  ...SUBCOMANDOS_DOMINIO_EXISTENTE.filter((nome) => !/ (status|cleanup)$/.test(nome))
+  ...SUBCOMANDOS_DOMINIO_EXISTENTE.filter((nome) => !/ (status|cleanup|dns-baseline|dns-check)$/.test(nome))
 ]
 export const SUBCOMANDOS = [
   'dry-run',
@@ -118,7 +133,7 @@ const LIMITE_CAIXAS_VIVAS = 2
 const VIVAS = ['active', 'suspended']
 const FEATURES = { talk: 'skybox.enabletalk', deck: 'skybox.enabledeck' }
 // Subcomandos que só leem: o manifesto fica como estava (só o log é gravado).
-const SO_LEITURA = ['status', 'inspect-domain', 'existing-domain status']
+const SO_LEITURA = ['status', 'inspect-domain', 'existing-domain status', 'existing-domain dns-check']
 
 export function pastaEstado(ambiente = process.env) {
   return ambiente.CITMAIL_POC_ESTADO ?? join(homedir(), '.local', 'state', 'citmail', 'poc48')
@@ -295,7 +310,10 @@ function lerOpcoes(argumentos) {
 }
 
 function contextoDasTravas(manifesto) {
+  const dns = manifesto.dominioExistente?.nome === DOMINIO_EXISTENTE ? manifesto.dominioExistente.dns : null
   return {
+    dnsCriadas: (dns?.criadas ?? []).filter((entrada) => !entrada.removida && !entrada.suspeita).map((entrada) => String(entrada.id)),
+    dnsLinhaDeBase: (dns?.linhaDeBase ?? []).map((entrada) => String(entrada.id)),
     idPoc: manifesto.poc48?.clientId,
     idRevenda: manifesto.revenda?.clientId,
     idNovo: manifesto.criacaoCliente?.clientIdDevolvido,
@@ -310,8 +328,10 @@ function caixasDoDominioExistente(manifesto) {
   return manifesto.dominioExistente?.caixas ?? []
 }
 
+// Inclui as caixas dos registros arquivados (senhas seguem na redação e no check-secrets).
 function todasAsCaixas(manifesto) {
-  return [...(manifesto.caixas ?? []), ...caixasDoDominioExistente(manifesto)]
+  const anteriores = (manifesto.dominioExistente?.anteriores ?? []).flatMap((registro) => registro.caixas ?? [])
+  return [...(manifesto.caixas ?? []), ...caixasDoDominioExistente(manifesto), ...anteriores]
 }
 
 // Sessão de um subcomando: manifesto, log com marcadores, cliente com a lista
@@ -1140,14 +1160,15 @@ async function inspecionarDominio(sessao, { posicionais }) {
   return 0
 }
 
-// --- Modo domínio existente (citmail.com.br, decisão de 2026-11-18) ---
+// --- Modo domínio existente (citflow.com.br desde 2026-12-09) ---
 // Dono conferido a cada execução (= revenda), licença SkyMail Premium 50GB que a
 // revenda já tem (nunca compra), no máximo 1 caixa viva, endereço
-// poc48-<n>@citmail.com.br. Nenhuma escrita no domínio, no cliente nem em produto.
+// poc48-<n>@citflow.com.br. Nenhuma escrita no domínio, no cliente nem em produto;
+// no DNS, só o `dns-setup` (entradas padrão, SPF, DKIM) e as remoções do `cleanup`.
 
 function caixaDoDominioExistente(manifesto, endereco) {
   exigirCaixaExistente(endereco)
-  const caixa = caixasDoDominioExistente(manifesto).find((item) => item.endereco === endereco)
+  const caixa = registroDominioExistente(manifesto).caixas.find((item) => item.endereco === endereco)
   if (!caixa) throw new ErroDeTrava(`caixa ${endereco} não registrada no manifesto (modo domínio existente)`)
   if (!caixaNossa(caixa)) throw new ErroDeTrava(`caixa ${endereco} sem a conferência de endereço livre antes do POST (ou sem POST 2xx): não tocada`)
   return caixa
@@ -1200,8 +1221,7 @@ async function lerPremium(sessao) {
 // no manifesto) lido logo antes do POST; depois, `amount` igual e `count` + 1.
 async function criarCaixaExistente(sessao) {
   const { manifesto, cliente } = sessao
-  manifesto.dominioExistente ??= { nome: DOMINIO_EXISTENTE, caixas: [] }
-  const registro = manifesto.dominioExistente
+  const registro = registroDominioExistente(manifesto, sessao.instante)
   const pendente = registro.caixas.find((caixa) => caixa.estado === 'pending')
   if (pendente) {
     if (!caixaNossa(pendente)) throw new ErroDeTrava(`caixa pendente ${pendente.endereco} sem a conferência de endereço livre antes do POST: não tocada`)
@@ -1301,6 +1321,7 @@ async function excluirCaixaExistente(sessao, { posicionais }) {
 async function mostrarStatusExistente(sessao) {
   const { manifesto, cliente } = sessao
   if (!manifesto.revenda?.clientId) throw new ErroDeTrava('id da revenda ausente no manifesto; rode o dry-run')
+  registroDominioExistente(manifesto, sessao.instante)
   const linhas = []
   const dominio = await cliente.requisitar('GET', `/domain/${DOMINIO_EXISTENTE}`)
   if (dominio.status === 200) {
@@ -1327,6 +1348,287 @@ async function mostrarStatusExistente(sessao) {
   }
   sessao.dizer(linhas.join('\n'))
   return 0
+}
+
+// --- DNS de e-mail do modo domínio existente (decisão de 2026-12-09) ---
+// Reversível só partindo do zero: `dns-baseline` grava a zona inteira; o
+// `dns-setup` cria MX/SPF/DKIM por API e, depois de cada passo, confere que a
+// linha de base segue intacta (por id e todos os campos), adota em `dns.criadas`
+// só o que o passo pode criar; o `cleanup` remove só isso.
+
+const PASSOS_DNS = [
+  { chave: 'default-entries', caminho: `/dns/${DOMINIO_EXISTENTE}/entry/default-entries`, corpo: { force: 'false' } },
+  { chave: 'spf', caminho: `/smtp-out/spf/${DOMINIO_EXISTENTE}` },
+  { chave: 'dkim', caminho: `/smtp-out/dkim/${DOMINIO_EXISTENTE}/${SELETOR_DKIM}/configuration` }
+]
+const CAMINHO_DKIM = `/smtp-out/dkim/${DOMINIO_EXISTENTE}/${SELETOR_DKIM}`
+// `reconciliado`: POST sem resposta conferido depois só por GET (nunca repetido).
+// `dispensado`: SPF recusado com o TXT v=spf1 já criado pelas entradas padrão.
+const PASSO_CONCLUIDO = ['done', 'reconciliado', 'dispensado']
+
+function spfJaCriado(dns) {
+  return (dns.criadas ?? []).some((entrada) => !entrada.removida && String(entrada.type).toUpperCase() === 'TXT' && /^["'\s]*v=spf1/i.test(String(entrada.value ?? '')))
+}
+
+// O que impede gravar outra linha de base por cima (o que foi criado sairia da conta do cleanup).
+function pendenciasDns(dns) {
+  const motivos = []
+  const vivas = (dns.criadas ?? []).filter((entrada) => !entrada.removida)
+  if (vivas.length > 0) motivos.push(`${vivas.length} entrada(s) de dns.criadas não removida(s)`)
+  const pendentes = PASSOS_DNS.filter((passo) => dns.passos?.[passo.chave]?.estado === 'pending').map((passo) => passo.chave)
+  if (pendentes.length > 0) motivos.push(`passo(s) sem resposta: ${pendentes.join(', ')}`)
+  const semConferencia = PASSOS_DNS.filter((passo) => [...PASSO_CONCLUIDO, 'refused'].includes(dns.passos?.[passo.chave]?.estado) && dns.passos[passo.chave].conferido !== true)
+  if (semConferencia.length > 0) motivos.push(`passo(s) sem conferência da zona: ${semConferencia.map((passo) => passo.chave).join(', ')}`)
+  if (dkimTalvezConfigurado(dns)) motivos.push(`DKIM ${SELETOR_DKIM} configurado e não removido`)
+  return motivos
+}
+
+// `existing-domain dns-baseline` (sem --confirm; só lê a API, mas grava o
+// manifesto): a zona inteira, normalizada, vira `dns.linhaDeBase`. Com MX, TXT
+// v=spf1, nome em _domainkey ou DKIM `skymail` já registrado na Skymail, grava e
+// marca `dns.bloqueado`. Depois de um `dns-setup`, nunca grava com entrada fora
+// da linha de base anterior (desconhecida ou não removida).
+async function linhaDeBaseDns(sessao) {
+  const { manifesto, cliente } = sessao
+  const registro = registroDominioExistente(manifesto, sessao.instante)
+  const anterior = registro.dns
+  if (anterior?.linhaDeBase) {
+    const pendencias = pendenciasDns(anterior)
+    if (pendencias.length > 0) {
+      throw new ErroDeTrava(`linha de base DNS já gravada e ${pendencias.join('; ')}: rode existing-domain cleanup antes; nada foi sobrescrito`)
+    }
+  }
+  await confirmarDonoExistente(cliente, manifesto)
+  const dkim = await cliente.requisitar('GET', CAMINHO_DKIM)
+  if (dkim.status !== 200 && dkim.status !== 404) throw new ErroDeTrava(`DKIM ${SELETOR_DKIM} de ${DOMINIO_EXISTENTE} ilegível (HTTP ${dkim.status}); nada foi gravado`)
+  const entradas = await lerEntradasDns(cliente)
+  if (anterior?.linhaDeBase && Object.keys(anterior.passos ?? {}).length > 0) {
+    const fora = compararComLinhaDeBase(anterior.linhaDeBase, entradas).novas
+    if (fora.length > 0) {
+      throw new ErroDeTrava(`zona com ${fora.length} entrada(s) fora da linha de base anterior (${fora.map(descreverEntradaDns).join(', ')}): rode existing-domain cleanup e confira no painel; nada foi sobrescrito`)
+    }
+  }
+  const motivos = motivosDeBloqueioDns(entradas)
+  if (dkim.status === 200) motivos.push(`DKIM ${SELETOR_DKIM} já configurado na Skymail`)
+  const dns = { linhaDeBase: entradas, linhaDeBaseEm: sessao.instante(), criadas: [], passos: {} }
+  if (motivos.length > 0) dns.bloqueado = motivos.join('; ')
+  if (anterior) {
+    const { anteriores = [], ...resto } = anterior
+    dns.anteriores = [...anteriores, resto]
+  }
+  registro.dns = dns
+  sessao.salvar()
+  const linhas = [`dns-baseline ${DOMINIO_EXISTENTE}: ${entradas.length} entrada(s) gravada(s) como linha de base`]
+  for (const entrada of entradas) linhas.push(`  ${descreverEntradaDns(entrada)}`)
+  if (dns.bloqueado) linhas.push(`BLOQUEADO: ${dns.bloqueado}; o dns-setup recusa (o teste só é reversível partindo do zero)`)
+  sessao.dizer(linhas.join('\n'))
+  return dns.bloqueado ? 1 : 0
+}
+
+// GET das entradas e diff contra a linha de base. Com `passo`, as entradas novas
+// que o passo pode criar vão para `dns.criadas` (com `suspeita` se repetem nome e
+// tipo de entrada sumida ou alterada da linha de base); sem `passo`, ou fora do
+// esperado, entrada nova é divergência. Linha de base alterada → PARE (3). Zona
+// ilegível → sai 1 sem divergência gravada (a próxima execução confere de novo).
+async function conferirPassoDns(sessao, dns, passo) {
+  const rotulo = passo ?? 'antes do próximo passo'
+  let entradas
+  try {
+    entradas = await lerEntradasDns(sessao.cliente)
+  } catch (erro) {
+    if (!(erro instanceof ErroDeTrava)) throw erro
+    sessao.salvar()
+    sessao.dizer(`dns-setup: ${erro.message} (${rotulo}); nada mais é feito nesta execução; a próxima refaz a conferência`)
+    return { parar: 1 }
+  }
+  const diff = compararComLinhaDeBase(dns.linhaDeBase, entradas)
+  const conhecidas = new Set(dns.criadas.map((entrada) => String(entrada.id)))
+  const desconhecidas = diff.novas.filter((entrada) => !conhecidas.has(String(entrada.id)))
+  const registroPasso = passo ? dns.passos[passo] : null
+  const mexidas = [...diff.faltando, ...diff.alteradas.map((alterada) => alterada.antes)]
+  const adotadas = []
+  const estranhas = []
+  for (const entrada of desconhecidas) {
+    if (!passo || !esperadaNoPasso(passo, entrada, registroPasso.idsDevolvidos)) {
+      estranhas.push(entrada)
+      continue
+    }
+    adotadas.push({ ...entrada, passo, em: sessao.instante(), ...(coincideNomeETipo(entrada, mexidas) ? { suspeita: true } : {}) })
+  }
+  dns.criadas.push(...adotadas)
+  if (registroPasso) {
+    registroPasso.conferido = true
+    const ausentes = (registroPasso.idsDevolvidos ?? []).filter((id) => !entradas.some((entrada) => entrada.id === id))
+    if (ausentes.length > 0) registroPasso.idsDevolvidosAusentes = ausentes
+  }
+  sessao.salvar()
+  const itens = [
+    ...divergenciasDaLinhaDeBase(diff),
+    ...estranhas.map((entrada) => `entrada nova fora do esperado (${rotulo}): ${descreverEntradaDns(entrada)}`)
+  ]
+  if (itens.length === 0) return { adotadas }
+  dns.divergencias = [...(dns.divergencias ?? []), { passo: rotulo, em: sessao.instante(), itens }]
+  sessao.salvar()
+  sessao.dizer(
+    `PARE: DNS de ${DOMINIO_EXISTENTE} divergente (${rotulo}): ${itens.join('; ')}. Nada mais é feito nem desfeito automaticamente; ` +
+      'avise o responsável (o cleanup só remove o que está em dns.criadas)'
+  )
+  return { parar: 3 }
+}
+
+// `existing-domain dns-setup --confirm=<hoje>`: entradas padrão (force=false),
+// SPF e DKIM (seletor fixo), nessa ordem, cada um uma vez só (POST sem reenvio
+// em 401/429), com o período aberto da revenda lido antes e depois.
+async function configurarDnsExistente(sessao) {
+  const { manifesto, cliente } = sessao
+  const registro = registroDominioExistente(manifesto, sessao.instante)
+  const dns = registro.dns
+  if (!dns?.linhaDeBase) throw new ErroDeTrava(`sem linha de base do DNS de ${DOMINIO_EXISTENTE}: rode existing-domain dns-baseline antes`)
+  if (dns.bloqueado) throw new ErroDeTrava(`DNS de ${DOMINIO_EXISTENTE} bloqueado na linha de base (${dns.bloqueado}); o teste só é reversível partindo do zero`)
+  if (dns.zeradoEm || dns.dkimRemovido || (dns.criadas ?? []).some((entrada) => entrada.removida)) {
+    throw new ErroDeTrava('o cleanup já desfez (parte de) este dns-setup: rode existing-domain dns-baseline para recomeçar')
+  }
+  if ((dns.divergencias ?? []).length > 0) {
+    throw new ErroDeTrava(`divergência do DNS já registrada (${dns.divergencias.at(-1).passo}); rode existing-domain cleanup e confira com o responsável antes de nova linha de base`)
+  }
+  dns.passos ??= {}
+  dns.criadas ??= []
+  await confirmarDonoExistente(cliente, manifesto)
+
+  // POST sem resposta numa execução anterior: só reconcilia por GET, sem repetir.
+  const pendente = PASSOS_DNS.find((passo) => dns.passos[passo.chave]?.estado === 'pending')
+  if (pendente) {
+    const conferencia = await conferirPassoDns(sessao, dns, pendente.chave)
+    if (conferencia.parar) return conferencia.parar
+    dns.passos[pendente.chave].estado = 'reconciliado'
+    sessao.salvar()
+    const novas = conferencia.adotadas.map(descreverEntradaDns).join(', ') || 'nenhuma'
+    sessao.dizer(`dns-setup: passo ${pendente.chave} sem resposta reconciliado por GET (o POST não é repetido); entradas novas: ${novas}. Rode dns-setup de novo para seguir`)
+    return 1
+  }
+  // Antes do próximo passo: linha de base intacta e nenhuma entrada desconhecida
+  // (um passo sem a conferência da zona, como depois de leitura ilegível, fica
+  // com as entradas novas que ele pode criar).
+  const semConferencia = PASSOS_DNS.find((passo) => [...PASSO_CONCLUIDO, 'refused'].includes(dns.passos[passo.chave]?.estado) && dns.passos[passo.chave].conferido !== true)
+  const previa = await conferirPassoDns(sessao, dns, semConferencia?.chave ?? null)
+  if (previa.parar) return previa.parar
+  const recusado = PASSOS_DNS.find((passo) => dns.passos[passo.chave]?.estado === 'refused')
+  if (recusado) {
+    throw new ErroDeTrava(`passo ${recusado.chave} recusado pela Skymail (HTTP ${dns.passos[recusado.chave].status}); não é repetido: rode existing-domain cleanup e dns-baseline para recomeçar`)
+  }
+
+  const linhas = [`dns-setup ${DOMINIO_EXISTENTE}:`]
+  const aFazer = PASSOS_DNS.filter((passo) => !PASSO_CONCLUIDO.includes(dns.passos[passo.chave]?.estado))
+  let codigo = 0
+  let periodoAntes = null
+  if (aFazer.length > 0) {
+    periodoAntes = await lerPeriodo(cliente, manifesto.revenda.clientId)
+    if (periodoAntes.total === null) throw new ErroDeTrava(`período aberto da revenda ilegível (HTTP ${periodoAntes.status}); nada foi feito no DNS`)
+  }
+  for (const passo of PASSOS_DNS) {
+    if (!aFazer.includes(passo)) {
+      linhas.push(`  ${passo.chave}: já concluído (${dns.passos[passo.chave].estado}); não repetido`)
+      continue
+    }
+    const registroPasso = { estado: 'pending', em: sessao.instante() }
+    dns.passos[passo.chave] = registroPasso
+    sessao.salvar()
+    const resposta = await cliente.requisitar('POST', passo.caminho, { corpo: passo.corpo, repetir: false })
+    Object.assign(registroPasso, { status: resposta.status, ms: resposta.ms, respondidoEm: sessao.instante(), mensagem: mensagemDe(resposta) })
+    manifesto.latencias = [...(manifesto.latencias ?? []), { acao: `POST ${passo.caminho}`, status: resposta.status, ms: resposta.ms, em: registroPasso.respondidoEm }]
+    if (!sucesso(resposta) && resposta.status >= 500) {
+      sessao.salvar()
+      linhas.push(`  ${passo.chave}: sem resposta conclusiva (HTTP ${resposta.status}) ${mensagemDe(resposta)}; a próxima execução só reconcilia por GET (o POST não é repetido)`)
+      codigo = 1
+      break
+    }
+    if (sucesso(resposta)) {
+      registroPasso.estado = 'done'
+      const dados = dadosDe(resposta)
+      if (Array.isArray(dados)) registroPasso.idsDevolvidos = dados.filter((item) => item?.id !== undefined && item?.id !== null).map((item) => String(item.id))
+    } else registroPasso.estado = passo.chave === 'spf' && spfJaCriado(dns) ? 'dispensado' : 'refused'
+    sessao.salvar()
+    // Também depois de recusa: registra o que tiver nascido.
+    const conferencia = await conferirPassoDns(sessao, dns, passo.chave)
+    if (conferencia.parar) {
+      codigo = conferencia.parar
+      break
+    }
+    const novas = conferencia.adotadas.map(descreverEntradaDns).join(', ') || 'nenhuma'
+    if (registroPasso.estado === 'refused') {
+      linhas.push(`  ${passo.chave}: recusado (HTTP ${resposta.status}) ${mensagemDe(resposta)}; entradas novas: ${novas}; nada mais é feito`)
+      codigo = 1
+      break
+    }
+    const situacao = registroPasso.estado === 'dispensado' ? `recusado (HTTP ${resposta.status}), dispensado: o TXT v=spf1 já veio das entradas padrão` : `HTTP ${resposta.status}, ${resposta.ms} ms`
+    linhas.push(`  ${passo.chave}: ${situacao}; linha de base intacta; entradas novas: ${novas}`)
+  }
+  if (periodoAntes) {
+    const depois = await lerPeriodo(cliente, manifesto.revenda.clientId)
+    if (depois.total === null || depois.total > periodoAntes.total + 0.005) {
+      dns.cobranca = [...(dns.cobranca ?? []), { em: sessao.instante(), antes: periodoAntes.total, depois: depois.total, status: depois.status }]
+      sessao.salvar()
+      linhas.push(`PARE: período aberto da revenda ${periodoAntes.total} → ${depois.total ?? `ilegível (HTTP ${depois.status})`} depois do dns-setup; avise o responsável e confira a cobrança no painel`)
+      codigo = 3
+    }
+  }
+  if (codigo === 0) linhas.push(`${dns.criadas.filter((entrada) => !entrada.removida).length} entrada(s) em dns.criadas; desfazer com existing-domain cleanup`)
+  sessao.dizer(linhas.join('\n'))
+  return codigo
+}
+
+// Resumo de resposta para a saída: nunca chave privada (campo com "priv",
+// "secret", senha, PEM privado, texto acima de 300 caracteres ou com cara de
+// base64 longo vira <omitida>, salvo `publicKey` e valores `v=DKIM1`); texto
+// longo truncado.
+function resumoSeguro(valor, campo = '') {
+  if (typeof valor === 'string') {
+    const publica = campo === 'publicKey' || valor.startsWith('v=DKIM1')
+    if (/PRIVATE KEY/i.test(valor)) return '<omitida>'
+    if (!publica && (valor.length > 300 || /^[A-Za-z0-9+/=\s]{200,}$/.test(valor))) return '<omitida>'
+    return valor.length > 60 ? `${valor.slice(0, 40)}…(${valor.length})` : valor
+  }
+  if (Array.isArray(valor)) return valor.map((item) => resumoSeguro(item, campo))
+  if (valor && typeof valor === 'object') {
+    return Object.fromEntries(Object.entries(valor).map(([chave, item]) => [chave, /priv|secret|senha|password/i.test(chave) ? '<omitida>' : resumoSeguro(item, chave)]))
+  }
+  return valor
+}
+
+// `existing-domain dns-check` (só leitura, não grava): validação de SPF/DKIM na
+// Skymail e o diff da zona contra a linha de base.
+async function conferirDnsExistente(sessao) {
+  const { manifesto, cliente } = sessao
+  const registro = registroDominioExistente(manifesto, sessao.instante)
+  const linhas = [`dns-check ${DOMINIO_EXISTENTE}:`]
+  for (const [rotulo, caminho] of [
+    ['SPF', `/smtp-out/${DOMINIO_EXISTENTE}/spf`],
+    ['DKIM', `/smtp-out/${DOMINIO_EXISTENTE}/dkim`],
+    [`DKIM ${SELETOR_DKIM}`, `/smtp-out/dkim/${DOMINIO_EXISTENTE}/${SELETOR_DKIM}`]
+  ]) {
+    const resposta = await cliente.requisitar('GET', caminho)
+    linhas.push(`  ${rotulo}: HTTP ${resposta.status} ${JSON.stringify(resumoSeguro(resposta.corpo?.data ?? resposta.corpo) ?? null).slice(0, 400)}`)
+  }
+  const entradas = await lerEntradasDns(cliente)
+  const dns = registro.dns
+  if (!dns?.linhaDeBase) {
+    linhas.push(`  DNS: ${entradas.length} entrada(s); sem linha de base gravada (rode existing-domain dns-baseline)`)
+    for (const entrada of entradas) linhas.push(`    ${descreverEntradaDns(entrada)}`)
+    sessao.dizer(linhas.join('\n'))
+    return 1
+  }
+  const diff = compararComLinhaDeBase(dns.linhaDeBase, entradas)
+  const divergencias = divergenciasDaLinhaDeBase(diff)
+  linhas.push(`  linha de base (${dns.linhaDeBase.length} entrada(s)): ${divergencias.length > 0 ? 'ALTERADA' : 'intacta'}`)
+  for (const texto of divergencias) linhas.push(`    ${texto}`)
+  const criadas = new Set((dns.criadas ?? []).filter((entrada) => !entrada.removida).map((entrada) => String(entrada.id)))
+  const desconhecidas = diff.novas.filter((entrada) => !criadas.has(String(entrada.id)))
+  linhas.push(`  fora da linha de base: ${diff.novas.length} (${diff.novas.length - desconhecidas.length} de dns.criadas, ${desconhecidas.length} desconhecida(s))`)
+  for (const entrada of diff.novas) {
+    linhas.push(`    ${criadas.has(String(entrada.id)) ? 'criada' : 'DESCONHECIDA'}: ${descreverEntradaDns(entrada)} ${resumoSeguro(String(entrada.value ?? ''))}`)
+  }
+  sessao.dizer(linhas.join('\n'))
+  return divergencias.length > 0 || desconhecidas.length > 0 ? 1 : 0
 }
 
 // `cleanup`: primeiro a caixa do modo domínio existente (sessão e lista branca
@@ -1433,7 +1735,10 @@ const ACOES = {
   'existing-domain reactivate': mudarStatusExistente,
   'existing-domain delete-mailbox': excluirCaixaExistente,
   'existing-domain status': mostrarStatusExistente,
-  'existing-domain cleanup': (sessao) => limparDominioExistente(sessao)
+  'existing-domain cleanup': (sessao) => limparDominioExistente(sessao),
+  'existing-domain dns-baseline': linhaDeBaseDns,
+  'existing-domain dns-setup': configurarDnsExistente,
+  'existing-domain dns-check': conferirDnsExistente
 }
 
 export async function executar(argumentos, {

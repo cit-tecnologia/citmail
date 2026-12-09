@@ -9,10 +9,13 @@ import {
   ErroDeTrava,
   exigirIdPoc,
   idsDoDominio,
+  nomeNoDominioExistente,
   PADRAO_CAIXA,
   PADRAO_CAIXA_EXISTENTE,
   PRODUTO_DOMINIO_EXISTENTE,
-  produtoPremiumDoEstoque
+  produtoPremiumDoEstoque,
+  registroDominioExistente,
+  SELETOR_DKIM
 } from './travas.js'
 
 // Limpeza da PoC Skymail (CIT-48, CA9) e as leituras que as escritas usam para
@@ -76,6 +79,145 @@ export async function lerLicencaPremium(cliente, manifesto) {
   const detalhe = await lerDetalheProduto(cliente, String(idRevenda), achado.productId)
   if (!detalhe) throw new ErroDeTrava(`detalhe do ${PRODUTO_DOMINIO_EXISTENTE} ilegível na revenda`)
   return { productId: achado.productId, amount: numero(detalhe.amount), count: numero(detalhe.count) }
+}
+
+// Leitura da zona: `per_page` explícito e paginação até o `count` da resposta
+// (a ordenação padrão da API é por nome; não há ordenação por id). Total ausente,
+// lista menor que o total ou id repetido → ErroDeTrava (diff impossível).
+export const POR_PAGINA_DNS = 500
+const MAX_PAGINAS_DNS = 20
+const CAMPOS_DNS = ['id', 'name', 'type', 'value', 'ttl', 'priority', 'weight', 'port']
+const APELIDOS_DNS = ['content', 'prio', 'outros']
+
+export function nomeDns(nome) {
+  return nome === null || nome === undefined ? null : String(nome).toLowerCase().replace(/\.$/, '')
+}
+
+function numeroOuBruto(valor) {
+  if (valor === null || valor === undefined) return null
+  const convertido = numero(valor)
+  return convertido === null ? valor : convertido
+}
+
+function ordenado(valor) {
+  if (Array.isArray(valor)) return valor.map(ordenado)
+  if (valor && typeof valor === 'object') return Object.fromEntries(Object.keys(valor).sort().map((chave) => [chave, ordenado(valor[chave])]))
+  return valor
+}
+
+// Entrada DNS normalizada: id em texto, nome minúsculo sem ponto final, números
+// como número e os demais campos brutos (ex.: lb_*) em `outros`, com chaves
+// ordenadas. Idempotente (normalizar de novo não muda nada).
+export function normalizarEntradaDns(entrada) {
+  const campo = (...nomes) => {
+    for (const nome of nomes) if (entrada?.[nome] !== undefined && entrada[nome] !== null) return entrada[nome]
+    return null
+  }
+  const id = campo('id')
+  const normal = {
+    id: id === null ? null : String(id),
+    name: nomeDns(campo('name')),
+    type: campo('type'),
+    value: campo('value', 'content'),
+    ttl: numeroOuBruto(campo('ttl')),
+    priority: numeroOuBruto(campo('priority', 'prio')),
+    weight: numeroOuBruto(campo('weight')),
+    port: numeroOuBruto(campo('port'))
+  }
+  const brutos = Object.fromEntries(Object.entries(entrada ?? {}).filter(([chave]) => !CAMPOS_DNS.includes(chave) && !APELIDOS_DNS.includes(chave)))
+  const outros = { ...(entrada?.outros ?? {}), ...brutos }
+  if (Object.keys(outros).length > 0) normal.outros = ordenado(outros)
+  return normal
+}
+
+export async function lerEntradasDns(cliente) {
+  const lidas = []
+  let total = null
+  for (let pagina = 1; pagina <= MAX_PAGINAS_DNS; pagina++) {
+    const resposta = await cliente.requisitar('GET', `/dns/${DOMINIO_EXISTENTE}/entry?page=${pagina}&per_page=${POR_PAGINA_DNS}`)
+    const dados = dadosDe(resposta)
+    if (resposta.status !== 200 || !Array.isArray(dados)) throw new ErroDeTrava(`entradas DNS de ${DOMINIO_EXISTENTE} ilegíveis (HTTP ${resposta.status})`)
+    const contagem = numero(resposta.corpo?.count)
+    if (contagem === null || !Number.isInteger(contagem) || contagem < 0) throw new ErroDeTrava(`entradas DNS de ${DOMINIO_EXISTENTE} sem total (count) legível; diff impossível`)
+    if (total !== null && contagem !== total) throw new ErroDeTrava(`total de entradas DNS mudou durante a leitura (${total} → ${contagem}); diff impossível`)
+    total = contagem
+    lidas.push(...dados)
+    if (lidas.length >= total || dados.length === 0) break
+  }
+  if (lidas.length !== total) throw new ErroDeTrava(`lidas ${lidas.length} de ${total} entradas DNS de ${DOMINIO_EXISTENTE}; diff impossível`)
+  const entradas = lidas.map(normalizarEntradaDns)
+  if (entradas.some((entrada) => entrada.id === null || entrada.id === '')) throw new ErroDeTrava(`entrada DNS de ${DOMINIO_EXISTENTE} sem id; diff impossível`)
+  const ids = entradas.map((entrada) => entrada.id)
+  const repetido = ids.find((id, indice) => ids.indexOf(id) !== indice)
+  if (repetido !== undefined) throw new ErroDeTrava(`id ${repetido} repetido na zona de ${DOMINIO_EXISTENTE}; diff impossível`)
+  return entradas
+}
+
+function camposQueMudaram(antes, depois) {
+  const texto = (valor) => JSON.stringify(ordenado(valor ?? null))
+  return [...new Set([...Object.keys(antes), ...Object.keys(depois)])].filter((chave) => chave !== 'id' && texto(antes[chave]) !== texto(depois[chave]))
+}
+
+// Diff contra a linha de base, por id e por todos os campos (menos o id):
+// `faltando` (sumiu), `alteradas` (mesmo id, algum campo diferente) e `novas`.
+export function compararComLinhaDeBase(linhaDeBase, atuais) {
+  const porId = new Map(atuais.map((entrada) => [String(entrada.id), normalizarEntradaDns(entrada)]))
+  const idsBase = new Set(linhaDeBase.map((entrada) => String(entrada.id)))
+  const faltando = []
+  const alteradas = []
+  for (const original of linhaDeBase) {
+    const base = normalizarEntradaDns(original)
+    const atual = porId.get(base.id)
+    if (!atual) faltando.push(base)
+    else {
+      const campos = camposQueMudaram(base, atual)
+      if (campos.length > 0) alteradas.push({ antes: base, depois: atual, campos })
+    }
+  }
+  const novas = [...porId.values()].filter((entrada) => !idsBase.has(entrada.id))
+  return { faltando, alteradas, novas }
+}
+
+export function descreverEntradaDns(entrada) {
+  return `${entrada.id} ${entrada.type} ${entrada.name}`
+}
+
+// Linha de base alterada (entrada sumida ou mudada), em texto, com o campo que mudou.
+export function divergenciasDaLinhaDeBase({ faltando, alteradas }) {
+  const mostrar = (valor) => (valor !== null && typeof valor === 'object' ? JSON.stringify(valor) : String(valor))
+  return [
+    ...faltando.map((entrada) => `sumiu: ${descreverEntradaDns(entrada)}`),
+    ...alteradas.map(({ antes, depois, campos }) => `mudou: ${descreverEntradaDns(antes)} (${campos.map((campo) => `${campo}: ${mostrar(antes[campo])} → ${mostrar(depois[campo])}`).join(', ')})`)
+  ]
+}
+
+// Mesmo nome (normalizado) e tipo de alguma entrada de `entradas`.
+export function coincideNomeETipo(entrada, entradas) {
+  const tipo = String(entrada.type ?? '').toUpperCase()
+  return entradas.some((outra) => nomeDns(outra.name) === nomeDns(entrada.name) && String(outra.type ?? '').toUpperCase() === tipo)
+}
+
+// O que cada passo do `dns-setup` pode criar: entradas padrão = os ids devolvidos
+// no 2xx (se houver), senão MX/CNAME/SRV/TXT v=spf1 na zona; SPF = TXT v=spf1 na
+// raiz; DKIM = o nome do seletor fixo.
+export function esperadaNoPasso(passo, entrada, idsDevolvidos) {
+  const tipo = String(entrada.type ?? '').toUpperCase()
+  const valor = String(entrada.value ?? '').replace(/^["'\s]+/, '').toLowerCase()
+  const nome = nomeDns(entrada.name)
+  const spf = tipo === 'TXT' && valor.startsWith('v=spf1')
+  if (passo === 'default-entries') {
+    if (Array.isArray(idsDevolvidos) && idsDevolvidos.length > 0) return idsDevolvidos.includes(String(entrada.id))
+    return nomeNoDominioExistente(nome) && (['MX', 'CNAME', 'SRV'].includes(tipo) || spf)
+  }
+  if (passo === 'spf') return nome === DOMINIO_EXISTENTE && spf
+  if (passo === 'dkim') return nome === `${SELETOR_DKIM}._domainkey.${DOMINIO_EXISTENTE}`
+  return false
+}
+
+// O DKIM pode ter sido configurado (POST 2xx, sem resposta ou reconciliado) e
+// ainda não foi confirmado removido pelo `cleanup`.
+export function dkimTalvezConfigurado(dns) {
+  return ['done', 'pending', 'reconciliado'].includes(dns?.passos?.dkim?.estado) && !dns?.dkimRemovido
 }
 
 export async function lerPeriodo(cliente, idPoc) {
@@ -335,22 +477,118 @@ export async function limpar({ manifesto, cliente, salvar, agora, pasta, dizer }
 // Estados em que uma caixa do modo domínio existente pode ocupar a licença.
 export const OCUPAM_LICENCA = ['active', 'suspended', 'deleted', 'pending']
 
+// DNS do `existing-domain cleanup`, depois das caixas: DKIM (se pode ter sido
+// configurado: DELETE e GET com 404), depois só as entradas de `dns.criadas` que
+// ainda existam, da zona, fora da linha de base e sem nome+tipo de entrada da
+// linha de base (404 = já removida). Checagem de zero: zona == linha de base e
+// DKIM 404; zerado, os passos pendentes/recusados ficam `encerrado-no-cleanup` e
+// grava `dns.zeradoEm`. Nunca apaga entrada da linha de base, a zona nem faz PUT.
+async function limparDnsExistente({ dns, cliente, instante, limpeza }) {
+  const pendenciasAntes = limpeza.falhas.length + limpeza.restos.length
+  const caminhoDkim = `/smtp-out/dkim/${DOMINIO_EXISTENTE}/${SELETOR_DKIM}`
+  let dkimPresente = false
+  if (dkimTalvezConfigurado(dns)) {
+    const resposta = await cliente.requisitar('DELETE', caminhoDkim)
+    if (removido(resposta)) {
+      limpeza.acoes.push(`DELETE ${caminhoDkim} ${resposta.status}`)
+      const leitura = await cliente.requisitar('GET', caminhoDkim)
+      if (leitura.status === 404) dns.dkimRemovido = { em: instante(), status: resposta.status }
+      else {
+        dkimPresente = true
+        limpeza.falhas.push(`DKIM ${SELETOR_DKIM} ainda responde depois do DELETE (GET HTTP ${leitura.status}); entradas do passo dkim não tocadas nesta rodada`)
+      }
+    } else {
+      dkimPresente = true
+      limpeza.falhas.push(`DKIM ${SELETOR_DKIM} não removido (HTTP ${resposta.status}) ${mensagemDe(resposta)}; entradas do passo dkim não tocadas nesta rodada`)
+    }
+  }
+  const idsBase = new Set(dns.linhaDeBase.map((entrada) => String(entrada.id)))
+  let atuais
+  try {
+    atuais = await lerEntradasDns(cliente)
+  } catch (erro) {
+    if (!(erro instanceof ErroDeTrava)) throw erro
+    limpeza.falhas.push(`${erro.message}: entradas criadas não tocadas`)
+    limpeza.restos.push(`DNS de ${DOMINIO_EXISTENTE} não conferido`)
+    return
+  }
+  const porId = new Map(atuais.map((entrada) => [String(entrada.id), entrada]))
+  for (const criada of (dns.criadas ?? []).filter((item) => !item.removida)) {
+    const id = String(criada.id)
+    if (dkimPresente && criada.passo === 'dkim') continue
+    if (idsBase.has(id)) {
+      limpeza.falhas.push(`entrada DNS ${descreverEntradaDns(criada)} está na linha de base: não tocada`)
+      continue
+    }
+    const atual = porId.get(id)
+    if (!atual) {
+      criada.removida = { em: instante(), status: 'ausente' }
+      continue
+    }
+    // Recriação de entrada da linha de base com outro id: nunca apagada pelo script.
+    if (criada.suspeita || coincideNomeETipo(criada, dns.linhaDeBase) || coincideNomeETipo(atual, dns.linhaDeBase)) {
+      limpeza.falhas.push(`entrada DNS ${descreverEntradaDns(atual)} coincide com a linha de base (nome e tipo): não tocada; conferir no painel`)
+      continue
+    }
+    // Dupla checagem: o nome registrado e o atual são da zona de citflow.com.br.
+    if (!nomeNoDominioExistente(criada.name) || !nomeNoDominioExistente(atual.name)) {
+      limpeza.falhas.push(`entrada DNS ${descreverEntradaDns(atual)} fora de ${DOMINIO_EXISTENTE}: não tocada`)
+      continue
+    }
+    const resposta = await cliente.requisitar('DELETE', `/dns/${DOMINIO_EXISTENTE}/entry/${id}`)
+    if (removido(resposta)) {
+      criada.removida = { em: instante(), status: resposta.status }
+      limpeza.acoes.push(`DELETE /dns/${DOMINIO_EXISTENTE}/entry/${id} ${resposta.status} (${atual.type} ${atual.name})`)
+    } else limpeza.falhas.push(`entrada DNS ${descreverEntradaDns(atual)} não removida (HTTP ${resposta.status}) ${mensagemDe(resposta)}`)
+  }
+  try {
+    const diff = compararComLinhaDeBase(dns.linhaDeBase, await lerEntradasDns(cliente))
+    for (const texto of divergenciasDaLinhaDeBase(diff)) limpeza.restos.push(`DNS linha de base ${texto}`)
+    for (const entrada of diff.novas) limpeza.restos.push(`DNS entrada fora da linha de base: ${descreverEntradaDns(entrada)}`)
+  } catch (erro) {
+    if (!(erro instanceof ErroDeTrava)) throw erro
+    limpeza.restos.push(erro.message)
+  }
+  if (!dkimPresente && !dns.dkimRemovido) {
+    const leitura = await cliente.requisitar('GET', caminhoDkim)
+    if (leitura.status !== 404) limpeza.restos.push(`DKIM ${SELETOR_DKIM} configurado na Skymail (GET HTTP ${leitura.status})`)
+  }
+  if (limpeza.falhas.length + limpeza.restos.length === pendenciasAntes) {
+    for (const passo of Object.values(dns.passos ?? {})) {
+      if (['pending', 'refused'].includes(passo.estado)) passo.estado = 'encerrado-no-cleanup'
+    }
+    dns.zeradoEm = instante()
+  }
+}
+
 // `existing-domain cleanup` (e o começo do `cleanup`): remove só as caixas
-// poc48-<n>@citmail.com.br registradas no manifesto, com o dono de citmail.com.br
-// conferido (= revenda). Nunca escreve no domínio, no cliente nem em produto.
-// Checagem de zero: cada caixa 404 ativa e deletada, 0 caixas do modo vivas no
-// manifesto e `count`/`amount` do Premium 50GB iguais aos de antes da primeira criação.
+// poc48-<n>@citflow.com.br registradas no manifesto, com o dono de citflow.com.br
+// conferido (= revenda), e depois o que o `dns-setup` criou no DNS. Nunca escreve
+// no domínio, no cliente nem em produto. Checagem de zero: cada caixa 404 ativa e
+// deletada, 0 caixas do modo vivas no manifesto, `count`/`amount` do Premium 50GB
+// iguais aos de antes da primeira criação e DNS igual à linha de base.
 export async function limparDominioExistente({ manifesto, cliente, salvar, agora, pasta, dizer, log }) {
-  const registro = manifesto.dominioExistente
-  const doPadrao = (registro?.caixas ?? []).filter((caixa) => PADRAO_CAIXA_EXISTENTE.test(caixa.endereco))
+  const instante = () => new Date(agora()).toISOString()
+  let registro
+  try {
+    registro = registroDominioExistente(manifesto, instante)
+  } catch (erro) {
+    if (!(erro instanceof ErroDeTrava)) throw erro
+    dizer(`cleanup ${DOMINIO_EXISTENTE}:\n  FALHA: ${erro.message}\n1 pendência(s) em ${DOMINIO_EXISTENTE}`)
+    return 1
+  }
+  const doPadrao = registro.caixas.filter((caixa) => PADRAO_CAIXA_EXISTENTE.test(caixa.endereco))
   // Só as caixas que o script criou (endereço conferido livre antes do POST).
   const caixas = doPadrao.filter(caixaNossa)
   const alheias = doPadrao.filter((caixa) => !caixaNossa(caixa) && OCUPAM_LICENCA.includes(caixa.estado))
-  if (caixas.length === 0 && alheias.length === 0) {
-    dizer(`cleanup ${DOMINIO_EXISTENTE}: nenhuma caixa registrada no manifesto`)
+  const dns = registro.dns
+  // Zerado por um cleanup anterior: a conferência DNS não roda mais (nem no `poc cleanup`).
+  const comDns = Boolean(dns?.linhaDeBase) && !dns.zeradoEm && (Object.keys(dns.passos ?? {}).length > 0 || (dns.criadas ?? []).length > 0)
+  if (caixas.length === 0 && alheias.length === 0 && !comDns) {
+    dizer(`cleanup ${DOMINIO_EXISTENTE}: nenhuma caixa nem DNS do dns-setup registrados no manifesto`)
     return 0
   }
-  const limpeza = { em: new Date(agora()).toISOString(), acoes: [], falhas: [], restos: [] }
+  const limpeza = { em: instante(), acoes: [], falhas: [], restos: [] }
   for (const caixa of alheias) limpeza.falhas.push(`caixa ${caixa.endereco} sem a conferência de endereço livre antes do POST (ou sem POST 2xx): não tocada`)
   let donoConfirmado = true
   try {
@@ -358,7 +596,7 @@ export async function limparDominioExistente({ manifesto, cliente, salvar, agora
   } catch (erro) {
     if (!(erro instanceof ErroDeTrava)) throw erro
     donoConfirmado = false
-    limpeza.falhas.push(`${erro.message}: caixas não tocadas`)
+    limpeza.falhas.push(`${erro.message}: caixas e DNS não tocados`)
   }
 
   if (donoConfirmado) {
@@ -386,6 +624,9 @@ export async function limparDominioExistente({ manifesto, cliente, salvar, agora
       if (deletada.status !== 404) limpeza.restos.push(`caixa deletada ${caixa.endereco} (HTTP ${deletada.status})`)
       if (ativa.status === 404 && deletada.status === 404 && OCUPAM_LICENCA.includes(caixa.estado)) caixa.estado = 'purged'
     }
+    if (comDns) await limparDnsExistente({ dns, cliente, instante, limpeza })
+  }
+  if (donoConfirmado && (caixas.length > 0 || alheias.length > 0)) {
     try {
       const licenca = await lerLicencaPremium(cliente, manifesto)
       log?.marcadorDeProduto(licenca.productId, '<productId-premium50>')
@@ -397,7 +638,8 @@ export async function limparDominioExistente({ manifesto, cliente, salvar, agora
       if (!(erro instanceof ErroDeTrava)) throw erro
       limpeza.restos.push(erro.message)
     }
-  } else limpeza.restos.push(`caixas de ${DOMINIO_EXISTENTE} não conferidas`)
+  }
+  if (!donoConfirmado) limpeza.restos.push(`caixas e DNS de ${DOMINIO_EXISTENTE} não conferidos`)
   const vivas = caixas.filter((caixa) => OCUPAM_LICENCA.includes(caixa.estado))
   if (vivas.length > 0) limpeza.restos.push(`${vivas.length} caixa(s) poc48-* em ${DOMINIO_EXISTENTE} viva(s) no manifesto`)
 
@@ -412,7 +654,7 @@ export async function limparDominioExistente({ manifesto, cliente, salvar, agora
   const pendencias = limpeza.falhas.length + limpeza.restos.length
   linhas.push(
     pendencias === 0
-      ? `0 caixas poc48-* em ${DOMINIO_EXISTENTE}; ${PRODUTO_DOMINIO_EXISTENTE} com o count de antes (domínio e revenda não tocados)`
+      ? `0 caixas poc48-* em ${DOMINIO_EXISTENTE}; ${PRODUTO_DOMINIO_EXISTENTE} com o count de antes; DNS igual à linha de base (domínio e revenda não tocados)`
       : `${pendencias} pendência(s) em ${DOMINIO_EXISTENTE}`
   )
   dizer(linhas.join('\n'))

@@ -10,12 +10,16 @@ export const PADRAO_GRUPO = PADRAO_CAIXA
 // pontas, ao menos um ponto); nada de `/ ? # %` nem maiúsculas.
 export const PADRAO_DOMINIO = /^(?=.{4,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/
 export const PADRAO_ID_CLIENTE = /^[A-Za-z0-9-]+$/
-// Modo "domínio existente" (decisão do responsável, 2026-11-18): uma caixa de
-// teste no domínio de produção citmail.com.br, cujo dono é a própria revenda, com
-// a licença SkyMail Premium 50GB que a revenda já tem livre. Sem compra, sem
-// escrita no domínio, no cliente nem em produto; no máximo 1 caixa viva.
-export const DOMINIO_EXISTENTE = 'citmail.com.br'
-export const PADRAO_CAIXA_EXISTENTE = /^poc48-[0-9]+@citmail\.com\.br$/
+// Modo "domínio existente" (decisão do responsável, 2026-11-18; alvo trocado
+// para citflow.com.br em 2026-12-09): uma caixa de teste num domínio da CIT cujo
+// dono é a própria revenda, com a licença SkyMail Premium 50GB que a revenda já
+// tem livre, e a configuração de DNS de e-mail (MX, SPF, DKIM) por API, de forma
+// reversível. Sem compra, sem escrita no domínio, no cliente nem em produto; no
+// máximo 1 caixa viva; no DNS, só as rotas de `dns-setup` e as remoções do `cleanup`.
+export const DOMINIO_EXISTENTE = 'citflow.com.br'
+export const PADRAO_CAIXA_EXISTENTE = /^poc48-[0-9]+@citflow\.com\.br$/
+// Seletor DKIM fixo do `dns-setup`.
+export const SELETOR_DKIM = 'skymail'
 export const PRODUTO_DOMINIO_EXISTENTE = 'SkyMail Premium 50GB'
 export const LIMITE_CAIXAS_DOMINIO_EXISTENTE = 1
 
@@ -68,6 +72,16 @@ const BASE_EXISTENTE = [
 ]
 const CAIXA_EXISTENTE_LEITURA = [['GET', `/mailbox/${CAIXA_EX}`], ['GET', `/mailbox/deleted/${CAIXA_EX}`]]
 const CAIXA_EXISTENTE_EXCLUSAO = [['DELETE', `/mailbox/${CAIXA_EX}`], ['DELETE', `/mailbox/deleted/${CAIXA_EX}`]]
+// DNS do modo domínio existente: só as entradas da zona de citflow.com.br e o
+// SPF/DKIM (seletor fixo) dela. Nunca POST /dns (cria zona, pode cobrar), DELETE
+// /dns/{d} (zona), PUT de entrada, /dns-template, ldap-validation, produto de
+// smtp-out, shared-quota nem message/send.
+const DNS_BASE = [['POST', '/auth/login'], ['GET', `/domain/${DOMINIO_EX}`]]
+const DNS_ENTRADAS = ['GET', `/dns/${DOMINIO_EX}/entry`]
+const DNS_DKIM = `/smtp-out/dkim/${DOMINIO_EX}/${SELETOR_DKIM}`
+const PADRAO_ENTRADA_DNS = new RegExp(`^/dns/${DOMINIO_EX}/entry/([0-9]+)$`)
+// A única query aceita no modo: a paginação da leitura da zona (números validados).
+const CONSULTA_ENTRADAS_DNS = /^page=[1-9][0-9]?&per_page=[1-9][0-9]{0,2}$/
 
 // Lista branca de método + caminho (sem query) por subcomando. `GET /client`
 // (listagem da revenda inteira) não está em nenhuma: o id do `poc48` vem só do
@@ -147,7 +161,32 @@ export const CAMINHOS_PERMITIDOS = {
   'existing-domain reactivate': lista([...BASE_EXISTENTE, ['PUT', `/mailbox/${CAIXA_EX}`]]),
   'existing-domain delete-mailbox': lista([...BASE_EXISTENTE, ...CAIXA_EXISTENTE_EXCLUSAO]),
   'existing-domain status': lista([...BASE_EXISTENTE, ...CAIXA_EXISTENTE_LEITURA]),
-  'existing-domain cleanup': lista([...BASE_EXISTENTE, ...CAIXA_EXISTENTE_LEITURA, ...CAIXA_EXISTENTE_EXCLUSAO])
+  'existing-domain cleanup': lista([
+    ...BASE_EXISTENTE,
+    ...CAIXA_EXISTENTE_LEITURA,
+    ...CAIXA_EXISTENTE_EXCLUSAO,
+    DNS_ENTRADAS,
+    ['GET', DNS_DKIM],
+    ['DELETE', DNS_DKIM],
+    ['DELETE', `/dns/${DOMINIO_EX}/entry/[0-9]+`]
+  ]),
+  'existing-domain dns-baseline': lista([...DNS_BASE, DNS_ENTRADAS, ['GET', DNS_DKIM]]),
+  // Vigia de cobrança: período aberto da revenda antes e depois (só leitura).
+  'existing-domain dns-setup': lista([
+    ...DNS_BASE,
+    DNS_ENTRADAS,
+    ['GET', `/cloud/usage/client/${REVENDA}/open-period-statement`],
+    ['POST', `/dns/${DOMINIO_EX}/entry/default-entries`],
+    ['POST', `/smtp-out/spf/${DOMINIO_EX}`],
+    ['POST', `${DNS_DKIM}/configuration`]
+  ]),
+  'existing-domain dns-check': lista([
+    ['POST', '/auth/login'],
+    DNS_ENTRADAS,
+    ['GET', `/smtp-out/${DOMINIO_EX}/spf`],
+    ['GET', `/smtp-out/${DOMINIO_EX}/dkim`],
+    ['GET', DNS_DKIM]
+  ])
 }
 
 export function exigirDominioTeste(dominio) {
@@ -216,7 +255,7 @@ export async function confirmarDono(cliente, alvo, manifesto) {
   return conferirDono(resposta.corpo, manifesto)
 }
 
-// Modo domínio existente: GET /domain/citmail.com.br a cada execução; o dono tem
+// Modo domínio existente: GET /domain/citflow.com.br a cada execução; o dono tem
 // de ser a revenda do manifesto, senão para antes de qualquer escrita.
 export function conferirDonoExistente(respostaDominio, manifesto) {
   const idRevenda = manifesto?.revenda?.clientId
@@ -279,30 +318,46 @@ function verificarCorpo(corpo, contexto) {
 }
 
 // Modo domínio existente: campos de corpo por rota (nenhum fora delas), caixa só
-// no padrão poc48-<n>@citmail.com.br, accounttype só o do Premium 50GB e nada de
-// query string (nem clientId, nem confirm_purchase por outro caminho).
+// no padrão poc48-<n>@citflow.com.br, accounttype só o do Premium 50GB, `force`
+// só `false` nas entradas padrão do DNS (SPF e DKIM sem corpo), DELETE de entrada
+// DNS só das criadas pelo `dns-setup` e fora da linha de base, e nada de query
+// string (nem clientId, nem confirm_purchase por outro caminho).
 const CAMPOS_EXISTENTE = {
   'POST /mailbox': ['mail', 'displayname', 'password', 'accounttype', 'accountstatus'],
-  'PUT /mailbox': ['displayname', 'password', 'accountstatus']
+  'PUT /mailbox': ['displayname', 'password', 'accountstatus'],
+  [`POST /dns/${DOMINIO_EXISTENTE}/entry/default-entries`]: ['force']
 }
 const ACCOUNTSTATUS = ['active', 'disabled', 'noaccess']
 
 function verificarCorpoExistente(metodo, caminho, corpo, contexto) {
-  if (caminho.includes('?')) throw new ErroDeTrava(`query string recusada no modo domínio existente: ${metodo} ${caminho.split('?')[0]}`)
+  if (caminho.includes('?')) {
+    const [base, consulta] = caminho.split('?')
+    const paginacao = metodo === 'GET' && base === `/dns/${DOMINIO_EXISTENTE}/entry` && CONSULTA_ENTRADAS_DNS.test(consulta)
+    if (!paginacao) throw new ErroDeTrava(`query string recusada no modo domínio existente: ${metodo} ${base}`)
+  }
   const rota = `${metodo} ${caminho.startsWith('/mailbox/') ? '/mailbox' : caminho}`
   const dados = corpo ?? {}
   const fora = Object.keys(dados).filter((campo) => !(CAMPOS_EXISTENTE[rota] ?? []).includes(campo))
   if (fora.length > 0) throw new ErroDeTrava(`campo(s) ${fora.join(', ')} recusado(s) em ${metodo} ${caminho} no modo domínio existente`)
   if ('mail' in dados) exigirCaixaExistente(dados.mail)
-  // accounttype: o id do Premium 50GB conferido em GET /domain/citmail.com.br/mail-products.
+  // accounttype: o id do Premium 50GB conferido em GET /domain/{domínio}/mail-products.
   if ('accounttype' in dados && String(dados.accounttype) !== String(contexto.accounttypePremium ?? '')) {
     throw new ErroDeTrava(`accounttype ${dados.accounttype} diferente do ${PRODUTO_DOMINIO_EXISTENTE} conferido em mail-products`)
   }
   if ('accountstatus' in dados && !ACCOUNTSTATUS.includes(dados.accountstatus)) throw new ErroDeTrava(`accountstatus ${dados.accountstatus} fora de ${ACCOUNTSTATUS.join('|')}`)
+  // force=true sobrescreveria entradas existentes da zona (o A da raiz).
+  if ('force' in dados && String(dados.force) !== 'false') throw new ErroDeTrava(`force=${dados.force} recusado em ${metodo} ${caminho} (só force=false)`)
+  const entrada = metodo === 'DELETE' ? PADRAO_ENTRADA_DNS.exec(caminho) : null
+  if (entrada) {
+    if ((contexto.dnsLinhaDeBase ?? []).includes(entrada[1])) throw new ErroDeTrava(`entrada DNS ${entrada[1]} é da linha de base: nunca apagada`)
+    // dnsCriadas: só as não removidas e não suspeitas de recriar entrada da linha de base.
+    if (!(contexto.dnsCriadas ?? []).includes(entrada[1])) throw new ErroDeTrava(`entrada DNS ${entrada[1]} não está em dns.criadas: não apagada`)
+  }
 }
 
-// `contexto`: { idPoc, idRevenda, idNovo, allowlist, idPremium } lidos do
-// manifesto e, no `inspect-domain`, { dominioAlvo, idDono } conferidos pelo subcomando.
+// `contexto`: { idPoc, idRevenda, idNovo, allowlist, idPremium, accounttypePremium,
+// dnsCriadas, dnsLinhaDeBase } lidos do manifesto e, no `inspect-domain`,
+// { dominioAlvo, idDono } conferidos pelo subcomando.
 export function verificarRequisicao(subcomando, metodo, caminho, corpo, contexto = {}) {
   const permitidos = CAMINHOS_PERMITIDOS[subcomando]
   if (!permitidos) throw new ErroDeTrava(`subcomando sem lista branca: ${subcomando}`)
@@ -392,7 +447,7 @@ export function allowlistDoEstoque(produtos) {
   return allowlist
 }
 
-// Modo domínio existente: o Premium 50GB em GET /domain/citmail.com.br/mail-products,
+// Modo domínio existente: o Premium 50GB em GET /domain/citflow.com.br/mail-products,
 // pelo nome exato e único (espaços ignorados: a spec mostra "SkyMail 25 GB").
 export function produtoPremiumDosMailProducts(produtos) {
   const nome = (texto) => String(texto ?? '').replace(/\s+/g, '')
@@ -414,6 +469,60 @@ export function caixaNossa(caixa) {
 export function produtoPremiumDoEstoque(produtos) {
   const achado = unicoNoEstoque(produtos, PRODUTO_DOMINIO_EXISTENTE)
   return achado ? { productId: achado.productId, nome: PRODUTO_DOMINIO_EXISTENTE } : null
+}
+
+// Estados de caixa que permitem arquivar o registro de um domínio anterior.
+const CAIXA_ENCERRADA = ['purged', 'absent']
+
+// Registro do modo domínio existente para o domínio atual. Se o manifesto ainda
+// tem o registro de outro domínio (citmail.com.br, antes de 2026-12-09), ele vai
+// inteiro para `dominioExistente.anteriores` e começa um registro limpo (nova
+// linha de base de licença); com caixa daquele domínio não purgada/ausente, recusa.
+export function registroDominioExistente(manifesto, instante = () => new Date().toISOString()) {
+  const atual = manifesto.dominioExistente
+  if (!atual) {
+    manifesto.dominioExistente = { nome: DOMINIO_EXISTENTE, caixas: [] }
+    return manifesto.dominioExistente
+  }
+  if (atual.nome === DOMINIO_EXISTENTE) {
+    atual.caixas ??= []
+    return atual
+  }
+  const vivas = (atual.caixas ?? []).filter((caixa) => !CAIXA_ENCERRADA.includes(caixa.estado))
+  if (vivas.length > 0) {
+    throw new ErroDeTrava(
+      `registro de ${atual.nome ?? '(sem nome)'} com caixa não purgada (${vivas.map((caixa) => `${caixa.endereco} ${caixa.estado}`).join(', ')}): ` +
+        `nada foi arquivado nem feito em ${DOMINIO_EXISTENTE}; conferir com o responsável`
+    )
+  }
+  const anterior = { ...atual }
+  delete anterior.anteriores
+  manifesto.dominioExistente = {
+    nome: DOMINIO_EXISTENTE,
+    caixas: [],
+    anteriores: [...(atual.anteriores ?? []), { ...anterior, arquivadoEm: instante() }]
+  }
+  return manifesto.dominioExistente
+}
+
+// Nome de entrada DNS da zona: o domínio exato ou um subdomínio dele.
+export function nomeNoDominioExistente(nome) {
+  const texto = String(nome ?? '').toLowerCase().replace(/\.$/, '')
+  return texto === DOMINIO_EXISTENTE || texto.endsWith(`.${DOMINIO_EXISTENTE}`)
+}
+
+// Precondição do `dns-setup` (o teste só é reversível partindo do zero): na linha
+// de base, nenhum MX, nenhum TXT `v=spf1` e nenhum nome em `_domainkey`.
+export function motivosDeBloqueioDns(entradas) {
+  const motivos = []
+  for (const entrada of entradas) {
+    const tipo = String(entrada.type ?? '').toUpperCase()
+    const valor = String(entrada.value ?? '').replace(/^["'\s]+/, '').toLowerCase()
+    if (tipo === 'MX') motivos.push(`MX ${entrada.name} já existe`)
+    if (tipo === 'TXT' && valor.startsWith('v=spf1')) motivos.push(`TXT SPF em ${entrada.name} já existe`)
+    if (/(^|\.)_domainkey(\.|$)/i.test(String(entrada.name ?? ''))) motivos.push(`${tipo} ${entrada.name} (DKIM) já existe`)
+  }
+  return motivos
 }
 
 export function produtosDoDominioDoEstoque(produtos) {

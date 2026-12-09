@@ -29,10 +29,12 @@ import {
   exigirTeto,
   licencaLivre,
   caixaNossa,
+  motivosDeBloqueioDns,
   produtoPremiumDoEstoque,
   produtoPremiumDosMailProducts,
   produtosDoDominioDoEstoque,
   recusarSegredoEmArgumento,
+  registroDominioExistente,
   TETO_REAIS,
   verificarRequisicao,
 } from '../poc/skymail/travas.js';
@@ -1213,7 +1215,7 @@ test('revisão: todo subcomando que chama a API tem lista branca (delete-mailbox
   for (const subcomando of comApi) {
     assert.ok(CAMINHOS_PERMITIDOS[subcomando], `${subcomando} sem lista branca`);
   }
-  assert.equal(SUBCOMANDOS_DOMINIO_EXISTENTE.length, 7);
+  assert.equal(SUBCOMANDOS_DOMINIO_EXISTENTE.length, 10);
   verificarRequisicao('delete-mailbox', 'DELETE', `/mailbox/deleted/${CAIXA_5}`, null, CONTEXTO);
   assert.throws(() => verificarRequisicao('delete-mailbox', 'DELETE', `/mailbox/joao@${DOMINIO}`, null, CONTEXTO), /fora da lista branca/);
 });
@@ -1855,15 +1857,15 @@ test('inspect-domain: marcador de productId só no caminho e na coluna productId
   assert.match(c.logs(), /GET \/client\/<clientId-dono>\/product\/<productId-5gb> 200/);
 });
 
-// --- Modo domínio existente (citmail.com.br, decisão de 2026-11-18) ---
+// --- Modo domínio existente (citflow.com.br desde 2026-12-09; antes citmail.com.br) ---
 
-const DOMINIO_EX = 'citmail.com.br';
+const DOMINIO_EX = 'citflow.com.br';
 const CAIXA_EX = `poc48-1@${DOMINIO_EX}`;
 const CAIXA_REAL = `joao@${DOMINIO_EX}`;
 const P_PREMIUM = '77';
 const CONTEXTO_EX = { ...CONTEXTO, idPremium: P_PREMIUM, accounttypePremium: P_PREMIUM };
 
-// Skymail falsa com citmail.com.br da revenda e o Premium 50GB livre (amount 1, count 0);
+// Skymail falsa com citflow.com.br da revenda e o Premium 50GB livre (amount 1, count 0);
 // mail-products do domínio com o Premium (nome com espaço, como na spec).
 function servidorExistente(opcoes = {}, { amount = 1, dono = REVENDA, mailProducts = [{ productId: 77, name: 'SkyMail Premium 50 GB', type: 'email' }] } = {}) {
   const sobrescrever = opcoes.sobrescrever ?? (() => null);
@@ -1887,9 +1889,9 @@ const comCaixaExistente = (estado = 'active') =>
     },
   });
 
-test('domínio existente: alvo fixo citmail.com.br, caixa só poc48-<n>@citmail.com.br e dono = revenda a cada execução', async () => {
+test('domínio existente: alvo fixo citflow.com.br, caixa só poc48-<n>@citflow.com.br e dono = revenda a cada execução', async () => {
   assert.equal(exigirCaixaExistente(CAIXA_EX), CAIXA_EX);
-  for (const caixa of ['poc48-a@citmail.com.br', CAIXA_REAL, 'poc48-1@poc48.citmail.com.br', 'poc48-1@x.citmail.com.br', 'POC48-1@citmail.com.br', 'poc48-1@citmail.com.br.exemplo.com', 'poc48-@citmail.com.br', 'poc48-5gb-1@citmail.com.br']) {
+  for (const caixa of ['poc48-a@citflow.com.br', CAIXA_REAL, 'poc48-1@poc48.citmail.com.br', 'poc48-1@citmail.com.br', 'poc48-1@x.citflow.com.br', 'POC48-1@citflow.com.br', 'poc48-1@citflow.com.br.exemplo.com', 'poc48-@citflow.com.br', 'poc48-5gb-1@citflow.com.br']) {
     assert.throws(() => exigirCaixaExistente(caixa), { name: 'ErroDeTrava' }, caixa);
   }
   const pedidos = [];
@@ -1927,9 +1929,13 @@ test('domínio existente: lista branca só com as rotas do modo; nenhuma escrita
     'existing-domain reactivate': [`PUT /mailbox/${CAIXA_EX}`],
     'existing-domain delete-mailbox': [`DELETE /mailbox/${CAIXA_EX}`, `DELETE /mailbox/deleted/${CAIXA_EX}`],
     'existing-domain status': [],
-    'existing-domain cleanup': [`DELETE /mailbox/${CAIXA_EX}`, `DELETE /mailbox/deleted/${CAIXA_EX}`],
+    'existing-domain cleanup': [`DELETE /mailbox/${CAIXA_EX}`, `DELETE /mailbox/deleted/${CAIXA_EX}`, `DELETE /smtp-out/dkim/${DOMINIO_EX}/skymail`, `DELETE /dns/${DOMINIO_EX}/entry/{id}`],
+    'existing-domain dns-baseline': [],
+    'existing-domain dns-setup': [`POST /dns/${DOMINIO_EX}/entry/default-entries`, `POST /smtp-out/spf/${DOMINIO_EX}`, `POST /smtp-out/dkim/${DOMINIO_EX}/skymail/configuration`],
+    'existing-domain dns-check': [],
   };
   assert.deepEqual(Object.keys(escritasPorSubcomando).sort(), [...SUBCOMANDOS_DOMINIO_EXISTENTE].sort());
+  const soDns = (subcomando) => / dns-/.test(subcomando);
   const proibidas = [
     ['PUT', `/domain/${DOMINIO_EX}`],
     ['DELETE', `/domain/${DOMINIO_EX}`],
@@ -1959,9 +1965,12 @@ test('domínio existente: lista branca só com as rotas do modo; nenhuma escrita
     ['PUT', `/mailbox/${CAIXA_EX}/rename`],
   ];
   for (const [subcomando, escritas] of Object.entries(escritasPorSubcomando)) {
-    for (const [metodo, caminho] of [['POST', '/auth/login'], ['GET', `/domain/${DOMINIO_EX}`], ['GET', `/domain/${DOMINIO_EX}/mail-products`], ['GET', `/client/${REVENDA}/product`], ['GET', `/client/${REVENDA}/product/${P_PREMIUM}`]]) {
-      verificarRequisicao(subcomando, metodo, caminho, null, CONTEXTO_EX);
-    }
+    const leituras = soDns(subcomando)
+      ? [['POST', '/auth/login']]
+      : [['POST', '/auth/login'], ['GET', `/domain/${DOMINIO_EX}`], ['GET', `/domain/${DOMINIO_EX}/mail-products`], ['GET', `/client/${REVENDA}/product`], ['GET', `/client/${REVENDA}/product/${P_PREMIUM}`]];
+    for (const [metodo, caminho] of leituras) verificarRequisicao(subcomando, metodo, caminho, null, CONTEXTO_EX);
+    // Os subcomandos de DNS não leem produto nem estoque.
+    if (soDns(subcomando)) assert.throws(() => verificarRequisicao(subcomando, 'GET', `/client/${REVENDA}/product`, null, CONTEXTO_EX), /fora da lista branca/, subcomando);
     for (const [metodo, caminho] of proibidas) {
       assert.throws(() => verificarRequisicao(subcomando, metodo, caminho, null, CONTEXTO_EX), /fora da lista branca/, `${subcomando}: ${metodo} ${caminho}`);
     }
@@ -1969,9 +1978,12 @@ test('domínio existente: lista branca só com as rotas do modo; nenhuma escrita
     const naoLeitura = CAMINHOS_PERMITIDOS[subcomando].filter((item) => item.metodo !== 'GET' && item.caminho !== '/auth/login');
     assert.equal(naoLeitura.length, new Set(escritas.map((rotaEscrita) => rotaEscrita.replace(CAIXA_EX, '{caixa}'))).size, subcomando);
     for (const rotaEscrita of escritas) {
-      const [metodo, caminho] = rotaEscrita.split(' ');
-      const corpo = metodo === 'POST' ? { mail: CAIXA_EX, displayname: 'x', password: 'y', accounttype: P_PREMIUM, accountstatus: 'active' } : null;
-      verificarRequisicao(subcomando, metodo, caminho, corpo, CONTEXTO_EX);
+      const [metodo, modelo] = rotaEscrita.split(' ');
+      const caminho = modelo.replace('{id}', '502');
+      let corpo = null;
+      if (caminho === '/mailbox') corpo = { mail: CAIXA_EX, displayname: 'x', password: 'y', accounttype: P_PREMIUM, accountstatus: 'active' };
+      if (caminho.endsWith('/default-entries')) corpo = { force: 'false' };
+      verificarRequisicao(subcomando, metodo, caminho, corpo, { ...CONTEXTO_EX, dnsCriadas: ['502'], dnsLinhaDeBase: ['101'] });
     }
     assert.throws(() => verificarRequisicao(subcomando, 'POST', '/auth/login', { confirm_purchase: 'true' }, CONTEXTO_EX), /confirm_purchase/);
   }
@@ -1989,7 +2001,7 @@ test('domínio existente: lista branca só com as rotas do modo; nenhuma escrita
   assert.throws(() => alterar({ accountstatus: 'deleted' }), /accountstatus deleted fora/);
   assert.throws(() => alterar({ password: 'y' }, `/mailbox/${CAIXA_EX}?clientId=${REVENDA}`), /query string/);
   assert.throws(() => verificarRequisicao('existing-domain delete-mailbox', 'DELETE', `/mailbox/${CAIXA_EX}`, { password: 'y' }, CONTEXTO_EX), /campo\(s\) password recusado/);
-  // O fluxo poc48 não aceita caixa de citmail.com.br.
+  // O fluxo poc48 não aceita caixa de citflow.com.br.
   assert.throws(() => verificarRequisicao('create-mailbox', 'POST', '/mailbox', { mail: CAIXA_EX }, CONTEXTO), /fora do padrão/);
   assert.throws(() => verificarRequisicao('cleanup', 'DELETE', `/mailbox/${CAIXA_EX}`, null, CONTEXTO), /fora da lista branca/);
 });
@@ -2017,7 +2029,7 @@ test('domínio existente: create-mailbox exige --confirm, lê count < amount log
   assert.deepEqual(manifesto.dominioExistente.linhaDeBase.count, 0);
   assert.equal(caixa.senha, corpo.get('password'));
   assert.ok(!saida.includes(caixa.senha) && !c.logs().includes(caixa.senha));
-  assert.match(manifesto.latencias.at(-1).acao, /POST \/mailbox premium50 citmail\.com\.br/);
+  assert.match(manifesto.latencias.at(-1).acao, /POST \/mailbox premium50 citflow\.com\.br/);
   assert.match(saida, /count 0 → 1/);
   assert.match(c.logs(), /GET \/client\/<clientId-revenda>\/product\/<productId-premium50> 200/);
   assert.deepEqual(manifesto.caixas, undefined);
@@ -2094,7 +2106,7 @@ test('domínio existente: change-password, suspend, reactivate (só accountstatu
   const escritasAntes = c.escritas().length;
   const status = await c.rodar(['existing-domain', 'status']);
   assert.equal(status.codigo, 0, status.saida);
-  assert.match(status.saida, /domínio citmail\.com\.br: existe, status active, dono revenda/);
+  assert.match(status.saida, /domínio citflow\.com\.br: existe, status active, dono revenda/);
   assert.match(status.saida, /SkyMail Premium 50GB na revenda: amount 1, count 1/);
   assert.match(status.saida, new RegExp(`${CAIXA_EX}: manifesto active; Skymail ativa`));
   assert.ok(!status.saida.includes(REVENDA));
@@ -2113,7 +2125,7 @@ test('domínio existente: change-password, suspend, reactivate (só accountstatu
   assert.match(exclusao.saida, /count 0 \(antes da criação 0\): voltou/);
   caixa = c.lerManifestoAtual().dominioExistente.caixas[0];
   assert.deepEqual([caixa.estado, caixa.licencaDepoisDaExclusao.count], ['purged', 0]);
-  // Toda escrita foi em /mailbox de poc48-1@citmail.com.br (nunca domínio, cliente ou produto).
+  // Toda escrita foi em /mailbox de poc48-1@citflow.com.br (nunca domínio, cliente ou produto).
   assert.ok(c.escritas().every((chamada) => rota(chamada) === 'POST /mailbox' || rota(chamada).endsWith(`/mailbox/${CAIXA_EX}`) || rota(chamada).endsWith(`/mailbox/deleted/${CAIXA_EX}`)));
 });
 
@@ -2152,9 +2164,9 @@ test('domínio existente: cleanup remove só a caixa do modo (padrão e dono con
   const rotas = c.escritas().slice(escritasAntes).map(rota);
   assert.deepEqual(rotas.slice(0, 2), [`DELETE /mailbox/${CAIXA_EX}`, `DELETE /mailbox/deleted/${CAIXA_EX}`]);
   assert.ok(rotas.includes(`PUT /client/${POC}/block`));
-  assert.ok(!rotas.some((item) => item.includes(CAIXA_REAL) || item.includes(DOMINIO_EX.replace('citmail', 'x')) || item === `DELETE /domain/${DOMINIO_EX}` || item.includes(`/client/${REVENDA}`)));
+  assert.ok(!rotas.some((item) => item.includes(CAIXA_REAL) || item.includes(DOMINIO_EX.replace('citflow', 'x')) || item === `DELETE /domain/${DOMINIO_EX}` || item.includes(`/client/${REVENDA}`)));
   assert.ok(c.servidor.estado.caixas.has(CAIXA_REAL));
-  assert.match(saida, /0 caixas poc48-\* em citmail\.com\.br; SkyMail Premium 50GB com o count de antes/);
+  assert.match(saida, /0 caixas poc48-\* em citflow\.com\.br; SkyMail Premium 50GB com o count de antes/);
   assert.match(saida, /0 recursos de teste restantes/);
   assert.equal(c.lerManifestoAtual().dominioExistente.caixas[0].estado, 'purged');
   assert.ok(!readdirSync(c.pasta).some((nome) => nome.startsWith('password-')));
@@ -2172,7 +2184,7 @@ test('domínio existente: cleanup com dono diferente não toca a caixa; count di
   const { codigo, saida } = await c.rodar(['existing-domain', 'cleanup']);
   assert.equal(codigo, 1);
   assert.equal(c.escritas().length, 0);
-  assert.match(saida, /FALHA: trava: dono de citmail\.com\.br diferente da revenda.*caixas não tocadas/);
+  assert.match(saida, /FALHA: trava: dono de citflow\.com\.br diferente da revenda.*caixas e DNS não tocados/);
 
   const outro = servidorExistente(undefined, { amount: 2 });
   outro.estado.caixas.set(CAIXA_EX, { accounttype: P_PREMIUM });
@@ -2251,7 +2263,7 @@ test('domínio existente: caixa sem livreConferido ou sem POST 2xx não é tocad
   const c = cenario(t, { manifesto: semConferencia(), servidor: servidorComCaixa() });
   const limpeza = await c.rodar(['existing-domain', 'cleanup']);
   assert.equal(limpeza.codigo, 1);
-  assert.match(limpeza.saida, /FALHA: caixa poc48-1@citmail\.com\.br sem a conferência de endereço livre.*não tocada/);
+  assert.match(limpeza.saida, /FALHA: caixa poc48-1@citflow\.com\.br sem a conferência de endereço livre.*não tocada/);
   for (const acao of ['delete-mailbox', 'change-password', 'suspend']) {
     assert.match((await c.rodar(['existing-domain', acao, CAIXA_EX, c.confirmar])).erro.message, /sem a conferência de endereço livre/, acao);
   }
@@ -2346,4 +2358,714 @@ test('domínio existente: id da revenda e do poc48 mascarados em stdout/stderr (
   // Só o valor inteiro: outro número que contém o id fica como está.
   registrarMarcador('5150', '<clientId-teste>');
   assert.equal(redigir('amount 51500 e 5150'), 'amount 51500 e <clientId-teste>');
+});
+
+// --- Retarget para citflow.com.br e DNS de e-mail (decisão de 2026-12-09) ---
+
+const A_RAIZ = { id: 101, name: DOMINIO_EX, type: 'A', value: '203.0.113.10', ttl: 3600 };
+// Fictícios e de baixa entropia (não casam regras do .gitleaks.toml).
+const DKIM_PUBLICA = `v=DKIM1; k=rsa; p=${'pub0'.repeat(30)}`;
+const DKIM_PRIVADA = 'priv'.repeat(20);
+const ENTRADAS = `/dns/${DOMINIO_EX}/entry`;
+const DEFAULT = `${ENTRADAS}/default-entries`;
+const SPF = `/smtp-out/spf/${DOMINIO_EX}`;
+const DKIM = `/smtp-out/dkim/${DOMINIO_EX}/skymail`;
+const POSTS_DNS = [`POST ${DEFAULT}`, `POST ${SPF}`, `POST ${DKIM}/configuration`];
+
+// Skymail falsa com a zona de citflow.com.br (só o A da raiz) e o SPF/DKIM dela.
+// Lista paginada com `count` (como na OpenAPI); `porPagina` limita o per_page e
+// `contaExtra` infla o total. O DELETE do DKIM remove também a TXT (LDAP e DNS).
+// `desvio` (chamado em toda rota) devolve uma Response (ou lança) para desviá-la.
+function servidorDns({ desvio = () => null, linhaDeBase = [A_RAIZ], porPagina = Infinity, contaExtra = 0 } = {}) {
+  const dns = { entradas: new Map(linhaDeBase.map((entrada) => [String(entrada.id), { ...entrada }])), proximo: 501, dkim: false };
+  const criar = (entrada) => {
+    const id = dns.proximo++;
+    const nova = { id, ttl: 3600, ...entrada };
+    dns.entradas.set(String(id), nova);
+    return nova;
+  };
+  const ok = (status, data) => respostaJson(status, data === undefined ? { success: true } : { success: true, data });
+  const servidor = servidorExistente({
+    sobrescrever: (pedido) => {
+      const desviada = desvio({ ...pedido, dns });
+      if (desviada) return desviada;
+      const { metodo, caminho, url } = pedido;
+      if (!caminho.startsWith('/dns') && !caminho.startsWith('/smtp-out')) return null;
+      const chave = `${metodo} ${caminho}`;
+      if (chave === `GET ${ENTRADAS}`) {
+        const pagina = Number(url.searchParams.get('page') ?? 1);
+        const tamanho = Math.min(Number(url.searchParams.get('per_page') ?? 20), porPagina);
+        const todas = [...dns.entradas.values()];
+        return respostaJson(200, { success: true, data: todas.slice((pagina - 1) * tamanho, pagina * tamanho), count: todas.length + contaExtra });
+      }
+      if (chave === `POST ${DEFAULT}`) {
+        return ok(201, [
+          criar({ name: DOMINIO_EX, type: 'MX', value: 'mx.skymail.net.br', priority: 10 }),
+          criar({ name: `webmail.${DOMINIO_EX}`, type: 'CNAME', value: 'webmail.skymail.net.br' }),
+        ]);
+      }
+      if (chave === `POST ${SPF}`) {
+        criar({ name: DOMINIO_EX, type: 'TXT', value: 'v=spf1 include:spf.skymail.net.br ~all' });
+        return ok(200);
+      }
+      if (chave === `POST ${DKIM}/configuration`) {
+        dns.dkim = true;
+        criar({ name: `skymail._domainkey.${DOMINIO_EX}`, type: 'TXT', value: DKIM_PUBLICA });
+        return ok(200);
+      }
+      if (chave === `DELETE ${DKIM}`) {
+        if (!dns.dkim) return respostaJson(404, { success: false, message: 'Not found record on redis' });
+        dns.dkim = false;
+        for (const [id, entrada] of dns.entradas) if (entrada.name === `skymail._domainkey.${DOMINIO_EX}`) dns.entradas.delete(id);
+        return ok(200);
+      }
+      if (chave === `GET /smtp-out/${DOMINIO_EX}/spf`) return ok(200, { valid: true });
+      if (chave === `GET /smtp-out/${DOMINIO_EX}/dkim`) return ok(200, { valid: dns.dkim });
+      if (chave === `GET ${DKIM}`) {
+        return dns.dkim ? ok(200, { selector: 'skymail', publicKey: DKIM_PUBLICA, privateKey: DKIM_PRIVADA }) : respostaJson(404, { success: false, message: 'Not found record on redis' });
+      }
+      const entrada = /^\/dns\/[^/]+\/entry\/([0-9]+)$/.exec(caminho);
+      if (metodo === 'DELETE' && entrada) {
+        return dns.entradas.delete(entrada[1]) ? ok(200) : respostaJson(404, { success: false, message: 'Item não encontrado' });
+      }
+      return respostaJson(404, { success: false, message: 'rota falsa' });
+    },
+  });
+  servidor.dns = dns;
+  return servidor;
+}
+
+test('citflow: caixa @citmail.com.br recusada; registro antigo purgado arquivado inteiro; caixa antiga viva trava sem arquivar', async (t) => {
+  assert.throws(() => exigirCaixaExistente('poc48-1@citmail.com.br'), { name: 'ErroDeTrava' });
+  assert.throws(() => verificarRequisicao('existing-domain delete-mailbox', 'DELETE', '/mailbox/poc48-1@citmail.com.br', null, CONTEXTO_EX), /fora da lista branca/);
+  assert.throws(() => verificarRequisicao('existing-domain status', 'GET', '/domain/citmail.com.br', null, CONTEXTO_EX), /fora da lista branca/);
+  const senhaAntiga = ['An', '7#', 'x'].join('');
+  const antigo = (estado = 'purged') => ({
+    nome: 'citmail.com.br',
+    linhaDeBase: { amount: 1, count: 0, em: 'antes' },
+    caixas: [{ endereco: 'poc48-1@citmail.com.br', estado, senha: senhaAntiga, livreConferido: true, criacao: { status: 201 } }],
+    limpezas: [{ em: 'antes', acoes: [] }],
+  });
+
+  const c = cenario(t, { manifesto: manifestoPronto({ dominioExistente: antigo() }), servidor: servidorDns() });
+  const { codigo, saida } = await c.rodar(['existing-domain', 'dns-baseline']);
+  assert.equal(codigo, 0, saida);
+  const registro = c.lerManifestoAtual().dominioExistente;
+  assert.deepEqual([registro.nome, registro.caixas, registro.linhaDeBase], [DOMINIO_EX, [], undefined]);
+  assert.equal(registro.anteriores.length, 1);
+  const { arquivadoEm, ...arquivado } = registro.anteriores[0];
+  assert.deepEqual(arquivado, antigo());
+  assert.ok(arquivadoEm);
+  // Já no domínio atual: nada muda.
+  const manifesto = { dominioExistente: structuredClone(registro) };
+  assert.equal(registroDominioExistente(manifesto), manifesto.dominioExistente);
+  assert.deepEqual(manifesto.dominioExistente, registro);
+
+  // A senha da caixa arquivada segue procurada pelo check-secrets.
+  const raiz = pastaTemporaria(t);
+  const sujo = join(raiz, 'sujo.txt');
+  writeFileSync(sujo, `caixa ${senhaAntiga}\n`);
+  let contagem = '';
+  await executar(['check-secrets', sujo], {
+    ambiente: { ...AMBIENTE_FICTICIO, CITMAIL_POC_ESTADO: c.pasta },
+    executarGit: (argumentos) => (argumentos[0] === 'rev-parse' ? `${raiz}\n` : ''),
+    escreverSaida: (texto) => { contagem += texto; },
+  });
+  assert.match(contagem, /1 ocorrência\(s\)/);
+
+  for (const estado of ['deleted', 'active', 'pending']) {
+    const d = cenario(t, { manifesto: manifestoPronto({ dominioExistente: antigo(estado) }), servidor: servidorDns() });
+    for (const acao of [['dns-baseline'], ['create-mailbox', d.confirmar], ['dns-setup', d.confirmar]]) {
+      assert.match((await d.rodar(['existing-domain', ...acao])).erro.message, /registro de citmail\.com\.br com caixa não purgada .*nada foi arquivado/, `${estado} ${acao[0]}`);
+    }
+    const limpeza = await d.rodar(['existing-domain', 'cleanup']);
+    assert.equal(limpeza.codigo, 1, estado);
+    assert.match(limpeza.saida, /FALHA: trava: registro de citmail\.com\.br com caixa não purgada/);
+    assert.equal(d.servidor.fetch.chamadas.length, 0, estado);
+    assert.deepEqual(d.lerManifestoAtual().dominioExistente, antigo(estado), estado);
+  }
+});
+
+test('DNS: lista branca por subcomando; force=true, POST /dns, DELETE de zona, entrada fora de dns.criadas ou da linha de base, outro domínio e query string recusados', () => {
+  const contexto = { ...CONTEXTO_EX, dnsCriadas: ['502'], dnsLinhaDeBase: ['101'] };
+  const v = (acao, metodo, caminho, corpo = null, ctx = contexto) => verificarRequisicao(`existing-domain ${acao}`, metodo, caminho, corpo, ctx);
+  const aceitas = {
+    'dns-baseline': [['GET', ENTRADAS], ['GET', `${ENTRADAS}?page=2&per_page=500`], ['GET', `/domain/${DOMINIO_EX}`], ['GET', DKIM]],
+    'dns-setup': [['GET', ENTRADAS], ['GET', `/domain/${DOMINIO_EX}`], ['GET', `/cloud/usage/client/${REVENDA}/open-period-statement`], ['POST', DEFAULT, { force: 'false' }], ['POST', SPF], ['POST', `${DKIM}/configuration`]],
+    'dns-check': [['GET', ENTRADAS], ['GET', `/smtp-out/${DOMINIO_EX}/spf`], ['GET', `/smtp-out/${DOMINIO_EX}/dkim`], ['GET', DKIM]],
+    cleanup: [['GET', ENTRADAS], ['GET', DKIM], ['DELETE', DKIM], ['DELETE', `${ENTRADAS}/502`]],
+  };
+  const todas = Object.values(aceitas).flat();
+  for (const [acao, rotas] of Object.entries(aceitas)) {
+    for (const [metodo, caminho, corpo] of rotas) v(acao, metodo, caminho, corpo);
+    // Escrita de DNS de outro subcomando: recusada aqui (dns-setup não apaga; cleanup não cria).
+    for (const [metodo, caminho, corpo] of todas.filter(([m, c]) => m !== 'GET' && !rotas.some(([m2, c2]) => m2 === m && c2 === c))) {
+      assert.throws(() => v(acao, metodo, caminho, corpo), /fora da lista branca/, `${acao}: ${metodo} ${caminho}`);
+    }
+  }
+  // Os subcomandos de caixa não tocam DNS nem SMTP (nem leitura).
+  for (const acao of ['create-mailbox', 'change-password', 'suspend', 'reactivate', 'delete-mailbox', 'status']) {
+    for (const [metodo, caminho, corpo] of todas.filter(([, c]) => c !== `/domain/${DOMINIO_EX}` && !c.startsWith('/cloud/'))) {
+      assert.throws(() => v(acao, metodo, caminho, corpo), /fora da lista branca/, `${acao}: ${metodo} ${caminho}`);
+    }
+  }
+  const proibidas = [
+    ['POST', '/dns'],
+    ['POST', `/dns/${DOMINIO_EX}`],
+    ['DELETE', `/dns/${DOMINIO_EX}`],
+    ['PUT', `${ENTRADAS}/502`],
+    ['POST', ENTRADAS],
+    ['DELETE', ENTRADAS],
+    ['GET', '/dns-template'],
+    ['POST', '/dns-template'],
+    ['POST', `${DKIM}/ldap-validation`],
+    ['GET', '/smtp-out/product'],
+    ['POST', `/smtp-out/product/${DOMINIO_EX}`],
+    ['PUT', `/smtp-out/${DOMINIO_EX}/shared-quota`],
+    ['POST', '/smtp-out/message/send'],
+    ['POST', `/smtp-out/dkim/${DOMINIO_EX}/outro/configuration`],
+    ['DELETE', `/smtp-out/spf/${DOMINIO_EX}`],
+    ['DELETE', '/dns/citmail.com.br/entry/502'],
+    ['POST', '/dns/citmail.com.br/entry/default-entries'],
+    ['POST', '/smtp-out/spf/citmail.com.br'],
+    ['DELETE', `${ENTRADAS}/abc`],
+  ];
+  for (const acao of SUBCOMANDOS_DOMINIO_EXISTENTE.map((nome) => nome.split(' ')[1])) {
+    for (const [metodo, caminho] of proibidas) assert.throws(() => v(acao, metodo, caminho), /fora da lista branca/, `${acao}: ${metodo} ${caminho}`);
+  }
+  // Corpo: default-entries só force=false; SPF e DKIM sem corpo.
+  assert.throws(() => v('dns-setup', 'POST', DEFAULT, { force: 'true' }), /force=true recusado/);
+  assert.throws(() => v('dns-setup', 'POST', DEFAULT, { force: 'false', template: 'x' }), /campo\(s\) template recusado/);
+  assert.throws(() => v('dns-setup', 'POST', SPF, { force: 'false' }), /campo\(s\) force recusado/);
+  assert.throws(() => v('dns-setup', 'POST', `${DKIM}/configuration`, { selector: 'outro' }), /campo\(s\) selector recusado/);
+  // Query string, em leitura ou escrita.
+  assert.throws(() => v('dns-setup', 'POST', `${DEFAULT}?force=true`, { force: 'false' }), /query string/);
+  assert.throws(() => v('dns-check', 'GET', `${ENTRADAS}?type=MX`), /query string/);
+  assert.throws(() => v('cleanup', 'DELETE', `${ENTRADAS}/502?x=1`), /query string/);
+  // A única query aceita: page e per_page numéricos, nessa ordem, só no GET da zona.
+  for (const consulta of ['page=1&per_page=500&filters=x', 'per_page=500&page=1', 'page=0&per_page=500', 'page=1&per_page=5000', 'page=1&per_page=500&order_by=x', 'page=a&per_page=500']) {
+    assert.throws(() => v('dns-check', 'GET', `${ENTRADAS}?${consulta}`), /query string/, consulta);
+  }
+  assert.throws(() => v('dns-check', 'GET', `${DKIM}?page=1&per_page=500`), /query string/);
+  assert.throws(() => v('cleanup', 'DELETE', `${ENTRADAS}/502?page=1&per_page=500`), /query string/);
+  // DELETE de entrada: só id de dns.criadas e nunca da linha de base.
+  assert.throws(() => v('cleanup', 'DELETE', `${ENTRADAS}/503`), /não está em dns\.criadas/);
+  assert.throws(() => v('cleanup', 'DELETE', `${ENTRADAS}/502`, null, CONTEXTO_EX), /não está em dns\.criadas/);
+  assert.throws(() => v('cleanup', 'DELETE', `${ENTRADAS}/101`, null, { ...contexto, dnsCriadas: ['101'] }), /linha de base: nunca apagada/);
+});
+
+test('DNS: dns-baseline grava a zona; dns-setup faz entradas padrão (force=false), SPF e DKIM, confere a linha de base depois de cada passo e não repete; dns-check só lê', async (t) => {
+  const c = cenario(t, { manifesto: manifestoPronto(), servidor: servidorDns() });
+  assert.match((await c.rodar(['existing-domain', 'dns-setup'])).erro.message, /dns-setup escreve na conta real: exige --confirm=/);
+  assert.match((await c.rodar(['existing-domain', 'dns-setup', c.confirmar])).erro.message, /rode existing-domain dns-baseline antes/);
+  assert.equal(c.servidor.fetch.chamadas.length, 0);
+
+  const base = await c.rodar(['existing-domain', 'dns-baseline']);
+  assert.equal(base.codigo, 0, base.saida);
+  assert.equal(c.escritas().length, 0);
+  let dns = c.lerManifestoAtual().dominioExistente.dns;
+  assert.deepEqual(dns.linhaDeBase, [{ id: '101', name: DOMINIO_EX, type: 'A', value: '203.0.113.10', ttl: 3600, priority: null, weight: null, port: null }]);
+  assert.equal(dns.bloqueado, undefined);
+
+  const { codigo, saida } = await c.rodar(['existing-domain', 'dns-setup', c.confirmar]);
+  assert.equal(codigo, 0, saida);
+  assert.deepEqual(c.escritas().map(rota), POSTS_DNS);
+  assert.deepEqual(c.escritas().map((chamada) => chamada.corpo ?? null), ['force=false', null, null]);
+  const chamadas = c.servidor.fetch.chamadas.map(rota);
+  assert.ok(chamadas.indexOf(`GET ${ENTRADAS}`) < chamadas.indexOf(POSTS_DNS[0]));
+  for (const post of POSTS_DNS) assert.equal(chamadas[chamadas.indexOf(post) + 1], `GET ${ENTRADAS}`, post);
+  const manifesto = c.lerManifestoAtual();
+  dns = manifesto.dominioExistente.dns;
+  assert.deepEqual(dns.criadas.map((entrada) => [entrada.id, entrada.type, entrada.passo]), [['501', 'MX', 'default-entries'], ['502', 'CNAME', 'default-entries'], ['503', 'TXT', 'spf'], ['504', 'TXT', 'dkim']]);
+  assert.deepEqual(Object.entries(dns.passos).map(([chave, passo]) => [chave, passo.estado, passo.status, passo.conferido]), [
+    ['default-entries', 'done', 201, true],
+    ['spf', 'done', 200, true],
+    ['dkim', 'done', 200, true],
+  ]);
+  assert.deepEqual(dns.passos['default-entries'].idsDevolvidos, ['501', '502']);
+  assert.deepEqual(manifesto.latencias.map((item) => [`POST ${item.acao.split(' ')[1]}`, item.status, Number.isFinite(item.ms)]), POSTS_DNS.map((post, indice) => [post, indice === 0 ? 201 : 200, true]));
+  // Vigia de cobrança antes do primeiro POST e depois do último.
+  const periodo = `GET /cloud/usage/client/${REVENDA}/open-period-statement`;
+  assert.ok(chamadas.indexOf(periodo) < chamadas.indexOf(POSTS_DNS[0]) && chamadas.lastIndexOf(periodo) > chamadas.indexOf(POSTS_DNS[2]));
+  assert.ok(!saida.includes('pub0pub0'));
+
+  // Idempotente: passo concluído não se repete.
+  const segunda = await c.rodar(['existing-domain', 'dns-setup', c.confirmar]);
+  assert.equal(segunda.codigo, 0, segunda.saida);
+  assert.match(segunda.saida, /default-entries: já concluído/);
+  assert.equal(c.escritas().length, 3);
+  // Linha de base não é sobrescrita enquanto houver criadas.
+  assert.match((await c.rodar(['existing-domain', 'dns-baseline'])).erro.message, /4 entrada\(s\) de dns\.criadas não removida\(s\).*nada foi sobrescrito/);
+
+  const antes = readFileSync(join(c.pasta, 'manifesto.json'), 'utf8');
+  const check = await c.rodar(['existing-domain', 'dns-check']);
+  assert.equal(check.codigo, 0, check.saida);
+  assert.match(check.saida, /SPF: HTTP 200 \{"valid":true\}/);
+  assert.match(check.saida, /linha de base \(1 entrada\(s\)\): intacta/);
+  assert.match(check.saida, /fora da linha de base: 4 \(4 de dns\.criadas, 0 desconhecida/);
+  assert.match(check.saida, /"privateKey":"<omitida>"/);
+  assert.ok(!check.saida.includes(DKIM_PRIVADA.slice(0, 12)));
+  assert.ok(!check.saida.includes(DKIM_PUBLICA));
+  assert.equal(readFileSync(join(c.pasta, 'manifesto.json'), 'utf8'), antes);
+  assert.equal(c.escritas().length, 3);
+});
+
+test('DNS: entrada da linha de base alterada ou sumida depois de um passo → PARE (saída 3), sem o passo seguinte; entrada desconhecida antes do primeiro passo também para', async (t) => {
+  const mudaA = servidorDns({
+    desvio: ({ metodo, caminho, dns }) => {
+      if (metodo === 'POST' && caminho === SPF) dns.entradas.get('101').value = '198.51.100.7';
+      return null;
+    },
+  });
+  const c = cenario(t, { manifesto: manifestoPronto(), servidor: mudaA });
+  assert.equal((await c.rodar(['existing-domain', 'dns-baseline'])).codigo, 0);
+  const { codigo, saida } = await c.rodar(['existing-domain', 'dns-setup', c.confirmar]);
+  assert.equal(codigo, 3, saida);
+  assert.match(saida, /PARE: DNS de citflow\.com\.br divergente \(spf\): mudou: 101 A citflow\.com\.br \(value: 203\.0\.113\.10 → 198\.51\.100\.7\)/);
+  assert.deepEqual(c.escritas().map(rota), POSTS_DNS.slice(0, 2));
+  let dns = c.lerManifestoAtual().dominioExistente.dns;
+  assert.equal(dns.divergencias[0].passo, 'spf');
+  assert.deepEqual(dns.criadas.map((entrada) => entrada.passo), ['default-entries', 'default-entries', 'spf']);
+  assert.equal(dns.passos.dkim, undefined);
+  // Divergência registrada: nova execução recusa sem POST.
+  assert.match((await c.rodar(['existing-domain', 'dns-setup', c.confirmar])).erro.message, /divergência do DNS já registrada \(spf\)/);
+  assert.equal(c.escritas().length, 2);
+
+  const someA = servidorDns({
+    desvio: ({ metodo, caminho, dns }) => {
+      if (metodo === 'POST' && caminho === DEFAULT) dns.entradas.delete('101');
+      return null;
+    },
+  });
+  const d = cenario(t, { manifesto: manifestoPronto(), servidor: someA });
+  await d.rodar(['existing-domain', 'dns-baseline']);
+  const sumiu = await d.rodar(['existing-domain', 'dns-setup', d.confirmar]);
+  assert.equal(sumiu.codigo, 3, sumiu.saida);
+  assert.match(sumiu.saida, /divergente \(default-entries\): sumiu: 101 A citflow\.com\.br/);
+  assert.deepEqual(d.escritas().map(rota), POSTS_DNS.slice(0, 1));
+
+  const e = cenario(t, { manifesto: manifestoPronto(), servidor: servidorDns() });
+  await e.rodar(['existing-domain', 'dns-baseline']);
+  e.servidor.dns.entradas.set('900', { id: 900, name: `outro.${DOMINIO_EX}`, type: 'A', value: '192.0.2.1', ttl: 300 });
+  const estranha = await e.rodar(['existing-domain', 'dns-setup', e.confirmar]);
+  assert.equal(estranha.codigo, 3, estranha.saida);
+  assert.match(estranha.saida, /entrada nova fora do esperado \(antes do próximo passo\): 900 A outro\.citflow\.com\.br/);
+  assert.equal(e.escritas().length, 0);
+  assert.deepEqual(e.lerManifestoAtual().dominioExistente.dns.criadas, []);
+});
+
+test('DNS: POST sem resposta (tempo-limite ou 5xx) não é repetido; a próxima execução só reconcilia por GET e a seguinte segue', async (t) => {
+  for (const falha of ['timeout', '5xx']) {
+    let posts = 0;
+    const servidor = servidorDns({
+      desvio: ({ metodo, caminho, dns }) => {
+        if (metodo !== 'POST' || caminho !== DEFAULT) return null;
+        posts++;
+        dns.entradas.set('501', { id: 501, name: DOMINIO_EX, type: 'MX', value: 'mx.skymail.net.br', priority: 10, ttl: 3600 });
+        dns.proximo = 502;
+        if (falha === 'timeout') throw new DOMException('tempo esgotado', 'TimeoutError');
+        return respostaJson(502, { success: false, message: 'gateway' });
+      },
+    });
+    const c = cenario(t, { manifesto: manifestoPronto(), servidor });
+    await c.rodar(['existing-domain', 'dns-baseline']);
+    const primeira = await c.rodar(['existing-domain', 'dns-setup', c.confirmar]);
+    if (falha === 'timeout') assert.equal(primeira.erro.name, 'TimeoutError');
+    else {
+      assert.equal(primeira.codigo, 1);
+      assert.match(primeira.saida, /default-entries: sem resposta conclusiva \(HTTP 502\).*o POST não é repetido/);
+    }
+    assert.equal(c.lerManifestoAtual().dominioExistente.dns.passos['default-entries'].estado, 'pending', falha);
+    assert.match((await c.rodar(['existing-domain', 'dns-baseline'])).erro.message, /passo\(s\) sem resposta: default-entries/);
+
+    const segunda = await c.rodar(['existing-domain', 'dns-setup', c.confirmar]);
+    assert.equal(segunda.codigo, 1, segunda.saida);
+    assert.match(segunda.saida, /default-entries sem resposta reconciliado por GET \(o POST não é repetido\); entradas novas: 501 MX citflow\.com\.br/);
+    assert.equal(posts, 1, falha);
+    assert.deepEqual(c.escritas().map(rota), POSTS_DNS.slice(0, 1));
+
+    const terceira = await c.rodar(['existing-domain', 'dns-setup', c.confirmar]);
+    assert.equal(terceira.codigo, 0, terceira.saida);
+    assert.equal(posts, 1, falha);
+    assert.deepEqual(c.escritas().map(rota), POSTS_DNS);
+    const dns = c.lerManifestoAtual().dominioExistente.dns;
+    assert.equal(dns.passos['default-entries'].estado, 'reconciliado');
+    assert.deepEqual(dns.criadas.map((entrada) => [entrada.id, entrada.passo]), [['501', 'default-entries'], ['502', 'spf'], ['503', 'dkim']]);
+  }
+});
+
+test('DNS: dns-baseline com MX, SPF ou DKIM já na zona grava e marca bloqueado; dns-setup recusa sem POST', async (t) => {
+  assert.deepEqual(motivosDeBloqueioDns([A_RAIZ]), []);
+  assert.equal(motivosDeBloqueioDns([{ name: DOMINIO_EX, type: 'TXT', value: '"v=spf1 -all"' }]).length, 1);
+  assert.equal(motivosDeBloqueioDns([{ name: `x._domainkey.${DOMINIO_EX}`, type: 'TXT', value: 'v=DKIM1' }]).length, 1);
+  assert.equal(motivosDeBloqueioDns([{ name: DOMINIO_EX, type: 'TXT', value: 'verificacao=abc' }]).length, 0);
+  const mx = { id: 102, name: DOMINIO_EX, type: 'MX', value: 'mx.exemplo.net', priority: 10, ttl: 3600 };
+  const c = cenario(t, { manifesto: manifestoPronto(), servidor: servidorDns({ linhaDeBase: [A_RAIZ, mx] }) });
+  const base = await c.rodar(['existing-domain', 'dns-baseline']);
+  assert.equal(base.codigo, 1, base.saida);
+  assert.match(base.saida, /BLOQUEADO: MX citflow\.com\.br já existe/);
+  const dns = c.lerManifestoAtual().dominioExistente.dns;
+  assert.deepEqual([dns.linhaDeBase.length, dns.bloqueado], [2, 'MX citflow.com.br já existe']);
+  assert.match((await c.rodar(['existing-domain', 'dns-setup', c.confirmar])).erro.message, /bloqueado na linha de base \(MX citflow\.com\.br já existe\)/);
+  assert.equal(c.escritas().length, 0);
+});
+
+test('DNS: cleanup remove o DKIM e só as entradas criadas (404 aceito), nunca a linha de base; checagem de zero ok e com resto', async (t) => {
+  const servidor = servidorDns({
+    desvio: ({ metodo, caminho, dns }) => {
+      // Removida por fora no meio do caminho: o DELETE dá 404.
+      if (metodo === 'DELETE' && caminho === `${ENTRADAS}/502`) {
+        dns.entradas.delete('502');
+        return respostaJson(404, { success: false, message: 'Item não encontrado' });
+      }
+      return null;
+    },
+  });
+  const c = cenario(t, { manifesto: manifestoPronto(), servidor });
+  await c.rodar(['existing-domain', 'dns-baseline']);
+  assert.equal((await c.rodar(['existing-domain', 'dns-setup', c.confirmar])).codigo, 0);
+  c.servidor.dns.entradas.delete('503');
+  const escritasAntes = c.escritas().length;
+  const { codigo, saida } = await c.rodar(['existing-domain', 'cleanup']);
+  assert.equal(codigo, 0, saida);
+  // A TXT do DKIM sai com o DELETE do DKIM (fica `ausente`), conferido por GET 404.
+  assert.deepEqual(c.escritas().slice(escritasAntes).map(rota), [`DELETE ${DKIM}`, `DELETE ${ENTRADAS}/501`, `DELETE ${ENTRADAS}/502`]);
+  const chamadas = c.servidor.fetch.chamadas.map(rota);
+  assert.equal(chamadas[chamadas.indexOf(`DELETE ${DKIM}`) + 1], `GET ${DKIM}`);
+  assert.deepEqual([...c.servidor.dns.entradas.keys()], ['101']);
+  assert.match(saida, /DNS igual à linha de base/);
+  let dns = c.lerManifestoAtual().dominioExistente.dns;
+  assert.deepEqual(dns.criadas.map((entrada) => entrada.removida.status), [200, 404, 'ausente', 'ausente']);
+  assert.equal(dns.dkimRemovido.status, 200);
+  assert.ok(dns.zeradoEm);
+  // Idempotente: zerado, nem chama a API.
+  const total = c.servidor.fetch.chamadas.length;
+  const segunda = await c.rodar(['existing-domain', 'cleanup']);
+  assert.equal(segunda.codigo, 0, segunda.saida);
+  assert.equal(c.servidor.fetch.chamadas.length, total);
+  // Desfeito pelo cleanup: o dns-setup manda recomeçar pela linha de base.
+  assert.match((await c.rodar(['existing-domain', 'dns-setup', c.confirmar])).erro.message, /rode existing-domain dns-baseline para recomeçar/);
+  assert.equal(c.escritas().length, escritasAntes + 3);
+  // Zerado: nova linha de base é aceita e guarda a anterior.
+  assert.equal((await c.rodar(['existing-domain', 'dns-baseline'])).codigo, 0);
+  dns = c.lerManifestoAtual().dominioExistente.dns;
+  assert.deepEqual([dns.anteriores.length, dns.criadas, dns.passos], [1, [], {}]);
+
+  // Com resto: entrada alheia e A da raiz alterado ficam como RESTA; criada adulterada
+  // (fora da zona ou da linha de base) não é tocada.
+  const d = cenario(t, { manifesto: manifestoPronto(), servidor: servidorDns() });
+  await d.rodar(['existing-domain', 'dns-baseline']);
+  await d.rodar(['existing-domain', 'dns-setup', d.confirmar]);
+  d.servidor.dns.entradas.set('900', { id: 900, name: `outro.${DOMINIO_EX}`, type: 'A', value: '192.0.2.1', ttl: 300 });
+  d.servidor.dns.entradas.set('901', { id: 901, name: 'exemplo.com', type: 'A', value: '192.0.2.2', ttl: 300 });
+  d.servidor.dns.entradas.get('101').ttl = 60;
+  const adulterado = d.lerManifestoAtual();
+  adulterado.dominioExistente.dns.criadas.push({ id: 901, name: 'exemplo.com', type: 'A', passo: 'spf' }, { id: 101, name: DOMINIO_EX, type: 'A', passo: 'spf' });
+  writeFileSync(join(d.pasta, 'manifesto.json'), JSON.stringify(adulterado));
+  const antes = d.escritas().length;
+  const resto = await d.rodar(['existing-domain', 'cleanup']);
+  assert.equal(resto.codigo, 1, resto.saida);
+  const apagadas = d.escritas().slice(antes).map(rota);
+  assert.deepEqual(apagadas, [`DELETE ${DKIM}`, ...[501, 502, 503].map((id) => `DELETE ${ENTRADAS}/${id}`)]);
+  assert.match(resto.saida, /FALHA: entrada DNS 901 A exemplo\.com fora de citflow\.com\.br: não tocada/);
+  assert.match(resto.saida, /FALHA: entrada DNS 101 A citflow\.com\.br está na linha de base: não tocada/);
+  assert.match(resto.saida, /RESTA: DNS linha de base mudou: 101 A citflow\.com\.br \(ttl: 3600 → 60\)/);
+  assert.equal(d.lerManifestoAtual().dominioExistente.dns.zeradoEm, undefined);
+  assert.match(resto.saida, /RESTA: DNS entrada fora da linha de base: 900 A outro\.citflow\.com\.br/);
+  assert.ok(d.servidor.dns.entradas.has('900') && d.servidor.dns.entradas.has('901') && d.servidor.dns.entradas.has('101'));
+});
+
+// --- Correções da revisão do DNS (2026-12-09) ---
+
+test('DNS (1, 11): zona lida com per_page explícito e paginada até o count; total maior que o lido, sem count ou id repetido → trava', async (t) => {
+  const muitas = Array.from({ length: 25 }, (_, i) => ({ id: 200 + i, name: `h${i}.${DOMINIO_EX}`, type: 'A', value: `192.0.2.${i}`, ttl: 300 }));
+  const c = cenario(t, { manifesto: manifestoPronto(), servidor: servidorDns({ linhaDeBase: muitas, porPagina: 20 }) });
+  const base = await c.rodar(['existing-domain', 'dns-baseline']);
+  assert.equal(base.codigo, 0, base.saida);
+  assert.equal(c.lerManifestoAtual().dominioExistente.dns.linhaDeBase.length, 25);
+  const leituras = c.servidor.fetch.chamadas.filter((chamada) => rota(chamada) === `GET ${ENTRADAS}`).map((chamada) => new URL(chamada.url).search);
+  assert.deepEqual(leituras, ['?page=1&per_page=500', '?page=2&per_page=500']);
+
+  const lista = (corpo) => ({ desvio: ({ metodo, caminho }) => (metodo === 'GET' && caminho === ENTRADAS ? respostaJson(200, corpo) : null) });
+  const casos = [
+    ['total maior que o lido', servidorDns({ contaExtra: 1 }), /lidas 1 de 2 entradas DNS/],
+    ['sem count', servidorDns(lista({ success: true, data: [A_RAIZ] })), /sem total \(count\) legível/],
+    ['id repetido', servidorDns(lista({ success: true, data: [A_RAIZ, { ...A_RAIZ, ttl: 60 }], count: 2 })), /id 101 repetido/],
+  ];
+  for (const [descricao, servidor, mensagem] of casos) {
+    const d = cenario(t, { manifesto: manifestoPronto(), servidor });
+    assert.match((await d.rodar(['existing-domain', 'dns-baseline'])).erro.message, mensagem, descricao);
+    assert.equal(d.lerManifestoAtual().dominioExistente?.dns, undefined, descricao);
+  }
+
+  // Id repetido na conferência depois de um POST: zona ilegível, sai 1 sem divergência gravada.
+  let repetir = false;
+  const servidor = servidorDns({
+    desvio: ({ metodo, caminho, dns }) => {
+      if (metodo === 'POST' && caminho === DEFAULT) repetir = true;
+      if (repetir && metodo === 'GET' && caminho === ENTRADAS) {
+        const todas = [...dns.entradas.values()];
+        return respostaJson(200, { success: true, data: [...todas, todas[0]], count: todas.length + 1 });
+      }
+      return null;
+    },
+  });
+  const e = cenario(t, { manifesto: manifestoPronto(), servidor });
+  await e.rodar(['existing-domain', 'dns-baseline']);
+  const setup = await e.rodar(['existing-domain', 'dns-setup', e.confirmar]);
+  assert.equal(setup.codigo, 1, setup.saida);
+  assert.match(setup.saida, /id 101 repetido/);
+  const dns = e.lerManifestoAtual().dominioExistente.dns;
+  assert.deepEqual([dns.passos['default-entries'].estado, dns.passos['default-entries'].conferido, dns.divergencias], ['done', undefined, undefined]);
+});
+
+test('DNS (2): zona ilegível logo depois de um POST 2xx não grava divergência; dns-baseline espera a conferência; a próxima execução confere e segue', async (t) => {
+  let falhar = false;
+  const servidor = servidorDns({
+    desvio: ({ metodo, caminho }) => {
+      if (metodo === 'POST' && caminho === DEFAULT) falhar = true;
+      else if (falhar && metodo === 'GET' && caminho === ENTRADAS) {
+        falhar = false;
+        return respostaJson(502, { success: false, message: 'gateway' });
+      }
+      return null;
+    },
+  });
+  const c = cenario(t, { manifesto: manifestoPronto(), servidor });
+  await c.rodar(['existing-domain', 'dns-baseline']);
+  const primeira = await c.rodar(['existing-domain', 'dns-setup', c.confirmar]);
+  assert.equal(primeira.codigo, 1, primeira.saida);
+  assert.match(primeira.saida, /ilegíveis \(HTTP 502\) \(default-entries\); nada mais é feito nesta execução; a próxima refaz a conferência/);
+  let dns = c.lerManifestoAtual().dominioExistente.dns;
+  assert.deepEqual([dns.passos['default-entries'].estado, dns.passos['default-entries'].conferido, dns.divergencias, dns.criadas], ['done', undefined, undefined, []]);
+  assert.deepEqual(c.escritas().map(rota), POSTS_DNS.slice(0, 1));
+  assert.match((await c.rodar(['existing-domain', 'dns-baseline'])).erro.message, /sem conferência da zona: default-entries/);
+
+  const segunda = await c.rodar(['existing-domain', 'dns-setup', c.confirmar]);
+  assert.equal(segunda.codigo, 0, segunda.saida);
+  assert.deepEqual(c.escritas().map(rota), POSTS_DNS);
+  dns = c.lerManifestoAtual().dominioExistente.dns;
+  assert.deepEqual(dns.criadas.map((entrada) => [entrada.id, entrada.passo]), [['501', 'default-entries'], ['502', 'default-entries'], ['503', 'spf'], ['504', 'dkim']]);
+  assert.equal(dns.passos['default-entries'].conferido, true);
+});
+
+test('DNS (3): A da raiz recriado com id novo → PARE; a recriação fica suspeita e o cleanup nunca a apaga', async (t) => {
+  const servidor = servidorDns({
+    desvio: ({ metodo, caminho, dns }) => {
+      if (metodo !== 'POST' || caminho !== DEFAULT) return null;
+      dns.entradas.delete('101');
+      dns.entradas.set('601', { ...A_RAIZ, id: 601, name: 'CITFLOW.com.br.' });
+      dns.entradas.set('602', { id: 602, name: DOMINIO_EX, type: 'MX', value: 'mx.skymail.net.br', priority: 10, ttl: 3600 });
+      return respostaJson(201, { success: true, data: [{ id: 601 }, { id: 602 }] });
+    },
+  });
+  const c = cenario(t, { manifesto: manifestoPronto(), servidor });
+  await c.rodar(['existing-domain', 'dns-baseline']);
+  const { codigo, saida } = await c.rodar(['existing-domain', 'dns-setup', c.confirmar]);
+  assert.equal(codigo, 3, saida);
+  assert.match(saida, /sumiu: 101 A citflow\.com\.br/);
+  const dns = c.lerManifestoAtual().dominioExistente.dns;
+  assert.deepEqual(dns.criadas.map((entrada) => [entrada.id, entrada.name, entrada.suspeita ?? false]), [['601', DOMINIO_EX, true], ['602', DOMINIO_EX, false]]);
+  const antes = c.escritas().length;
+  const limpeza = await c.rodar(['existing-domain', 'cleanup']);
+  assert.equal(limpeza.codigo, 1, limpeza.saida);
+  assert.deepEqual(c.escritas().slice(antes).map(rota), [`DELETE ${ENTRADAS}/602`]);
+  assert.match(limpeza.saida, /FALHA: entrada DNS 601 A citflow\.com\.br coincide com a linha de base \(nome e tipo\): não tocada; conferir no painel/);
+  assert.match(limpeza.saida, /RESTA: DNS linha de base sumiu: 101 A/);
+  assert.ok(c.servidor.dns.entradas.has('601'));
+});
+
+test('DNS (4): só é adotado o que o passo pode criar; na reconciliação e no caminho normal (ids devolvidos), o resto é divergência', async (t) => {
+  const servidor = servidorDns({
+    desvio: ({ metodo, caminho, dns }) => {
+      if (metodo !== 'POST' || caminho !== DEFAULT) return null;
+      dns.entradas.set('501', { id: 501, name: DOMINIO_EX, type: 'MX', value: 'mx.skymail.net.br', priority: 10, ttl: 3600 });
+      dns.entradas.set('502', { id: 502, name: `www.${DOMINIO_EX}`, type: 'A', value: '192.0.2.9', ttl: 300 });
+      throw new DOMException('tempo esgotado', 'TimeoutError');
+    },
+  });
+  const c = cenario(t, { manifesto: manifestoPronto(), servidor });
+  await c.rodar(['existing-domain', 'dns-baseline']);
+  assert.equal((await c.rodar(['existing-domain', 'dns-setup', c.confirmar])).erro.name, 'TimeoutError');
+  const reconciliacao = await c.rodar(['existing-domain', 'dns-setup', c.confirmar]);
+  assert.equal(reconciliacao.codigo, 3, reconciliacao.saida);
+  assert.match(reconciliacao.saida, /entrada nova fora do esperado \(default-entries\): 502 A www\.citflow\.com\.br/);
+  let dns = c.lerManifestoAtual().dominioExistente.dns;
+  assert.deepEqual(dns.criadas.map((entrada) => entrada.id), ['501']);
+  assert.equal(dns.passos['default-entries'].estado, 'pending');
+
+  const normal = servidorDns({
+    desvio: ({ metodo, caminho, dns }) => {
+      if (metodo !== 'POST' || caminho !== DEFAULT) return null;
+      dns.entradas.set('501', { id: 501, name: DOMINIO_EX, type: 'MX', value: 'mx.skymail.net.br', priority: 10, ttl: 3600 });
+      dns.entradas.set('502', { id: 502, name: `autodiscover.${DOMINIO_EX}`, type: 'CNAME', value: 'ad.skymail.net.br', ttl: 3600 });
+      return respostaJson(201, { success: true, data: [{ id: 501 }, { id: 999 }] });
+    },
+  });
+  const d = cenario(t, { manifesto: manifestoPronto(), servidor: normal });
+  await d.rodar(['existing-domain', 'dns-baseline']);
+  const setup = await d.rodar(['existing-domain', 'dns-setup', d.confirmar]);
+  assert.equal(setup.codigo, 3, setup.saida);
+  assert.match(setup.saida, /fora do esperado \(default-entries\): 502 CNAME autodiscover\.citflow\.com\.br/);
+  dns = d.lerManifestoAtual().dominioExistente.dns;
+  assert.deepEqual([dns.criadas.map((entrada) => entrada.id), dns.passos['default-entries'].idsDevolvidosAusentes], [['501'], ['999']]);
+  assert.deepEqual(d.escritas().map(rota), POSTS_DNS.slice(0, 1));
+});
+
+test('DNS (5): impasse pending + divergência se resolve no cleanup zerado (encerrado-no-cleanup, zeradoEm); depois nem o cleanup chama a API e a nova linha de base é aceita', async (t) => {
+  const servidor = servidorDns({
+    desvio: ({ metodo, caminho, dns }) => {
+      if (metodo !== 'POST' || caminho !== DEFAULT) return null;
+      dns.entradas.set('501', { id: 501, name: DOMINIO_EX, type: 'MX', value: 'mx.skymail.net.br', priority: 10, ttl: 3600 });
+      dns.entradas.get('101').ttl = 60;
+      throw new DOMException('tempo esgotado', 'TimeoutError');
+    },
+  });
+  const c = cenario(t, { manifesto: manifestoPronto(), servidor });
+  await c.rodar(['existing-domain', 'dns-baseline']);
+  await c.rodar(['existing-domain', 'dns-setup', c.confirmar]);
+  assert.equal((await c.rodar(['existing-domain', 'dns-setup', c.confirmar])).codigo, 3);
+  assert.match((await c.rodar(['existing-domain', 'dns-setup', c.confirmar])).erro.message, /divergência do DNS já registrada/);
+  assert.match((await c.rodar(['existing-domain', 'dns-baseline'])).erro.message, /passo\(s\) sem resposta: default-entries/);
+
+  const ainda = await c.rodar(['existing-domain', 'cleanup']);
+  assert.equal(ainda.codigo, 1, ainda.saida);
+  assert.match(ainda.saida, /RESTA: DNS linha de base mudou: 101 A citflow\.com\.br \(ttl: 3600 → 60\)/);
+  assert.equal(c.lerManifestoAtual().dominioExistente.dns.passos['default-entries'].estado, 'pending');
+
+  c.servidor.dns.entradas.get('101').ttl = 3600; // o responsável corrige no painel
+  const zerou = await c.rodar(['existing-domain', 'cleanup']);
+  assert.equal(zerou.codigo, 0, zerou.saida);
+  const dns = c.lerManifestoAtual().dominioExistente.dns;
+  assert.deepEqual([dns.passos['default-entries'].estado, Boolean(dns.zeradoEm)], ['encerrado-no-cleanup', true]);
+
+  const total = c.servidor.fetch.chamadas.length;
+  assert.equal((await c.rodar(['existing-domain', 'cleanup'])).codigo, 0);
+  assert.equal(c.servidor.fetch.chamadas.length, total);
+  const nova = await c.rodar(['existing-domain', 'dns-baseline']);
+  assert.equal(nova.codigo, 0, nova.saida);
+  assert.equal(c.lerManifestoAtual().dominioExistente.dns.anteriores.length, 1);
+});
+
+test('DNS (6, 8): DKIM alheio bloqueia a linha de base; DKIM não removido (DELETE recusado ou GET ainda 200) poupa as entradas do passo dkim; depois remove; dns-setup não retoma', async (t) => {
+  const alheio = servidorDns();
+  alheio.dns.dkim = true;
+  const a = cenario(t, { manifesto: manifestoPronto(), servidor: alheio });
+  const base = await a.rodar(['existing-domain', 'dns-baseline']);
+  assert.equal(base.codigo, 1);
+  assert.match(base.saida, /BLOQUEADO: DKIM skymail já configurado na Skymail/);
+
+  for (const falha of ['DELETE 500', 'GET 200']) {
+    let ativa = true;
+    const servidor = servidorDns({
+      desvio: ({ metodo, caminho, dns }) => {
+        if (!ativa || caminho !== DKIM) return null;
+        if (falha === 'DELETE 500' && metodo === 'DELETE') return respostaJson(500, { success: false, message: 'erro' });
+        if (falha === 'GET 200' && metodo === 'DELETE') return respostaJson(200, { success: true });
+        if (falha === 'GET 200' && metodo === 'GET' && dns.dkim) return respostaJson(200, { success: true, data: { selector: 'skymail' } });
+        return null;
+      },
+    });
+    const c = cenario(t, { manifesto: manifestoPronto(), servidor });
+    await c.rodar(['existing-domain', 'dns-baseline']);
+    assert.equal((await c.rodar(['existing-domain', 'dns-setup', c.confirmar])).codigo, 0);
+    const antes = c.escritas().length;
+    const primeira = await c.rodar(['existing-domain', 'cleanup']);
+    assert.equal(primeira.codigo, 1, falha);
+    assert.deepEqual(c.escritas().slice(antes).map(rota), [`DELETE ${DKIM}`, ...[501, 502, 503].map((id) => `DELETE ${ENTRADAS}/${id}`)], falha);
+    assert.match(primeira.saida, falha === 'DELETE 500' ? /FALHA: DKIM skymail não removido \(HTTP 500\)/ : /FALHA: DKIM skymail ainda responde depois do DELETE \(GET HTTP 200\)/);
+    let dns = c.lerManifestoAtual().dominioExistente.dns;
+    assert.equal(dns.dkimRemovido, undefined, falha);
+    assert.equal(dns.criadas.find((entrada) => entrada.passo === 'dkim').removida, undefined, falha);
+    assert.ok(c.servidor.dns.entradas.has('504'), falha);
+    // Parte já desfeita: dns-setup manda recomeçar.
+    assert.match((await c.rodar(['existing-domain', 'dns-setup', c.confirmar])).erro.message, /rode existing-domain dns-baseline para recomeçar/, falha);
+
+    ativa = false;
+    if (falha === 'GET 200') c.servidor.dns.dkim = true;
+    const segunda = await c.rodar(['existing-domain', 'cleanup']);
+    assert.equal(segunda.codigo, 0, segunda.saida);
+    dns = c.lerManifestoAtual().dominioExistente.dns;
+    assert.equal(dns.criadas.find((entrada) => entrada.passo === 'dkim').removida.status, 'ausente', falha);
+    assert.equal(dns.dkimRemovido.status, 200, falha);
+  }
+});
+
+test('DNS (7): SPF recusado com o TXT v=spf1 já vindo das entradas padrão fica dispensado e segue; outra recusa confere a zona e para', async (t) => {
+  const comSpf = servidorDns({
+    desvio: ({ metodo, caminho, dns }) => {
+      if (metodo === 'POST' && caminho === DEFAULT) {
+        dns.entradas.set('501', { id: 501, name: DOMINIO_EX, type: 'MX', value: 'mx.skymail.net.br', priority: 10, ttl: 3600 });
+        dns.entradas.set('502', { id: 502, name: DOMINIO_EX, type: 'TXT', value: 'v=spf1 include:spf.skymail.net.br ~all', ttl: 3600 });
+        dns.proximo = 503;
+        return respostaJson(201, { success: true, data: [{ id: 501 }, { id: 502 }] });
+      }
+      if (metodo === 'POST' && caminho === SPF) return respostaJson(400, { success: false, message: 'Registration error' });
+      return null;
+    },
+  });
+  const c = cenario(t, { manifesto: manifestoPronto(), servidor: comSpf });
+  await c.rodar(['existing-domain', 'dns-baseline']);
+  const { codigo, saida } = await c.rodar(['existing-domain', 'dns-setup', c.confirmar]);
+  assert.equal(codigo, 0, saida);
+  assert.match(saida, /spf: recusado \(HTTP 400\), dispensado/);
+  assert.deepEqual(c.escritas().map(rota), POSTS_DNS);
+  const dns = c.lerManifestoAtual().dominioExistente.dns;
+  assert.deepEqual([dns.passos.spf.estado, dns.passos.dkim.estado], ['dispensado', 'done']);
+
+  const meio = servidorDns({
+    desvio: ({ metodo, caminho, dns }) => {
+      if (metodo !== 'POST' || caminho !== SPF) return null;
+      dns.entradas.set('601', { id: 601, name: DOMINIO_EX, type: 'TXT', value: 'v=spf1 -all', ttl: 3600 });
+      return respostaJson(400, { success: false, message: 'Registration error' });
+    },
+  });
+  const d = cenario(t, { manifesto: manifestoPronto(), servidor: meio });
+  await d.rodar(['existing-domain', 'dns-baseline']);
+  const recusa = await d.rodar(['existing-domain', 'dns-setup', d.confirmar]);
+  assert.equal(recusa.codigo, 1, recusa.saida);
+  assert.match(recusa.saida, /spf: recusado \(HTTP 400\) Registration error; entradas novas: 601 TXT citflow\.com\.br; nada mais é feito/);
+  assert.deepEqual(d.escritas().map(rota), POSTS_DNS.slice(0, 2));
+  const registro = d.lerManifestoAtual().dominioExistente.dns;
+  assert.deepEqual([registro.passos.spf.estado, registro.criadas.map((entrada) => entrada.id)], ['refused', ['501', '502', '601']]);
+  assert.match((await d.rodar(['existing-domain', 'dns-setup', d.confirmar])).erro.message, /passo spf recusado pela Skymail \(HTTP 400\)/);
+  assert.equal(d.escritas().length, 2);
+});
+
+test('DNS (9, 13): POSTs sem reenvio em 429; período aberto da revenda maior depois do dns-setup → PARE (3); ilegível antes → nada é feito', async (t) => {
+  let posts429 = 0;
+  const limite = servidorDns({
+    desvio: ({ metodo, caminho }) => {
+      if (metodo === 'POST' && caminho === DEFAULT) {
+        posts429++;
+        return respostaJson(429, { success: false, message: 'limite' });
+      }
+      return null;
+    },
+  });
+  const a = cenario(t, { manifesto: manifestoPronto(), servidor: limite });
+  await a.rodar(['existing-domain', 'dns-baseline']);
+  assert.equal((await a.rodar(['existing-domain', 'dns-setup', a.confirmar])).codigo, 1);
+  assert.equal(posts429, 1);
+
+  const cobra = servidorDns({
+    desvio: ({ metodo, caminho, estado }) => {
+      if (metodo === 'POST' && caminho === `${DKIM}/configuration`) estado.periodo.total += 5;
+      return null;
+    },
+  });
+  const c = cenario(t, { manifesto: manifestoPronto(), servidor: cobra });
+  await c.rodar(['existing-domain', 'dns-baseline']);
+  const { codigo, saida } = await c.rodar(['existing-domain', 'dns-setup', c.confirmar]);
+  assert.equal(codigo, 3, saida);
+  assert.match(saida, /PARE: período aberto da revenda 0 → 5 depois do dns-setup/);
+  assert.deepEqual(c.lerManifestoAtual().dominioExistente.dns.cobranca.map((item) => [item.antes, item.depois]), [[0, 5]]);
+
+  const ilegivel = servidorDns({
+    desvio: ({ caminho }) => (caminho === `/cloud/usage/client/${REVENDA}/open-period-statement` ? respostaJson(500, { success: false }) : null),
+  });
+  const d = cenario(t, { manifesto: manifestoPronto(), servidor: ilegivel });
+  await d.rodar(['existing-domain', 'dns-baseline']);
+  assert.match((await d.rodar(['existing-domain', 'dns-setup', d.confirmar])).erro.message, /período aberto da revenda ilegível \(HTTP 500\); nada foi feito no DNS/);
+  assert.equal(d.escritas().length, 0);
 });
