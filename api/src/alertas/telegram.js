@@ -71,7 +71,7 @@ const CODIGOS_EXPIRACAO = new Set([
   'assinatura_nao_removida', 'orcamento_esgotado',
   'sem_cobranca', 'faturas_demais', 'remocao_recusada', 'assinatura_removida_fora', 'conflito'
 ])
-const CODIGOS_FATURA_PAGA = new Set(['fatura_paga', 'em_analise_de_risco'])
+const CODIGOS_FATURA_PAGA = new Set(['fatura_paga', 'em_analise_de_risco', 'status_desconhecido'])
 const codigoExpiracaoSeguro = (codigo) => CODIGOS_EXPIRACAO.has(codigo) ? codigo : '-'
 const codigoFaturaPagaSeguro = (codigo) => CODIGOS_FATURA_PAGA.has(codigo) ? codigo : '-'
 
