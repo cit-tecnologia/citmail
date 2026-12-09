@@ -30,6 +30,7 @@ const ETAPAS = Object.freeze({
   },
   erro_criacao: { texto: `Não foi possível concluir o pedido. Fale com ${CONTATO_COMERCIAL}.`, passos: null, final: true },
   cancelado: { texto: 'Pedido cancelado.', passos: null, final: true, contato: true },
+  expirado: { texto: 'Este pedido expirou porque o pagamento não foi confirmado a tempo.', passos: null, final: true, contato: false },
   em_analise: { texto: 'Estamos verificando seu pedido.', passos: null, final: true, contato: true },
 });
 
@@ -118,6 +119,7 @@ function mostrarStatus(d) {
   el('statusFaturas').hidden = !urlContas && !urlDominio;
 
   el('statusContato').hidden = !(semFatura || etapa.contato);
+  el('statusNovoPedido').hidden = d.etapa !== 'expirado';
   el('statusAviso').hidden = true;
   el('statusPedido').hidden = false;
 }
@@ -141,6 +143,7 @@ function mostrarFalhaAtualizacao() {
     el('statusPassos').hidden = true;
     definirTexto(el('statusEtapa'), 'Consultando o pedido…');
   }
+  el('statusNovoPedido').hidden = ultimaEtapa !== 'expirado';
   el('statusPedido').hidden = false;
 }
 

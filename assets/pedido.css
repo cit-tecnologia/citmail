@@ -58,7 +58,7 @@
 
 .pedido-faturas { display: flex; flex-direction: column; gap: var(--cit-space-3); }
 .pedido-acao { min-height: 44px; height: auto; padding-top: 10px; padding-bottom: 10px; white-space: normal; text-align: center; }
-.pedido-atualizar { align-self: flex-start; }
+.pedido-atualizar, .pedido-novo { align-self: flex-start; }
 
 /* Alertas (padrão .alert do brandbook, como no checkout) */
 .pedido-alerta {
@@ -81,7 +81,7 @@
 
 @media (max-width: 480px) {
   .pedido-status { padding: var(--cit-space-4); }
-  .pedido-atualizar { align-self: stretch; }
+  .pedido-atualizar, .pedido-novo { align-self: stretch; }
   .pedido-passo { font-size: var(--cit-text-caption); }
 }
 
