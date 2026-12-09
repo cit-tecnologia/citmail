@@ -550,8 +550,8 @@ test('CIT-289 CA4: depois de gravar a data, o GET volta a trazer encerra_em e n√
   await semearServicoA({ dominios: false });
   const { app } = appExtra({ asaas: null });
   await registradoSemData(await solicitar(cookieA, { motivo: 'preco' }, { app }), { assinaturasEsperadas: 1 });
-  await teste.pool.query("UPDATE solicitacao_cancelamento SET encerra_em = current_date + 9");
-  await teste.pool.query("UPDATE assinatura SET encerra_em = current_date + 9 WHERE estado = 'cancelamento_solicitado'");
+  await teste.pool.query("UPDATE solicitacao_cancelamento SET encerra_em = (now() AT TIME ZONE 'America/Sao_Paulo')::date + 9");
+  await teste.pool.query("UPDATE assinatura SET encerra_em = (now() AT TIME ZONE 'America/Sao_Paulo')::date + 9 WHERE estado = 'cancelamento_solicitado'");
   const aberta = (await ler(cookieA)).json();
   assert.equal(aberta.aberta, true);
   assert.equal(aberta.encerra_em, dia(9));
