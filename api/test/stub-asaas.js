@@ -7,6 +7,9 @@ import http from 'node:http';
 
 export const MARCADOR_CORPO = 'CORPO-DO-STUB';
 
+// CIT-291: o `DELETE /payments/{id}` de cobrança paga é recusado (400).
+const STATUS_PAGOS = new Set(['RECEIVED', 'CONFIRMED', 'RECEIVED_IN_CASH', 'DUNNING_RECEIVED']);
+
 function rotuloDaRota(metodo, caminho) {
   if (/^\/customers\/[^/]+$/.test(caminho)) return `${metodo} /customers/{id}`;
   if (/^\/payments\/[^/]+$/.test(caminho)) return `${metodo} /payments/{id}`;
@@ -133,19 +136,27 @@ export async function criarStubAsaas() {
       return { status: 200, corpo: { data: assinatura ? [{ invoiceUrl: urlFatura }] : [] } };
     }
     const pagamento = caminho.match(/^\/payments\/([^/]+)$/);
-    // CIT-290: `DELETE /payments/{id}` remove a cobrança semeada (404 se não existe).
+    // CIT-290: `DELETE /payments/{id}` remove a cobrança semeada (404 se não existe). CIT-291: cobrança
+    // paga (`RECEIVED`, `CONFIRMED`, `RECEIVED_IN_CASH`, `DUNNING_RECEIVED`) → 400 sem remover.
     if (metodo === 'DELETE' && pagamento) {
       const indice = cobrancas.findIndex((c) => c.id === pagamento[1]);
       if (indice < 0) return { status: 404, corpo: { errors: [{ description: MARCADOR_CORPO }] } };
+      if (STATUS_PAGOS.has(cobrancas[indice].status)) {
+        return { status: 400, corpo: { errors: [{ description: MARCADOR_CORPO }] } };
+      }
       cobrancasRemovidas.push(cobrancas[indice].id);
       cobrancas.splice(indice, 1);
       return { status: 200, corpo: { deleted: true, id: pagamento[1] } };
     }
+    // `GET /payments/{id}`: o semeado em `pagamentos`; CIT-291: sem ele, a cobrança semeada (sem a chave
+    // interna); removida ou inexistente → 404.
     if (metodo === 'GET' && pagamento) {
       const achado = pagamentos.find((p) => p.id === pagamento[1]);
-      return achado
-        ? { status: 200, corpo: achado }
-        : { status: 404, corpo: { errors: [{ description: MARCADOR_CORPO }] } };
+      if (achado) return { status: 200, corpo: achado };
+      const cobranca = cobrancas.find((c) => c.id === pagamento[1]);
+      if (!cobranca) return { status: 404, corpo: { errors: [{ description: MARCADOR_CORPO }] } };
+      const { assinaturaId: _, ...corpoCobranca } = cobranca;
+      return { status: 200, corpo: corpoCobranca };
     }
     // Cliente por id (painel, CIT-87): o GET devolve o semeado (removido inclusive, com
     // `deleted: true`); o PUT aplica `name`, `phone` e `mobilePhone` e devolve o cliente.

@@ -343,9 +343,16 @@ export function criarClienteAsaas({ baseUrl, apiKey, timeoutMs, fetch = globalTh
       return { proximoVencimento: corpo.nextDueDate }
     },
 
-    // DELETE /subscriptions/{id}: remove a assinatura e as cobranças pendentes (P5).
+    // DELETE /subscriptions/{id}: remove a assinatura e as cobranças pendentes (P5, a confirmar). 404 →
+    // `{ jaRemovida: true }` (expiração do pedido, CIT-291); 2xx → `{ jaRemovida: false }`.
     async removerAssinatura(assinaturaId, { signal } = {}) {
-      await chamar('DELETE', `/subscriptions/${idValido(assinaturaId)}`, { signal })
+      try {
+        await chamar('DELETE', `/subscriptions/${idValido(assinaturaId)}`, { signal })
+      } catch (err) {
+        if (err instanceof ErroAsaas && err.status === 404) return { jaRemovida: true }
+        throw err
+      }
+      return { jaRemovida: false }
     },
 
     // DELETE /payments/{id} (efetivação do cancelamento, CIT-290). 404 → `{ jaRemovida: true }`; 2xx exige

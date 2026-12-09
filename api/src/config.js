@@ -425,10 +425,14 @@ export function carregarConfigWorker(env = process.env) {
   const webhookAsaasHabilitado = lerBooleano(env, 'WEBHOOK_ASAAS_HABILITADO', config.nodeEnv !== 'production')
   const asaas = webhookAsaasHabilitado ? lerCredenciaisAsaas(env, config.nodeEnv === 'production', true) : {}
   const painelHabilitado = lerPainelHabilitado(env, config.nodeEnv)
+  // Expiração do pedido não pago (CIT-291): desligada por padrão em todos os ambientes; só roda com
+  // o adaptador do Asaas (independe de `PAINEL_HABILITADO`).
+  const expiracaoHabilitada = lerBooleano(env, 'EXPIRACAO_HABILITADA', false)
   return {
     ...config, databaseUrl, outboxIntervaloMs, dominioTarefasIntervaloMs, telegramBotToken, telegramChatId,
     webhookAsaasHabilitado, ...asaas,
     painelHabilitado,
+    expiracaoHabilitada,
     ...(painelHabilitado ? { painelUrlBase: lerPainelUrlBase(env, config.nodeEnv) } : {}),
     ...lerEmail(env, config.nodeEnv)
   }
