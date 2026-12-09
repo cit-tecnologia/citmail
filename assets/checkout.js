@@ -682,7 +682,7 @@ function updateSummary() {
 /* ================================================================
    ORÇAMENTO DA API (POST /api/orcamento) — só quando a origem da página está em ORIGENS_API
 ================================================================ */
-// Origem da página → origem da API. Fora do mapa (Pages, homologação, 127.0.0.1) o checkout fica no modo local.
+// Origem da página → origem da API. Fora do mapa (homologação, 127.0.0.1) o checkout fica no modo local.
 // As origens publicadas entram com a #57, junto do connect-src da CSP.
 const ORIGENS_API = Object.freeze({ 'http://localhost:4200': 'http://localhost:4200' });
 const ORCAMENTO_DEBOUNCE_MS = 300;
@@ -1519,7 +1519,7 @@ document.querySelectorAll('button[data-addon]').forEach(el => {
   renderContas();
   refreshAddons();
   updateStepBar(1);
-  // Modo local (Pages, homologação, 127.0.0.1): contratação online em breve, sem envio do pedido.
+  // Modo local (homologação, 127.0.0.1): contratação online em breve, sem envio do pedido.
   const modoLocal = !origemApi();
   ['avisoEmBreve', 'avisoEmBreveCadastro', 'revisaoEmBreve'].forEach(id => { document.getElementById(id).hidden = !modoLocal; });
   atualizarBotaoPedido();
