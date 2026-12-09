@@ -309,7 +309,7 @@ const COLUNAS = {
   assinatura: [
     'id', 'pedido_id', 'cliente_id', 'tipo', 'ciclo', 'valor_centavos', 'estado', 'asaas_assinatura_id',
     'url_primeira_fatura', 'criado_em', 'atualizado_em', 'solicitacao_cancelamento_id', 'encerra_em',
-    'asaas_encerrada_em', 'asaas_encerramento', 'pendencia_codigos', 'pendencia_alertada_em', 'asaas_put_recusado_em', 'expiracao_cobrancas'
+    'asaas_encerrada_em', 'asaas_encerramento', 'pendencia_codigos', 'pendencia_alertada_em', 'asaas_put_recusado_em', 'expiracao_cobrancas', 'expiracao_cobrancas_confirmadas'
   ]
 };
 
@@ -350,7 +350,7 @@ test('CA7: o papel <banco>_aplicacao insere exatamente as colunas que o serviço
   }
 });
 
-const ATUALIZAVEIS = ['cliente.nome', 'cliente.telefone', 'cliente.asaas_cliente_id', 'cliente.asaas_contato_confere', 'pedido.estado', 'pedido.falha_motivo', 'pedido.criando_desde', 'pedido.fatura_retida', 'pedido.dominio_pago_em', 'pedido.token_hash', 'pedido.dominio_registrado_em', 'pedido_dominio.registrado_em', 'pedido_dominio.registro_expira_em', 'assinatura.estado', 'assinatura.solicitacao_cancelamento_id', 'assinatura.encerra_em', 'assinatura.valor_centavos', 'assinatura.asaas_encerrada_em', 'assinatura.asaas_encerramento', 'assinatura.pendencia_codigos', 'assinatura.pendencia_alertada_em', 'assinatura.asaas_put_recusado_em', 'pedido.expiracao_tentada_em', 'pedido.expiracao_falhas', 'pedido.expiracao_falha', 'pedido.expiracao_alertada_em', 'pedido.expiracao_parcial_alertada_em', 'pedido.expiracao_vencimento', 'pedido.expiracao_cobrancas_removidas', 'assinatura.expiracao_cobrancas'];
+const ATUALIZAVEIS = ['cliente.nome', 'cliente.telefone', 'cliente.asaas_cliente_id', 'cliente.asaas_contato_confere', 'pedido.estado', 'pedido.falha_motivo', 'pedido.criando_desde', 'pedido.fatura_retida', 'pedido.dominio_pago_em', 'pedido.token_hash', 'pedido.dominio_registrado_em', 'pedido_dominio.registrado_em', 'pedido_dominio.registro_expira_em', 'assinatura.estado', 'assinatura.solicitacao_cancelamento_id', 'assinatura.encerra_em', 'assinatura.valor_centavos', 'assinatura.asaas_encerrada_em', 'assinatura.asaas_encerramento', 'assinatura.pendencia_codigos', 'assinatura.pendencia_alertada_em', 'assinatura.asaas_put_recusado_em', 'pedido.expiracao_tentada_em', 'pedido.expiracao_falhas', 'pedido.expiracao_falha', 'pedido.expiracao_alertada_em', 'pedido.expiracao_parcial_alertada_em', 'pedido.expiracao_vencimento', 'pedido.expiracao_cobrancas_removidas', 'assinatura.expiracao_cobrancas', 'assinatura.expiracao_cobrancas_confirmadas'];
 
 test('CA7: o papel <banco>_aplicacao atualiza só as colunas do fluxo de criação, do pagamento (CIT-64), do registro de domínio (CIT-77), dos dados cadastrais (CIT-87), do cancelamento (CIT-88) e do valor da assinatura (CIT-83)', async () => {
   for (const [tabela, colunas] of Object.entries(COLUNAS)) {
@@ -656,6 +656,7 @@ const CODIGOS_EXPIRACAO_FALHA = [
   'http_5xx', 'http_429', 'timeout', 'rede', 'resposta_invalida', 'banco', 'cobranca_restante', 'assinatura_nao_removida',
   'orcamento_esgotado',
   'sem_cobranca', 'faturas_demais', 'remocao_recusada', 'assinatura_removida_fora', 'conflito',
+  'status_desconhecido',
 ];
 
 test('CIT-291 CA11: o pedido aceita o estado expirado, sem criando_desde nem falha_motivo', { tag: '@CIT-291' }, async () => {
@@ -668,10 +669,10 @@ test('CIT-291 CA11: o pedido expirado com criando_desde é recusado pelo CHECK (
   assert.equal(await codigoDeErro(inserirPedido(clienteId, { estado: 'expirado', criando_desde: new Date() })), '23514');
 });
 
-test('CIT-291 CA11: expiracao_falha aceita cada um dos 16 códigos do vocabulário fechado', { tag: '@CIT-291' }, async () => {
+test('CIT-291 CA11: expiracao_falha aceita cada um dos 17 códigos do vocabulário fechado', { tag: '@CIT-291' }, async () => {
   const clienteId = await inserirCliente();
   const pedidoId = await inserirPedido(clienteId);
-  assert.equal(CODIGOS_EXPIRACAO_FALHA.length, 16);
+  assert.equal(CODIGOS_EXPIRACAO_FALHA.length, 17);
   for (const codigo of CODIGOS_EXPIRACAO_FALHA) {
     assert.equal(await codigoDeErro(banco.pool.query('UPDATE pedido SET expiracao_falha = $2 WHERE id = $1', [pedidoId, codigo])), undefined, codigo);
   }

@@ -998,6 +998,34 @@ describe('CIT-291 CA3: pedido expirado', { tag: '@CIT-291' }, () => {
     assert.deepEqual(filas.estado.alertas, []);
   });
 
+  // Eventos fora da lista de cobrança (dinheiro, disputa, cobrança nova) de pedido expirado alertam; vencimento,
+  // remoção e visualização, não.
+  for (const [evento, alerta] of [
+    ['PAYMENT_DUNNING_RECEIVED', true], ['PAYMENT_REFUNDED', true], ['PAYMENT_CREATED', true],
+    ['PAYMENT_DELETED', false], ['PAYMENT_BANK_SLIP_VIEWED', false], ['PAYMENT_CHECKOUT_VIEWED', false]
+  ]) {
+    test(`CA3: ${evento} de pedido expirado fica ignorado pedido_expirado ${alerta ? 'com' : 'sem'} alerta e sem efeito`, async () => {
+      const pedido = await semearPedido(banco.admin, { estado: 'expirado', assinaturas: ASSINATURAS });
+      const brutoId = await semearBruto(banco.admin, { evento, pagamentoId: 'pay_1', assinaturaId: 'sub_contas_1', status: 'RECEIVED' });
+      await processar(brutoId);
+
+      const bruto = await leituraDoBruto(banco.admin, brutoId);
+      assert.deepEqual([bruto.situacao, bruto.codigo], ['ignorado', 'pedido_expirado']);
+      await semEfeitoNoPedido(pedido);
+      assert.deepEqual(filas.estado.alertas, alerta ? [alertaEsperado('pedido_expirado', brutoId, pedido.pedidoId)] : []);
+    });
+  }
+
+  test('CA3: evento fora da lista de pedido que não está expirado segue evento_fora_da_lista, sem alerta', async () => {
+    await semearPedido(banco.admin, { assinaturas: ASSINATURAS });
+    const brutoId = await semearBruto(banco.admin, { evento: 'PAYMENT_DUNNING_RECEIVED', pagamentoId: 'pay_1', assinaturaId: 'sub_contas_1' });
+    await processar(brutoId);
+
+    const bruto = await leituraDoBruto(banco.admin, brutoId);
+    assert.deepEqual([bruto.situacao, bruto.codigo], ['ignorado', 'evento_fora_da_lista']);
+    assert.deepEqual(filas.estado.alertas, []);
+  });
+
   test('CA3: PAYMENT_OVERDUE de cobrança removida com o pedido ainda aguardando_pagamento segue divergente pagamento_inexistente, com alerta', async () => {
     const pedido = await semearPedido(banco.admin, { assinaturas: ASSINATURAS });
     // Sem pagamento semeado no stub: o Asaas responde 404 (cobrança removida pela expiração em andamento).

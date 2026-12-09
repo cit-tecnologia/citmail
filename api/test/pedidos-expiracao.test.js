@@ -109,7 +109,7 @@ async function pedido(id) {
 
 async function assinaturas(pedidoId) {
   const { rows } = await admin.query(
-    'SELECT tipo, estado, asaas_encerrada_em, asaas_encerramento, expiracao_cobrancas FROM assinatura WHERE pedido_id = $1',
+    'SELECT tipo, estado, asaas_encerrada_em, asaas_encerramento, expiracao_cobrancas, expiracao_cobrancas_confirmadas FROM assinatura WHERE pedido_id = $1',
     [pedidoId],
   );
   return Object.fromEntries(rows.map((linha) => [linha.tipo, linha]));
@@ -678,7 +678,7 @@ for (const [rotulo, sql] of [
   });
 }
 
-test('CIT-291 CA6: pedido que vira pago depois do último DELETE e antes da transação final → sem auditoria, estado pago mantido e conflito', TAG, async () => {
+test('CIT-291 CA6: pedido que vira pago depois do último DELETE e antes da transação final → só a auditoria de falha do conflito, estado pago mantido', TAG, async () => {
   const { pedidoId } = await semear();
   cobranca('pay_ficticio_contas_1', SUB.contas, V);
 
@@ -686,7 +686,10 @@ test('CIT-291 CA6: pedido que vira pago depois do último DELETE e antes da tran
     ganchos: { antesDaFinal: () => admin.query("UPDATE pedido SET estado = 'pago' WHERE id = $1", [pedidoId]) },
   });
 
-  assert.equal((await auditorias()).length, 0);
+  const [auditoria, ...mais] = await auditorias();
+  assert.equal(mais.length, 0);
+  assert.equal(auditoria.resultado, 'falha');
+  assert.equal(auditoria.detalhes.codigo, 'conflito');
   const linha = await pedido(pedidoId);
   assert.equal(linha.estado, 'pago');
   assert.equal(linha.expiracao_falha, 'conflito');
@@ -792,4 +795,216 @@ test('CIT-291 CA8: iniciarExpiracaoPedidos com a flag e sem PAINEL_HABILITADO li
   });
   assert.notEqual(laco, null);
   await laco.close();
+});
+
+// ---------------------------------------------------------------------------
+// Revisão: falhas permanentes e transitórias pelo fluxo real
+// ---------------------------------------------------------------------------
+
+/** Pedido em andamento (corte gravado) com a assinatura de contas já removida no Asaas e `guardadas` em expiracao_cobrancas. */
+async function semearRetomada({ guardadas, vivas = [], comCorte = true }) {
+  const { pedidoId } = await semear();
+  stub.limpar();
+  stub.semearAssinatura({ id: SUB.contas, externalReference: `pedido:${pedidoId}:contas`, deleted: true });
+  for (const id of vivas) cobranca(id, SUB.contas, V);
+  await admin.query(
+    `UPDATE pedido SET expiracao_vencimento = CASE WHEN $4::boolean THEN $2::date END,
+            expiracao_tentada_em = CASE WHEN $4::boolean THEN $3::timestamptz - interval '11 minutes' END WHERE id = $1`,
+    [pedidoId, V, instanteDe(HOJE), comCorte],
+  );
+  await admin.query('UPDATE assinatura SET expiracao_cobrancas = $2::text[] WHERE pedido_id = $1', [pedidoId, guardadas]);
+  return pedidoId;
+}
+
+test('CIT-291 CA5: assinatura sem nenhuma cobrança listada e sem corte gravado → sem_cobranca permanente, sem DELETE e com alerta', TAG, async () => {
+  const { pedidoId } = await semear();
+
+  await ciclo();
+
+  assert.equal(todosDeletes().length, 0);
+  assert.equal((await pedido(pedidoId)).expiracao_falha, 'sem_cobranca');
+  assert.equal(jobsExpiracao().length, 1);
+  const antes = stub.chamadas.length;
+  await recuar();
+  await recuarDia();
+  await ciclo();
+  assert.equal(stub.chamadas.length, antes, 'fora da seleção');
+});
+
+test('CIT-291 CA5: lista com temMais → faturas_demais permanente, sem DELETE', TAG, async () => {
+  const { pedidoId } = await semear();
+  cobranca('pay_ficticio_contas_1', SUB.contas, V);
+  stub.definirTemMais(SUB.contas, true);
+
+  await ciclo();
+
+  assert.equal(todosDeletes().length, 0);
+  assert.equal((await pedido(pedidoId)).expiracao_falha, 'faturas_demais');
+  assert.equal(jobsExpiracao().length, 1);
+});
+
+test('CIT-291 CA4: mais de 5 cobranças abertas → 5 removidas e cobranca_restante; o ciclo seguinte conclui', TAG, async () => {
+  const { pedidoId } = await semear();
+  for (let i = 1; i <= 6; i += 1) cobranca(`pay_ficticio_c_${i}`, SUB.contas, V);
+
+  await ciclo();
+
+  assert.equal(stub.cobrancasRemovidas().length, 5);
+  assert.equal((await pedido(pedidoId)).expiracao_falha, 'cobranca_restante');
+  assert.equal(deletesDeAssinatura().length, 0);
+  await recuar();
+  await ciclo();
+  assert.equal(stub.cobrancasRemovidas().length, 6);
+  assert.equal((await pedido(pedidoId)).estado, 'expirado');
+});
+
+test('CIT-291 CA4: DELETE da assinatura sem efeito (lerAssinatura ainda viva) → assinatura_nao_removida, sem marca e sem expirar', TAG, async () => {
+  const { pedidoId } = await semear();
+  cobranca('pay_ficticio_contas_1', SUB.contas, V);
+  stub.definir(DELETE_ASSINATURA, { semEfeito: true });
+
+  await ciclo();
+
+  const linha = await pedido(pedidoId);
+  assert.equal(linha.expiracao_falha, 'assinatura_nao_removida');
+  assert.equal(linha.estado, 'aguardando_pagamento');
+  assert.equal((await assinaturas(pedidoId)).contas.asaas_encerrada_em, null);
+});
+
+test('CIT-291 CA4: retomada com 8 ids guardadas conclui em 2 ciclos sem repetir DELETE (sem livelock pelo teto de 5)', TAG, async () => {
+  const ids = Array.from({ length: 8 }, (_, i) => `pay_ficticio_r_${i + 1}`);
+  const pedidoId = await semearRetomada({ guardadas: ids, vivas: ids });
+
+  await ciclo();
+
+  assert.equal((await pedido(pedidoId)).expiracao_falha, 'cobranca_restante');
+  assert.equal((await assinaturas(pedidoId)).contas.expiracao_cobrancas_confirmadas.length, 5);
+  await recuar();
+  await ciclo();
+
+  assert.equal((await pedido(pedidoId)).estado, 'expirado');
+  assert.equal(stub.chamadasDe(DELETE_COBRANCA).length, 8, 'nenhuma id consultada duas vezes');
+  assert.equal(stub.cobrancasRemovidas().length, 8);
+});
+
+test('CIT-291 CA4: retomada com 20 ids já removidas (404 não conta no teto) estoura o orçamento no 1º ciclo e conclui no 2º', TAG, async () => {
+  const ids = Array.from({ length: 20 }, (_, i) => `pay_ficticio_s_${i + 1}`);
+  const pedidoId = await semearRetomada({ guardadas: ids });
+
+  await ciclo();
+
+  assert.equal((await pedido(pedidoId)).expiracao_falha, 'orcamento_esgotado');
+  assert.ok(stub.chamadasDe(DELETE_COBRANCA).length < 20);
+  await recuar();
+  await ciclo();
+  assert.equal((await pedido(pedidoId)).estado, 'expirado');
+  assert.equal(stub.chamadasDe(DELETE_COBRANCA).length, 20);
+});
+
+test('CIT-291 CA4: assinatura já removida no Asaas, sem ids guardadas e com o corte gravado → retoma só a marca e expira', TAG, async () => {
+  const pedidoId = await semearRetomada({ guardadas: [] });
+  // O corte gravado e nenhuma id: `emAndamento` vem do vencimento gravado.
+
+  await ciclo();
+
+  const linha = await pedido(pedidoId);
+  assert.equal(linha.estado, 'expirado');
+  assert.equal(linha.expiracao_falha, null);
+  assert.equal((await assinaturas(pedidoId)).contas.asaas_encerramento, 'removida');
+  assert.equal((await auditorias()).length, 1);
+});
+
+test('CIT-291 CA4: assinatura removida no Asaas num pedido sem corte gravado → assinatura_removida_fora permanente, com alerta', TAG, async () => {
+  const pedidoId = await semearRetomada({ guardadas: [], comCorte: false });
+
+  await ciclo();
+
+  const linha = await pedido(pedidoId);
+  assert.equal(linha.expiracao_falha, 'assinatura_removida_fora');
+  assert.equal(linha.estado, 'aguardando_pagamento');
+  assert.equal(jobsExpiracao().length, 1);
+});
+
+test('CIT-291 CA6: pagamento que aparece na nova listagem depois das remoções → conflito, sem DELETE de assinatura e 1 auditoria de falha', TAG, async () => {
+  const { pedidoId } = await semear();
+  cobranca('pay_ficticio_contas_1', SUB.contas, V);
+  stub.definir('GET /subscriptions/{id}/payments', ({ n }) => {
+    if (n === 2) cobranca('pay_ficticio_nova_paga', SUB.contas, V, 'RECEIVED');
+    return undefined;
+  });
+
+  await ciclo();
+
+  assert.equal(deletesDeAssinatura().length, 0);
+  assert.equal((await pedido(pedidoId)).expiracao_falha, 'conflito');
+  const [auditoria, ...mais] = await auditorias();
+  assert.equal(mais.length, 0);
+  assert.equal(auditoria.resultado, 'falha');
+  assert.equal(auditoria.detalhes.codigo, 'conflito');
+  assert.equal(auditoria.detalhes.cobrancasRemovidas, 1);
+});
+
+test('CIT-291 CA6: conflito grava 1 auditoria de falha por pedido, mesmo com novos ciclos', TAG, async () => {
+  const { pedidoId } = await semear();
+  cobranca('pay_ficticio_contas_1', SUB.contas, V);
+  stub.definir(DELETE_COBRANCA, () => {
+    stub.mudarStatusCobranca('pay_ficticio_contas_1', 'RECEIVED');
+    return { status: 400 };
+  });
+  await ciclo();
+  await recuar();
+  await recuarDia();
+
+  await ciclo();
+
+  assert.equal((await auditorias()).length, 1);
+  assert.equal((await pedido(pedidoId)).expiracao_falha, 'conflito');
+});
+
+test('CIT-291 CA2: status desconhecido (DUNNING_REQUESTED) antes do corte → nenhum DELETE, status_desconhecido e alerta de aborto', TAG, async () => {
+  const { pedidoId } = await semear();
+  cobranca('pay_ficticio_contas_1', SUB.contas, V);
+  cobranca('pay_ficticio_contas_2', SUB.contas, V, 'DUNNING_REQUESTED');
+
+  await ciclo();
+
+  assert.equal(todosDeletes().length, 0);
+  const linha = await pedido(pedidoId);
+  assert.equal(linha.expiracao_falha, 'status_desconhecido');
+  assert.equal(linha.expiracao_falhas, 0);
+  assert.equal(linha.expiracao_vencimento, null);
+  assert.equal(jobsFaturaPaga().length, 1);
+  assert.equal(alertasDo('expiracao_fatura_paga')[0].data.codigo, 'status_desconhecido');
+  assert.equal(jobsExpiracao().length, 0);
+});
+
+test('CIT-291 CA2: status desconhecido que aparece depois do corte → conflito, sem DELETE de assinatura', TAG, async () => {
+  const { pedidoId } = await semear();
+  cobranca('pay_ficticio_contas_1', SUB.contas, V);
+  stub.definir('GET /subscriptions/{id}/payments', ({ n }) => {
+    if (n === 2) cobranca('pay_ficticio_estranha', SUB.contas, V, 'DUNNING_REQUESTED');
+    return undefined;
+  });
+
+  await ciclo();
+
+  assert.equal(deletesDeAssinatura().length, 0);
+  assert.equal((await pedido(pedidoId)).expiracao_falha, 'conflito');
+  assert.equal(jobsFaturaPaga().length, 0);
+});
+
+test('CIT-291 CA7: deveParar interrompe o lote entre um pedido e outro', TAG, async () => {
+  const ids = [];
+  for (const sufixo of ['_a', '_b', '_c']) {
+    const { pedidoId } = await semear({ sufixo });
+    cobranca(`pay_ficticio${sufixo}`, `${SUB.contas}${sufixo}`, V);
+    ids.push(pedidoId);
+  }
+  let consultas = 0;
+
+  await ciclo(HOJE, { deveParar: () => (consultas += 1) > 1 });
+
+  const estados = await Promise.all(ids.map(async (id) => (await pedido(id)).estado));
+  assert.equal(estados.filter((e) => e === 'expirado').length, 1);
+  assert.equal(estados.filter((e) => e === 'aguardando_pagamento').length, 2);
 });

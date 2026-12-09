@@ -621,6 +621,7 @@ test('CIT-291 CA11: o papel da aplicação atualiza as colunas da expiração, n
 
   for (const coluna of COLUNAS_PEDIDO_291) assert.equal(await privilegio('pedido', coluna, 'UPDATE'), true, `UPDATE pedido.${coluna}`);
   assert.equal(await privilegio('assinatura', 'expiracao_cobrancas', 'UPDATE'), true, 'UPDATE assinatura.expiracao_cobrancas');
+  assert.equal(await privilegio('assinatura', 'expiracao_cobrancas_confirmadas', 'UPDATE'), true, 'UPDATE assinatura.expiracao_cobrancas_confirmadas');
   for (const coluna of COLUNAS_PEDIDO_291.filter((c) => c !== 'expiracao_falhas')) {
     assert.equal(await privilegio('pedido', coluna, 'INSERT'), false, `INSERT pedido.${coluna}`);
   }
@@ -684,7 +685,7 @@ test('CIT-291 CA11: o down limpo remove as colunas, devolve os CHECKs anteriores
   const colunas = (await consultar(
     url, "SELECT column_name FROM information_schema.columns WHERE table_name IN ('pedido', 'assinatura')",
   )).map((c) => c.column_name);
-  for (const coluna of [...COLUNAS_PEDIDO_291, 'expiracao_cobrancas']) assert.ok(!colunas.includes(coluna), `${coluna} removida`);
+  for (const coluna of [...COLUNAS_PEDIDO_291, 'expiracao_cobrancas', 'expiracao_cobrancas_confirmadas']) assert.ok(!colunas.includes(coluna), `${coluna} removida`);
   assert.ok(!(await definicaoDe(url, 'pedido_estado_check')).includes("'expirado'"));
   const acoes = await definicaoDe(url, 'auditoria_acao_check');
   assert.ok(!acoes.includes("'pedido_expirado'"));
