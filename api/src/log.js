@@ -25,7 +25,9 @@ export const camposSensiveis = [
   // Senha do SMTP: `pass` no `auth` do `nodemailer` e `smtpSenha` na configuração do worker.
   'pass', 'smtpSenha',
   // Comentário livre da solicitação de cancelamento (CIT-88): só na tabela.
-  'comentario'
+  'comentario',
+  // Credenciais da Skymail (CIT-67): `jti` do login, chave privada e senha do administrador.
+  'jti', 'privateKey', 'chavePrivada', 'CITMAIL_PRIVATE_KEY', 'CITMAIL_ADMIN_PASSWORD'
 ]
 
 export const caminhosMascarados = [
