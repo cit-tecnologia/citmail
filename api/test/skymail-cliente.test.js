@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import { ErroSkymail } from '../src/skymail/erros.js';
 import { criarLogger } from '../src/log.js';
+import { criarClienteSkymail, LIMITE_CORPO_BYTES } from '../src/skymail/cliente.js';
 import { criarCapturaDeLog } from './auxiliares.js';
 import { criarStubSkymail, MARCADOR_CORPO } from './stub-skymail.js';
 import {
@@ -329,4 +330,76 @@ test('CA9: corpo com confirm_purchase é recusado sem envio nem login', TAG, asy
   const erro = await erroDe(cliente.requisitar('POST', '/mailbox', { corpo: { mail: ENDERECO, confirm_purchase: '1' } }));
   assert.equal(erro.tipo, 'recusado');
   assert.equal(stub.chamadas.length, 0);
+});
+
+// Correções da revisão (CIT-67, ciclo 1) -------------------------------------------------------
+
+function anotarChegadas(relogioFalso) {
+  const chegadas = [];
+  stub.aoReceber((c) => chegadas.push({ rotulo: c.rotulo, t: relogioFalso.relogio() }));
+  return chegadas;
+}
+
+test('CA5: 429 em POST de criação segura a fila: o GET seguinte só sai depois do reset', TAG, async () => {
+  stub.semearCaixa({ endereco: ENDERECO });
+  const relogioFalso = criarRelogioFalso();
+  const chegadas = anotarChegadas(relogioFalso);
+  const { cliente } = criarTransporteDeTeste(stub, { relogioFalso });
+  stub.definir('POST /mailbox', { status: 429, limiteReset: 5 });
+  const [post, get] = await Promise.allSettled([
+    cliente.requisitar('POST', '/mailbox', { corpo: { mail: ENDERECO }, repetir: false }),
+    cliente.requisitar('GET', `/mailbox/${ENDERECO}`),
+  ]);
+  assert.equal(post.status, 'rejected');
+  assert.equal(get.status, 'fulfilled');
+  const t429 = chegadas.find((c) => c.rotulo === 'POST /mailbox').t;
+  const tGet = chegadas.find((c) => c.rotulo === 'GET /mailbox/{m}').t;
+  assert.ok(tGet - t429 >= 5000, `GET saiu ${tGet - t429} ms depois do 429`);
+  assert.ok(relogioFalso.dormidos.includes(5000), `dormidos: ${relogioFalso.dormidos}`);
+});
+
+test('CA5: 429 em GET segura a fila: o envio do outro GET só sai depois do reset', TAG, async () => {
+  stub.semearCaixa({ endereco: ENDERECO });
+  const relogioFalso = criarRelogioFalso();
+  const chegadas = anotarChegadas(relogioFalso);
+  const { cliente } = criarTransporteDeTeste(stub, { relogioFalso });
+  stub.definir('GET /mailbox/{m}', ({ n }) => (n === 1 ? { status: 429, limiteReset: 5 } : undefined));
+  await Promise.all([
+    cliente.requisitar('GET', `/mailbox/${ENDERECO}`),
+    cliente.requisitar('GET', `/mailbox/${ENDERECO}`),
+  ]);
+  const gets = chegadas.filter((c) => c.rotulo === 'GET /mailbox/{m}');
+  assert.equal(gets.length, 3);
+  for (const get of gets.slice(1)) assert.ok(get.t - gets[0].t >= 5000, `envio ${get.t - gets[0].t} ms depois do 429`);
+});
+
+test('CA3: corpo de resposta acima de 1 MiB vira resposta_invalida', TAG, async () => {
+  const { cliente } = criarTransporteDeTeste(stub);
+  stub.definir('GET /mailbox/{m}', { status: 200, corpo: { data: { texto: 'a'.repeat(LIMITE_CORPO_BYTES + 1) } } });
+  const erro = await erroDe(cliente.requisitar('GET', `/mailbox/${ENDERECO}`));
+  assert.ok(erro instanceof ErroSkymail);
+  assert.equal(erro.tipo, 'resposta_invalida');
+});
+
+test('CA1: chave privada que não é base64 vira nao_autorizado sem efeito incerto e a linha de login é registrada', TAG, async () => {
+  const linhas = [];
+  const comChaveRuim = criarClienteSkymail({
+    baseUrl: stub.baseUrl, usuario: USUARIO, senha: SENHA, chavePrivada: '@@', timeoutMs: 200, intervaloMs: 0,
+    registrar: async (linha) => { linhas.push(linha); },
+  });
+  const erro = await erroDe(comChaveRuim.requisitar('GET', `/mailbox/${ENDERECO}`));
+  assert.equal(erro.tipo, 'nao_autorizado');
+  assert.equal(erro.efeitoIncerto, false);
+  const login = linhas.find((l) => l.operacao === 'login');
+  assert.ok(login, 'a linha de login deveria ser registrada');
+  assert.equal(login.erroTipo, 'nao_autorizado');
+});
+
+test('CA6: o log do pino mascara mail, skymailSenha, skymailChavePrivada e skymailLogSegredo', TAG, () => {
+  const captura = criarCapturaDeLog();
+  const log = criarLogger({ level: 'info', stream: captura.stream });
+  log.info({ mail: ENDERECO, skymailSenha: SENHA, corpo: { mail: ENDERECO }, config: { skymailChavePrivada: CHAVE_BASE64, skymailLogSegredo: 'SEGREDO-X' } }, 'chamada');
+  const texto = captura.texto();
+  for (const valor of [ENDERECO, SENHA, CHAVE_BASE64, 'SEGREDO-X']) assert.ok(!texto.includes(valor), `vazou ${valor}`);
+  assert.ok(texto.includes('[mascarado]'));
 });

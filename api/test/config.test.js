@@ -1275,3 +1275,15 @@ test('CA10: carregarConfig da API não lê as variáveis da Skymail', TAG_67, ()
   assert.doesNotThrow(() => carregarConfig({ ...AMBIENTE_BASE, SKYMAIL_HABILITADO: 'true' }));
   assert.equal(carregarConfig({ ...AMBIENTE_BASE, ...SKYMAIL_COMPLETO }).skymailHabilitado, undefined);
 });
+
+for (const sufixo of ['?', '#']) {
+  test(`CA10: em produção a base com ${JSON.stringify(sufixo)} sozinho no fim vira só a origem`, TAG_67, () => {
+    const config = carregarConfigWorker({ ...AMBIENTE_WORKER_PRODUCAO, ...SKYMAIL_COMPLETO, SKYMAIL_BASE_URL: `${SKYMAIL_BASE_PRODUCAO}${sufixo}` });
+    assert.equal(config.skymailBaseUrl, SKYMAIL_BASE_PRODUCAO);
+  });
+}
+
+test('CA10: criarAdaptadorSkymail com a flag ligada e sem pool lança erro na montagem', TAG_67, () => {
+  const config = carregarConfigWorker({ ...AMBIENTE_WORKER_DEV, ...SKYMAIL_COMPLETO, SKYMAIL_BASE_URL: 'http://127.0.0.1:4321' });
+  assert.throws(() => criarAdaptadorSkymail(config, {}), /pool/);
+});

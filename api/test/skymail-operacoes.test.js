@@ -147,6 +147,39 @@ test('CA4: 404 no DELETE definitivo da lixeira devolve jaRemovida', TAG, async (
   assert.equal(resultado.jaRemovida, true);
 });
 
+test('CA4: GET /domain sem clientId rejeita resposta_invalida e não faz POST', TAG, async () => {
+  stub.definir('GET /domain/{d}', { status: 200, corpo: { data: { domain: DOMINIO } } });
+  const { adaptador } = criarAdaptadorDeTeste(stub);
+  const erro = await erroDe(adaptador.criarDominio({ dominio: DOMINIO, clientId: CLIENT_ID }, contexto()));
+  assert.equal(erro.tipo, 'resposta_invalida');
+  assert.equal(stub.chamadasDe('POST /domain').length, 0);
+});
+
+test('CA4: 422 no POST /domain com o domínio do mesmo dono na nova consulta devolve jaExistia', TAG, async () => {
+  stub.definir('GET /domain/{d}', ({ n }) => (n === 1 ? undefined : { status: 200, corpo: { data: { domain: DOMINIO, clientId: CLIENT_ID } } }));
+  stub.definir('POST /domain', { status: 422 });
+  const { adaptador } = criarAdaptadorDeTeste(stub);
+  const resultado = await adaptador.criarDominio({ dominio: DOMINIO, clientId: CLIENT_ID }, contexto());
+  assert.equal(resultado.jaExistia, true);
+});
+
+test('CA4: 422 no POST /domain sem o domínio na nova consulta rejeita http_4xx com status 422', TAG, async () => {
+  stub.definir('POST /domain', { status: 422 });
+  const { adaptador } = criarAdaptadorDeTeste(stub);
+  const erro = await erroDe(adaptador.criarDominio({ dominio: DOMINIO, clientId: CLIENT_ID }, contexto()));
+  assert.equal(erro.tipo, 'http_4xx');
+  assert.equal(erro.status, 422);
+});
+
+test('CA4: 409 no POST /mailbox com a caixa ausente na nova consulta rejeita conflito repetível com efeito incerto', TAG, async () => {
+  stub.definir('POST /mailbox', { status: 409 });
+  const { adaptador } = criarAdaptadorDeTeste(stub);
+  const erro = await erroDe(adaptador.criarCaixa(novaCaixa(), contexto()));
+  assert.equal(erro.tipo, 'conflito');
+  assert.equal(erro.repetivel, true);
+  assert.equal(erro.efeitoIncerto, true);
+});
+
 // CA11 ----------------------------------------------------------------------------------------
 
 test('CA11: domínio em maiúsculas é normalizado para a rota e para o log', TAG, async () => {
@@ -171,6 +204,8 @@ const ENTRADAS_INVALIDAS = [
   ['endereço sem arroba', (a) => a.obterCaixa({ endereco: 'sem-arroba' }, contexto()), 'sem-arroba'],
   ['clientId com espaço em criarDominio', (a) => a.criarDominio({ dominio: DOMINIO, clientId: 'a b' }, contexto()), 'a b'],
   ['clientId com espaço em criarPropriedade', (a) => a.criarPropriedade({ dominio: DOMINIO, clientId: 'a&b=c' }, contexto()), 'a&b=c'],
+  ['domínio com o sinal de Kelvin (U+212A)', (a) => a.obterDominio({ dominio: '\u212Aelvin.com.br' }, contexto()), '\u212Aelvin'],
+  ['endereço com o sinal de Kelvin (U+212A)', (a) => a.obterCaixa({ endereco: `\u212Aelvin@${DOMINIO}` }, contexto()), '\u212Aelvin'],
 ];
 
 for (const [nome, chamar, valor] of ENTRADAS_INVALIDAS) {

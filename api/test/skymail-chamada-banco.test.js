@@ -144,6 +144,17 @@ test('CA2: cada tentativa após 429 grava uma linha', TAG, async (t) => {
   assert.deepEqual(linhas.slice(1).map((l) => l.tentativa), [1, 2]);
 });
 
+test('CA2: correlacaoId com 200 caracteres grava a linha com 128', TAG, async (t) => {
+  const banco = await criarBancoMigrado();
+  t.after(() => banco.fechar());
+  stub.semearCaixa({ endereco: ENDERECO });
+  const { adaptador } = criarAdaptadorDeTeste(stub, { pool: banco.aplicacao });
+  await adaptador.obterCaixa({ endereco: ENDERECO }, contexto('c'.repeat(200)));
+  const linhas = await esperarLinhas(banco.dono, 2);
+  assert.equal(linhas.length, 2);
+  for (const linha of linhas) assert.equal(linha.correlacao_id, 'c'.repeat(128));
+});
+
 // CA6 -----------------------------------------------------------------------------------------
 
 test('CA6: nenhum segredo no log, no pino nem nos erros', TAG, async (t) => {
