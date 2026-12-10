@@ -50,7 +50,11 @@ Proposto (CIT-67), na posição conservadora; validar a posteriori com o respons
    | `timeout`, `rede` (depois do envio), `http_5xx` | sim | sim, em `POST`, `PUT` e `DELETE` |
    | `limite` (429) | sim | não: o pedido não foi processado |
    | Erro antes do envio | conforme o tipo | não |
-   | `http_4xx`, `nao_encontrado`, `conflito`, `recusado`, `invalido`, `resposta_invalida`, `nao_autorizado` | não | não, salvo `resposta_invalida` de uma propriedade criada sem TXT, que é `true` |
+   | `resposta_invalida` (2xx sem JSON, 3xx, corpo acima de 1 MiB, propriedade criada sem TXT) | não | sim, em `POST`, `PUT` e `DELETE`; não em `GET` |
+   | `conflito` após 409 num `POST` de criação seguido de 404 na consulta | sim | sim (criação possivelmente assíncrona) |
+   | `http_4xx`, `nao_encontrado`, `conflito`, `recusado`, `invalido`, `nao_autorizado` | não | não |
+
+   `resposta_invalida` num `POST` de criação sai com `repetivel: false`, mesmo com efeito incerto: decisão conservadora (falha permanente com alerta em vez de repetir às cegas); a #68 pode revisá-la.
 
    `repetivel` vale também para `POST` de criação, porque a repetição **consulta antes de criar** (item 8). A tradução de `repetivel` em `UnrecoverableError` é da #68: `repetivel: false` vira `UnrecoverableError`; o resto segue o backoff da fila.
 7. **O cliente nunca repete um `POST` de criação** por conta própria, nem em 429. Duas exceções, ambas por 401 (pedido não processado): relogin e uma repetição. O token tem contador de geração: vários 401 simultâneos da mesma geração provocam um só login; um 2º 401 seguido na mesma chamada vira `nao_autorizado`. 429: espera `X-RateLimit-Reset` (segundos ou instante Unix), teto de 60 s (acima disso, `limite` na hora), até 3 tentativas. A fila é serial por processo, com intervalo mínimo entre envios.
@@ -58,7 +62,8 @@ Proposto (CIT-67), na posição conservadora; validar a posteriori com o respons
    - `criarDominio`: existe com o mesmo `clientId` → `{ jaExistia: true, dominio }`; com outro `clientId` → `conflito`.
    - `criarPropriedade`: 404 na consulta → `POST`; existe com o TXT na resposta → `{ jaExistia: true, txt }`; existe **sem** TXT reconhecível → `conflito`. Escolha conservadora: sem o TXT a #68 não orienta o cliente, e repetir não o traz; a falha permanente com alerta é melhor que um sucesso vazio.
    - `criarCaixa`: existe → `{ jaExistia: true, caixa }`; na lixeira → `conflito`; nenhum `POST`.
-   - 409 ou "já existe" na resposta do `POST` → nova consulta e o mesmo tratamento, com checagem do dono no domínio.
+   - 409 ou outro 4xx na resposta do `POST` → nova consulta e o mesmo tratamento, com checagem do dono no domínio. Sem recurso na consulta: o 4xx original segue; o 409 vira `conflito` repetível com efeito incerto (a criação pode ser assíncrona).
+   - Domínio existente sem `clientId` na resposta → `resposta_invalida` (não `conflito`): o dono não se confirma, e o formato da resposta é risco de contrato (ver Riscos abertos).
 9. **Exclusão repetível:** `excluirCaixa` com 404 no `DELETE /mailbox/{m}` consulta `/mailbox/deleted/{m}`; presente → segue (e, com `{ definitiva: true }`, remove dali); ausente → `{ jaRemovida: true }`. 404 no `DELETE /mailbox/deleted/{m}` → `{ jaRemovida: true }`. A exclusão definitiva libera a licença; quando usá-la é decisão da #68 e da #85.
 10. **Compra recusada no código:** `POST /client/{id}/product` e qualquer corpo com `confirm_purchase` viram `ErroSkymail('recusado')`, sem envio.
 11. **Config no worker, atrás de `SKYMAIL_HABILITADO`** (desligada por padrão, em todos os ambientes, produção inclusive). Desligada, nenhuma variável da Skymail é lida e `criarAdaptadorSkymail` devolve `undefined`. Ligada, todas são obrigatórias e, em produção, a base só pode ser `https://api.skymail.net.br`. Só o worker chama a Skymail nesta fase; intervalo padrão de 1000 ms.
@@ -71,7 +76,7 @@ O adaptador **não é seguro sob concorrência no mesmo recurso**: a fila serial
 2. **Atraso mínimo de 30 s antes de recriar** depois de `timeout` ou 5xx num `POST` de criação. A Skymail pode aplicar o `POST` de forma assíncrona, e um `GET` logo depois pode dar 404 e gerar duplicata. O 409 vira `jaExistia`, mas não cobre toda a janela.
 3. **Nunca segurar transação do banco durante chamada à Skymail.** A chamada chega a dezenas de segundos (429 com espera, timeout de até 30 s) e o pool tem 5 conexões.
 4. **Traduzir `repetivel`** em `UnrecoverableError` (item 6) e passar o mesmo `correlacaoId` ao `executarJob` e ao adaptador.
-5. **Validar em homologação, antes de ligar a flag,** o formato real de `GET /domain/{d}/property`. A PoC não o verificou; divergência ajusta só `consultarPropriedade`.
+5. **Validar em homologação, antes de ligar a flag,** o formato real de `GET /domain/{d}`, `GET /mailbox/{m}` e `GET /domain/{d}/property`. A PoC não os verificou. A divergência pode bloquear domínio novo: sem `clientId` no `GET /domain/{d}`, `criarDominio` falha com `resposta_invalida` até o adaptador ser ajustado.
 
 ## Justificativa
 
@@ -90,6 +95,7 @@ O adaptador **não é seguro sob concorrência no mesmo recurso**: a fila serial
 ## Riscos abertos
 
 - **Formato de `GET /domain/{d}/property` não verificado:** o stub reproduz a premissa (404 sem propriedade; 200 com o TXT).
+- **Formato de `GET /domain/{d}` e `GET /mailbox/{m}` não verificado:** o dono do domínio é lido de `clientId` ou `client_id`; ausente, `criarDominio` falha com `resposta_invalida` (requisito 5 da #68).
 - **Contrato aproximado da OpenAPI:** nomes de campos de `POST /mailbox`, da propriedade e o formato do 409 podem divergir; os testes provam o contrato do stub.
 - **Expiração do `jti` desconhecida:** o relogin por geração cobre; `operacao = 'login'` permite medir.
 - **Retenção de `skymail_chamada`:** pendência no README (sem expurgo, a tabela só cresce).
@@ -98,3 +104,4 @@ O adaptador **não é seguro sob concorrência no mesmo recurso**: a fila serial
 ## Revisões
 
 - 2026-12-10: criação (CIT-67).
+- 2026-12-10: revisão da CIT-67 — tabela do item 6 (`resposta_invalida` com efeito incerto em escrita; 409 seguido de 404), 4xx no `POST` de criação refaz a consulta, dono ausente vira `resposta_invalida`, e requisito 5 ampliado.

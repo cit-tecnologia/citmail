@@ -7,8 +7,10 @@ import { ErroSkymail } from './erros.js'
 //
 // Os 3 POST de criação (`POST /domain`, `POST /domain/{d}/property`, `POST /mailbox`) nunca são
 // repetidos pelo transporte (só após 401) e consultam antes de criar: recurso já existente com o
-// mesmo dono → `{ jaExistia: true }`; outro dono ou caixa na lixeira → `conflito`. 409 no POST
-// → nova consulta, com o mesmo tratamento. A exclusão de caixa é repetível (`jaRemovida`).
+// mesmo dono → `{ jaExistia: true }`; outro dono ou caixa na lixeira → `conflito`. 409 ou outro
+// 4xx no POST → nova consulta, com o mesmo tratamento; sem recurso na consulta, o 4xx original
+// segue e o 409 vira `conflito` repetível com efeito incerto (criação possivelmente assíncrona).
+// A exclusão de caixa é repetível (`jaRemovida`).
 
 // Hostname estrito (copiado das travas da PoC da CIT-48): minúsculas, rótulos [a-z0-9-] sem
 // hífen nas pontas, ao menos um ponto; nada de `/ ? # %`.
@@ -16,19 +18,27 @@ const PADRAO_DOMINIO = /^(?=.{4,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[
 const PADRAO_LOCAL = /^[a-z0-9._+-]{1,64}$/
 const PADRAO_ID = /^[A-Za-z0-9-]{1,64}$/
 const CHAVE_TXT = 'sky-domain-verification'
+const NAO_ASCII = /[\u0080-\uffff]/
+const LIMITE_CORRELACAO = 128
 
 function invalido() {
   return new ErroSkymail('invalido')
 }
 
+// Não ASCII é recusado antes do `toLowerCase`, que leva caracteres Unicode a ASCII (ex.: o sinal
+// de Kelvin U+212A vira `k`).
+function minusculasAscii(texto) {
+  return typeof texto === 'string' && !NAO_ASCII.test(texto) ? texto.toLowerCase() : ''
+}
+
 function normalizarDominio(dominio) {
-  const valor = typeof dominio === 'string' ? dominio.toLowerCase() : ''
+  const valor = minusculasAscii(dominio)
   if (!PADRAO_DOMINIO.test(valor)) throw invalido()
   return valor
 }
 
 function normalizarEndereco(endereco) {
-  const valor = typeof endereco === 'string' ? endereco.toLowerCase() : ''
+  const valor = minusculasAscii(endereco)
   const partes = valor.split('@')
   if (partes.length !== 2 || !PADRAO_LOCAL.test(partes[0]) || !PADRAO_DOMINIO.test(partes[1])) throw invalido()
   return { endereco: valor, local: partes[0], dominio: partes[1] }
@@ -58,6 +68,19 @@ function txtDe(dados) {
   return null
 }
 
+// 409 ou outro 4xx no POST de criação: vale a nova consulta. 429 e 401 já foram tratados pelo
+// transporte; `nao_encontrado` num POST não indica recurso existente.
+function pedeNovaConsulta(erro) {
+  return erro instanceof ErroSkymail && (erro.tipo === 'conflito' || erro.tipo === 'http_4xx')
+}
+
+// Recurso ausente depois do POST: 409 → repetível com efeito incerto (a Skymail pode criar de forma
+// assíncrona; ADR 0017, requisito 2 da #68); outro 4xx → o erro original.
+function semRecursoDepoisDoPost(erro) {
+  if (erro.tipo !== 'conflito') return erro
+  return new ErroSkymail('conflito', { status: erro.status, efeitoIncerto: true, repetivel: true })
+}
+
 // 404 vira `null` (ausente); os demais erros seguem.
 async function ouNulo(promessa) {
   try {
@@ -71,7 +94,9 @@ async function ouNulo(promessa) {
 /** @param {{ requisitar: Function }} cliente transporte de `criarClienteSkymail` */
 export function criarOperacoes(cliente) {
   function chamar(operacao, metodo, caminho, recurso, { correlacaoId, log } = {}, extras = {}) {
-    return cliente.requisitar(metodo, caminho, { ...recurso, ...extras, operacao, correlacaoId, log })
+    // A coluna `correlacao_id` aceita até 128 caracteres: trunca para não perder a linha do log.
+    const correlacao = typeof correlacaoId === 'string' ? correlacaoId.slice(0, LIMITE_CORRELACAO) : correlacaoId
+    return cliente.requisitar(metodo, caminho, { ...recurso, ...extras, operacao, correlacaoId: correlacao, log })
   }
 
   const recursoDominio = (dominio) => ({ recursoTipo: 'dominio', recursoRef: dominio })
@@ -91,9 +116,12 @@ export function criarOperacoes(cliente) {
     return dadosDe(await chamar(operacao, 'GET', caminho, recursoCaixa(caixa), contexto))
   }
 
-  // Domínio existente: mesmo dono → `jaExistia`; outro → `conflito`.
+  // Domínio existente: mesmo dono → `jaExistia`; outro → `conflito`; sem dono na resposta →
+  // `resposta_invalida` (contrato do GET /domain/{d} não verificado; ADR 0017, riscos).
   function doMesmoDono(existente, dominio, clientId) {
-    if (String(existente.clientId ?? existente.client_id) !== clientId) throw new ErroSkymail('conflito')
+    const dono = existente.clientId ?? existente.client_id
+    if (dono === undefined || dono === null || dono === '') throw new ErroSkymail('resposta_invalida')
+    if (String(dono) !== clientId) throw new ErroSkymail('conflito')
     return { jaExistia: true, dominio }
   }
 
@@ -134,11 +162,10 @@ export function criarOperacoes(cliente) {
           corpo: { domain: d, clientId: id }, repetir: false
         })
       } catch (erro) {
-        if (erro instanceof ErroSkymail && erro.tipo === 'conflito') {
-          const atual = await ouNulo(lerDominio('criarDominio', d, contexto))
-          if (atual) return doMesmoDono(atual, d, id)
-        }
-        throw erro
+        if (!pedeNovaConsulta(erro)) throw erro
+        const atual = await ouNulo(lerDominio('criarDominio', d, contexto))
+        if (atual) return doMesmoDono(atual, d, id)
+        throw semRecursoDepoisDoPost(erro)
       }
       return { jaExistia: false, dominio: d }
     },
@@ -159,11 +186,10 @@ export function criarOperacoes(cliente) {
         resposta = await chamar('criarPropriedade', 'POST', `/domain/${d}/property?${new URLSearchParams({ clientId: id })}`,
           recursoDominio(d), contexto, { corpo: { clientId: id }, repetir: false })
       } catch (erro) {
-        if (erro instanceof ErroSkymail && erro.tipo === 'conflito') {
-          const depois = await ouNulo(lerPropriedade('criarPropriedade', d, contexto))
-          if (depois) return propriedadeExistente(depois)
-        }
-        throw erro
+        if (!pedeNovaConsulta(erro)) throw erro
+        const depois = await ouNulo(lerPropriedade('criarPropriedade', d, contexto))
+        if (depois) return propriedadeExistente(depois)
+        throw semRecursoDepoisDoPost(erro)
       }
       const txt = txtDe(resposta.corpo?.data)
       if (!txt) throw new ErroSkymail('resposta_invalida', { status: resposta.status, efeitoIncerto: true })
@@ -195,11 +221,10 @@ export function criarOperacoes(cliente) {
       try {
         await chamar('criarCaixa', 'POST', '/mailbox', recursoCaixa(caixa), contexto, { corpo, repetir: false })
       } catch (erro) {
-        if (erro instanceof ErroSkymail && erro.tipo === 'conflito') {
-          const depois = await caixaExistente(caixa, contexto)
-          if (depois) return depois
-        }
-        throw erro
+        if (!pedeNovaConsulta(erro)) throw erro
+        const depois = await caixaExistente(caixa, contexto)
+        if (depois) return depois
+        throw semRecursoDepoisDoPost(erro)
       }
       return { jaExistia: false }
     },

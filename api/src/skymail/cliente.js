@@ -8,9 +8,11 @@ import { ErroSkymail } from './erros.js'
 //   na fila faz 1 login) e o pedido repete 1 vez, inclusive POST de criação (401 = pedido não
 //   processado); 401 com token de geração já substituída só repete; 2º 401 → `nao_autorizado`.
 // - 429: espera `X-RateLimit-Reset` (segundos ou instante Unix) bloqueando a fila inteira, teto de
-//   60 s (acima → `limite` sem esperar), até 3 tentativas. Com `repetir: false` (POST de criação)
-//   o 429 não repete.
+//   60 s (acima → `limite` sem esperar), até 3 tentativas. A espera é gravada dentro da vez que
+//   recebeu o 429, então o próximo da fila já a respeita. Com `repetir: false` (POST de criação)
+//   o 429 não repete, mas a fila espera do mesmo jeito.
 // - `redirect: 'manual'`: qualquer 3xx vira `resposta_invalida`, sem seguir o destino.
+// - Corpo de 2xx lido com teto de 1 MiB (`content-length` ou bytes lidos): acima → `resposta_invalida`.
 // - Compra recusada no código: `POST /client/{id}/product` e `confirm_purchase`, sem envio.
 // - `registrar` roda por requisição HTTP depois de liberar a vez da fila; falha ao gravar não
 //   derruba a chamada.
@@ -19,6 +21,7 @@ export const TIMEOUT_PADRAO_MS = 10_000
 export const INTERVALO_PADRAO_MS = 1000
 export const MAX_TENTATIVAS_429 = 3
 export const TETO_ESPERA_429_MS = 60_000
+export const LIMITE_CORPO_BYTES = 1024 * 1024
 const ESPERAS_429_MS = [2000, 4000, 8000]
 // Falhas de conexão em que o pedido não chegou a sair (sem efeito possível).
 const ANTES_DO_ENVIO = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'ERR_REDE_BLOQUEADA', 'ERR_INVALID_URL'])
@@ -65,6 +68,30 @@ function erroDoStatus(status, metodo) {
   if (status >= 400 && status <= 499) return new ErroSkymail('http_4xx', { status })
   if (status >= 500) return new ErroSkymail('http_5xx', { status, efeitoIncerto: escrita })
   return new ErroSkymail('resposta_invalida', { status, efeitoIncerto: escrita })
+}
+
+// Texto do corpo, ou null acima de `LIMITE_CORPO_BYTES` (corpo cancelado). Erro de leitura segue.
+async function lerComTeto(resposta) {
+  const declarado = Number(resposta.headers?.get('content-length'))
+  if (declarado > LIMITE_CORPO_BYTES) {
+    resposta.body?.cancel().catch(() => {})
+    return null
+  }
+  if (!resposta.body) return ''
+  const leitor = resposta.body.getReader()
+  const partes = []
+  let total = 0
+  for (;;) {
+    const { done, value } = await leitor.read()
+    if (done) break
+    total += value.byteLength
+    if (total > LIMITE_CORPO_BYTES) {
+      leitor.cancel().catch(() => {})
+      return null
+    }
+    partes.push(value)
+  }
+  return Buffer.concat(partes).toString('utf8')
 }
 
 function erroDeConexao(erro, sinal, metodo) {
@@ -134,9 +161,13 @@ export function criarClienteSkymail({
     }
     let texto
     try {
-      texto = await resposta.text()
+      texto = await lerComTeto(resposta)
     } catch (erro) {
       return { erro: erroDeConexao(erro, sinal, metodo), httpStatus: status, duracaoMs: duracao() }
+    }
+    if (texto === null) {
+      const erro = new ErroSkymail('resposta_invalida', { status, efeitoIncerto: metodo !== 'GET' })
+      return { erro, httpStatus: status, duracaoMs: duracao() }
     }
     if (texto === '') return { status, corpo: null, httpStatus: status, duracaoMs: duracao() }
     try {
@@ -165,14 +196,19 @@ export function criarClienteSkymail({
       envio.erro = new ErroSkymail('resposta_invalida', { status: envio.httpStatus })
     }
     if (envio.erro?.status === 403) envio.erro = new ErroSkymail('nao_autorizado', { status: 403 })
+    if (!envio.erro) {
+      try {
+        token = gerarToken(jti, chavePrivada)
+        geracao += 1
+      } catch {
+        // Chave inválida: falha de credencial, sem a mensagem (que não leva segredo, mas não interessa).
+        envio.erro = new ErroSkymail('nao_autorizado', { status: envio.httpStatus })
+      }
+    }
     linhas.push(linhaDe(envio, {
       operacao: 'login', metodo: 'POST', rotaModelo: 'POST /auth/login', recursoTipo: 'sessao', recursoRef: null,
       tentativa: 1, correlacaoId
     }))
-    if (!envio.erro) {
-      token = gerarToken(jti, chavePrivada)
-      geracao += 1
-    }
     return envio
   }
 
@@ -204,21 +240,30 @@ export function criarClienteSkymail({
     for (;;) {
       tentativa += 1
       const linhas = []
+      // 429: calcula a espera e a grava em `liberadoEm` ainda dentro da vez, para segurar a fila.
+      const segurarFila = (envio) => {
+        if (envio.erro?.status !== 429) return envio
+        envio.espera = esperaDoReset(envio.cabecalhos?.get('x-ratelimit-reset'), relogio(), respostas429)
+        if (envio.espera <= TETO_ESPERA_429_MS) liberadoEm = Math.max(liberadoEm, relogio() + envio.espera)
+        return envio
+      }
       const envio = await naVez(async () => {
         if (!token) {
           const entrada = await login(linhas, correlacaoId)
           // Login falhou: o pedido nem saiu, então não há efeito incerto.
           if (entrada.erro) {
             entrada.erro.efeitoIncerto = false
-            return { ...entrada, fase: 'login' }
+            return segurarFila({ ...entrada, fase: 'login' })
           }
         }
         const geracaoUsada = geracao
         const saida = await enviar(metodo, caminho, { corpo, autenticado: true })
         linhas.push(linhaDe(saida, { ...dados, tentativa }))
-        // Só o 401 com o token vigente o invalida; o próximo da fila faz o login.
+        // Só o 401 com o token vigente o invalida; o próximo da fila faz o login. Hoje a fila serial
+        // torna a geração sempre igual aqui (nada troca o token entre o envio e esta linha); a
+        // checagem fica como defesa caso o envio deixe de ser serial.
         if (saida.erro?.status === 401 && geracaoUsada === geracao) token = null
-        return saida
+        return segurarFila(saida)
       })
       await registrarLinhas(linhas, log)
 
@@ -230,10 +275,8 @@ export function criarClienteSkymail({
         continue
       }
       if (erro.status === 429 && (repetir || envio.fase === 'login')) {
-        const espera = esperaDoReset(envio.cabecalhos?.get('x-ratelimit-reset'), relogio(), respostas429)
         respostas429 += 1
-        if (espera > TETO_ESPERA_429_MS || respostas429 >= MAX_TENTATIVAS_429) throw erro
-        liberadoEm = Math.max(liberadoEm, relogio() + espera)
+        if (envio.espera > TETO_ESPERA_429_MS || respostas429 >= MAX_TENTATIVAS_429) throw erro
         continue
       }
       throw erro

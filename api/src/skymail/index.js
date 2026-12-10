@@ -14,6 +14,10 @@ export { ErroSkymail } from './erros.js'
  */
 export function criarAdaptadorSkymail(config, { pool, fetch, relogio, dormir, registrar } = {}) {
   if (!config?.skymailHabilitado) return undefined
+  // Flag ligada sem destino do log é erro de montagem: falha na partida, não a cada chamada.
+  if (!registrar && (!pool || !config.skymailLogSegredo)) {
+    throw new Error('skymail: pool e SKYMAIL_LOG_SEGREDO são obrigatórios com SKYMAIL_HABILITADO')
+  }
   const cliente = criarClienteSkymail({
     baseUrl: config.skymailBaseUrl,
     usuario: config.skymailUsuario,

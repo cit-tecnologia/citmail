@@ -26,8 +26,10 @@ export const camposSensiveis = [
   'pass', 'smtpSenha',
   // Comentário livre da solicitação de cancelamento (CIT-88): só na tabela.
   'comentario',
-  // Credenciais da Skymail (CIT-67): `jti` do login, chave privada e senha do administrador.
-  'jti', 'privateKey', 'chavePrivada', 'CITMAIL_PRIVATE_KEY', 'CITMAIL_ADMIN_PASSWORD'
+  // Skymail (CIT-67): `jti` do login, chave privada, senha do administrador (também nos nomes da
+  // config do worker), segredo do HMAC do log e `mail` (endereço da caixa no corpo de POST /mailbox).
+  'jti', 'privateKey', 'chavePrivada', 'CITMAIL_PRIVATE_KEY', 'CITMAIL_ADMIN_PASSWORD',
+  'skymailSenha', 'skymailChavePrivada', 'skymailLogSegredo', 'mail'
 ]
 
 export const caminhosMascarados = [

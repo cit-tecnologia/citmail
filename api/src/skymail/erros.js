@@ -6,6 +6,8 @@
 //   `UnrecoverableError` é do chamador (#68).
 // - `efeitoIncerto`: o pedido pode ter sido aplicado (timeout, rede após o envio, 5xx ou
 //   resposta inválida em POST/PUT/DELETE). False em 429 e em erro antes do envio.
+// - `repetivel` sai do tipo; a opção `repetivel` só o sobrepõe em caso pontual (409 num POST de
+//   criação seguido de 404 na consulta: criação possivelmente assíncrona, ADR 0017).
 
 const REPETIVEIS = new Set(['timeout', 'rede', 'limite', 'http_5xx'])
 
@@ -17,15 +19,15 @@ export const TIPOS = Object.freeze([
 export class ErroSkymail extends Error {
   /**
    * @param {string} tipo um de `TIPOS`
-   * @param {{ status?: number | null, efeitoIncerto?: boolean }} [opcoes]
+   * @param {{ status?: number | null, efeitoIncerto?: boolean, repetivel?: boolean }} [opcoes]
    */
-  constructor(tipo, { status = null, efeitoIncerto = false } = {}) {
+  constructor(tipo, { status = null, efeitoIncerto = false, repetivel = REPETIVEIS.has(tipo) } = {}) {
     super(`skymail: ${tipo}`)
     this.name = 'ErroSkymail'
     this.tipo = tipo
     this.code = tipo
     this.status = status
-    this.repetivel = REPETIVEIS.has(tipo)
+    this.repetivel = repetivel
     this.efeitoIncerto = efeitoIncerto
   }
 }

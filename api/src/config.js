@@ -293,7 +293,7 @@ function lerSkymail(env, producao) {
     if (!valor) throw new Error(`${nome} não definida`)
     return valor
   }
-  const skymailBaseUrl = obrigatoria('SKYMAIL_BASE_URL')
+  let skymailBaseUrl = obrigatoria('SKYMAIL_BASE_URL')
   let url
   try {
     url = new URL(skymailBaseUrl)
@@ -305,6 +305,8 @@ function lerSkymail(env, producao) {
       || (url.pathname !== '/' && url.pathname !== '') || url.search || url.hash) {
       throw new Error(`SKYMAIL_BASE_URL inválida: em produção, use https://${HOST_SKYMAIL}`)
     }
+    // `url.search`/`url.hash` ficam vazios com `?` ou `#` sozinho no fim: a origem descarta os dois.
+    skymailBaseUrl = url.origin
   } else if (!['https:', 'http:'].includes(url.protocol)) {
     throw new Error('SKYMAIL_BASE_URL inválida: use http:// ou https://')
   }
