@@ -1,0 +1,10 @@
+# Proxy da API de homologação (CIT-57; ADRs 0006, 0007 e 0013, item 3).
+# Bloco a acrescentar em /etc/caddy/Caddyfile; HTTPS automático (Let's Encrypt) para o host.
+# X-Forwarded-For é sobrescrito com o IP da conexão: o valor enviado pelo cliente é descartado,
+# e a API (trustProxy só no loopback) registra o IP real. Sem diretiva de log de acesso:
+# o log técnico é o da API, no journald (namespace citmail-homolog).
+apihomol.citmail.com.br {
+	reverse_proxy 127.0.0.1:3100 {
+		header_up X-Forwarded-For {remote_host}
+	}
+}

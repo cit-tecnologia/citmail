@@ -1,0 +1,6 @@
+# Modelo de /etc/sudoers.d/citmail-homolog (CIT-57). Trocar <usuario-de-deploy> pelo usuário
+# de deploy dedicado e conferir com visudo -cf antes de instalar (dono root, chmod 440).
+# Só estas três linhas: reiniciar as duas unidades e rodar o wrapper de migração como citmail-homolog.
+<usuario-de-deploy> ALL=(root) NOPASSWD: /usr/bin/systemctl restart citmail-homolog-api.service
+<usuario-de-deploy> ALL=(root) NOPASSWD: /usr/bin/systemctl restart citmail-homolog-worker.service
+<usuario-de-deploy> ALL=(citmail-homolog) NOPASSWD: /usr/local/lib/citmail-homolog/migrar
