@@ -173,3 +173,9 @@ test('CIT-57 CA4: concurrency só no workflow, não no job publicar-api', () => 
   assert.ok(topo.includes('cancel-in-progress: false'));
   assert.ok(!jobApi.join('\n').includes('concurrency:'));
 });
+
+test('CIT-57 CA3: rsync da API preserva modos com -rtp e --chmod=D755,F644', () => {
+  const rsync = runsApi.join('\n').split('\n').filter((l) => l.includes('rsync')).join('\n');
+  assert.match(rsync, /rsync -rtp\b/);
+  assert.ok(textoRunsApi.includes('--chmod=D755,F644'));
+});

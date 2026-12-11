@@ -81,9 +81,18 @@ console.error('usuario-ficticio');
 process.exit(Number(process.env.STUB_MIGRAR_SAIDA || 0));
 `;
 
+// diretórios 700 e arquivos 600: o que o script precisa corrigir para o usuário de serviço ler o release
+function restringir(dir) {
+  for (const entrada of readdirSync(dir, { withFileTypes: true })) {
+    const caminho = join(dir, entrada.name);
+    if (entrada.isDirectory()) restringir(caminho);
+    else chmodSync(caminho, 0o600);
+  }
+  chmodSync(dir, 0o700);
+}
+
 function popularRelease(dir, { migrador = true } = {}) {
   mkdirSync(join(dir, 'deploy'), { recursive: true });
-  chmodSync(dir, 0o755); // independe do umask de quem roda a suíte
   cpSync(dirDeploy, join(dir, 'deploy', 'homologacao'), { recursive: true });
   writeFileSync(join(dir, 'package.json'), '{}\n');
   if (migrador) {
@@ -91,6 +100,7 @@ function popularRelease(dir, { migrador = true } = {}) {
     mkdirSync(bin, { recursive: true });
     writeFileSync(join(bin, 'node-pg-migrate.js'), MIGRADOR_FALSO);
   }
+  restringir(dir);
 }
 
 function montar({ atual, releases = [], existentes = [], envio = NOVO, comEnvio = true, wrapperAlterado = false } = {}) {
@@ -423,6 +433,9 @@ test('CIT-57 CA4: npm roda com umask 0022 mesmo com o chamador em 077, e release
   assert.ok(log(ctx).includes('umask 0022'), `umask do npm:\n${log(ctx).join('\n')}`);
   const modo = (caminho) => statSync(caminho).mode & 0o777;
   assert.equal(modo(join(ctx.dirReleases, NOVO)), 0o755);
+  assert.equal(modo(join(ctx.dirReleases, NOVO, 'package.json')), 0o644);
+  assert.equal(modo(join(ctx.dirReleases, NOVO, 'deploy', 'homologacao')), 0o755);
+  assert.equal(modo(join(ctx.dirReleases, NOVO, 'deploy', 'homologacao', 'migrar.sh')), 0o644);
   assert.equal(modo(join(ctx.dirReleases, NOVO, '.implantado-em')), 0o644);
   assert.equal(modo(join(ctx.raiz, 'implantacoes')), 0o700);
   assert.equal(modo(join(ctx.raiz, 'implantacoes', `${NOVO}-${RUN}.log`)), 0o600);
@@ -497,3 +510,13 @@ test('CIT-57 CA2: migrar.sh com uso inválido sai com 2 sem chamar a migração'
   }
   assert.ok(!existsSync(ctx.destinoMigracao));
 });
+
+for (const [rotulo, opcoes] of [['release existente', { atual: ANTERIOR, existentes: [NOVO] }], ['mesmo sha em current', { atual: NOVO }]]) {
+  test(`CIT-57 CA4: diretório do release fica 755 antes do npm ci (${rotulo})`, () => {
+    const ctx = montar(opcoes);
+    assert.equal(statSync(join(ctx.dirReleases, NOVO)).mode & 0o777, 0o700);
+    const r = implantar(ctx);
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(statSync(join(ctx.dirReleases, NOVO)).mode & 0o777, 0o755);
+  });
+}
