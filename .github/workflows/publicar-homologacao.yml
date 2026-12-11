@@ -3,6 +3,8 @@ name: Publicar homologação
 # Publica a develop em https://novo.citmail.com.br (VPS) depois dos testes. Produção (main) será https://citmail.com.br, com publicação ainda a definir.
 # Environment "homologacao" (deployment branches: só develop): secrets SSH_HOST, USER_PASSWORD, SSH_KNOWN_HOSTS; variables SSH_PORT, SSH_USER.
 # Para republicar, use "Run workflow" na develop: re-run de execução antiga publicaria um commit antigo.
+# API (CIT-57): o job publicar-api implanta api/ em https://apihomol.citmail.com.br só com a variable
+# API_HOMOLOG_HABILITADA=true no environment (ligada no fim do roteiro, docs/homologacao-api.md); sem ela, fica skipped.
 
 on:
   push:
@@ -98,6 +100,81 @@ jobs:
             --filter 'P /api-homolog/' \
             -e "sshpass -e ssh -p $SSH_PORT -o UserKnownHostsFile=$known_hosts -o StrictHostKeyChecking=yes -o ConnectTimeout=15 -o PubkeyAuthentication=no -o PreferredAuthentications=password,keyboard-interactive -o NumberOfPasswordPrompts=1" \
             dist/ "$SSH_USER@$SSH_HOST:/var/www/novo.citmail.com.br/"
+
+  publicar-api:
+    needs: testes
+    # sem concurrency próprio: o do workflow já serializa (um de job com o mesmo grupo travaria)
+    if: github.ref == 'refs/heads/develop' && vars.API_HOMOLOG_HABILITADA == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: homologacao
+      url: https://apihomol.citmail.com.br/api/health
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Instala sshpass
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq sshpass
+
+      - name: Envia e implanta a API na VPS
+        # secrets só via env; a saída remota mostra só etapa e código (o log completo fica na VPS, em implantacoes/)
+        env:
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSHPASS: ${{ secrets.USER_PASSWORD }}
+          SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
+          SSH_PORT: ${{ vars.SSH_PORT }}
+          SSH_USER: ${{ vars.SSH_USER }}
+        run: |
+          faltando=()
+          [ -n "$SSH_HOST" ] || faltando+=("secret SSH_HOST")
+          [ -n "$SSHPASS" ] || faltando+=("secret USER_PASSWORD")
+          [ -n "$SSH_KNOWN_HOSTS" ] || faltando+=("secret SSH_KNOWN_HOSTS")
+          [ -n "$SSH_PORT" ] || faltando+=("variable SSH_PORT")
+          [ -n "$SSH_USER" ] || faltando+=("variable SSH_USER")
+          if [ ${#faltando[@]} -gt 0 ]; then
+            echo "::error::Environment homologacao incompleto: ${faltando[*]}"
+            exit 1
+          fi
+
+          # os valores entram no comando do ssh: só formatos esperados
+          [[ "$SSH_PORT" =~ ^[0-9]{1,5}$ ]] || { echo "::error::variable SSH_PORT inválida"; exit 1; }
+          [[ "$SSH_USER" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || { echo "::error::variable SSH_USER inválida"; exit 1; }
+          [[ "$SSH_HOST" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ ]] || { echo "::error::secret SSH_HOST inválido"; exit 1; }
+          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::GITHUB_SHA inválido"; exit 1; }
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ ]] || { echo "::error::GITHUB_RUN_ID inválido"; exit 1; }
+
+          # lista de permissão da API, sem symlinks
+          if [ -n "$(find api/src api/migrations api/deploy -type l)" ]; then
+            echo "::error::symlink não é permitido na API publicada"
+            exit 1
+          fi
+
+          known_hosts="$RUNNER_TEMP/known_hosts"
+          printf '%s\n' "$SSH_KNOWN_HOSTS" > "$known_hosts"
+          chmod 600 "$known_hosts"
+          ssh_opcoes="-p $SSH_PORT -o UserKnownHostsFile=$known_hosts -o StrictHostKeyChecking=yes -o ConnectTimeout=15 -o PubkeyAuthentication=no -o PreferredAuthentications=password,keyboard-interactive -o NumberOfPasswordPrompts=1"
+
+          # diretório novo por execução; nunca toca um release existente (o implantar.sh decide o caso)
+          envio="/srv/citmail-homolog/releases/.envio-$GITHUB_SHA-$GITHUB_RUN_ID"
+          rsync -rt --chmod=D755,F644 --exclude='.*' \
+            -e "sshpass -e ssh $ssh_opcoes" \
+            api/src api/migrations api/deploy api/package.json api/package-lock.json \
+            "$SSH_USER@$SSH_HOST:$envio/"
+
+          # shellcheck disable=SC2086
+          sshpass -e ssh $ssh_opcoes "$SSH_USER@$SSH_HOST" \
+            bash "$envio/deploy/homologacao/implantar.sh" "$GITHUB_SHA" "$GITHUB_RUN_ID"
+
+      - name: Smoke público da API
+        run: |
+          corpo=$(curl -fsS --retry 30 --retry-delay 2 --retry-all-errors https://apihomol.citmail.com.br/api/health)
+          echo "$corpo"
+          if [[ "$corpo" != *'"status":"ok"'* || "$corpo" != *'"banco":"ok"'* ]]; then
+            echo "::error::health da API de homologação sem status e banco ok"
+            exit 1
+          fi
 
   smoke:
     needs: publicar
