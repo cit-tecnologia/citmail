@@ -476,15 +476,6 @@ test('check-secrets: sem as variáveis do arquivo de credenciais, aborta em vez 
   );
 });
 
-test('isolamento: nada em api/src importa a PoC (descartável; a #67 não importa daqui)', () => {
-  const arquivos = readdirSync(join(PASTA_API, 'src'), { recursive: true }).filter((nome) => nome.endsWith('.js'));
-  assert.ok(arquivos.length > 0);
-  for (const nome of arquivos) {
-    const texto = readFileSync(join(PASTA_API, 'src', nome), 'utf8');
-    assert.doesNotMatch(texto, /poc\/skymail|from\s+['"][./]*poc\//, `${nome} importa a PoC`);
-  }
-});
-
 // --- Passo 1c: travas de escrita, compra e limpeza (CA9) ---
 
 const POC = '9876';

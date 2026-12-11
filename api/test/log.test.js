@@ -126,6 +126,9 @@ const NOMES_ESPERADOS_CA3 = [
   'pass', 'smtpSenha',
   // Cancelamento pelo painel (CIT-88).
   'comentario',
+  // Skymail (CIT-67).
+  'jti', 'privateKey', 'chavePrivada', 'CITMAIL_PRIVATE_KEY', 'CITMAIL_ADMIN_PASSWORD',
+  'skymailSenha', 'skymailChavePrivada', 'skymailLogSegredo', 'mail',
 ];
 
 function construirComMarcadores(nomes, profundidade) {
@@ -144,11 +147,11 @@ function acessarNivel(linha, profundidade) {
   return linha.a.b.c;
 }
 
-test('CA3: os 55 campos sensíveis da decisão 5 são mascarados na raiz e em até 3 níveis de aninhamento', async (t) => {
+test('CA3: os 64 campos sensíveis da decisão 5 são mascarados na raiz e em até 3 níveis de aninhamento', async (t) => {
   const { app, captura, fechar } = await construirAppTeste();
   t.after(fechar);
 
-  assert.equal(NOMES_ESPERADOS_CA3.length, 55);
+  assert.equal(NOMES_ESPERADOS_CA3.length, 64);
   assert.deepEqual([...camposSensiveis].sort(), [...NOMES_ESPERADOS_CA3].sort());
 
   for (let profundidade = 0; profundidade <= 3; profundidade++) {
