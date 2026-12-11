@@ -40,7 +40,7 @@ Proposto (CIT-67), na posição conservadora; validar a posteriori com o respons
 2. **Uma linha por requisição HTTP**, inclusive o login e cada tentativa de 429. Colunas: `operacao` (vocabulário fechado de 11 operações mais `login`, com CHECK e teste que o mantém igual a `vocabulario.js`), `metodo`, `rota_modelo` (com `{m}` e `{d}`, nunca o valor), `recurso_tipo` (`sessao`, `dominio`, `caixa`), `recurso_ref`, `caixa_hmac`, `http_status`, `resultado`, `erro_tipo`, `duracao_ms`, `tentativa`, `correlacao_id`.
    - `correlacao_id` vem do chamador (a #68 passa o mesmo que deu ao `executarJob`), porque `executarJob` entrega à função só o `log`.
    - A linha de login leva `recurso_tipo = 'sessao'`, `recurso_ref` nulo e o `correlacao_id` da operação que provocou o login.
-3. **Endereço da caixa:** `recurso_ref` guarda o domínio e `caixa_hmac` guarda o HMAC-SHA256 (hex) do endereço inteiro em minúsculas, com o segredo `SKYMAIL_LOG_SEGREDO` (mínimo de 32 bytes). HMAC e não SHA-256 puro, porque endereço tem pouca entropia e o hash puro se reverte por dicionário. **Sem coluna de versão do segredo:** trocar o segredo quebra a correlação com as linhas antigas. Isso é aceito.
+3. **Endereço da caixa:** `recurso_ref` guarda o domínio e `caixa_hmac` guarda o HMAC-SHA256 (hex) do endereço inteiro em minúsculas, com o segredo `CITMAIL_SERVICO_EMAIL_LOG_SEGREDO` (mínimo de 32 bytes). HMAC e não SHA-256 puro, porque endereço tem pouca entropia e o hash puro se reverte por dicionário. **Sem coluna de versão do segredo:** trocar o segredo quebra a correlação com as linhas antigas. Isso é aceito.
 4. **Gravação pelo pool, fora da vez da fila.** O adaptador grava depois de liberar a vez e nunca usa o `Client` de transação do chamador. Falha ao gravar não derruba a chamada: o resultado é devolvido e o log recebido registra `error` com a operação e o código, sem segredo. Pode haver chamada sem linha.
 5. **Erros sem corpo.** `ErroSkymail` tem `tipo`, `code` (igual ao tipo), `status`, `repetivel` e `efeitoIncerto`. Nem a mensagem nem as propriedades levam o corpo da resposta ou o valor validado.
 6. **`repetivel` e `efeitoIncerto`:**
@@ -66,7 +66,7 @@ Proposto (CIT-67), na posição conservadora; validar a posteriori com o respons
    - Domínio existente sem `clientId` na resposta → `resposta_invalida` (não `conflito`): o dono não se confirma, e o formato da resposta é risco de contrato (ver Riscos abertos).
 9. **Exclusão repetível:** `excluirCaixa` com 404 no `DELETE /mailbox/{m}` consulta `/mailbox/deleted/{m}`; presente → segue (e, com `{ definitiva: true }`, remove dali); ausente → `{ jaRemovida: true }`. 404 no `DELETE /mailbox/deleted/{m}` → `{ jaRemovida: true }`. A exclusão definitiva libera a licença; quando usá-la é decisão da #68 e da #85.
 10. **Compra recusada no código:** `POST /client/{id}/product` e qualquer corpo com `confirm_purchase` viram `ErroSkymail('recusado')`, sem envio.
-11. **Config no worker, atrás de `SKYMAIL_HABILITADO`** (desligada por padrão, em todos os ambientes, produção inclusive). Desligada, nenhuma variável da Skymail é lida e `criarAdaptadorSkymail` devolve `undefined`. Ligada, todas são obrigatórias e, em produção, a base só pode ser `https://api.skymail.net.br`. Só o worker chama a Skymail nesta fase; intervalo padrão de 1000 ms.
+11. **Config no worker, atrás de `CITMAIL_SERVICO_EMAIL_HABILITADO`** (desligada por padrão, em todos os ambientes, produção inclusive). Desligada, nenhuma variável da Skymail é lida e `criarAdaptadorSkymail` devolve `undefined`. Ligada, todas são obrigatórias e, em produção, a base só pode ser `https://api.skymail.net.br`. Só o worker chama a Skymail nesta fase; intervalo padrão de 1000 ms.
 
 ### Requisitos para a #68
 
@@ -87,7 +87,7 @@ O adaptador **não é seguro sob concorrência no mesmo recurso**: a fila serial
 ## Consequências
 
 - Cada chamada à Skymail deixa linhas em `skymail_chamada`; a tabela cresce sem expurgo até haver história de retenção.
-- Trocar `SKYMAIL_LOG_SEGREDO` quebra a correlação dos endereços com as linhas antigas.
+- Trocar `CITMAIL_SERVICO_EMAIL_LOG_SEGREDO` quebra a correlação dos endereços com as linhas antigas.
 - A fila serial bloqueia todas as chamadas do processo durante a espera de um 429 (até 60 s) ou de um timeout. Isso é aceitável só no worker. Se a API passar a chamar a Skymail, é preciso um limitador global no Redis.
 - Os nomes `CITMAIL_ADMIN_USERNAME`, `CITMAIL_ADMIN_PASSWORD` e `CITMAIL_PRIVATE_KEY` destoam dos `ASAAS_*`; ficam assim para reaproveitar o cofre da PoC.
 - Não há rota HTTP, consumidor de fila nem instância do adaptador nesta história; a #68 liga a flag e instancia.

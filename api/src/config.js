@@ -283,7 +283,7 @@ export function lerPainelUrlBase(env, nodeEnv) {
   return url.href
 }
 
-// Adaptador da Skymail (CIT-67; só o worker a usa). Só com `SKYMAIL_HABILITADO` lê e valida as
+// Adaptador da Skymail (CIT-67; só o worker a usa). Só com `CITMAIL_SERVICO_EMAIL_HABILITADO` lê e valida as
 // variáveis, todas obrigatórias. Em produção a base é só `https://api.skymail.net.br` (sem `/v1`).
 const HOST_SKYMAIL = 'api.skymail.net.br'
 
@@ -293,22 +293,22 @@ function lerSkymail(env, producao) {
     if (!valor) throw new Error(`${nome} não definida`)
     return valor
   }
-  let skymailBaseUrl = obrigatoria('SKYMAIL_BASE_URL')
+  let skymailBaseUrl = obrigatoria('CITMAIL_SERVICO_EMAIL_BASE_URL')
   let url
   try {
     url = new URL(skymailBaseUrl)
   } catch {
-    throw new Error('SKYMAIL_BASE_URL inválida: informe uma URL')
+    throw new Error('CITMAIL_SERVICO_EMAIL_BASE_URL inválida: informe uma URL')
   }
   if (producao) {
     if (url.protocol !== 'https:' || url.host !== HOST_SKYMAIL || url.username || url.password
       || (url.pathname !== '/' && url.pathname !== '') || url.search || url.hash) {
-      throw new Error(`SKYMAIL_BASE_URL inválida: em produção, use https://${HOST_SKYMAIL}`)
+      throw new Error(`CITMAIL_SERVICO_EMAIL_BASE_URL inválida: em produção, use https://${HOST_SKYMAIL}`)
     }
     // `url.search`/`url.hash` ficam vazios com `?` ou `#` sozinho no fim: a origem descarta os dois.
     skymailBaseUrl = url.origin
   } else if (!['https:', 'http:'].includes(url.protocol)) {
-    throw new Error('SKYMAIL_BASE_URL inválida: use http:// ou https://')
+    throw new Error('CITMAIL_SERVICO_EMAIL_BASE_URL inválida: use http:// ou https://')
   }
   const skymailUsuario = obrigatoria('CITMAIL_ADMIN_USERNAME')
   const skymailSenha = obrigatoria('CITMAIL_ADMIN_PASSWORD')
@@ -317,12 +317,12 @@ function lerSkymail(env, producao) {
   if (!/^[A-Za-z0-9+/]+={0,2}$/.test(chave) || Buffer.from(chave, 'base64').length === 0) {
     throw new Error('CITMAIL_PRIVATE_KEY inválida: use base64')
   }
-  const skymailTimeoutMs = lerInteiro(env, 'SKYMAIL_TIMEOUT_MS', 10000, 1000, 30000)
-  const skymailIntervaloMs = lerInteiro(env, 'SKYMAIL_INTERVALO_MS', 1000, 1000, 10000)
-  const segredoTexto = obrigatoria('SKYMAIL_LOG_SEGREDO')
+  const skymailTimeoutMs = lerInteiro(env, 'CITMAIL_SERVICO_EMAIL_TIMEOUT_MS', 10000, 1000, 30000)
+  const skymailIntervaloMs = lerInteiro(env, 'CITMAIL_SERVICO_EMAIL_INTERVALO_MS', 1000, 1000, 10000)
+  const segredoTexto = obrigatoria('CITMAIL_SERVICO_EMAIL_LOG_SEGREDO')
   const skymailLogSegredo = /^[A-Za-z0-9_-]+$/.test(segredoTexto) ? Buffer.from(segredoTexto, 'base64url') : null
   if (!skymailLogSegredo || skymailLogSegredo.length < 32) {
-    throw new Error('SKYMAIL_LOG_SEGREDO inválida: use ao menos 32 bytes em base64url')
+    throw new Error('CITMAIL_SERVICO_EMAIL_LOG_SEGREDO inválida: use ao menos 32 bytes em base64url')
   }
   return {
     skymailBaseUrl, skymailUsuario, skymailSenha, skymailChavePrivada: chave, skymailTimeoutMs,
@@ -476,7 +476,7 @@ export function carregarConfigWorker(env = process.env) {
   // o adaptador do Asaas (independe de `PAINEL_HABILITADO`).
   const expiracaoHabilitada = lerBooleano(env, 'EXPIRACAO_HABILITADA', false)
   // Adaptador da Skymail (CIT-67): desligado por padrão em todos os ambientes até a #68.
-  const skymailHabilitado = lerBooleano(env, 'SKYMAIL_HABILITADO', false)
+  const skymailHabilitado = lerBooleano(env, 'CITMAIL_SERVICO_EMAIL_HABILITADO', false)
   return {
     ...config, databaseUrl, outboxIntervaloMs, dominioTarefasIntervaloMs, telegramBotToken, telegramChatId,
     webhookAsaasHabilitado, ...asaas,

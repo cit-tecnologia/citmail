@@ -1154,17 +1154,17 @@ for (const valor of ['talvez', 'sim', '1', 'TRUE']) {
   });
 }
 
-// CIT-67 (CA10): a Skymail no worker, atrás de SKYMAIL_HABILITADO (desligada por padrão em todos os
+// CIT-67 (CA10): a Skymail no worker, atrás de CITMAIL_SERVICO_EMAIL_HABILITADO (desligada por padrão em todos os
 // ambientes até a #68). Só com a flag ligada as variáveis são lidas e validadas.
 const TAG_67 = { tag: '@CIT-67' };
 const SKYMAIL_BASE_PRODUCAO = 'https://api.skymail.net.br';
 const SKYMAIL_COMPLETO = {
-  SKYMAIL_HABILITADO: 'true',
-  SKYMAIL_BASE_URL: SKYMAIL_BASE_PRODUCAO,
+  CITMAIL_SERVICO_EMAIL_HABILITADO: 'true',
+  CITMAIL_SERVICO_EMAIL_BASE_URL: SKYMAIL_BASE_PRODUCAO,
   CITMAIL_ADMIN_USERNAME: 'USUARIO-FICTICIO',
   CITMAIL_ADMIN_PASSWORD: 'SENHA-FICTICIA',
   CITMAIL_PRIVATE_KEY: Buffer.from('CHAVE-FICTICIA-32-bytes-de-teste!').toString('base64'),
-  SKYMAIL_LOG_SEGREDO: Buffer.alloc(32, 7).toString('base64url'),
+  CITMAIL_SERVICO_EMAIL_LOG_SEGREDO: Buffer.alloc(32, 7).toString('base64url'),
 };
 const AMBIENTE_WORKER_DEV = { ...AMBIENTE_WORKER, NODE_ENV: 'development' };
 const poolFalsoSkymail = { async query() { return { rows: [] }; }, on() {} };
@@ -1177,42 +1177,42 @@ test('CA10: sem variável da Skymail o worker de produção sobe com a flag desl
 
 test('CA10: sem variável da Skymail o worker fora de produção também tem a flag desligada', TAG_67, () => {
   assert.equal(carregarConfigWorker(AMBIENTE_WORKER_DEV).skymailHabilitado, false);
-  assert.equal(carregarConfigWorker({ ...AMBIENTE_WORKER_DEV, SKYMAIL_HABILITADO: '' }).skymailHabilitado, false);
+  assert.equal(carregarConfigWorker({ ...AMBIENTE_WORKER_DEV, CITMAIL_SERVICO_EMAIL_HABILITADO: '' }).skymailHabilitado, false);
 });
 
 test('CA10: com a flag desligada nenhuma variável da Skymail é lida, mesmo inválida', TAG_67, () => {
   const config = carregarConfigWorker({
     ...AMBIENTE_WORKER_PRODUCAO,
-    SKYMAIL_HABILITADO: 'false',
-    SKYMAIL_BASE_URL: 'http://x',
+    CITMAIL_SERVICO_EMAIL_HABILITADO: 'false',
+    CITMAIL_SERVICO_EMAIL_BASE_URL: 'http://x',
     CITMAIL_PRIVATE_KEY: '@@@',
-    SKYMAIL_TIMEOUT_MS: 'abc',
-    SKYMAIL_LOG_SEGREDO: 'curto',
+    CITMAIL_SERVICO_EMAIL_TIMEOUT_MS: 'abc',
+    CITMAIL_SERVICO_EMAIL_LOG_SEGREDO: 'curto',
   });
   assert.equal(config.skymailHabilitado, false);
   assert.equal(criarAdaptadorSkymail(config, { pool: poolFalsoSkymail }), undefined);
 });
 
 for (const valor of ['sim', 'TRUE', '1', 'talvez']) {
-  test(`CA10: SKYMAIL_HABILITADO com ${JSON.stringify(valor)} lança erro citando a variável`, TAG_67, () => {
+  test(`CA10: CITMAIL_SERVICO_EMAIL_HABILITADO com ${JSON.stringify(valor)} lança erro citando a variável`, TAG_67, () => {
     assert.throws(
-      () => carregarConfigWorker({ ...AMBIENTE_WORKER_DEV, SKYMAIL_HABILITADO: valor }),
-      (erro) => { assert.match(erro.message, /SKYMAIL_HABILITADO/); return true; },
+      () => carregarConfigWorker({ ...AMBIENTE_WORKER_DEV, CITMAIL_SERVICO_EMAIL_HABILITADO: valor }),
+      (erro) => { assert.match(erro.message, /CITMAIL_SERVICO_EMAIL_HABILITADO/); return true; },
     );
   });
 }
 
 for (const [rotulo, base] of [['produção', AMBIENTE_WORKER_PRODUCAO], ['desenvolvimento', AMBIENTE_WORKER_DEV]]) {
   test(`CA10: flag ligada sem nenhuma variável da Skymail lança erro em ${rotulo}`, TAG_67, () => {
-    assert.throws(() => carregarConfigWorker({ ...base, SKYMAIL_HABILITADO: 'true' }));
+    assert.throws(() => carregarConfigWorker({ ...base, CITMAIL_SERVICO_EMAIL_HABILITADO: 'true' }));
   });
 
   test(`CA10: flag ligada só com o usuário lança erro em ${rotulo}`, TAG_67, () => {
-    assert.throws(() => carregarConfigWorker({ ...base, SKYMAIL_HABILITADO: 'true', CITMAIL_ADMIN_USERNAME: 'USUARIO-FICTICIO' }));
+    assert.throws(() => carregarConfigWorker({ ...base, CITMAIL_SERVICO_EMAIL_HABILITADO: 'true', CITMAIL_ADMIN_USERNAME: 'USUARIO-FICTICIO' }));
   });
 }
 
-for (const nome of ['SKYMAIL_BASE_URL', 'CITMAIL_ADMIN_USERNAME', 'CITMAIL_ADMIN_PASSWORD', 'CITMAIL_PRIVATE_KEY', 'SKYMAIL_LOG_SEGREDO']) {
+for (const nome of ['CITMAIL_SERVICO_EMAIL_BASE_URL', 'CITMAIL_ADMIN_USERNAME', 'CITMAIL_ADMIN_PASSWORD', 'CITMAIL_PRIVATE_KEY', 'CITMAIL_SERVICO_EMAIL_LOG_SEGREDO']) {
   test(`CA10: flag ligada sem ${nome} lança erro citando a variável`, TAG_67, () => {
     const { [nome]: _descartado, ...incompleto } = SKYMAIL_COMPLETO;
     assert.throws(
@@ -1231,18 +1231,18 @@ test('CA10: em produção a flag ligada com o conjunto completo é aceita, com t
 });
 
 const INVALIDOS_EM_PRODUCAO = [
-  ['base com http://', { SKYMAIL_BASE_URL: 'http://api.skymail.net.br' }, /SKYMAIL_BASE_URL/],
-  ['base com outro host', { SKYMAIL_BASE_URL: 'https://outro.host' }, /SKYMAIL_BASE_URL/],
-  ['base com porta', { SKYMAIL_BASE_URL: 'https://api.skymail.net.br:8443' }, /SKYMAIL_BASE_URL/],
-  ['base com credencial na URL', { SKYMAIL_BASE_URL: 'https://u:p@api.skymail.net.br' }, /SKYMAIL_BASE_URL/],
-  ['base com /v1 no caminho', { SKYMAIL_BASE_URL: 'https://api.skymail.net.br/v1' }, /SKYMAIL_BASE_URL/],
+  ['base com http://', { CITMAIL_SERVICO_EMAIL_BASE_URL: 'http://api.skymail.net.br' }, /CITMAIL_SERVICO_EMAIL_BASE_URL/],
+  ['base com outro host', { CITMAIL_SERVICO_EMAIL_BASE_URL: 'https://outro.host' }, /CITMAIL_SERVICO_EMAIL_BASE_URL/],
+  ['base com porta', { CITMAIL_SERVICO_EMAIL_BASE_URL: 'https://api.skymail.net.br:8443' }, /CITMAIL_SERVICO_EMAIL_BASE_URL/],
+  ['base com credencial na URL', { CITMAIL_SERVICO_EMAIL_BASE_URL: 'https://u:p@api.skymail.net.br' }, /CITMAIL_SERVICO_EMAIL_BASE_URL/],
+  ['base com /v1 no caminho', { CITMAIL_SERVICO_EMAIL_BASE_URL: 'https://api.skymail.net.br/v1' }, /CITMAIL_SERVICO_EMAIL_BASE_URL/],
   ['chave fora do regex de base64', { CITMAIL_PRIVATE_KEY: '@@@' }, /CITMAIL_PRIVATE_KEY/],
-  ['segredo do log de 20 bytes', { SKYMAIL_LOG_SEGREDO: Buffer.alloc(20, 7).toString('base64url') }, /SKYMAIL_LOG_SEGREDO/],
-  ['segredo do log de 31 bytes', { SKYMAIL_LOG_SEGREDO: Buffer.alloc(31, 7).toString('base64url') }, /SKYMAIL_LOG_SEGREDO/],
-  ['timeout acima de 30000', { SKYMAIL_TIMEOUT_MS: '31000' }, /SKYMAIL_TIMEOUT_MS/],
-  ['timeout abaixo de 1000', { SKYMAIL_TIMEOUT_MS: '999' }, /SKYMAIL_TIMEOUT_MS/],
-  ['intervalo abaixo de 1000', { SKYMAIL_INTERVALO_MS: '500' }, /SKYMAIL_INTERVALO_MS/],
-  ['intervalo acima de 10000', { SKYMAIL_INTERVALO_MS: '10001' }, /SKYMAIL_INTERVALO_MS/],
+  ['segredo do log de 20 bytes', { CITMAIL_SERVICO_EMAIL_LOG_SEGREDO: Buffer.alloc(20, 7).toString('base64url') }, /CITMAIL_SERVICO_EMAIL_LOG_SEGREDO/],
+  ['segredo do log de 31 bytes', { CITMAIL_SERVICO_EMAIL_LOG_SEGREDO: Buffer.alloc(31, 7).toString('base64url') }, /CITMAIL_SERVICO_EMAIL_LOG_SEGREDO/],
+  ['timeout acima de 30000', { CITMAIL_SERVICO_EMAIL_TIMEOUT_MS: '31000' }, /CITMAIL_SERVICO_EMAIL_TIMEOUT_MS/],
+  ['timeout abaixo de 1000', { CITMAIL_SERVICO_EMAIL_TIMEOUT_MS: '999' }, /CITMAIL_SERVICO_EMAIL_TIMEOUT_MS/],
+  ['intervalo abaixo de 1000', { CITMAIL_SERVICO_EMAIL_INTERVALO_MS: '500' }, /CITMAIL_SERVICO_EMAIL_INTERVALO_MS/],
+  ['intervalo acima de 10000', { CITMAIL_SERVICO_EMAIL_INTERVALO_MS: '10001' }, /CITMAIL_SERVICO_EMAIL_INTERVALO_MS/],
 ];
 
 for (const [rotulo, sobrescrita, citacao] of INVALIDOS_EM_PRODUCAO) {
@@ -1260,30 +1260,30 @@ for (const [rotulo, sobrescrita, citacao] of INVALIDOS_EM_PRODUCAO) {
 }
 
 test('CA10: os limites de timeout (1000 e 30000) e de intervalo (1000 e 10000) são aceitos', TAG_67, () => {
-  for (const [nome, valor] of [['SKYMAIL_TIMEOUT_MS', '1000'], ['SKYMAIL_TIMEOUT_MS', '30000'], ['SKYMAIL_INTERVALO_MS', '1000'], ['SKYMAIL_INTERVALO_MS', '10000']]) {
+  for (const [nome, valor] of [['CITMAIL_SERVICO_EMAIL_TIMEOUT_MS', '1000'], ['CITMAIL_SERVICO_EMAIL_TIMEOUT_MS', '30000'], ['CITMAIL_SERVICO_EMAIL_INTERVALO_MS', '1000'], ['CITMAIL_SERVICO_EMAIL_INTERVALO_MS', '10000']]) {
     assert.doesNotThrow(() => carregarConfigWorker({ ...AMBIENTE_WORKER_PRODUCAO, ...SKYMAIL_COMPLETO, [nome]: valor }), `${nome}=${valor}`);
   }
 });
 
 test('CA10: fora de produção a flag ligada aceita base http://127.0.0.1 com porta (stub)', TAG_67, () => {
-  const config = carregarConfigWorker({ ...AMBIENTE_WORKER_DEV, ...SKYMAIL_COMPLETO, SKYMAIL_BASE_URL: 'http://127.0.0.1:4321' });
+  const config = carregarConfigWorker({ ...AMBIENTE_WORKER_DEV, ...SKYMAIL_COMPLETO, CITMAIL_SERVICO_EMAIL_BASE_URL: 'http://127.0.0.1:4321' });
   assert.equal(config.skymailHabilitado, true);
 });
 
 test('CA10: carregarConfig da API não lê as variáveis da Skymail', TAG_67, () => {
-  assert.doesNotThrow(() => carregarConfig({ ...AMBIENTE_BASE, SKYMAIL_HABILITADO: 'sim' }));
-  assert.doesNotThrow(() => carregarConfig({ ...AMBIENTE_BASE, SKYMAIL_HABILITADO: 'true' }));
+  assert.doesNotThrow(() => carregarConfig({ ...AMBIENTE_BASE, CITMAIL_SERVICO_EMAIL_HABILITADO: 'sim' }));
+  assert.doesNotThrow(() => carregarConfig({ ...AMBIENTE_BASE, CITMAIL_SERVICO_EMAIL_HABILITADO: 'true' }));
   assert.equal(carregarConfig({ ...AMBIENTE_BASE, ...SKYMAIL_COMPLETO }).skymailHabilitado, undefined);
 });
 
 for (const sufixo of ['?', '#']) {
   test(`CA10: em produção a base com ${JSON.stringify(sufixo)} sozinho no fim vira só a origem`, TAG_67, () => {
-    const config = carregarConfigWorker({ ...AMBIENTE_WORKER_PRODUCAO, ...SKYMAIL_COMPLETO, SKYMAIL_BASE_URL: `${SKYMAIL_BASE_PRODUCAO}${sufixo}` });
+    const config = carregarConfigWorker({ ...AMBIENTE_WORKER_PRODUCAO, ...SKYMAIL_COMPLETO, CITMAIL_SERVICO_EMAIL_BASE_URL: `${SKYMAIL_BASE_PRODUCAO}${sufixo}` });
     assert.equal(config.skymailBaseUrl, SKYMAIL_BASE_PRODUCAO);
   });
 }
 
 test('CA10: criarAdaptadorSkymail com a flag ligada e sem pool lança erro na montagem', TAG_67, () => {
-  const config = carregarConfigWorker({ ...AMBIENTE_WORKER_DEV, ...SKYMAIL_COMPLETO, SKYMAIL_BASE_URL: 'http://127.0.0.1:4321' });
+  const config = carregarConfigWorker({ ...AMBIENTE_WORKER_DEV, ...SKYMAIL_COMPLETO, CITMAIL_SERVICO_EMAIL_BASE_URL: 'http://127.0.0.1:4321' });
   assert.throws(() => criarAdaptadorSkymail(config, {}), /pool/);
 });
