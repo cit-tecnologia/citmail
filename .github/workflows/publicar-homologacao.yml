@@ -4,7 +4,7 @@ name: Publicar homologação
 # Environment "homologacao" (deployment branches: só develop): secrets SSH_HOST, USER_PASSWORD, SSH_KNOWN_HOSTS; variables SSH_PORT, SSH_USER.
 # Para republicar, use "Run workflow" na develop: re-run de execução antiga publicaria um commit antigo.
 # API (CIT-57): o job publicar-api implanta api/ em https://apihomol.citmail.com.br só com a variable
-# API_HOMOLOG_HABILITADA=true no environment (ligada no fim do roteiro, docs/homologacao-api.md); sem ela, fica skipped.
+# API_HOMOLOG_HABILITADA=true no environment (ligada no fim do roteiro, docs/homologacao-api.md); sem ela, o job entra no environment (registra um deployment), pula os steps e termina verde com aviso no resumo.
 
 on:
   push:
@@ -168,7 +168,7 @@ jobs:
 
           # diretório novo por execução; nunca toca um release existente (o implantar.sh decide o caso)
           envio="/srv/citmail-homolog/releases/.envio-$GITHUB_SHA-$GITHUB_RUN_ID"
-          rsync -rt --chmod=D755,F644 --exclude='.*' \
+          rsync -rtp --chmod=D755,F644 --exclude='.*' \
             -e "sshpass -e ssh $ssh_opcoes" \
             api/src api/migrations api/deploy api/package.json api/package-lock.json \
             "$SSH_USER@$SSH_HOST:$envio/"

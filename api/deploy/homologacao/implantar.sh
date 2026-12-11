@@ -137,7 +137,11 @@ principal() {
 
   if [ "$caso" = 'novo' ]; then
     etapa 'envio'
+    # o rsync cria o envio com o umask da sessão ssh: normaliza antes de virar release
+    chmod -R u=rwX,go=rX "$envio" >> "$log" 2>&1
     mv -T "$envio" "$release" >> "$log" 2>&1
+  else
+    chmod 755 "$release" >> "$log" 2>&1
   fi
 
   if [ "$caso" != 'atual' ]; then

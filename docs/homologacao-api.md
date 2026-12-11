@@ -58,7 +58,7 @@ A VPS real pode divergir deste roteiro (servidor web, caminho do `node`, nome da
    git -C citmail-deploy checkout <sha-da-develop>
    cd citmail-deploy
    ```
-   (o repositório é público), ou, de um checkout local já no sha, `scp -P <porta-ssh> -r api/deploy <usuario-de-deploy>@<host-da-vps>:citmail-deploy/api/`. Conferir `git -C citmail-deploy rev-parse HEAD` = `<sha-da-develop>` quando usar o clone. Os comandos dos itens 9 a 16 partem dessa pasta. O `.sudoers` do item 13 sai de `api/deploy/homologacao/sudoers.modelo` copiado para `./citmail-homolog.sudoers`, com `<usuario-de-deploy>` trocado na VPS (`sed "s/<usuario-de-deploy>/$USUARIO_DEPLOY/" api/deploy/homologacao/sudoers.modelo > ./citmail-homolog.sudoers`); o arquivo preenchido nunca volta ao repositório.
+   (o repositório é público), ou, de um checkout local já no sha, copiando para um diretório temporário do administrador (nunca para o home do usuário de deploy): `ARQ=$(mktemp -d)` na VPS (anotar o caminho impresso por `echo "$ARQ"`), `scp -P <porta-ssh> -r api/deploy <admin>@<host-da-vps>:<caminho-de-ARQ>/` e, na VPS, `mkdir -p citmail-deploy/api && cp -r "$ARQ/deploy" citmail-deploy/api/ && rm -rf "$ARQ"`. Conferir `git -C citmail-deploy rev-parse HEAD` = `<sha-da-develop>` quando usar o clone. Os comandos dos itens 9 a 16 partem dessa pasta. O `.sudoers` do item 13 sai de `api/deploy/homologacao/sudoers.modelo` copiado para `./citmail-homolog.sudoers`, com `<usuario-de-deploy>` trocado na VPS (`USUARIO_DEPLOY=<usuario-de-deploy>; sed "s/<usuario-de-deploy>/$USUARIO_DEPLOY/" api/deploy/homologacao/sudoers.modelo > ./citmail-homolog.sudoers`); o arquivo preenchido nunca volta ao repositório.
 9. **Namespace do journald.** `sudo install -m 644 api/deploy/journald-namespace.conf /etc/systemd/journald@citmail-homolog.conf` (retenção de até 30 dias, CIT-55).
 10. **Arquivos de ambiente.** A partir dos modelos de `api/deploy/homologacao/`, preencher só na VPS:
    ```sh
@@ -82,7 +82,7 @@ A VPS real pode divergir deste roteiro (servidor web, caminho do `node`, nome da
 14. **Unidades systemd.** Copiar as duas unidades para `/etc/systemd/system/`, `sudo systemd-analyze verify /etc/systemd/system/citmail-homolog-*.service` (sem erro), `sudo systemctl daemon-reload` e `sudo systemctl enable citmail-homolog-api.service citmail-homolog-worker.service`. Não iniciar ainda: o `current` só existe depois da 1ª implantação.
 15. **DNS.** Registro de `apihomol.citmail.com.br` apontando para `<host-da-vps>`; esperar a propagação (`dig +short apihomol.citmail.com.br` = endereço da VPS) antes do item 16, senão o Caddy não consegue emitir o certificado.
 16. **Caddy.** Acrescentar o bloco de `api/deploy/homologacao/Caddyfile` em `/etc/caddy/Caddyfile`; `caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile` = 0; `sudo systemctl reload caddy`. Sem `tls internal`: o certificado é do Let's Encrypt.
-17. **Ligar a implantação (por último).** Criar a variable `API_HOMOLOG_HABILITADA=true` no environment `homologacao` (Settings → Environments → homologacao → Variables) e, em seguida, rodar "Run workflow" na `develop` e acompanhar a 1ª implantação. É o último item: antes dele, o job `publicar-api` entra no environment, pula todos os steps de envio, implantação e smoke, escreve no resumo da execução que a publicação da API está desligada e termina verde (a variable é do environment, por isso fica no `if:` de cada step, não no do job). Se a execução falhar, apagar a variable (ou pôr `false`) até corrigir.
+17. **Ligar a implantação (por último).** Criar a variable `API_HOMOLOG_HABILITADA=true` no environment `homologacao` (Settings → Environments → homologacao → Variables) e, em seguida, rodar "Run workflow" na `develop` e acompanhar a 1ª implantação. É o último item: antes dele, o job `publicar-api` entra no environment, pula todos os steps de envio, implantação e smoke, escreve no resumo da execução que a publicação da API está desligada e termina verde (a variable é do environment, por isso fica no `if:` de cada step, não no do job). O job sempre entra no environment e registra um deployment, mesmo com a API desligada. Se a execução falhar, apagar a variable (ou pôr `false`) até corrigir.
 
 ### Checklist dos itens [roteiro]
 
@@ -123,7 +123,7 @@ Manual, pelo usuário de deploy na VPS, para o release anterior (o `implantar.sh
 cd /srv/citmail-homolog
 grep '^anterior: ' implantacoes/<sha>-<run_id>.log
 for m in releases/*/.implantado-em; do printf '%s %s\n' "$(cat "$m")" "$(basename "$(dirname "$m")")"; done | sort -rn
-readlink current                                  # o atual; o <sha-anterior> é o seguinte da lista
+readlink current                                  # o atual; <sha-anterior> = linha `anterior:` do log da 1ª execução que falhou; na falta dela, o release com o marcador .implantado-em mais recente diferente do alvo de current
 ln -sfn releases/<sha-anterior> .current-rollback && mv -T .current-rollback current
 sudo -n /usr/bin/systemctl restart citmail-homolog-api.service
 sudo -n /usr/bin/systemctl restart citmail-homolog-worker.service
