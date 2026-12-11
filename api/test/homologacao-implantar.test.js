@@ -26,6 +26,8 @@ after(() => {
 
 const SCRIPT_STUB = (nome, corpo) => `#!/bin/bash\necho "${nome} $*" >> "$STUB_CHAMADAS"\n${corpo}\n`;
 
+const BIN_REAL = (nome) => (existsSync(`/usr/bin/${nome}`) ? `/usr/bin/${nome}` : `/bin/${nome}`);
+
 const STUBS = {
   // registra o argv inteiro e despacha pelo basename do comando (sem emular SUDO_USER)
   sudo: `#!/bin/bash
@@ -46,14 +48,25 @@ case "$(basename "$cmd")" in
   *) exec bash "$cmd" "\${rest[@]}";;
 esac
 `,
-  systemctl: SCRIPT_STUB('systemctl', `echo usuario-ficticio; echo usuario-ficticio >&2
+  systemctl: SCRIPT_STUB('systemctl', `if [ "$1" = "show" ]; then
+  echo usuario-ficticio >&2
+  contador="$STUB_CHAMADAS.show"
+  n=$(cat "$contador" 2>/dev/null || echo 0)
+  echo $((n+1)) > "$contador"
+  if [ "$n" = "0" ]; then echo "\${STUB_NRESTARTS_1-0}"; else echo "\${STUB_NRESTARTS_2-0}"; fi
+  exit 0
+fi
+echo usuario-ficticio; echo usuario-ficticio >&2
 if [ "$1" = "is-active" ]; then
   echo "\${STUB_IS_ACTIVE:-active}"
   [ "\${STUB_IS_ACTIVE:-active}" = "active" ]
   exit $?
 fi
 exit "\${STUB_SYSTEMCTL_SAIDA:-0}"`),
-  npm: SCRIPT_STUB('npm', 'echo usuario-ficticio; echo usuario-ficticio >&2\nexit "${STUB_NPM_SAIDA:-0}"'),
+  npm: SCRIPT_STUB('npm', 'echo "umask $(umask)" >> "$STUB_CHAMADAS"\necho usuario-ficticio; echo usuario-ficticio >&2\nexit "${STUB_NPM_SAIDA:-0}"'),
+  // mv e ln só registram a chamada e delegam ao binário real (prova da troca atômica do symlink)
+  mv: `#!/bin/bash\necho "mv $*" >> "$STUB_CHAMADAS"\nexec ${BIN_REAL('mv')} "$@"\n`,
+  ln: `#!/bin/bash\necho "ln $*" >> "$STUB_CHAMADAS"\nexec ${BIN_REAL('ln')} "$@"\n`,
   curl: SCRIPT_STUB('curl', `echo usuario-ficticio >&2
 if [ "\${STUB_CURL_SAIDA:-0}" != "0" ]; then exit "$STUB_CURL_SAIDA"; fi
 if [ -n "\${STUB_CURL_CORPO+x}" ]; then printf '%s' "$STUB_CURL_CORPO"; else printf '%s' '{"status":"ok","banco":"ok","nota":"usuario-ficticio"}'; fi`),
@@ -70,6 +83,7 @@ process.exit(Number(process.env.STUB_MIGRAR_SAIDA || 0));
 
 function popularRelease(dir, { migrador = true } = {}) {
   mkdirSync(join(dir, 'deploy'), { recursive: true });
+  chmodSync(dir, 0o755); // independe do umask de quem roda a suíte
   cpSync(dirDeploy, join(dir, 'deploy', 'homologacao'), { recursive: true });
   writeFileSync(join(dir, 'package.json'), '{}\n');
   if (migrador) {
@@ -143,7 +157,10 @@ function ambiente(ctx, extra = {}) {
 
 function implantar(ctx, { sha = NOVO, runId = RUN, env = {} } = {}) {
   const script = join(ctx.envio, 'deploy', 'homologacao', 'implantar.sh');
-  return spawnSync('bash', [script, sha, runId], { env: ambiente(ctx, env), encoding: 'utf8', timeout: 60000 });
+  // o chamador (ssh no servidor) pode ter umask 077: o script não pode propagá-la ao release
+  return spawnSync('sh', ['-c', 'umask 077; exec "$@"', 'sh', 'bash', script, sha, runId], {
+    env: ambiente(ctx, env), encoding: 'utf8', timeout: 60000,
+  });
 }
 
 const log = (ctx) => readFileSync(ctx.chamadas, 'utf8').split('\n').filter(Boolean);
@@ -201,6 +218,14 @@ test('CIT-57 CA2: mesmo sha já em current só reinicia e verifica', () => {
   assert.ok(linhas.some((l) => l.startsWith('systemctl is-active')));
   assert.ok(existsSync(join(ctx.dirReleases, NOVO, 'node_modules', 'marcador')));
   assert.ok(!existsSync(ctx.envio));
+});
+
+test('CIT-57 CA2: mesmo sha já em current grava o marcador .implantado-em', () => {
+  const ctx = montar({ atual: NOVO });
+  assert.ok(!existsSync(join(ctx.dirReleases, NOVO, '.implantado-em')));
+  const r = implantar(ctx);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(readFileSync(join(ctx.dirReleases, NOVO, '.implantado-em'), 'utf8'), /^\d+\n$/);
 });
 
 test('CIT-57 CA2: sha antigo já existente fora de current roda npm ci e migração no release existente, sem mv', () => {
@@ -389,4 +414,86 @@ test('CIT-57 D3: poda mantém os 5 mais recentes pelo marcador, o anterior e o r
   assert.equal(r.status, 0, r.stderr);
   const esperados = [NOVO, sha('7'), sha('6'), sha('5'), sha('4'), sha('1'), sha('c')].sort();
   assert.deepEqual(readdirSync(ctx.dirReleases).sort(), esperados);
+});
+
+test('CIT-57 CA4: npm roda com umask 0022 mesmo com o chamador em 077, e release, marcador, implantacoes e log ficam com as permissões certas', () => {
+  const ctx = montar({ atual: ANTERIOR });
+  const r = implantar(ctx);
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(log(ctx).includes('umask 0022'), `umask do npm:\n${log(ctx).join('\n')}`);
+  const modo = (caminho) => statSync(caminho).mode & 0o777;
+  assert.equal(modo(join(ctx.dirReleases, NOVO)), 0o755);
+  assert.equal(modo(join(ctx.dirReleases, NOVO, '.implantado-em')), 0o644);
+  assert.equal(modo(join(ctx.raiz, 'implantacoes')), 0o700);
+  assert.equal(modo(join(ctx.raiz, 'implantacoes', `${NOVO}-${RUN}.log`)), 0o600);
+});
+
+test('CIT-57 CA5: NRestarts do worker crescendo durante a verificação sai com 8', () => {
+  const ctx = montar({ atual: ANTERIOR });
+  const r = implantar(ctx, { env: { STUB_NRESTARTS_1: '2', STUB_NRESTARTS_2: '3' } });
+  assert.equal(r.status, 8);
+  assert.match(r.stderr, /Rollback/);
+});
+
+test('CIT-57 CA5: NRestarts estável com worker active passa', () => {
+  const ctx = montar({ atual: ANTERIOR });
+  const r = implantar(ctx, { env: { STUB_NRESTARTS_1: '2', STUB_NRESTARTS_2: '2' } });
+  assert.equal(r.status, 0, r.stderr);
+  const linhas = log(ctx);
+  assert.equal(linhas.filter((l) => l.startsWith('systemctl show -p NRestarts --value citmail-homolog-worker.service')).length, 2);
+});
+
+test('CIT-57 CA5: NRestarts ilegível sai com 8', () => {
+  const ctx = montar({ atual: ANTERIOR });
+  const r = implantar(ctx, { env: { STUB_NRESTARTS_1: 'indisponivel' } });
+  assert.equal(r.status, 8);
+});
+
+test('CIT-57 CA2: troca de current é atômica, com link temporário e mv -T', () => {
+  const ctx = montar({ atual: ANTERIOR });
+  const r = implantar(ctx);
+  assert.equal(r.status, 0, r.stderr);
+  const linhas = log(ctx);
+  const temporario = join(ctx.raiz, `.current-${RUN}`);
+  const iLn = linhas.indexOf(`ln -sfn releases/${NOVO} ${temporario}`);
+  const iMv = linhas.indexOf(`mv -T ${temporario} ${join(ctx.raiz, 'current')}`);
+  assert.ok(iLn !== -1, `faltou o link temporário:\n${linhas.join('\n')}`);
+  assert.ok(iMv > iLn, 'faltou o mv -T do link temporário sobre current');
+  assert.ok(!linhas.some((l) => l.startsWith('ln ') && l.endsWith(` ${join(ctx.raiz, 'current')}`)), 'ln direto em current');
+  assert.ok(!existsSync(temporario));
+});
+
+test('CIT-57 CA2: envios órfãos de outras execuções são removidos no caso atual', () => {
+  const ctx = montar({ atual: NOVO });
+  const orfao = join(ctx.dirReleases, `.envio-${'d'.repeat(40)}-99`);
+  mkdirSync(orfao);
+  const r = implantar(ctx);
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(!existsSync(orfao));
+  assert.ok(!existsSync(ctx.envio));
+});
+
+test('CIT-57 CA2: envios órfãos são removidos também no primeiro deploy', () => {
+  const ctx = montar();
+  const orfao = join(ctx.dirReleases, `.envio-${'d'.repeat(40)}-99`);
+  mkdirSync(orfao);
+  const r = implantar(ctx);
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(!existsSync(orfao));
+});
+
+test('CIT-57 CA2: envio desta execução é mantido quando a implantação falha', () => {
+  const ctx = montar({ atual: ANTERIOR, existentes: [NOVO] });
+  const r = implantar(ctx, { env: { STUB_MIGRAR_SAIDA: '1' } });
+  assert.equal(r.status, 5);
+  assert.ok(existsSync(ctx.envio));
+});
+
+test('CIT-57 CA2: migrar.sh com uso inválido sai com 2 sem chamar a migração', () => {
+  const ctx = montar({ comEnvio: false, existentes: [NOVO] });
+  for (const args of [[], ['abc'], [NOVO, 'extra'], ['A'.repeat(40)]]) {
+    const r = spawnSync('bash', [join(dirDeploy, 'migrar.sh'), ...args], { env: ambiente(ctx), encoding: 'utf8', timeout: 60000 });
+    assert.equal(r.status, 2, `args ${JSON.stringify(args)}: ${r.stderr}`);
+  }
+  assert.ok(!existsSync(ctx.destinoMigracao));
 });

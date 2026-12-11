@@ -58,15 +58,44 @@ const runsSite = blocosRun(jobSite);
 const textoRunsApi = runsApi.join('\n');
 const textoRunsSite = runsSite.join('\n');
 
-test('CIT-57 CA1: publicar-api depende de testes, só na develop com a variable ligada, no environment homologacao, timeout 10', () => {
+test('CIT-57 CA1: publicar-api depende de testes, só na develop, no environment homologacao, timeout 10', () => {
   const linhaIf = jobApi.find((linha) => /^ {4}if:/.test(linha));
   assert.ok(linhaIf, 'era esperada a linha if: do job');
   assert.ok(linhaIf.includes("github.ref == 'refs/heads/develop'"));
-  assert.ok(linhaIf.includes("vars.API_HOMOLOG_HABILITADA == 'true'"));
+  // a variable é do environment: o if: do job não a enxerga, então fica no if: de cada step
+  assert.ok(!linhaIf.includes('vars.'), 'o if: do job não pode depender de vars (avaliado antes do environment)');
   const texto = jobApi.join('\n');
   assert.ok(texto.includes('needs: testes'));
   assert.match(texto, /^ {6}name: homologacao\s*$/m);
   assert.ok(texto.includes('timeout-minutes: 10'));
+});
+
+// steps do job: cada um começa numa linha com `      - `
+function stepsDoJob() {
+  const inicioSteps = jobApi.findIndex((linha) => linha === '    steps:');
+  assert.ok(inicioSteps !== -1);
+  const steps = [];
+  for (const linha of jobApi.slice(inicioSteps + 1)) {
+    if (/^ {6}- /.test(linha)) steps.push([linha]);
+    else if (steps.length) steps[steps.length - 1].push(linha);
+  }
+  return steps;
+}
+
+test('CIT-57 CA1: com a variable desligada só o 1º step roda e avisa no resumo', () => {
+  const [primeiro] = stepsDoJob();
+  const texto = primeiro.join('\n');
+  assert.match(texto, /name: Publicação da API desligada/);
+  assert.match(texto, /^\s+if: vars\.API_HOMOLOG_HABILITADA != 'true'\s*$/m);
+  assert.ok(texto.includes('GITHUB_STEP_SUMMARY'));
+});
+
+test('CIT-57 CA1: todos os demais steps só rodam com a variable ligada', () => {
+  const [, ...demais] = stepsDoJob();
+  assert.ok(demais.length >= 3, 'esperados checkout, sshpass e envio/implantação');
+  for (const step of demais) {
+    assert.match(step.join('\n'), /^\s+if: vars\.API_HOMOLOG_HABILITADA == 'true'\s*$/m, `step sem o gate: ${step[0].trim()}`);
+  }
 });
 
 test('CIT-57 CA1: smoke público por HTTPS conferindo status e banco', () => {
