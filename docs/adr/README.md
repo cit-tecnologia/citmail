@@ -66,6 +66,7 @@ Data: 2026-09-25
 | 0014 | [0014-criacao-do-pedido-no-asaas.md](0014-criacao-do-pedido-no-asaas.md) | Criação do pedido no Asaas | proposto | 2026-11-23 |
 | 0015 | [0015-webhook-do-asaas.md](0015-webhook-do-asaas.md) | Webhook do Asaas | proposto | 2026-11-23 |
 | 0016 | [0016-status-do-pedido-por-token.md](0016-status-do-pedido-por-token.md) | Status do pedido por token | proposto | 2026-11-24 |
+| 0017 | [0017-log-de-chamadas-da-skymail.md](0017-log-de-chamadas-da-skymail.md) | Log de chamadas da Skymail e repetição segura no adaptador | proposto | 2026-12-10 |
 
 Hoje nenhum ADR está `aceito`: todos têm alguma parte proposta. Passam a `aceito` quando o responsável confirmar o que falta.
 
@@ -121,6 +122,7 @@ Pendências que não foram fechadas dentro do timebox do spike (3 dias úteis, a
 | Confirmar no sandbox do Asaas o formato do `id` do evento do webhook, o `value` do 1º pagamento e os status da matriz do [ADR 0015](0015-webhook-do-asaas.md) (CIT-64, CA16). | responsável | na #57 |
 | Registros SPF, DKIM e DMARC do domínio remetente do e-mail transacional (DMARC em `p=none` no início, [ADR 0010](0010-email-transacional.md)); sem eles, nenhum envio real sai pelo SMTP da Skymail (CIT-65, CA5). | responsável | na #57 |
 | Limpeza de `email_envio` após 90 dias, com papel próprio (o da aplicação não tem `DELETE`); índice por `criado_em` já criado ([ADR 0010](0010-email-transacional.md), CIT-65). História própria, no épico #45. | responsável | história a abrir |
+| Retenção e expurgo de `skymail_chamada` (só de inclusão, sem exceção; [ADR 0017](0017-log-de-chamadas-da-skymail.md), CIT-67). Papel e regra próprios, decididos quando houver a história. | responsável | história a abrir |
 | Retenções propostas: evento bruto do Asaas (90 dias, ADR 0005), auditoria (IP em claro por 6 meses, registro por 5 anos, ADR 0013) e sessão (até 8 h, ADR 0008). | responsável | 2026-10-01 |
 
 ## Ajustes de critérios em outras histórias

@@ -1,0 +1,15 @@
+# Falsos positivos do gitleaks (formato commit:arquivo:regra:linha), conferidos um a um.
+# Achado real não entra aqui: vira issue com rotação da credencial (CLAUDE.md).
+# CIT-67: valores fictícios nos testes, o campo password da API da Skymail montado por função e os
+# exemplos do api/.env.example (conferidos pelo responsável em 2026-12-11).
+e6fc50c93e749b8c51d0905b5a9b7e383a119c37:api/test/config.test.js:citmail-skymail-admin-password:1165
+e6fc50c93e749b8c51d0905b5a9b7e383a119c37:api/test/config.test.js:citmail-skymail-private-key-poc:1166
+e6fc50c93e749b8c51d0905b5a9b7e383a119c37:api/test/config.test.js:citmail-credenciais-skymail:1165
+e6fc50c93e749b8c51d0905b5a9b7e383a119c37:api/test/config.test.js:citmail-credenciais-skymail:1166
+e6fc50c93e749b8c51d0905b5a9b7e383a119c37:api/test/skymail-fixtures.js:citmail-skymail-private-key-poc:34
+e6fc50c93e749b8c51d0905b5a9b7e383a119c37:api/test/skymail-fixtures.js:citmail-credenciais-skymail:34
+7f31c131e5e1f115e494beb7ebc9110b4d4d3844:api/src/skymail/operacoes.js:citmail-password:190
+7f31c131e5e1f115e494beb7ebc9110b4d4d3844:api/src/skymail/operacoes.js:citmail-password:209
+d34ff20c388c61eb0252c26cfeb1856054565537:api/.env.example:citmail-skymail-private-key-poc:43
+d34ff20c388c61eb0252c26cfeb1856054565537:api/.env.example:citmail-credenciais-skymail:42
+d34ff20c388c61eb0252c26cfeb1856054565537:api/.env.example:citmail-skymail-admin-password:42

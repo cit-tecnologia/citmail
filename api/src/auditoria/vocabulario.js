@@ -30,6 +30,9 @@ export const CHAVES_PROIBIDAS = Object.freeze([
   'to', 'from', 'replyto', 'destinatario', 'variaveis', 'html', 'text', 'subject', 'assunto', 'pass', 'smtpsenha',
   // Cancelamento pelo painel (CIT-88): texto livre do titular.
   'comentario',
+  // Skymail (CIT-67).
+  'jti', 'privatekey', 'chaveprivada', 'citmail_private_key', 'citmail_admin_password', 'skymailsenha',
+  'skymailchaveprivada', 'skymaillogsegredo', 'mail',
   'ip', 'ip_origem', 'iporigem', 'ipcliente', 'ip_cliente', 'remoteaddress', 'remote_addr', 'x-forwarded-for',
   'xforwardedfor', 'forwarded', 'x-real-ip', 'ipaceite', 'ip_aceite'
 ])

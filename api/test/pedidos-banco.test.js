@@ -390,7 +390,7 @@ test('CIT-87 CA3: o papel <banco>_aplicacao atualiza nome e telefone do cliente,
   try {
     await aplicarMigracoes(url);
     // A solicitação de cancelamento (CIT-88), a quantidade da assinatura (CIT-83) e a data pendente (CIT-289), vazias, vêm depois e descem antes.
-    await aplicarMigracoes(url, 'down', 6);
+    await aplicarMigracoes(url, 'down', 7);
     const cliente = new Client({ connectionString: url });
     await cliente.connect();
     try {
@@ -454,7 +454,7 @@ test('CA7: o down com registros é recusado com P0001 e as tabelas continuam', a
       // CIT-64, o token, CIT-69, o e-mail, CIT-65, a tarefa de domínio, CIT-77, a solicitação de senha, CIT-71,
       // os dados cadastrais, CIT-87, a solicitação de cancelamento, CIT-88, a quantidade da assinatura, CIT-83, e a
       // data pendente, CIT-289, que desfazem sem erro com `pedido` vazio): o down de 11 passos chega a ela.
-      await assert.rejects(aplicarMigracoes(url, 'down', 13), /pedidos com registros: down recusado/);
+      await assert.rejects(aplicarMigracoes(url, 'down', 14), /pedidos com registros: down recusado/);
       const { rows } = await pool.query("SELECT to_regclass('cliente') AS cliente, to_regclass('assinatura') AS assinatura");
       assert.notEqual(rows[0].cliente, null);
       assert.notEqual(rows[0].assinatura, null);
@@ -470,7 +470,7 @@ test('CA7: o down com as tabelas vazias remove as 4 tabelas e o up seguinte as r
   const { nomeBanco, url } = await criarBancoTemporario();
   try {
     await aplicarMigracoes(url);
-    await aplicarMigracoes(url, 'down', 13);
+    await aplicarMigracoes(url, 'down', 14);
     const pool = new Pool({ connectionString: url, max: 2 });
     try {
       const sem = await pool.query(
@@ -621,7 +621,7 @@ test('CA6: o down do aceite com um pedido é recusado (P0001) e as colunas conti
       [clienteId, randomUUID()]
     );
 
-    await assert.rejects(aplicarMigracoes(url, 'down', 12), (erro) => {
+    await assert.rejects(aplicarMigracoes(url, 'down', 13), (erro) => {
       assert.match(erro.message, /pedidos com aceite: down recusado/);
       assert.equal(erro.code, 'P0001');
       return true;
@@ -640,7 +640,7 @@ test('CA6: o aceite sobe e desce em banco vazio, e o up seguinte o recria', asyn
         WHERE table_name = 'pedido' AND column_name IN ('aceite_em', 'versao_termos', 'versao_privacidade', 'ip_aceite')`
     )).rows[0].n;
     assert.equal(await contarColunas(), 4);
-    await aplicarMigracoes(url, 'down', 12);
+    await aplicarMigracoes(url, 'down', 13);
     assert.equal(await contarColunas(), 0);
     await aplicarMigracoes(url, 'up', 1);
     assert.equal(await contarColunas(), 4);
