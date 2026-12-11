@@ -104,21 +104,31 @@ jobs:
   publicar-api:
     needs: testes
     # sem concurrency próprio: o do workflow já serializa (um de job com o mesmo grupo travaria)
-    if: github.ref == 'refs/heads/develop' && vars.API_HOMOLOG_HABILITADA == 'true'
+    # a variable API_HOMOLOG_HABILITADA é do environment: o if: do job não a enxerga (é avaliado antes
+    # de o job entrar no environment), então ela fica no if: de cada step; desligada, o job fica verde
+    if: github.ref == 'refs/heads/develop'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment:
       name: homologacao
       url: https://apihomol.citmail.com.br/api/health
     steps:
+      - name: Publicação da API desligada
+        if: vars.API_HOMOLOG_HABILITADA != 'true'
+        run: |
+          echo "Publicação da API desligada: a variable API_HOMOLOG_HABILITADA do environment homologacao não é true (roteiro em docs/homologacao-api.md)." >> "$GITHUB_STEP_SUMMARY"
+
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        if: vars.API_HOMOLOG_HABILITADA == 'true'
         with:
           persist-credentials: false
 
       - name: Instala sshpass
+        if: vars.API_HOMOLOG_HABILITADA == 'true'
         run: sudo apt-get update -qq && sudo apt-get install -y -qq sshpass
 
       - name: Envia e implanta a API na VPS
+        if: vars.API_HOMOLOG_HABILITADA == 'true'
         # secrets só via env; a saída remota mostra só etapa e código (o log completo fica na VPS, em implantacoes/)
         env:
           SSH_HOST: ${{ secrets.SSH_HOST }}
@@ -168,6 +178,7 @@ jobs:
             bash "$envio/deploy/homologacao/implantar.sh" "$GITHUB_SHA" "$GITHUB_RUN_ID"
 
       - name: Smoke público da API
+        if: vars.API_HOMOLOG_HABILITADA == 'true'
         run: |
           corpo=$(curl -fsS --retry 30 --retry-delay 2 --retry-all-errors https://apihomol.citmail.com.br/api/health)
           echo "$corpo"

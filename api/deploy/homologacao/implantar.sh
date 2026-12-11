@@ -5,7 +5,8 @@
 # A saída de cada etapa vai só para /srv/citmail-homolog/implantacoes/<sha>-<run_id>.log (600);
 # no stdout/stderr (público no Actions) saem só as linhas "etapa: ..." e "resultado: ...".
 # Códigos: 0 ok; 2 argumento inválido ou envio inexistente; 3 wrapper instalado difere do release;
-# 4 npm ci falhou; 5 migração falhou; 6 restart falhou; 7 health falhou; 8 worker não ficou active.
+# 4 npm ci falhou; 5 migração falhou; 6 restart falhou; 7 health falhou; 8 worker não ficou active
+# (ou reiniciou durante a verificação: NRestarts aumentou).
 # Overrides por env só para os testes (o script roda como deploy, sem ganho de privilégio):
 # CITMAIL_HOMOLOG_RAIZ, CITMAIL_HOMOLOG_MIGRAR, CITMAIL_HOMOLOG_SAUDE_TENTATIVAS,
 # CITMAIL_HOMOLOG_SAUDE_INTERVALO e CITMAIL_HOMOLOG_WORKER_INTERVALO.
@@ -43,9 +44,9 @@ ao_sair() {
 }
 
 # Mantém os RELEASES_MANTIDOS mais recentes pelo marcador .implantado-em, o alvo de current e o
-# anterior; release sem marcador nunca é podado. Remove envios que não sejam o desta execução.
+# anterior; release sem marcador nunca é podado.
 podar() {
-  local sha="$1" anterior="$2" envio_atual="$3" dir nome marcador
+  local sha="$1" anterior="$2" dir nome marcador
   local -a ordenados=()
   while IFS= read -r nome; do
     ordenados+=("$nome")
@@ -68,6 +69,11 @@ podar() {
     echo "removendo release $nome"
     rm -rf -- "${RAIZ:?}/releases/$nome"
   done
+}
+
+# Remove os envios órfãos de execuções anteriores; nunca o desta execução.
+podar_envios() {
+  local envio_atual="$1" dir
   for dir in "$RAIZ"/releases/.envio-*; do
     [ -e "$dir" ] || continue
     [ "$dir" = "$envio_atual" ] && continue
@@ -96,18 +102,24 @@ principal() {
     falhar 2 'envio inexistente'
   fi
 
-  umask 077
-  mkdir -p "$RAIZ/implantacoes"
-  chmod 700 "$RAIZ/implantacoes"
+  # 077 só para o log privado; o release (npm ci, marcador) precisa ser legível por citmail-homolog
   log="$RAIZ/implantacoes/$sha-$run_id.log"
-  : >> "$log"
-  chmod 600 "$log"
+  (
+    umask 077
+    mkdir -p "$RAIZ/implantacoes"
+    chmod 700 "$RAIZ/implantacoes"
+    : >> "$log"
+    chmod 600 "$log"
+  )
+  umask 022
 
   # caso: novo (release inexistente), existente (sha antigo fora de current) ou atual (já é current)
   local anterior='' caso descartar_envio=0
   if [ -L "$RAIZ/current" ]; then
     anterior=$(basename "$(readlink -f "$RAIZ/current")")
   fi
+  # para o Rollback do runbook: o release que estava em current antes desta execução
+  printf 'anterior: %s\n' "${anterior:-nenhum}" >> "$log"
   if [ -e "$release" ] || [ -L "$release" ]; then
     if [ ! -d "$release" ] || [ -L "$release" ]; then
       falhar 2 'release existente inválido'
@@ -130,7 +142,7 @@ principal() {
 
   if [ "$caso" != 'atual' ]; then
     etapa 'npm ci'
-    if ! (cd "$release" && npm ci --omit=dev --ignore-scripts) >> "$log" 2>&1; then
+    if ! (cd "$release" && umask 022 && npm ci --omit=dev --ignore-scripts) >> "$log" 2>&1; then
       falhar 4 'npm ci falhou'
     fi
 
@@ -180,7 +192,10 @@ principal() {
   fi
 
   etapa 'worker'
-  local verificacao saida
+  local verificacao saida restarts_antes restarts_depois
+  # sem sudo: show só lê; NRestarts crescente denuncia crash-loop que caiu na janela active
+  restarts_antes=$(systemctl show -p NRestarts --value citmail-homolog-worker.service 2>> "$log") || restarts_antes=''
+  printf 'NRestarts antes: %s\n' "$restarts_antes" >> "$log"
   for verificacao in 1 2; do
     sleep "$WORKER_INTERVALO"
     # sem sudo: is-active só lê o estado; exige código 0 e a linha "active"
@@ -193,15 +208,28 @@ principal() {
       falhar 8 "worker não está active (verificação $verificacao): ver Rollback no runbook"
     fi
   done
+  restarts_depois=$(systemctl show -p NRestarts --value citmail-homolog-worker.service 2>> "$log") || restarts_depois=''
+  printf 'NRestarts depois: %s\n' "$restarts_depois" >> "$log"
+  if ! [[ "$restarts_antes" =~ ^[0-9]+$ && "$restarts_depois" =~ ^[0-9]+$ ]]; then
+    falhar 8 'NRestarts do worker ilegível: ver Rollback no runbook'
+  fi
+  if [ "$restarts_depois" -gt "$restarts_antes" ]; then
+    falhar 8 "worker reiniciou durante a verificação (NRestarts $restarts_antes -> $restarts_depois): ver Rollback no runbook"
+  fi
 
   etapa 'marcador'
   date +%s > "$release/.implantado-em"
 
   if [ "$caso" != 'atual' ] && [ -n "$anterior" ]; then
     etapa 'poda'
-    if ! podar "$sha" "$anterior" "$envio" >> "$log" 2>&1; then
+    if ! podar "$sha" "$anterior" >> "$log" 2>&1; then
       etapa 'poda incompleta (ver o log)'
     fi
+  fi
+
+  etapa 'limpeza de envios órfãos'
+  if ! podar_envios "$envio" >> "$log" 2>&1; then
+    etapa 'limpeza de envios incompleta (ver o log)'
   fi
 
   if [ "$descartar_envio" = 1 ]; then
