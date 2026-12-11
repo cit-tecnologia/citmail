@@ -129,8 +129,8 @@ Ajustes que os ADRs pedem em critérios de aceite de outras histórias, para o P
 
 | História | Critério | Ajuste | Origem |
 |---|---|---|---|
-| E2-H5 | 1 | Trocar `https://novo.citmail.com.br/api/health` pela URL do subdomínio da API de homologação (a definir). | ADR 0007 |
-| E2-H5 | 3 | A API não fica no host do rsync do site: o critério passa a conferir que o rsync do site e o deploy da API não se afetam. | ADR 0007 |
+| E2-H5 | 1 | Trocar `https://novo.citmail.com.br/api/health` pela URL do subdomínio da API de homologação: `https://apihomol.citmail.com.br/api/health`. **Aplicado** (CIT-57). | ADR 0007 |
+| E2-H5 | 3 | A API não fica no host do rsync do site: o critério passa a conferir que o rsync do site e o deploy da API não se afetam. **Aplicado** (CIT-57: site em `/var/www/novo.citmail.com.br/`, API em `/srv/citmail-homolog/`). | ADR 0007 |
 | E3-H2 | 1 | `POST /api/pedidos` recebe `total_exibido_centavos` e a versão da tabela; total divergente responde 409 `total_divergente` com o total correto. **Aplicado** (CIT-61). | ADR 0012 |
 | E3-H2 | 4 e 6 | Rever depois da decisão sobre `falhou_na_criacao` (nova tentativa com a mesma chave, assinatura órfã). **Aplicado** (CIT-61, ADR 0014). | Anexo de modelo de dados |
 | E3-H3 | novo | Com 409 `total_divergente`, o checkout mostra o novo total e pede nova confirmação. | ADR 0012 |

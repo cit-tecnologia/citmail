@@ -14,6 +14,7 @@ api/
   eslint.config.js    configuração do lint (ESLint, regras recomendadas)
   migrations/         migrações SQL do node-pg-migrate (uma por arquivo, com Up/Down)
   deploy/journald-namespace.conf  retenção dos logs (journald, até 30 dias; instalado na VPS pela #57/#93)
+  deploy/homologacao/ unidades systemd, Caddyfile, modelos de env e sudoers e os scripts implantar.sh e migrar.sh da homologação (CIT-57; ver "Homologação")
   src/
     config.js         lê e valida as variáveis de ambiente por processo (carregarConfig da API, carregarConfigWorker, carregarConfigFila da CLI)
     banco.js           pool do PostgreSQL (pg) e checagem de saúde (verificarBanco)
@@ -108,7 +109,7 @@ Resposta esperada: status `200`, cabeçalho `x-request-id` e corpo `{"status":"o
 | `npm run nova-migracao` | Cria um novo arquivo de migração SQL em `migrations/`. |
 | `npm run banco:teste` | Sobe o PostgreSQL de teste (perfil `teste` do `compose.yaml`, dados em `tmpfs`, sem senha, só loopback). |
 | `npm run servicos:teste` | Sobe o PostgreSQL e o Redis de teste (`banco-teste` e `redis-teste`, perfil `teste`, dados em `tmpfs`, só loopback). |
-| `npm run worker` | Sobe o worker da fila (processo separado da API; comando da futura unidade `systemd`, #57). Lê `api/.env` se existir. No SIGTERM/SIGINT espera o job ativo e os alertas em curso e ignora um segundo sinal; a unidade da #57 precisa de `TimeoutStopSec` maior que esse encerramento (ADR 0006). Em produção, o job `exemplo` não é registrado (vai a "falhou" como job desconhecido). |
+| `npm run worker` | Sobe o worker da fila (processo separado da API; na homologação roda pela unidade `citmail-homolog-worker.service`, com `node src/worker.js`, CIT-57). Lê `api/.env` se existir. No SIGTERM/SIGINT espera o job ativo e os alertas em curso e ignora um segundo sinal; a unidade tem `TimeoutStopSec=120`, maior que esse encerramento (ADR 0006). Em produção, o job `exemplo` não é registrado (vai a "falhou" como job desconhecido). |
 | `npm run reprocessar -- <jobId>` | Devolve um job em "falhou" para a fila, com o mesmo id e as tentativas zeradas. Sai 0 se reenfileirou, 1 se o `jobId` é inválido (fora de `^[\w-]{1,64}$`; nada é alterado), se o job não existe ou se o Redis não respondeu em 10 s, e 2 se o job não está em "falhou". Não imprime os dados do job. Depois de um `TimeoutError` o reenfileiramento pode ter sido aplicado mesmo assim: confira o estado do job antes de repetir. |
 | `npm run dominio -- <subcomando>` | Tarefas manuais de registro e renovação de domínio novo (CIT-77): `listar`, `mostrar`, `registrado`, `renovado` (ver "Tarefas de domínio"). Lê `api/.env` se existir; só `DATABASE_URL`, `NODE_ENV` e `LOG_LEVEL`. Sai 0 ok, 1 uso, entrada inválida, tarefa inexistente ou falha (nada gravado) e 2 estado que não permite (tarefa concluída, pedido cancelado, tipo de tarefa diferente). |
 | `npm run lint` | Roda o ESLint (regras recomendadas, `eslint.config.js`) sem tolerar aviso (`--max-warnings=0`). |
@@ -495,6 +496,17 @@ Registro e renovação manuais de domínio novo no Registro.br (E4-H4; CIT-77; c
 - **Conexão e papel:** mesmo `DATABASE_URL` da aplicação (depois da #57, usuário membro de `<banco>_aplicacao`); os grants da migração cobrem a CLI. O stderr recebe só mensagens fixas e o `code` do erro (nunca a mensagem do `pg`).
 - **Situação da fatura anual** (renovação): `paga` se o bruto do webhook tem pagamento recebido da assinatura `dominios` do pedido vencendo entre a referência − 60 e + 30 dias; senão `pendente`. Limites: em D-30 a fatura anual quase sempre ainda não venceu, então `pendente` é o caso comum e não significa inadimplência; estorno posterior não é descontado; a retenção de 90 dias do bruto pode apagar a linha. Conferir no Asaas; a fonte certa será `cobranca_paga` (E4-H5).
 
+## Homologação
+
+A API de homologação roda na VPS em `https://apihomol.citmail.com.br` (CIT-57; ADRs 0006 e 0007), com roteiro de preparação e runbook em [`docs/homologacao-api.md`](../docs/homologacao-api.md).
+
+- **Implantação:** a cada push na `develop` com os testes verdes, o job `publicar-api` de `.github/workflows/publicar-homologacao.yml` envia `src/`, `migrations/`, `deploy/`, `package.json` e `package-lock.json` (nunca `node_modules/`, `test/`, `poc/` nem arquivos ocultos) para `/srv/citmail-homolog/releases/.envio-<sha>-<run_id>/` e roda `deploy/homologacao/implantar.sh <sha> <run_id>`: `npm ci --omit=dev --ignore-scripts`, migração pelo wrapper `/usr/local/lib/citmail-homolog/migrar` (como `citmail-homolog`, com o login dono do schema), troca atômica de `current`, restart das unidades `citmail-homolog-api.service` e `citmail-homolog-worker.service`, health local e worker `active`. Depois, o job confere `https://apihomol.citmail.com.br/api/health` por HTTPS. Só roda com a variable `API_HOMOLOG_HABILITADA=true` no environment `homologacao`.
+- **Códigos de saída do `implantar.sh`:** `0` ok; `2` argumento inválido ou envio inexistente; `3` wrapper instalado difere do release; `4` `npm ci`; `5` migração (sem trocar `current` nem reiniciar); `6` restart; `7` health; `8` worker. De 6 a 8, rollback manual (runbook).
+- **Saída pública:** o Actions mostra só `etapa:` e `resultado:`; o detalhe fica na VPS, em `/srv/citmail-homolog/implantacoes/<sha>-<run_id>.log` (`600`).
+- **Ambiente:** `/etc/citmail-homolog/app.env` (API e worker, mesmo arquivo para as flags coincidirem; modelo `deploy/homologacao/app.env.modelo`, com as integrações desligadas e Telegram próprio da homologação) e `/etc/citmail-homolog/migracao.env` (só o login de migração; a unidade o torna inacessível à API e ao worker). A app conecta com um login membro de `<banco>_aplicacao`, não com o dono do schema.
+- **Migração e rollback:** a migração roda antes da troca de `current` e não volta no rollback; toda migração segue expandir e contrair (o código anterior funciona com o schema novo). `npm run migrar:reverter` só manual.
+- **Fronteira de privilégio:** o usuário de deploy grava o código que roda como `citmail-homolog`; logo, o deploy equivale a ler os segredos de homologação (ADR 0006, revisão de 2026-12-11).
+
 ## Como rodar os testes
 
 Suíte `node:test` (nativa do Node.js) em `api/test/`, uma spec por critério de aceite. Nunca usa Playwright (isso é do site, na raiz).
@@ -536,7 +548,7 @@ Fora do escopo desta história (CIT-53), documentados aqui como referência:
 - Chamar a auditoria nas ações críticas reais (as histórias de cada ação); papel `<banco>_retencao` e rotina de pseudonimização do IP (ADR 0013, item 9).
 - Webhook do Asaas (ADR 0015): configurar o webhook no sandbox e conferir as premissas (formato do `id`, `value` do 1º pagamento, status da matriz) na #57; limpeza do bruto após 90 dias; `cobranca_paga` para os pagamentos seguintes (E4-H5).
 - Pedidos (ADR 0014): ligar `PEDIDOS_HABILITADO` em produção só depois dos termos finais (fim da minuta; o limite de taxa foi feito na CIT-233); confirmar as premissas do Asaas no sandbox (#57); retomada de `criando` e reconciliação de assinatura órfã por job no worker.
-- Deploy da API na VPS, com `systemd`, Caddy e HTTPS (#57 e #93); a #57 também troca o login da app para membro de `<banco>_aplicacao`.
+- Deploy da API de produção na VPS (#93); a homologação foi feita na CIT-57 (seção "Homologação").
 
 ## ADRs relacionados
 
