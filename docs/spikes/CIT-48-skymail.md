@@ -106,6 +106,25 @@ Nada foi ligado nem consultado na API: tudo abaixo vem da OpenAPI e do catálogo
 | Grupo de E-mail | `POST /group` | `DELETE /group/{g}` | `GET /group/{g}` | Sim (produto no catálogo). |
 | Domínio extra | `POST /domain` | `DELETE /domain/{d}` | `GET /domain/{d}` | Sim: o `POST /domain` acrescentou os contratos Domínio e E-mail Quarentena (verificado em 2026-10-13). |
 
+## Mini-spike de add-ons (CIT-60, 2026-12-11)
+
+Objetivo: verificar na API real o Deck (ativar e desativar) e só consultar o Talk, numa caixa de teste de `citflow.com.br`, sem compra. Ferramenta: `poc existing-domain addons <caixa> --confirm=<hoje>` (lista branca exata: Talk só `GET`; Deck `GET`, `POST` e `DELETE`; leituras de contratos e do período aberto da revenda antes e depois; `PARE` com saída 3 se aparecer contrato novo, se algum contrato mudar de `amount` ou se o total do período aberto subir).
+
+Situação: **não executado**.
+
+- Leitura (`existing-domain status`, 2026-12-11): `citflow.com.br` ativo, dono revenda; SkyMail Premium 50GB com `amount` 1 e `count` 0; a caixa de teste `poc48-1@citflow.com.br` está `purged` no manifesto e ausente na Skymail.
+- A criação de uma caixa nova (`existing-domain create-mailbox`) foi bloqueada pela permissão do ambiente do agente. Por isso nenhuma chamada de app-feature foi feita, nenhuma escrita aconteceu na Skymail e não houve sinal de cobrança.
+
+Conclusão por add-on:
+
+| Add-on | Situação |
+|---|---|
+| Deck | Não verificado: a ferramenta está pronta, falta a caixa de teste. |
+| Talk | Não consultado; mesmo quando rodar, será só consulta: a cobrança segue desconhecida (há o produto pago "Talk Add-on"). |
+| Skybox, CitBackup e Grupo de E-mail | Exigem compra: não verificados, por decisão do responsável. Skybox e CitBackup não casam com o catálogo. |
+
+Para concluir: `existing-domain create-mailbox --confirm=<hoje>` (licença Premium 50GB livre, sem compra), `existing-domain addons poc48-<n>@citflow.com.br --confirm=<hoje>`, `existing-domain delete-mailbox` e `existing-domain cleanup`, e por fim `existing-domain status`.
+
 ## Riscos
 
 - **Troca de NS para a marca branca.** `default-entries` reescreve os NS da zona para `emailemnuvem.com.br`, e a API não volta atrás. Enquanto a delegação no Registro.br apontar para `skymail.net.br`, os nomes divergem (os IPs são os mesmos). Em cliente real, isso muda o que o painel tem de mostrar e o que o suporte responde.
