@@ -231,3 +231,53 @@ test('CA12: api/src não importa de api/poc', TAG, () => {
     assert.doesNotMatch(texto, /poc\/skymail|from\s+['"][./]*poc\/|import\(\s*['"][./]*poc\//, `${nome} importa a PoC`);
   }
 });
+
+// CIT-68 (P2): consulta de licença -------------------------------------------------------------
+
+const LICENCA = { clientId: 9001, productId: 103 };
+
+test('CIT-68 P2: consultarLicenca devolve contratadas e emUso lidos de amount e count do produto', { tag: '@CIT-68' }, async () => {
+  stub.semearLicenca({ productId: 103, amount: 3, count: 2 });
+  const { adaptador } = criarAdaptadorDeTeste(stub);
+
+  const licenca = await adaptador.consultarLicenca(LICENCA, contexto());
+
+  assert.deepEqual(licenca, { contratadas: 3, emUso: 2 });
+  assert.equal(stub.chamadasDe('GET /client/{id}/product/{p}').length, 1);
+  assert.equal(stub.chamadasDe('GET /client/{id}/product/{p}')[0].caminho, '/client/9001/product/103');
+});
+
+for (const [rotulo, corpo] of [
+  ['amount não inteiro', { amount: 'três', count: 2 }],
+  ['count negativo', { amount: 3, count: -1 }],
+  ['count ausente', { amount: 3 }],
+  ['amount fracionário', { amount: 2.5, count: 1 }],
+]) {
+  test(`CIT-68 P2: consultarLicenca com ${rotulo} rejeita resposta_invalida`, { tag: '@CIT-68' }, async () => {
+    stub.definir('GET /client/{id}/product/{p}', { status: 200, corpo: { data: corpo } });
+    const { adaptador } = criarAdaptadorDeTeste(stub);
+
+    const erro = await erroDe(adaptador.consultarLicenca(LICENCA, contexto()));
+
+    assert.ok(erro instanceof ErroSkymail);
+    assert.equal(erro.tipo, 'resposta_invalida');
+  });
+}
+
+test('CIT-68 P2: consultarLicenca de produto inexistente (404) rejeita nao_encontrado', { tag: '@CIT-68' }, async () => {
+  const { adaptador } = criarAdaptadorDeTeste(stub);
+
+  const erro = await erroDe(adaptador.consultarLicenca(LICENCA, contexto()));
+
+  assert.ok(erro instanceof ErroSkymail);
+  assert.equal(erro.tipo, 'nao_encontrado');
+});
+
+test('CIT-68 P2: consultarLicenca com productId inválido rejeita invalido sem enviar requisição', { tag: '@CIT-68' }, async () => {
+  const { adaptador } = criarAdaptadorDeTeste(stub);
+
+  const erro = await erroDe(adaptador.consultarLicenca({ clientId: 9001, productId: '../x' }, contexto()));
+
+  assert.equal(erro.tipo, 'invalido');
+  assert.equal(stub.chamadas.length, 0);
+});

@@ -31,7 +31,7 @@ A chave de idempotência é o valor gravado em `evento.chave_idempotencia` (rest
 | `cobranca_vencida` | E3-H4 | E4-H5 | `clienteId`, `assinaturaId`, `cobrancaAsaasId`, `vencimento` | `cobranca_vencida-<cobrancaAsaasId>` |
 | `cobranca_paga` (nome proposto, a confirmar) | E3-H4 | E4-H5 | `clienteId`, `assinaturaId`, `cobrancaAsaasId` | `cobranca_paga-<cobrancaAsaasId>` (pagamentos seguintes ao 1º, de contas ou de domínios) |
 | `definicao_senha_solicitada` | E5-H2 | E7-H3 | `contaId`, `tipo` (`primeiro_acesso` ou `redefinicao`), `solicitacaoId`, `expiraEm` | `definicao_senha_solicitada-<solicitacaoId>` |
-| `conta_ativada` | E4-H2 | E7-H3, E7-H5, E4-H7 | `pedidoId`, `contaId`, `caixaIds`, `dnsPendente` (provisório (#48)) | `conta_ativada-<pedidoId>` |
+| `conta_ativada` | E4-H2 (CIT-68: job `provisionar_pedido`) | E7-H3, E7-H5, E4-H7 (nenhum consumidor ainda) | `pedidoId`, `clienteId`, `dominio`, `caixaTitular`, `plano` (`5gb`, `25gb` ou `50gb`), `licencasANomear` (`{ '5gb', '25gb', '50gb' }`), `dns` (`{ ns: [3 NS], dkim: 'pendente' }`; registros reais na 68b) | `conta_ativada-<pedidoId>` |
 | `dominio_verificado` | E4-H3 | E7-H5 | `pedidoId`, `dominioItemId`, `verificadoEm`; referência do domínio na Skymail: provisório (#48) | `dominio_verificado-<dominioItemId>` (uma vez por domínio do pedido) |
 | `conta_suspensa` | E4-H5 | E7-H6 | `contaId`, `cobrancaAsaasId`, `motivo` (`inadimplencia`); ids das caixas na Skymail: provisório (#48) | `conta_suspensa-<contaId>-<cobrancaAsaasId>` |
 | `conta_reativada` | E4-H5 | E7-H6 | `contaId`, `cobrancaAsaasId`; ids das caixas na Skymail: provisório (#48) | `conta_reativada-<contaId>-<cobrancaAsaasId>` |
@@ -105,4 +105,5 @@ O consumidor `email_compra_confirmada` (E7-H2; CIT-66) consome `pedido_pago`: pe
 | 2026-12-05 | `assinatura_alterada` previsto (sem emissor; a CIT-83 só audita) e regra dos valores aceitos no pagamento depois da alteração da quantidade de contas, também para o `cobranca_paga` futuro. | CIT-83 |
 | 2026-12-08 | `cancelamento_solicitado` com `encerraEm` opcional e `dataPendente` (registro sem data, versão 1; consumidores novos tratam a ausência); evento `cancelamento_data_calculada` e consumidor `email_cancelamento_data` (com `PAINEL_HABILITADO`). | CIT-289 |
 | 2026-12-08 | `assinatura_cancelada` confirmado (versão 1, agregado `assinatura`, com `solicitacaoId` e `tipo` no payload, `houveReembolso` sempre `false`); divergência 1 fechada; agregação para a #42 documentada. | CIT-290 |
+| 2026-12-12 | Emissor de `conta_ativada` (provisionamento do domínio existente e da caixa do titular), payload fechado; consumidores `provisionamento_conta` (`pedido_pago`) e `provisionamento_titular` (`conta_titular_criada`), com `CITMAIL_SERVICO_EMAIL_HABILITADO`. | CIT-68 |
 | a definir | Revisão prevista pela #48 (PoC Skymail): payloads marcados "provisório (#48)" (`conta_ativada`, `dominio_verificado`, `conta_suspensa`, `conta_reativada`). | #48 |

@@ -5,7 +5,7 @@
 // CIT-83) e cancelamento sem data de encerramento (`tipo: 'cancelamento_sem_data'`, CIT-289) e efetivação do
 // cancelamento (`tipo: 'cancelamento_efetivacao'` e `'cancelamento_pendencia_financeira'`, CIT-290) e expiração
 // do pedido não pago (`tipo: 'expiracao_pedido'`, `'expiracao_fatura_paga'` e `'expiracao_pagamento_parcial'`,
-// CIT-291). O texto leva só ids e códigos, nunca dado pessoal (nem o nome do
+// CIT-291) e provisionamento parado (`tipo: 'provisionamento'`, CIT-68). O texto leva só ids e códigos, nunca dado pessoal (nem o nome do
 // domínio: o detalhe é pela CLI `npm run dominio`; nem o motivo ou o comentário do cancelamento).
 // O token vai na URL: nunca entra em log nem no erro lançado (erro novo, sem `cause`,
 // porque a `cause` do `fetch` pode repetir a URL).
@@ -75,6 +75,14 @@ const CODIGOS_FATURA_PAGA = new Set(['fatura_paga', 'em_analise_de_risco', 'stat
 const codigoExpiracaoSeguro = (codigo) => CODIGOS_EXPIRACAO.has(codigo) ? codigo : '-'
 const codigoFaturaPagaSeguro = (codigo) => CODIGOS_FATURA_PAGA.has(codigo) ? codigo : '-'
 
+// Códigos do alerta de provisionamento (CIT-68): os de `falha_motivo` em `falha_no_provisionamento`; outro
+// vira `-`.
+const CODIGOS_PROVISIONAMENTO = new Set([
+  'sem_licenca', 'conflito_dominio', 'conflito_caixa', 'resposta_invalida', 'recusado', 'dados_invalidos',
+  'esgotado', 'config_invalida'
+])
+const codigoProvisionamentoSeguro = (codigo) => CODIGOS_PROVISIONAMENTO.has(codigo) ? codigo : '-'
+
 // Sete formatos: `{ jobId, job, pedidoId }` (job esgotado),
 // `{ tipo: 'webhook', codigo, brutoId, pedidoId }` (webhook do Asaas),
 // `{ tipo: 'email_parado', envioId }` (e-mail pendente há mais de `EMAIL_PARADO_HORAS`),
@@ -83,6 +91,10 @@ const codigoFaturaPagaSeguro = (codigo) => CODIGOS_FATURA_PAGA.has(codigo) ? cod
 // solicitado pelo titular; `encerraEm` `pendente` quando registrado sem data, CIT-289) e `{ tipo: 'assinatura', codigo, alteracaoId, assinaturaId }` (alteração
 // da quantidade de contas pendente ou falha, CIT-83), com os ids validados.
 export function montarTextoAlerta(dados = {}) {
+  // `{ tipo: 'provisionamento', pedidoId, codigo }` (CIT-68): pedido em `falha_no_provisionamento`.
+  if (dados.tipo === 'provisionamento') {
+    return `Provisionamento parado: pedido=${pedidoSeguro(dados.pedidoId)} codigo=${codigoProvisionamentoSeguro(dados.codigo)}`
+  }
   // `{ tipo: 'expiracao_pedido', codigo, pedidoId, falhas, cobrancasRemovidas }` (CIT-291). Em `conflito`, a
   // remoção já tinha começado: o texto avisa que cobranças podem já ter sido removidas.
   if (dados.tipo === 'expiracao_pedido') {
@@ -147,6 +159,9 @@ export function montarTextoAlerta(dados = {}) {
 
 // Campos do log sem Telegram, com os mesmos ids validados do texto.
 function camposDoLog(dados) {
+  if (dados.tipo === 'provisionamento') {
+    return { tipo: 'provisionamento', codigo: codigoProvisionamentoSeguro(dados.codigo), pedido: pedidoSeguro(dados.pedidoId) }
+  }
   if (dados.tipo === 'expiracao_pedido') {
     return {
       tipo: 'expiracao_pedido',

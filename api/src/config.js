@@ -324,11 +324,28 @@ function lerSkymail(env, producao) {
   if (!skymailLogSegredo || skymailLogSegredo.length < 32) {
     throw new Error('CITMAIL_SERVICO_EMAIL_LOG_SEGREDO inválida: use ao menos 32 bytes em base64url')
   }
+  // Provisionamento (CIT-68): `clientId` da revenda e o `accounttype` (id do produto) de cada cota,
+  // inteiros positivos (a mesma faixa aceita por `exigirId` do adaptador).
+  const idObrigatorio = (nome) => {
+    obrigatoria(nome)
+    return lerInteiro(env, nome, undefined, 1, Number.MAX_SAFE_INTEGER)
+  }
   return {
     skymailBaseUrl, skymailUsuario, skymailSenha, skymailChavePrivada: chave, skymailTimeoutMs,
-    skymailIntervaloMs, skymailLogSegredo
+    skymailIntervaloMs, skymailLogSegredo,
+    skymailClientId: idObrigatorio('CITMAIL_SERVICO_EMAIL_CLIENT_ID'),
+    skymailAccounttypes: Object.freeze({
+      '5gb': idObrigatorio('CITMAIL_SERVICO_EMAIL_ACCOUNTTYPE_5GB'),
+      '25gb': idObrigatorio('CITMAIL_SERVICO_EMAIL_ACCOUNTTYPE_25GB'),
+      '50gb': idObrigatorio('CITMAIL_SERVICO_EMAIL_ACCOUNTTYPE_50GB')
+    })
   }
 }
+
+// Atraso mínimo antes de recriar um recurso após erro com efeito incerto num POST (ADR 0017, requisitos
+// da #68): com a Skymail ligada, o backoff da fila não pode ser menor, para a próxima tentativa já cair
+// depois dele.
+export const ATRASO_INCERTO_MS = 30000
 
 /**
  * Segredo do HMAC das chaves do limitador de tentativas (CIT-78, ADR 0008; só a API lê, e
@@ -475,8 +492,11 @@ export function carregarConfigWorker(env = process.env) {
   // Expiração do pedido não pago (CIT-291): desligada por padrão em todos os ambientes; só roda com
   // o adaptador do Asaas (independe de `PAINEL_HABILITADO`).
   const expiracaoHabilitada = lerBooleano(env, 'EXPIRACAO_HABILITADA', false)
-  // Adaptador da Skymail (CIT-67): desligado por padrão em todos os ambientes até a #68.
+  // Adaptador da Skymail (CIT-67) e provisionamento (CIT-68): desligado por padrão em todos os ambientes.
   const skymailHabilitado = lerBooleano(env, 'CITMAIL_SERVICO_EMAIL_HABILITADO', false)
+  if (skymailHabilitado && config.filaBackoffMs < ATRASO_INCERTO_MS) {
+    throw new Error(`FILA_BACKOFF_MS inválida: com CITMAIL_SERVICO_EMAIL_HABILITADO, use ao menos ${ATRASO_INCERTO_MS}`)
+  }
   return {
     ...config, databaseUrl, outboxIntervaloMs, dominioTarefasIntervaloMs, telegramBotToken, telegramChatId,
     webhookAsaasHabilitado, ...asaas,

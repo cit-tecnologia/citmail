@@ -3,12 +3,14 @@
 // (alteração dos dados cadastrais, CIT-87; o padrão) e `cancelamento` (solicitação de
 // cancelamento, CIT-88, e alteração da quantidade de contas da assinatura, CIT-83, que o
 // compartilham: as duas escritas são serializadas por cliente) e `expiracao` (expiração do pedido não
-// pago, CIT-291, com o id do pedido no lugar do cliente), independentes. Chave `<prefixo>:trava:<escopo>:<clienteId>` (fora de
+// pago, CIT-291, com o id do pedido no lugar do cliente), `provisionamento` (provisionamento do pedido na
+// Skymail, CIT-68, com o id do pedido) e `provisionamento_licenca` (consulta e consumo da licença de um
+// produto da Skymail, CIT-68, com o `accounttype`), independentes. Chave `<prefixo>:trava:<escopo>:<clienteId>` (fora de
 // `limite:*`), `SET NX PX` com token aleatório; a liberação só apaga a chave se o valor for o
 // token de quem a adquiriu.
 import { randomBytes } from 'node:crypto'
 
-const ESCOPOS = new Set(['dados', 'cancelamento', 'expiracao'])
+const ESCOPOS = new Set(['dados', 'cancelamento', 'expiracao', 'provisionamento', 'provisionamento_licenca'])
 
 // KEYS[1]: a chave da trava; ARGV[1]: o token. 1 se apagou, 0 se a trava é de outro (ou venceu).
 const SCRIPT_LIBERAR = `
@@ -21,7 +23,7 @@ return 0
 /**
  * `adquirir(clienteId, ttlMs, escopo = 'dados')` → token (texto) ou null se a trava já está
  * ocupada. `liberar(clienteId, token, escopo = 'dados')` → true se apagou a própria trava.
- * Escopo fora de `dados`, `cancelamento` e `expiracao` → TypeError. Erro do Redis propaga.
+ * Escopo fora de `ESCOPOS` → TypeError. Erro do Redis propaga.
  */
 export function criarTrava({ redis, prefixo }) {
   function chave(clienteId, escopo) {

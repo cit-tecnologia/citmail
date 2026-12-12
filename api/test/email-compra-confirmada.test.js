@@ -268,7 +268,7 @@ test('CA4: pedido inexistente não envia e registra o motivo inexistente', () =>
 test('CA4: pedido em falha_no_provisionamento (já pago) recebe o e-mail', async () => {
   const { stub } = await fluxo({}, {
     aposSemear: (id) => banco.admin.query(
-      `UPDATE pedido SET estado = 'falha_no_provisionamento', falha_motivo = 'motivo_ficticio' WHERE id = $1`, [id]
+      `UPDATE pedido SET estado = 'falha_no_provisionamento', falha_motivo = 'esgotado' WHERE id = $1`, [id]
     )
   });
   assert.equal(stub.mensagens.length, 1);
