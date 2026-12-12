@@ -82,7 +82,7 @@ test('CIT-69 CA2: a migração do token cria token_hash nulável, único, com CH
 
   // As 8 últimas: data de cancelamento pendente (CIT-289), quantidade da assinatura (CIT-83), solicitação de cancelamento (CIT-88),
   // dados cadastrais (CIT-87), solicitação de senha (CIT-71), tarefa de domínio, envio de e-mail e o token.
-  await aplicarMigracoes(url, 'down', 11);
+  await aplicarMigracoes(url, 'down', 12);
   assert.equal((await consultar(url, COLUNA_TOKEN)).length, 0, 'o down remove token_hash');
 
   await aplicarMigracoes(url, 'up', Infinity);
@@ -111,7 +111,7 @@ test('CIT-71 CA9: down da solicitação de senha com linha → P0001; vazio, des
 
     // A data de cancelamento pendente (CIT-289), a quantidade da assinatura (CIT-83) e a solicitação de cancelamento (CIT-88),
     // vazias, e os dados cadastrais (CIT-87) vêm depois e descem.
-    await aplicarMigracoes(url, 'down', 7);
+    await aplicarMigracoes(url, 'down', 8);
     await assert.rejects(aplicarMigracoes(url, 'down', 1), (erro) => erro.code === 'P0001' || /down recusado/.test(erro.message));
     assert.equal((await cliente.query("SELECT to_regclass('solicitacao_senha') AS t")).rows[0].t, 'solicitacao_senha');
 
@@ -179,7 +179,7 @@ test('CIT-88 CA6: grants do cancelamento; down com solicitação → P0001; vazi
     );
     // A quantidade da assinatura (CIT-83), vazia, e a data pendente (CIT-289), com a solicitação já com data, vêm depois e
     // descem antes.
-    await aplicarMigracoes(url, 'down', 5);
+    await aplicarMigracoes(url, 'down', 6);
     await assert.rejects(aplicarMigracoes(url, 'down', 1), (erro) => erro.code === 'P0001' || /down recusado/.test(erro.message));
     assert.equal((await cliente.query("SELECT to_regclass('solicitacao_cancelamento') AS t")).rows[0].t, 'solicitacao_cancelamento');
     await cliente.query('DELETE FROM solicitacao_cancelamento');
@@ -272,7 +272,7 @@ test('CIT-83 CA9: grants e CHECKs da quantidade e da alteração; down com alter
     assert.equal(await codigo(alteracao(5, 6)), '23505', '2ª pendente');
 
     // A data de cancelamento pendente (CIT-289), sem solicitação, vem depois e desce antes.
-    await aplicarMigracoes(url, 'down', 4);
+    await aplicarMigracoes(url, 'down', 5);
     await assert.rejects(aplicarMigracoes(url, 'down', 1), (erro) => erro.code === 'P0001' || /down recusado/.test(erro.message));
     assert.equal((await cliente.query("SELECT to_regclass('assinatura_alteracao') AS t")).rows[0].t, 'assinatura_alteracao');
     await cliente.query('DELETE FROM assinatura_alteracao');
@@ -396,7 +396,7 @@ test('CIT-289 CA10: data pendente: grants só nas colunas de controle, CHECKs, d
     )), '23514', 'data_geracao negativa');
 
     // A efetivação (CIT-290), sem solicitação efetivada, vem depois e desce antes.
-    await aplicarMigracoes(url, 'down', 3);
+    await aplicarMigracoes(url, 'down', 4);
 
     // Down recusado com solicitação sem data (e assinatura em `cancelamento_solicitado` sem data).
     await assert.rejects(aplicarMigracoes(url, 'down', 1), (erro) => erro.code === 'P0001' || /down recusado/.test(erro.message));
@@ -522,7 +522,7 @@ test('CIT-290 CA12: efetivação: grants por coluna, CHECKs, trigger de transiç
     )), 'P0001', 'efetivada → aberta');
 
     // Down recusado com solicitação efetivada (e com assinatura encerrada no Asaas).
-    await assert.rejects(aplicarMigracoes(url, 'down', 3), (erro) => erro.code === 'P0001' || /down recusado/.test(erro.message));
+    await assert.rejects(aplicarMigracoes(url, 'down', 4), (erro) => erro.code === 'P0001' || /down recusado/.test(erro.message));
     assert.equal((await consultar(url, "SELECT column_name FROM information_schema.columns WHERE table_name = 'solicitacao_cancelamento' AND column_name = 'efetivada_em'")).length, 1);
 
     // Sem efetivada nem assinatura encerrada, o down passa.
@@ -653,7 +653,7 @@ for (const [rotulo, marcar, limpar] of [
     const { pedidoId } = await semearPedidoEAssinatura(url, '30000000992');
     await consultar(url, marcar, [pedidoId]);
 
-    await aplicarMigracoes(url, 'down', 1); // skymail_chamada (CIT-67), vazia, sai antes da migração testada
+    await aplicarMigracoes(url, 'down', 2); // provisionamento (CIT-68) e skymail_chamada (CIT-67), vazias, saem antes da migração testada
     await assert.rejects(aplicarMigracoes(url, 'down', 1), (erro) => erro.code === 'P0001' || /down recusado/.test(erro.message));
 
     assert.equal((await consultar(url, "SELECT 1 FROM information_schema.columns WHERE table_name = 'pedido' AND column_name = 'expiracao_vencimento'")).length, 1);
@@ -669,7 +669,7 @@ test('CIT-291 CA11: o down é recusado (P0001) com cobranças guardadas numa ass
   const { assinaturaId } = await semearPedidoEAssinatura(url, '30000000993');
   await consultar(url, "UPDATE assinatura SET expiracao_cobrancas = ARRAY['pay_ficticio_1'] WHERE id = $1", [assinaturaId]);
 
-  await aplicarMigracoes(url, 'down', 1); // skymail_chamada (CIT-67), vazia, sai antes da migração testada
+  await aplicarMigracoes(url, 'down', 2); // provisionamento (CIT-68) e skymail_chamada (CIT-67), vazias, saem antes da migração testada
   await assert.rejects(aplicarMigracoes(url, 'down', 1), (erro) => erro.code === 'P0001' || /down recusado/.test(erro.message));
 
   assert.equal((await consultar(url, "SELECT 1 FROM information_schema.columns WHERE table_name = 'assinatura' AND column_name = 'expiracao_cobrancas'")).length, 1);
@@ -682,7 +682,7 @@ test('CIT-291 CA11: o down limpo remove as colunas, devolve os CHECKs anteriores
   t.after(() => removerBancoTemporario(nomeBanco));
   await aplicarMigracoes(url, 'up', Infinity);
 
-  await aplicarMigracoes(url, 'down', 2);
+  await aplicarMigracoes(url, 'down', 3);
 
   const colunas = (await consultar(
     url, "SELECT column_name FROM information_schema.columns WHERE table_name IN ('pedido', 'assinatura')",

@@ -249,7 +249,7 @@ test('CA7: o vocabulário de vocabulario.js é igual à lista do CHECK de operac
   assert.equal(rows.length, 1);
   const doBanco = [...rows[0].definicao.matchAll(/'([A-Za-z]+)'::text/g)].map((m) => m[1]).sort();
   assert.deepEqual(doBanco, [...OPERACOES].sort());
-  assert.equal(OPERACOES.length, 12);
+  assert.equal(OPERACOES.length, 13);
   assert.ok(OPERACOES.includes('login'));
 });
 
@@ -257,7 +257,8 @@ test('CA7: o down recusa quando a tabela tem linhas e a tabela segue intacta', T
   const banco = await criarBancoMigrado();
   t.after(() => banco.fechar());
   await banco.aplicacao.query(INSERT_VALIDO, LINHA_VALIDA);
-  await assert.rejects(aplicarMigracoes(banco.url, 'down', 1), /skymail_chamada/);
+  // `down 2`: a migração `provisionamento` (CIT-68), sem dado dela, sai antes da testada.
+  await assert.rejects(aplicarMigracoes(banco.url, 'down', 2), /skymail_chamada/);
   const { rows } = await banco.dono.query('SELECT count(*)::int AS total FROM skymail_chamada');
   assert.equal(rows[0].total, 1);
 });
@@ -265,7 +266,7 @@ test('CA7: o down recusa quando a tabela tem linhas e a tabela segue intacta', T
 test('CA7: o down com a tabela vazia remove a tabela', TAG, async (t) => {
   const banco = await criarBancoMigrado();
   t.after(() => banco.fechar());
-  await aplicarMigracoes(banco.url, 'down', 1);
+  await aplicarMigracoes(banco.url, 'down', 2);
   const { rows } = await banco.dono.query("SELECT to_regclass('public.skymail_chamada') IS NULL AS sem_tabela");
   assert.equal(rows[0].sem_tabela, true);
 });
