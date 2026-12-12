@@ -20,17 +20,16 @@ export class FalhaProvisionamento extends Error {
 }
 
 /**
- * Adiamento sem efeito (repetível): `trava_ocupada` (outro job do pedido ou outra consulta de licença
- * em curso), `aguardando_incerto` (menos de 30 s desde um efeito incerto) ou `prazo` (orçamento de
- * tempo da trava esgotado antes da chamada). `semParada`: a trava ocupada nunca para o pedido (quem a
- * detém decide); os demais seguem a regra da última tentativa.
+ * Adiamento sem efeito (repetível): `trava_ocupada` (outro job do pedido em curso),
+ * `trava_licenca_ocupada` (outra consulta de licença do mesmo `accounttype` em curso),
+ * `aguardando_incerto` (menos de 30 s desde um efeito incerto) ou `prazo` (orçamento de tempo da
+ * trava esgotado antes da chamada). Todos seguem a regra da última tentativa (`esgotado` com alerta).
  */
 export class ProvisionamentoAdiado extends Error {
   constructor(codigo) {
     super(`provisionamento adiado: ${codigo}`)
     this.name = 'ProvisionamentoAdiado'
     this.code = codigo
-    this.semParada = codigo === 'trava_ocupada'
   }
 }
 

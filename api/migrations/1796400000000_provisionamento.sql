@@ -50,8 +50,8 @@ ALTER TABLE skymail_chamada ADD CONSTRAINT skymail_chamada_recurso_tipo_check
   CHECK (recurso_tipo IN ('sessao', 'dominio', 'caixa', 'licenca'));
 
 -- O REVOKE explícito ao papel anula um ALTER DEFAULT PRIVILEGES futuro. UPDATE só nas colunas do
--- job (`estado` e `falha_motivo` já têm UPDATE desde `pedidos`) e, na reserva, só em
--- `post_enviado_em`. Nada de DELETE: liberar ou transferir reserva é intervenção manual.
+-- job (`estado` e `falha_motivo` já têm UPDATE desde `pedidos`); na reserva, INSERT sem
+-- `post_enviado_em` (nasce nulo) e UPDATE só nele. Nada de DELETE: liberar ou transferir reserva é intervenção manual.
 DO $$
 DECLARE
   papel text := current_database() || '_aplicacao';
@@ -63,7 +63,7 @@ BEGIN
   );
   EXECUTE format('REVOKE ALL ON provisionamento_recurso FROM PUBLIC, %I', papel);
   EXECUTE format('GRANT SELECT ON provisionamento_recurso TO %I', papel);
-  EXECUTE format('GRANT INSERT (recurso_hmac, tipo, pedido_id, post_enviado_em) ON provisionamento_recurso TO %I', papel);
+  EXECUTE format('GRANT INSERT (recurso_hmac, tipo, pedido_id) ON provisionamento_recurso TO %I', papel);
   EXECUTE format('GRANT UPDATE (post_enviado_em) ON provisionamento_recurso TO %I', papel);
 END
 $$;

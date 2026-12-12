@@ -37,7 +37,7 @@ export const TIPOS_CONTA = Object.freeze(['50gb', '25gb', '5gb'])
 export const CHAMADAS_PEDIDO = 12
 // Sob a trava da licença: consulta 1 + `criarCaixa` 5 (sem o GET prévio da caixa).
 export const CHAMADAS_LICENCA = 6
-// Esperas de 429 do transporte (até 3 × 60 s) e o banco sob a trava.
+// Esperas de 429 do transporte POR REQUISIÇÃO (até 3 × 60 s cada, `skymail/cliente.js`) e o banco sob a trava.
 export const ESPERA_429_MS = 3 * 60000
 export const PIOR_CASO_BANCO_MS = 30000
 const ESTADOS_DO_JOB = ['pago', 'falha_no_provisionamento']
@@ -48,14 +48,22 @@ export function tetoChamadaMs(config) {
   return config.skymailTimeoutMs + config.skymailIntervaloMs
 }
 
-/** TTL da trava do pedido: o orçamento inteiro de chamadas, as esperas de 429 e o banco. */
-export function travaProvisionamentoMs(config) {
-  return CHAMADAS_PEDIDO * tetoChamadaMs(config) + ESPERA_429_MS + PIOR_CASO_BANCO_MS
+/**
+ * Orçamento de uma requisição: o teto do envio mais as esperas de 429 que o transporte pode fazer nela
+ * (cada requisição repete até 3 vezes, esperando até 60 s a cada 429).
+ */
+export function orcamentoChamadaMs(config) {
+  return tetoChamadaMs(config) + ESPERA_429_MS
 }
 
-/** TTL da trava de licença: consulta e criação da caixa, as esperas de 429 e o banco. */
+/** TTL da trava do pedido: o orçamento de todas as requisições (com as esperas de 429) e o banco. */
+export function travaProvisionamentoMs(config) {
+  return CHAMADAS_PEDIDO * orcamentoChamadaMs(config) + PIOR_CASO_BANCO_MS
+}
+
+/** TTL da trava de licença: consulta e criação da caixa (com as esperas de 429) e o banco. */
 export function travaLicencaMs(config) {
-  return CHAMADAS_LICENCA * tetoChamadaMs(config) + ESPERA_429_MS + PIOR_CASO_BANCO_MS
+  return CHAMADAS_LICENCA * orcamentoChamadaMs(config) + PIOR_CASO_BANCO_MS
 }
 
 /**
@@ -116,10 +124,11 @@ async function emTransacao(pool, fn) {
   }
 }
 
-async function enfileirarAlerta({ filas, log }, pedidoId, codigo) {
+// `jobId` com a tentativa e o instante: um `job.retry()` que pare de novo com o mesmo código volta a alertar.
+async function enfileirarAlerta({ filas, log }, pedidoId, codigo, sufixo) {
   try {
     await comPrazo(filas.alertas.add('provisionamento', { tipo: 'provisionamento', pedidoId, codigo },
-      { jobId: `alerta-provisionamento-${pedidoId}-${codigo}` }))
+      { jobId: `alerta-provisionamento-${pedidoId}-${codigo}-${sufixo}` }))
   } catch (err) {
     log.error({ erro: err?.name, pedidoId, codigo }, 'alerta de provisionamento não enfileirado')
   }
@@ -137,32 +146,36 @@ async function enfileirarAlerta({ filas, log }, pedidoId, codigo) {
 export function criarHandlerProvisionamento({ pool, adaptador, trava, filas, log: logRaiz, config, relogio = Date.now }) {
   const ttlPedido = travaProvisionamentoMs(config)
   const ttlLicenca = travaLicencaMs(config)
-  const teto = tetoChamadaMs(config)
+  const orcamento = orcamentoChamadaMs(config)
 
   return async function provisionarPedido({ log = logRaiz, tentativa } = {}, { pedidoId } = {}) {
     if (typeof pedidoId !== 'string' || !UUID.test(pedidoId)) throw new UnrecoverableError('pedidoId inválido')
     // Mesmo `correlacaoId` do `executarJob` (o `reqId` do log filho) nas linhas de `skymail_chamada`, no
     // evento e na auditoria; chamado fora do `executarJob` (sem `reqId`), um UUID novo.
     const contexto = { correlacaoId: log.bindings?.()?.reqId ?? randomUUID(), log }
-    const token = await trava.adquirir(pedidoId, ttlPedido, 'provisionamento')
-    if (!token) throw new ProvisionamentoAdiado('trava_ocupada')
     const estado = { etapa: 'dominio' }
+    let token = null
     try {
+      // Dentro do bloco tratado: erro do Redis ao adquirir segue a regra da última tentativa.
+      token = await trava.adquirir(pedidoId, ttlPedido, 'provisionamento')
+      if (!token) throw new ProvisionamentoAdiado('trava_ocupada')
       const limite = relogio() + ttlPedido - PIOR_CASO_BANCO_MS
-      // Orçamento de tempo antes de cada operação (pior caso de `n` requisições).
+      // Orçamento de tempo antes de cada operação (pior caso de `n` requisições, com as esperas de 429).
       const chamar = (n, fn) => {
-        if (relogio() + n * teto > limite) throw new ProvisionamentoAdiado('prazo')
+        if (relogio() + n * orcamento > limite) throw new ProvisionamentoAdiado('prazo')
         return fn()
       }
       await provisionar({ pedidoId, contexto, estado, chamar, log })
     } catch (erro) {
       await parar({ erro, pedidoId, estado, tentativa, log })
     } finally {
-      try {
-        await trava.liberar(pedidoId, token, 'provisionamento')
-      } catch (err) {
-        // A trava vence sozinha pelo TTL.
-        log.warn({ erro: err?.name, pedidoId }, 'falha ao liberar a trava do provisionamento')
+      if (token) {
+        try {
+          await trava.liberar(pedidoId, token, 'provisionamento')
+        } catch (err) {
+          // A trava vence sozinha pelo TTL.
+          log.warn({ erro: err?.name, pedidoId }, 'falha ao liberar a trava do provisionamento')
+        }
       }
     }
   }
@@ -223,7 +236,7 @@ export function criarHandlerProvisionamento({ pool, adaptador, trava, filas, log
       }
     }
     const tokenLicenca = await trava.adquirir(accounttype, ttlLicenca, 'provisionamento_licenca')
-    if (!tokenLicenca) throw new ProvisionamentoAdiado('trava_ocupada')
+    if (!tokenLicenca) throw new ProvisionamentoAdiado('trava_licenca_ocupada')
     try {
       if (!reservas.caixa.postEnviadoEm) {
         estado.etapa = 'licenca'
@@ -275,21 +288,27 @@ export function criarHandlerProvisionamento({ pool, adaptador, trava, filas, log
   }
 
   // Grava a falha e enfileira o alerta antes de relançar, quando o erro é definitivo ou é a última tentativa.
+  // Todo adiamento (travas ocupadas, erro do Redis, aguardando o incerto, prazo) é repetível e, na última
+  // tentativa, para em `esgotado`. Trava DO PEDIDO ocupada: quem a detém (job travado ou worker que caiu
+  // com a trava viva) não relê o estado; o CAS de `marcarFalha` só sai de `pago`/`falha_no_provisionamento`
+  // e o `ativarPedido` de quem detém a trava aceita `falha_no_provisionamento`, então a marca não impede a
+  // ativação dele. O alerta só sai se o CAS gravou (pedido já `ativo` ou fora do fluxo: nada a avisar).
   async function parar({ erro, pedidoId, estado, tentativa, log }) {
-    if (erro instanceof ProvisionamentoAdiado && erro.semParada) {
-      log.info({ pedidoId, codigo: erro.code }, 'provisionamento adiado')
-      throw erro
-    }
     const { repetivel, motivo } = classificarErro(erro, estado.etapa)
     const ultima = tentativa !== undefined && tentativa.feita + 1 >= tentativa.maxima
-    if (repetivel && !ultima) throw erro
+    if (repetivel && !ultima) {
+      if (erro instanceof ProvisionamentoAdiado) log.info({ pedidoId, codigo: erro.code }, 'provisionamento adiado')
+      throw erro
+    }
+    const travaDoPedido = erro instanceof ProvisionamentoAdiado && erro.code === 'trava_ocupada'
     log.warn({ pedidoId, codigo: motivo, etapa: estado.etapa, erro: erro?.name, tipo: erro?.code }, 'provisionamento parado')
+    let gravou = false
     try {
-      await marcarFalha(pool, pedidoId, motivo)
+      gravou = await marcarFalha(pool, pedidoId, motivo)
     } catch (err) {
       log.error({ erro: err?.name, codigo: err?.code, pedidoId }, 'falha do provisionamento não gravada')
     }
-    await enfileirarAlerta({ filas, log }, pedidoId, motivo)
+    if (!travaDoPedido || gravou) await enfileirarAlerta({ filas, log }, pedidoId, motivo, `${tentativa?.feita ?? 0}-${relogio()}`)
     if (!repetivel) {
       const fim = new UnrecoverableError('provisionamento')
       fim.code = motivo

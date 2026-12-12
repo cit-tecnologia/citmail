@@ -141,11 +141,13 @@ function criarAdaptador(pool = banco.app, relogio = relogioFalso, timeoutMs = 20
   return criarAdaptadorSkymail(config, { pool, relogio: relogio.relogio, dormir: relogio.dormir });
 }
 
-function montarHandler({ pool = banco.app, relogio = relogioFalso, filasUsadas = filas, logUsado = log, timeoutMs = 200 } = {}) {
+function montarHandler({
+  pool = banco.app, relogio = relogioFalso, filasUsadas = filas, logUsado = log, timeoutMs = 200, travaUsada = ctx.trava,
+} = {}) {
   return criarHandlerProvisionamento({
     pool,
     adaptador: criarAdaptador(pool, relogio, timeoutMs),
-    trava: ctx.trava,
+    trava: travaUsada,
     filas: filasUsadas,
     log: logUsado,
     relogio: relogio.relogio,
@@ -846,6 +848,62 @@ test('CIT-68 CA8: trava do pedido ocupada lança erro repetível com 0 requisiç
   assert.equal((await pedidoDoBanco(pedido.pedidoId)).estado, 'pago');
 });
 
+test('CIT-68 CA8: trava do pedido ocupada na última tentativa para em esgotado com 1 alerta e 0 requisições', { tag: '@CIT-68' }, async () => {
+  const pedido = await semearElegivel();
+  assert.equal(typeof await ctx.trava.adquirir(pedido.pedidoId, 60_000, 'provisionamento'), 'string');
+
+  await esperarRepetivel(pedido.pedidoId, { tentativa: { feita: 1, maxima: 2 } });
+
+  assert.equal(stub.chamadas.length, 0);
+  const linha = await pedidoDoBanco(pedido.pedidoId);
+  assert.equal(linha.estado, 'falha_no_provisionamento');
+  assert.equal(linha.falha_motivo, 'esgotado');
+  const alertas = alertasDe('provisionamento', pedido.pedidoId);
+  assert.equal(alertas.length, 1);
+  assert.equal(alertas[0].data.codigo, 'esgotado');
+});
+
+test('CIT-68 CA8: trava do pedido ocupada na última tentativa com o pedido já ativo não muda o pedido nem alerta', { tag: '@CIT-68' }, async () => {
+  const pedido = await semearElegivel();
+  await executar(pedido.pedidoId);
+  assert.equal((await pedidoDoBanco(pedido.pedidoId)).estado, 'ativo');
+  assert.equal(typeof await ctx.trava.adquirir(pedido.pedidoId, 60_000, 'provisionamento'), 'string');
+
+  await esperarRepetivel(pedido.pedidoId, { tentativa: { feita: 1, maxima: 2 } });
+
+  assert.equal((await pedidoDoBanco(pedido.pedidoId)).estado, 'ativo');
+  assert.equal(alertasDe('provisionamento', pedido.pedidoId).length, 0);
+});
+
+test('CIT-68 CA8: erro do Redis ao adquirir a trava do pedido na última tentativa para em esgotado com 1 alerta', { tag: '@CIT-68' }, async () => {
+  const pedido = await semearElegivel();
+  const travaFora = {
+    adquirir: async () => { throw Object.assign(new Error('redis fora do ar (teste)'), { name: 'ReplyError' }); },
+    liberar: async () => { throw new Error('liberar não deveria ser chamado sem token'); },
+  };
+
+  await esperarRepetivel(pedido.pedidoId, { handler: montarHandler({ travaUsada: travaFora }), tentativa: { feita: 1, maxima: 2 } });
+
+  assert.equal(stub.chamadas.length, 0);
+  const linha = await pedidoDoBanco(pedido.pedidoId);
+  assert.equal(linha.estado, 'falha_no_provisionamento');
+  assert.equal(linha.falha_motivo, 'esgotado');
+  const alertas = alertasDe('provisionamento', pedido.pedidoId);
+  assert.equal(alertas.length, 1);
+  assert.equal(alertas[0].data.codigo, 'esgotado');
+  assert.ok(!captura.texto().includes('falha ao liberar a trava do provisionamento'));
+});
+
+test('CIT-68 CA8: erro do Redis ao adquirir a trava antes da última tentativa é repetível e não para o pedido', { tag: '@CIT-68' }, async () => {
+  const pedido = await semearElegivel();
+  const travaFora = { adquirir: async () => { throw new Error('redis fora do ar (teste)'); }, liberar: async () => true };
+
+  await esperarRepetivel(pedido.pedidoId, { handler: montarHandler({ travaUsada: travaFora }) });
+
+  assert.equal((await pedidoDoBanco(pedido.pedidoId)).estado, 'pago');
+  assert.equal(alertasDe('provisionamento', pedido.pedidoId).length, 0);
+});
+
 // ---------------------------------------------------------------------------
 // CA9: a senha não vaza
 // ---------------------------------------------------------------------------
@@ -953,6 +1011,23 @@ test('CIT-68 CA10: trava de licença ocupada lança erro repetível sem consulta
   assert.equal((await pedidoDoBanco(pedido.pedidoId)).estado, 'pago');
 });
 
+test('CIT-68 CA10: trava de licença ocupada na última tentativa para em esgotado com 1 alerta, sem consultar a licença', { tag: '@CIT-68' }, async () => {
+  const pedido = await semearElegivel();
+  assert.equal(typeof await ctx.trava.adquirir(PRODUTO_50GB, 60_000, 'provisionamento_licenca'), 'string');
+
+  const erro = await esperarRepetivel(pedido.pedidoId, { tentativa: { feita: 2, maxima: 3 } });
+
+  assert.equal(erro.code, 'trava_licenca_ocupada');
+  assert.equal(licencasConsultadas(), 0);
+  assert.equal(posts('/mailbox'), 0);
+  const linha = await pedidoDoBanco(pedido.pedidoId);
+  assert.equal(linha.estado, 'falha_no_provisionamento');
+  assert.equal(linha.falha_motivo, 'esgotado');
+  const alertas = alertasDe('provisionamento', pedido.pedidoId);
+  assert.equal(alertas.length, 1);
+  assert.equal(alertas[0].data.codigo, 'esgotado');
+});
+
 test('CIT-68 CA10: POST da caixa com 4xx e consulta 404 vira recusado', { tag: '@CIT-68' }, async () => {
   const pedido = await semearElegivel();
   stub.definir('POST /mailbox', { status: 400 });
@@ -977,6 +1052,21 @@ test('CIT-68 CA10: caixa deste pedido já criada com a licença esgotada termina
   assert.equal(licencasConsultadas(), consultasAntes, 'sem nova consulta: a licença já foi consumida por este pedido');
   assert.equal(posts('/mailbox'), 1);
   assert.equal((await pedidoDoBanco(pedido.pedidoId)).estado, 'ativo');
+});
+
+test('CIT-68 CA10: retry que para de novo com o mesmo código (sem_licenca) gera um segundo alerta', { tag: '@CIT-68' }, async () => {
+  const pedido = await semearElegivel();
+  stub.semearLicenca({ productId: PRODUTO_50GB, amount: 2, count: 2 });
+  await esperarIrrecuperavel(pedido.pedidoId);
+  await relogioFalso.dormir(1000);
+
+  await esperarIrrecuperavel(pedido.pedidoId);
+
+  const alertas = alertasDe('provisionamento', pedido.pedidoId);
+  assert.equal(alertas.length, 2);
+  assert.deepEqual(alertas.map((a) => a.data.codigo), ['sem_licenca', 'sem_licenca']);
+  assert.notEqual(alertas[0].opts.jobId, alertas[1].opts.jobId);
+  assert.equal((await pedidoDoBanco(pedido.pedidoId)).falha_motivo, 'sem_licenca');
 });
 
 test('CIT-68 CA10: retry depois de sem_licenca, com a licença liberada, leva o pedido a ativo e limpa o motivo da falha', { tag: '@CIT-68' }, async () => {
