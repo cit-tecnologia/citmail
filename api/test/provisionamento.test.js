@@ -1,0 +1,1138 @@
+// CIT-68 CA1 a CA11 e CA13 (o CA12 é manual, em homologação): provisionamento do domínio existente e da caixa do
+// titular depois do pagamento. Stub HTTP da Skymail com estado (contagem de POSTs por recurso), banco temporário
+// migrado (papel da aplicação), trava real no Redis de teste e relógio falso injetado no adaptador e no job. Os
+// casos de esgotamento e de alerta usam filas e workers reais do BullMQ (Redis de teste); os demais chamam o handler
+// do job direto, com filas falsas que capturam jobs e alertas. Só dados fictícios.
+//
+// SUPOSIÇÕES DE API (plano CIT-68; ajustar aqui quando o código de produção fechar):
+// 1. `src/provisionamento/job.js` exporta `JOB_PROVISIONAMENTO = 'provisionar_pedido'` e
+//    `criarHandlerProvisionamento({ pool, adaptador, trava, filas, log, relogio, config })`, que devolve
+//    `async ({ log, tentativa: { feita, maxima }, jobId }, { pedidoId })` (mesmo contrato do handler do e-mail).
+//    `config` é o resultado de `carregarConfigWorker` com a flag ligada; `relogio` devolve ms (o mesmo do adaptador);
+//    `trava` é `criarTrava(...)`; `filas.alertas.add(nome, dados, { jobId })` recebe `{ tipo: 'provisionamento',
+//    pedidoId, codigo }`. Erro irrecuperável = `UnrecoverableError` do BullMQ; erro repetível = qualquer outro.
+// 2. `src/provisionamento/consumidor.js` exporta `criarConsumidoresProvisionamento({ filas })` → registro
+//    `{ <nome>: { eventos, tratar } }` (um ou dois consumidores; o teste escolhe pelo nome do evento). Enfileira
+//    `filas.jobs.add('provisionar_pedido', { pedidoId }, { jobId: 'provisionar-<pedidoId>' })`.
+// 3. `consumidoresDoAmbiente({ painelHabilitado, filas, servicoEmailHabilitado })`: só com a flag ligada o registro
+//    ganha consumidores cujo nome começa com `provisionamento` (um para `pedido_pago`, outro/o mesmo para
+//    `conta_titular_criada`).
+// 4. Stub: `stub.semearLicenca({ clientId, productId, amount, count })`, rótulo `GET /client/{id}/product/{p}`
+//    (`definir` aceita esse rótulo); o stub soma 1 ao `count` a cada `POST /mailbox` com aquele `accounttype`.
+// 5. Config (nomes do plano): `CITMAIL_SERVICO_EMAIL_CLIENT_ID`, `CITMAIL_SERVICO_EMAIL_ACCOUNTTYPE_5GB|25GB|50GB`,
+//    `FILA_BACKOFF_MS >= 30000` com a flag ligada; a mensagem de erro cita o nome da variável, nunca o valor.
+// 6. Migração: `pedido.provisionamento_incerto_em` (timestamptz, gravado com o relógio injetado),
+//    `pedido.provisionamento_incerto_recurso` ('dominio'|'caixa'), `provisionamento_recurso (pedido_id, tipo,
+//    post_enviado_em)`, `pedido.falha_motivo` com os oito códigos do plano. `evento.conta_ativada` com
+//    `agregado_tipo='pedido'`; auditoria `caixa_criada` com autor `sistema`, alvo `pedido`, `detalhes { plano }`.
+// 7. `conta_titular_criada` traz `pedidoId` no payload (`webhook-processamento.js:277-280`).
+// 8. `trava.js`: escopos `provisionamento` (id = pedido) e `provisionamento_licenca` (id = accounttype).
+// 9. `ambienteSkymail` e `criarAdaptadorDeTeste` já levam as variáveis novas (`CLIENT_ID_REVENDA`, `ACCOUNTTYPES`); aqui o
+//    adaptador é montado à mão só para injetar `timeoutMs` por teste.
+// API conferida no código (CIT-68, P1 a P4): `criarHandlerProvisionamento({ pool, adaptador, trava, filas, log, config,
+//    relogio })`; `criarConsumidoresProvisionamento({ filas })` → `provisionamento_conta` e `provisionamento_titular`;
+//    alerta `filas.alertas.add('provisionamento', { tipo, pedidoId, codigo }, { jobId })`; job com `removeOnComplete`.
+import { after, afterEach, before, beforeEach, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { UnrecoverableError } from 'bullmq';
+import { Pool } from 'pg';
+import { montarTextoAlerta } from '../src/alertas/telegram.js';
+import { carregarConfigWorker } from '../src/config.js';
+import { consumidoresDoAmbiente, processarEvento } from '../src/eventos/consumidores.js';
+import { registrarEvento } from '../src/eventos/servico.js';
+import { criarLogger } from '../src/log.js';
+import { criarTrava } from '../src/painel/trava.js';
+import { criarConsumidoresProvisionamento } from '../src/provisionamento/consumidor.js';
+import { criarHandlerProvisionamento, JOB_PROVISIONAMENTO } from '../src/provisionamento/job.js';
+import { criarAdaptadorSkymail } from '../src/skymail/index.js';
+import { criarCapturaDeLog, criarFilasTeste, criarSessoesTeste } from './auxiliares.js';
+import { AMBIENTE_BASE_WORKER, ambienteSkymail, criarRelogioFalso } from './skymail-fixtures.js';
+import { criarStubSkymail, MARCADOR_CORPO } from './stub-skymail.js';
+import { criarBancoWebhook, semearPedido } from './webhook-fixtures.js';
+
+const DOMINIO = 'exemplo-cliente.com.br';
+const CAIXA = `contato@${DOMINIO}`;
+const CLIENT_ID = '9001';
+const OUTRO_CLIENT_ID = '9002';
+const PRODUTO_50GB = '103';
+const CHAVE_PRIVADA = Buffer.from('CHAVE-MARCADOR-32-bytes-de-teste!').toString('base64');
+const NS = ['ns1.emailemnuvem.com.br', 'ns2.emailemnuvem.com.br', 'ns3.emailemnuvem.com.br'];
+const ITENS = {
+  itens: [
+    { tipo: 'conta', chave: '5gb', quantidade: 2 },
+    { tipo: 'conta', chave: '50gb', quantidade: 1 },
+  ],
+  avulsos: [],
+};
+const AMBIENTE_PROVISIONAMENTO = {
+  CITMAIL_SERVICO_EMAIL_CLIENT_ID: CLIENT_ID,
+  CITMAIL_SERVICO_EMAIL_ACCOUNTTYPE_5GB: '101',
+  CITMAIL_SERVICO_EMAIL_ACCOUNTTYPE_25GB: '102',
+  CITMAIL_SERVICO_EMAIL_ACCOUNTTYPE_50GB: PRODUTO_50GB,
+  FILA_BACKOFF_MS: '30000',
+};
+const ROTULO_LICENCA = 'GET /client/{id}/product/{p}';
+const ROTULOS_COM_HTTP = [
+  'GET /domain/{d}', 'POST /domain', 'GET /mailbox/{m}', 'GET /mailbox/deleted/{m}', 'POST /mailbox', ROTULO_LICENCA,
+];
+const TABELAS_DA_SENHA = ['evento', 'auditoria', 'skymail_chamada', 'pedido', 'evento_processado', 'provisionamento_recurso'];
+
+let banco;
+let stub;
+let ctx;
+let relogioFalso;
+let captura;
+let log;
+let filas;
+let auditoriaAntes;
+let sequencia = 0;
+const poolsExtras = [];
+
+before(async () => {
+  banco = await criarBancoWebhook();
+  stub = await criarStubSkymail({ chavePrivada: CHAVE_PRIVADA });
+  ctx = criarSessoesTeste();
+  await ctx.pronta();
+});
+
+after(async () => {
+  for (const pool of poolsExtras) await pool.end();
+  await ctx?.fechar();
+  await stub?.fechar();
+  await banco?.fechar();
+});
+
+beforeEach(async () => {
+  await ctx.limparTravas();
+  stub.limpar();
+  await banco.limpar();
+  stub.semearLicenca({ productId: PRODUTO_50GB, amount: 3, count: 2 });
+  relogioFalso = criarRelogioFalso();
+  captura = criarCapturaDeLog();
+  log = criarLogger({ level: 'debug', stream: captura.stream });
+  filas = criarFilasFalsas();
+  auditoriaAntes = (await banco.admin.query('SELECT COALESCE(max(id), 0) AS id FROM auditoria')).rows[0].id;
+});
+
+afterEach(async () => {
+  while (poolsExtras.length > 0) await poolsExtras.pop().end();
+});
+
+// ---------------------------------------------------------------------------
+// Auxiliares
+// ---------------------------------------------------------------------------
+
+/** Filas falsas: `jobs.add` e `alertas.add` deduplicam por `jobId`, como o BullMQ. */
+function criarFilasFalsas() {
+  const estado = { jobs: [], alertas: [], executados: new Set() };
+  const aceitar = (lista) => async (name, data, opts) => {
+    if (opts?.jobId !== undefined && lista.some((item) => item.opts?.jobId === opts.jobId)) return;
+    lista.push({ name, data, opts });
+  };
+  return { estado, jobs: { add: aceitar(estado.jobs) }, alertas: { add: aceitar(estado.alertas) } };
+}
+
+function configDeTeste(extras = {}) {
+  return carregarConfigWorker(ambienteSkymail(stub.baseUrl, { ...AMBIENTE_PROVISIONAMENTO, ...extras }));
+}
+
+function criarAdaptador(pool = banco.app, relogio = relogioFalso, timeoutMs = 200) {
+  const config = { ...configDeTeste(), skymailTimeoutMs: timeoutMs, skymailIntervaloMs: 0 };
+  return criarAdaptadorSkymail(config, { pool, relogio: relogio.relogio, dormir: relogio.dormir });
+}
+
+function montarHandler({ pool = banco.app, relogio = relogioFalso, filasUsadas = filas, logUsado = log, timeoutMs = 200 } = {}) {
+  return criarHandlerProvisionamento({
+    pool,
+    adaptador: criarAdaptador(pool, relogio, timeoutMs),
+    trava: ctx.trava,
+    filas: filasUsadas,
+    log: logUsado,
+    relogio: relogio.relogio,
+    config: configDeTeste(),
+  });
+}
+
+/** Roda o job uma vez. `tentativa` padrão: não é a última. */
+function executar(pedidoId, { handler = montarHandler(), tentativa = { feita: 0, maxima: 3 } } = {}) {
+  return handler({ log, tentativa, jobId: `provisionar-${pedidoId}` }, { pedidoId });
+}
+
+async function rejeicaoDe(promessa) {
+  try {
+    await promessa;
+  } catch (erro) {
+    return erro;
+  }
+  throw new Error('o job deveria rejeitar');
+}
+
+async function esperarIrrecuperavel(pedidoId, opcoes) {
+  const erro = await rejeicaoDe(executar(pedidoId, opcoes));
+  assert.ok(erro instanceof UnrecoverableError, `esperava UnrecoverableError, veio ${erro?.name}`);
+  return erro;
+}
+
+async function esperarRepetivel(pedidoId, opcoes) {
+  const erro = await rejeicaoDe(executar(pedidoId, opcoes));
+  assert.ok(!(erro instanceof UnrecoverableError), 'esperava erro repetível, veio UnrecoverableError');
+  return erro;
+}
+
+/** Pedido pago com o domínio `existente` principal, os itens do plano e a conta do titular. */
+async function semearElegivel({
+  estado = 'pago', dominio = DOMINIO, tipoDominio = 'existente', papel = 'principal', faturaRetida = false,
+  titular = true, itens = ITENS,
+} = {}) {
+  sequencia += 1;
+  const pedido = await semearPedido(banco.admin, {
+    estado, faturaRetida, dominios: [{ nome: dominio, tipo: tipoDominio, papel }], assinaturas: { contas: `sub_ficticio_prov_${sequencia}` },
+  });
+  await banco.admin.query('UPDATE pedido SET itens = $2::jsonb WHERE id = $1', [pedido.pedidoId, JSON.stringify(itens)]);
+  let contaId = null;
+  if (titular) {
+    contaId = (await banco.admin.query(
+      'INSERT INTO conta_titular (cliente_id, email) VALUES ($1, $2) RETURNING id',
+      [pedido.clienteId, `titular-prov-${sequencia}@exemplo-cliente.com.br`],
+    )).rows[0].id;
+  }
+  return { ...pedido, contaId };
+}
+
+async function adicionarTitular(pedido) {
+  sequencia += 1;
+  return (await banco.admin.query(
+    'INSERT INTO conta_titular (cliente_id, email) VALUES ($1, $2) RETURNING id',
+    [pedido.clienteId, `titular-prov-${sequencia}@exemplo-cliente.com.br`],
+  )).rows[0].id;
+}
+
+async function pedidoDoBanco(pedidoId) {
+  return (await banco.admin.query(
+    `SELECT estado, falha_motivo, provisionamento_incerto_em, provisionamento_incerto_recurso FROM pedido WHERE id = $1`,
+    [pedidoId],
+  )).rows[0];
+}
+
+async function emitirEvento(nome, agregado, payload, chave) {
+  const cliente = await banco.admin.connect();
+  try {
+    const { id } = await registrarEvento(cliente, {
+      nome, agregado, chaveIdempotencia: chave, payload, requestId: 'req-ficticio-cit68',
+    });
+    return id;
+  } finally {
+    cliente.release();
+  }
+}
+
+/** Publica `pedido_pago` e roda os consumidores de provisionamento que o assinam (filas falsas). */
+async function publicarPedidoPago(pedido, { temDominioNovo = false, filasUsadas = filas } = {}) {
+  const eventoId = await emitirEvento(
+    'pedido_pago',
+    { tipo: 'pedido', id: pedido.pedidoId },
+    { pedidoId: pedido.pedidoId, clienteId: pedido.clienteId, assinaturaId: pedido.assinaturaContasId, ciclo: 'mensal', temDominioNovo },
+    `pedido_pago-${pedido.pedidoId}`,
+  );
+  await rodarConsumidores('pedido_pago', eventoId, filasUsadas);
+}
+
+async function publicarContaTitularCriada(pedido, contaId, filasUsadas = filas) {
+  sequencia += 1;
+  const eventoId = await emitirEvento(
+    'conta_titular_criada',
+    { tipo: 'conta_titular', id: contaId },
+    { contaId, clienteId: pedido.clienteId, pedidoId: pedido.pedidoId },
+    `conta_titular_criada-${contaId}-${sequencia}`,
+  );
+  await rodarConsumidores('conta_titular_criada', eventoId, filasUsadas);
+}
+
+async function rodarConsumidores(nomeEvento, eventoId, filasUsadas) {
+  const registro = criarConsumidoresProvisionamento({ filas: filasUsadas });
+  for (const [consumidor, definicao] of Object.entries(registro)) {
+    if (!definicao.eventos.includes(nomeEvento)) continue;
+    await processarEvento({ pool: banco.app, consumidor, tratar: definicao.tratar, log }, { eventoId });
+  }
+}
+
+/** Roda uma vez cada job `provisionar_pedido` enfileirado nas filas falsas e ainda não executado. */
+async function drenarJobs({ tentativa } = {}) {
+  for (const job of filas.estado.jobs) {
+    if (filas.estado.executados.has(job.opts.jobId)) continue;
+    filas.estado.executados.add(job.opts.jobId);
+    await executar(job.data.pedidoId, { tentativa });
+  }
+}
+
+const chamadasDe = (metodo, rotulo) => stub.chamadas.filter((c) => c.rotulo === `${metodo} ${rotulo}`);
+const posts = (rotulo) => chamadasDe('POST', rotulo).length;
+const licencasConsultadas = () => stub.chamadas.filter((c) => c.rotulo === ROTULO_LICENCA).length;
+const comprasDeProduto = () => stub.chamadas.filter((c) => c.metodo !== 'GET' && /^\/client\/[^/]+\/product/.test(c.caminho)).length;
+const rotulosDeNegocio = (de = 0) => stub.rotulos().slice(de).filter((r) => r !== 'POST /auth/login');
+const alertasDe = (tipo = 'provisionamento', pedidoId) => filas.estado.alertas
+  .filter((a) => a.data?.tipo === tipo && (pedidoId === undefined || a.data.pedidoId === pedidoId));
+
+function comAtraso(ms) {
+  for (const rotulo of ROTULOS_COM_HTTP) stub.definir(rotulo, { atrasoMs: ms });
+}
+
+/** Pool (papel da aplicação) que falha a escrita de `evento` e, depois dela, o `COMMIT` da mesma transação. */
+function poolComFalhaNoEvento({ falharNoInsert = true } = {}) {
+  return {
+    query: (...args) => banco.app.query(...args),
+    on: (...args) => banco.app.on(...args),
+    async connect() {
+      const cliente = await banco.app.connect();
+      const original = cliente.query.bind(cliente);
+      let escreveuEvento = false;
+      const liberar = cliente.release.bind(cliente);
+      cliente.release = (...args) => {
+        cliente.query = original;
+        cliente.release = liberar;
+        return liberar(...args);
+      };
+      cliente.query = (consulta, ...resto) => {
+        const texto = typeof consulta === 'string' ? consulta : consulta?.text ?? '';
+        if (/INSERT INTO evento\b/i.test(texto)) {
+          if (falharNoInsert) return Promise.reject(new Error('falha injetada no INSERT do evento (teste)'));
+          escreveuEvento = true;
+        }
+        if (escreveuEvento && /^\s*COMMIT\s*$/i.test(texto)) {
+          return Promise.reject(new Error('falha injetada no COMMIT final (teste)'));
+        }
+        return original(consulta, ...resto);
+      };
+      return cliente;
+    },
+  };
+}
+
+function novoPool({ max = 5, applicationName } = {}) {
+  const pool = new Pool({
+    connectionString: banco.url,
+    max,
+    options: `-c role=${banco.nomeBanco}_aplicacao`,
+    ...(applicationName === undefined ? {} : { application_name: applicationName }),
+  });
+  poolsExtras.push(pool);
+  return pool;
+}
+
+async function esperarAte(condicao, descricao, ms = 15000) {
+  const limite = Date.now() + ms;
+  while (Date.now() < limite) {
+    if (await condicao()) return;
+    await new Promise((resolver) => setTimeout(resolver, 50));
+  }
+  throw new Error(`tempo esgotado: ${descricao}`);
+}
+
+/**
+ * Filas e workers reais (Redis de teste) com o handler de provisionamento. `alertas` junta o que o worker de alertas
+ * entregaria ao Telegram.
+ */
+function montarFilasReais(t, { tentativas = 1, backoffMs = 50, pool = banco.app } = {}) {
+  const aux = criarFilasTeste({ tentativas, backoffMs });
+  const alertas = [];
+  const handler = criarHandlerProvisionamento({
+    pool,
+    adaptador: criarAdaptador(pool),
+    trava: ctx.trava,
+    filas: aux.filas,
+    log: aux.log,
+    relogio: relogioFalso.relogio,
+    config: configDeTeste(),
+  });
+  aux.criarWorkers({
+    handlers: { [JOB_PROVISIONAMENTO]: handler },
+    enviarAlerta: async (dados) => { alertas.push(dados); },
+  });
+  t.after(() => aux.fechar());
+  const enfileirar = (pedidoId) => aux.filas.jobs.add(
+    JOB_PROVISIONAMENTO, { pedidoId }, { jobId: `provisionar-${pedidoId}` },
+  );
+  return {
+    aux,
+    alertas,
+    enfileirar,
+    deProvisionamento: () => alertas.filter((a) => a.tipo === 'provisionamento'),
+    esgotados: () => alertas.filter((a) => a.job === JOB_PROVISIONAMENTO),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// CA1: pedido elegível
+// ---------------------------------------------------------------------------
+
+test('CIT-68 CA1: pedido elegível cria o domínio e a caixa do titular na ordem e leva o pedido a ativo com o evento e a auditoria na mesma transação', { tag: '@CIT-68' }, async () => {
+  const pedido = await semearElegivel();
+  let reservasAntesDoHttp;
+  stub.aoReceber(() => {
+    reservasAntesDoHttp ??= banco.admin.query('SELECT count(*)::int AS n FROM provisionamento_recurso WHERE pedido_id = $1', [pedido.pedidoId]);
+  });
+
+  await executar(pedido.pedidoId);
+
+  assert.equal((await reservasAntesDoHttp).rows[0].n, 2, 'domínio e caixa reservados antes da 1ª requisição');
+  const dominio = chamadasDe('POST', '/domain');
+  assert.equal(dominio.length, 1);
+  assert.equal(dominio[0].corpo.domain, DOMINIO);
+  assert.equal(dominio[0].corpo.clientId, CLIENT_ID);
+  const caixa = chamadasDe('POST', '/mailbox');
+  assert.equal(caixa.length, 1);
+  assert.equal(caixa[0].corpo.mail, CAIXA);
+  assert.equal(caixa[0].corpo.accounttype, PRODUTO_50GB);
+  assert.equal(licencasConsultadas(), 1);
+  assert.equal(comprasDeProduto(), 0);
+  const ordem = rotulosDeNegocio();
+  assert.ok(ordem.indexOf('GET /domain/{d}') < ordem.indexOf('POST /domain'), 'GET do domínio antes do POST');
+  assert.ok(ordem.indexOf('POST /domain') < ordem.indexOf('POST /mailbox'), 'domínio antes da caixa');
+  assert.ok(ordem.indexOf(ROTULO_LICENCA) < ordem.indexOf('POST /mailbox'), 'licença consultada antes do POST da caixa');
+  assert.equal((await pedidoDoBanco(pedido.pedidoId)).estado, 'ativo');
+  const eventos = (await banco.admin.query("SELECT agregado_id FROM evento WHERE nome = 'conta_ativada'")).rows;
+  assert.deepEqual(eventos.map((e) => e.agregado_id), [pedido.pedidoId]);
+  const auditorias = (await banco.admin.query(
+    "SELECT autor_tipo, alvo_tipo, alvo_id, resultado, detalhes FROM auditoria WHERE acao = 'caixa_criada' AND id > $1",
+    [auditoriaAntes],
+  )).rows;
+  assert.equal(auditorias.length, 1);
+  assert.equal(auditorias[0].autor_tipo, 'sistema');
+  assert.equal(auditorias[0].alvo_tipo, 'pedido');
+  assert.equal(auditorias[0].alvo_id, pedido.pedidoId);
+  assert.deepEqual(auditorias[0].detalhes, { plano: '50gb' });
+});
+
+test('CIT-68 CA1: pedido elegível grava as duas reservas com post_enviado_em preenchido', { tag: '@CIT-68' }, async () => {
+  const pedido = await semearElegivel();
+
+  await executar(pedido.pedidoId);
+
+  const reservas = (await banco.admin.query(
+    'SELECT tipo, post_enviado_em FROM provisionamento_recurso WHERE pedido_id = $1 ORDER BY tipo', [pedido.pedidoId],
+  )).rows;
+  assert.deepEqual(reservas.map((r) => r.tipo), ['caixa', 'dominio']);
+  assert.ok(reservas.every((r) => r.post_enviado_em !== null));
+});
+
+test('CIT-68 CA1: falha no INSERT do evento deixa o pedido em pago e sem evento nem auditoria', { tag: '@CIT-68' }, async () => {
+  const pedido = await semearElegivel();
+  const handler = montarHandler({ pool: poolComFalhaNoEvento() });
+
+  await rejeicaoDe(executar(pedido.pedidoId, { handler }));
+
+  assert.equal((await pedidoDoBanco(pedido.pedidoId)).estado, 'pago');
+  assert.equal((await banco.admin.query("SELECT count(*)::int AS n FROM evento WHERE nome = 'conta_ativada'")).rows[0].n, 0);
+  const auditorias = (await banco.admin.query("SELECT count(*)::int AS n FROM auditoria WHERE acao = 'caixa_criada' AND id > $1", [auditoriaAntes])).rows[0].n;
+  assert.equal(auditorias, 0);
+});
+
+test('CIT-68 CA1: pedido cancelado durante o HTTP não vira ativo e não emite conta_ativada nem auditoria', { tag: '@CIT-68' }, async () => {
+  const pedido = await semearElegivel();
+  stub.definir('POST /mailbox', { atrasoMs: 100 });
+  let cancelamento;
+  stub.aoReceber((chamada) => {
+    if (chamada.rotulo === 'POST /mailbox') {
+      cancelamento = banco.admin.query("UPDATE pedido SET estado = 'cancelado' WHERE id = $1", [pedido.pedidoId]);
+    }
+  });
+
+  await executar(pedido.pedidoId);
+  await cancelamento;
+
+  assert.equal((await pedidoDoBanco(pedido.pedidoId)).estado, 'cancelado');
+  assert.equal((await eventoContaAtivada(pedido.pedidoId)).length, 0);
+  const auditorias = (await banco.admin.query("SELECT count(*)::int AS n FROM auditoria WHERE acao = 'caixa_criada' AND id > $1", [auditoriaAntes])).rows[0].n;
+  assert.equal(auditorias, 0);
+});
+
+// ---------------------------------------------------------------------------
+// CA2: pedidos que não chamam a Skymail
+// ---------------------------------------------------------------------------
+
+for (const [rotulo, opcoes, estadoEsperado, temDominioNovo] of [
+  ['temDominioNovo=true no payload', {}, 'pago', true],
+  ['pedido já ativo', { estado: 'ativo' }, 'ativo', false],
+  ['pedido cancelado', { estado: 'cancelado' }, 'cancelado', false],
+  ['domínio principal novo', { tipoDominio: 'novo' }, 'pago', false],
+]) {
+  test(`CIT-68 CA2: ${rotulo} não chama a Skymail e não muda o pedido`, { tag: '@CIT-68' }, async () => {
+    const pedido = await semearElegivel(opcoes);
+
+    await publicarPedidoPago(pedido, { temDominioNovo });
+    await drenarJobs();
+
+    assert.equal(stub.chamadas.length, 0, 'nenhuma requisição, nem login');
+    assert.equal((await pedidoDoBanco(pedido.pedidoId)).estado, estadoEsperado);
+    assert.equal(filas.estado.alertas.length, 0);
+  });
+}
+
+for (const [rotulo, opcoes] of [
+  ['fatura retida', { faturaRetida: true }],
+  ['titular ausente', { titular: false }],
+]) {
+  test(`CIT-68 CA2: ${rotulo} não chama a Skymail, fica em pago e não gera alerta novo`, { tag: '@CIT-68' }, async () => {
+    const pedido = await semearElegivel(opcoes);
+
+    await publicarPedidoPago(pedido);
+    await drenarJobs();
+
+    assert.equal(stub.chamadas.length, 0, 'nenhuma requisição, nem login');
+    assert.equal((await pedidoDoBanco(pedido.pedidoId)).estado, 'pago');
+    assert.equal(filas.estado.alertas.length, 0);
+  });
+}
+
+// ---------------------------------------------------------------------------
+// CA3: payload de conta_ativada
+// ---------------------------------------------------------------------------
+
+async function eventoContaAtivada(pedidoId) {
+  return (await banco.admin.query(
+    "SELECT payload, chave_idempotencia, agregado_tipo FROM evento WHERE nome = 'conta_ativada' AND agregado_id = $1", [pedidoId],
+  )).rows;
+}
+
+test('CIT-68 CA3: conta_ativada leva o plano, as licenças a nomear e os NS e a chave de idempotência do pedido', { tag: '@CIT-68' }, async () => {
+  const pedido = await semearElegivel();
+
+  await executar(pedido.pedidoId);
+
+  const [evento, ...resto] = await eventoContaAtivada(pedido.pedidoId);
+  assert.equal(resto.length, 0);
+  assert.equal(evento.chave_idempotencia, `conta_ativada-${pedido.pedidoId}`);
+  assert.equal(evento.agregado_tipo, 'pedido');
+  assert.deepEqual(evento.payload, {
+    pedidoId: pedido.pedidoId,
+    clienteId: pedido.clienteId,
+    dominio: DOMINIO,
+    caixaTitular: CAIXA,
+    plano: '50gb',
+    licencasANomear: { '5gb': 2, '25gb': 0, '50gb': 0 },
+    dns: { ns: NS, dkim: 'pendente' },
+  });
+});
+
+test('CIT-68 CA3: conta_ativada não leva senha, password nem contato_email', { tag: '@CIT-68' }, async () => {
+  const pedido = await semearElegivel();
+
+  await executar(pedido.pedidoId);
+
+  const texto = JSON.stringify((await eventoContaAtivada(pedido.pedidoId))[0].payload);
+  for (const proibido of ['senha', 'password', 'contato_email', 'titular-prov']) {
+    assert.ok(!texto.includes(proibido), `payload contém ${proibido}`);
+  }
+});
+
+// ---------------------------------------------------------------------------
+// CA4: reexecução após falha em cada passo
+// ---------------------------------------------------------------------------
+
+test('CIT-68 CA4: falha no GET da licença na 1ª execução não repete o POST do domínio na 2ª e o pedido termina ativo', { tag: '@CIT-68' }, async () => {
+  const pedido = await semearElegivel();
+  stub.definir(ROTULO_LICENCA, { status: 500 });
+
+  await esperarRepetivel(pedido.pedidoId);
+  assert.equal(posts('/domain'), 1);
+  assert.equal(posts('/mailbox'), 0);
+  stub.definir(ROTULO_LICENCA, undefined);
+  await executar(pedido.pedidoId);
+
+  assert.equal(posts('/domain'), 1, 'um POST /domain no total');
+  assert.equal(posts('/mailbox'), 1);
+  assert.equal((await pedidoDoBanco(pedido.pedidoId)).estado, 'ativo');
+});
+
+test('CIT-68 CA4: falha no COMMIT final depois do POST da caixa não repete o POST na 2ª execução e o pedido termina ativo', { tag: '@CIT-68' }, async () => {
+  const pedido = await semearElegivel();
+  const handlerComFalha = montarHandler({ pool: poolComFalhaNoEvento({ falharNoInsert: false }) });
+
+  await rejeicaoDe(executar(pedido.pedidoId, { handler: handlerComFalha }));
+  assert.equal(posts('/mailbox'), 1);
+  assert.equal((await pedidoDoBanco(pedido.pedidoId)).estado, 'pago');
+  await executar(pedido.pedidoId);
+
+  assert.equal(posts('/domain'), 1, 'um POST /domain no total');
+  assert.equal(posts('/mailbox'), 1, 'um POST /mailbox no total: a caixa existente é aceita por este pedido ter post_enviado_em');
+  assert.equal((await pedidoDoBanco(pedido.pedidoId)).estado, 'ativo');
+  assert.equal((await eventoContaAtivada(pedido.pedidoId)).length, 1);
+});
+
+// ---------------------------------------------------------------------------
+// CA5: atraso de 30 s depois de efeito incerto
+// ---------------------------------------------------------------------------
+
+test('CIT-68 CA5: timeout no POST da caixa grava incerto_em com o relógio injetado e a caixa como recurso', { tag: '@CIT-68' }, async () => {
+  const pedido = await semearElegivel();
+  stub.definir('POST /mailbox', { criaESemResposta: true });
+
+  await esperarRepetivel(pedido.pedidoId);
+
+  const linha = await pedidoDoBanco(pedido.pedidoId);
+  assert.equal(linha.provisionamento_incerto_em.getTime(), relogioFalso.relogio());
+  assert.equal(linha.provisionamento_incerto_recurso, 'caixa');
+});
+
+test('CIT-68 CA5: reexecução 29 s depois de um efeito incerto lança erro repetível sem nenhuma requisição', { tag: '@CIT-68' }, async () => {
+  const pedido = await semearElegivel();
+  stub.definir('POST /mailbox', { criaESemResposta: true });
+  await esperarRepetivel(pedido.pedidoId);
+  const antes = stub.chamadas.length;
+
+  await relogioFalso.dormir(29_000);
+  await esperarRepetivel(pedido.pedidoId);
+
+  assert.equal(stub.chamadas.length, antes, 'nenhuma requisição, nem login');
+  assert.equal((await pedidoDoBanco(pedido.pedidoId)).estado, 'pago');
+});
+
+test('CIT-68 CA5: reexecução 30 s depois consulta a caixa antes de qualquer POST e a caixa aceita e criada tarde não é criada de novo', { tag: '@CIT-68' }, async () => {
+  const pedido = await semearElegivel();
+  stub.definir('POST /mailbox', { criaESemResposta: true });
+  await esperarRepetivel(pedido.pedidoId);
+  const antes = stub.chamadas.length;
+
+  await relogioFalso.dormir(30_000);
+  await executar(pedido.pedidoId);
+
+  const ordem = rotulosDeNegocio(antes);
+  const primeiroGetCaixa = ordem.indexOf('GET /mailbox/{m}');
+  assert.notEqual(primeiroGetCaixa, -1, 'GET da caixa na reexecução');
+  const primeiroPostCaixa = ordem.indexOf('POST /mailbox');
+  assert.ok(primeiroPostCaixa === -1 || primeiroGetCaixa < primeiroPostCaixa, 'GET antes de qualquer POST');
+  assert.equal(posts('/mailbox'), 1, 'um POST /mailbox no total');
+  assert.equal((await pedidoDoBanco(pedido.pedidoId)).estado, 'ativo');
+});
+
+for (const [rotulo, rota, comportamento, recurso] of [
+  ['409 seguido de 404 no POST do domínio', 'POST /domain', { status: 409 }, 'dominio'],
+  ['resposta_invalida no POST da caixa', 'POST /mailbox', { texto: true }, 'caixa'],
+  ['5xx no POST do domínio', 'POST /domain', { status: 503 }, 'dominio'],
+]) {
+  test(`CIT-68 CA5: ${rotulo} grava incerto_em e o recurso incerto`, { tag: '@CIT-68' }, async () => {
+    const pedido = await semearElegivel();
+    stub.definir(rota, comportamento);
+
+    await esperarRepetivel(pedido.pedidoId);
+
+    const linha = await pedidoDoBanco(pedido.pedidoId);
+    assert.equal(linha.provisionamento_incerto_em.getTime(), relogioFalso.relogio());
+    assert.equal(linha.provisionamento_incerto_recurso, recurso);
+  });
+}
+
+test('CIT-68 CA5: flag ligada com FILA_BACKOFF_MS menor que 30000 falha na carga da config citando o nome da variável', { tag: '@CIT-68' }, () => {
+  assert.throws(
+    () => configDeTeste({ FILA_BACKOFF_MS: '29999' }),
+    (erro) => erro.message.includes('FILA_BACKOFF_MS') && !erro.message.includes('29999'),
+  );
+});
+
+// ---------------------------------------------------------------------------
+// CA6: nenhuma transação aberta durante o HTTP
+// ---------------------------------------------------------------------------
+
+test('CIT-68 CA6: com o stub atrasando 200 ms, nenhuma conexão do job fica idle in transaction durante o HTTP (menos de 120 ms)', { tag: '@CIT-68', timeout: 60_000 }, async () => {
+  const pedido = await semearElegivel();
+  const pool = novoPool({ applicationName: 'cit68-ca6' });
+  comAtraso(200);
+  let terminou = false;
+  const execucao = executar(pedido.pedidoId, { handler: montarHandler({ pool, timeoutMs: 2000 }) }).finally(() => { terminou = true; });
+  let amostras = 0;
+  let maximoIdleEmTransacao = 0;
+
+  while (!terminou) {
+    const { rows: [linha] } = await banco.admin.query(
+      `SELECT COALESCE(max(extract(epoch FROM clock_timestamp() - state_change) * 1000), 0)::int AS n
+         FROM pg_stat_activity
+        WHERE state LIKE 'idle in transaction%' AND application_name = 'cit68-ca6'`,
+    );
+    amostras += 1;
+    maximoIdleEmTransacao = Math.max(maximoIdleEmTransacao, linha.n);
+    await new Promise((resolver) => setTimeout(resolver, 20));
+  }
+  await execucao;
+
+  assert.ok(amostras >= 5, `poucas amostras durante o HTTP: ${amostras}`);
+  // Entre dois comandos de uma transação curta a conexão aparece idle por instantes; presa durante o HTTP (200 ms) passaria de 150 ms.
+  assert.ok(maximoIdleEmTransacao < 120, `conexão idle in transaction por ${maximoIdleEmTransacao} ms`);
+  assert.equal((await pedidoDoBanco(pedido.pedidoId)).estado, 'ativo');
+});
+
+test('CIT-68 CA6: com o pool em max=1 o job conclui (nenhuma conexão fica presa durante o HTTP)', { tag: '@CIT-68', timeout: 60_000 }, async () => {
+  const pedido = await semearElegivel();
+  const pool = novoPool({ max: 1, applicationName: 'cit68-ca6' });
+  comAtraso(200);
+
+  await executar(pedido.pedidoId, { handler: montarHandler({ pool, timeoutMs: 2000 }) });
+
+  assert.equal((await pedidoDoBanco(pedido.pedidoId)).estado, 'ativo');
+});
+
+// ---------------------------------------------------------------------------
+// CA7: tabela de erros, com filas e workers reais
+// ---------------------------------------------------------------------------
+
+async function semearConflitoDeDominioDeOutroCliente(pedido) {
+  // 1ª execução: o POST do domínio fica sem resposta (efeito incerto, post_enviado_em gravado);
+  // depois o domínio aparece na Skymail com outro clientId e a 2ª execução (30 s depois) bate no conflito.
+  stub.definir('POST /domain', { semResposta: true });
+  await esperarRepetivel(pedido.pedidoId);
+  stub.definir('POST /domain', undefined);
+  stub.semearDominio({ dominio: DOMINIO, clientId: OUTRO_CLIENT_ID });
+  await relogioFalso.dormir(30_000);
+}
+
+const CASOS_IRRECUPERAVEIS = [
+  ['conflito de domínio de outro clientId', 'conflito_dominio', async (pedido) => { await semearConflitoDeDominioDeOutroCliente(pedido); }],
+  ['caixa na lixeira', 'conflito_caixa', () => stub.semearCaixa({ endereco: CAIXA, excluida: true })],
+  ['resposta_invalida no GET da licença', 'resposta_invalida', () => stub.definir(ROTULO_LICENCA, { status: 200, corpo: { data: { amount: 'x', count: null } } })],
+  ['nao_autorizado na credencial da revenda', 'config_invalida', () => stub.definir('POST /auth/login', { status: 401 })],
+  ['produto inexistente no GET da licença', 'config_invalida', () => stub.definir(ROTULO_LICENCA, { status: 404 })],
+  ['pedido sem conta contratada nos itens', 'dados_invalidos', (pedido) => banco.admin.query("UPDATE pedido SET itens = '{}'::jsonb WHERE id = $1", [pedido.pedidoId])],
+  ['POST da caixa recusado com 4xx e consulta 404', 'recusado', () => stub.definir('POST /mailbox', { status: 400 })],
+];
+
+for (const [rotulo, codigo, preparar] of CASOS_IRRECUPERAVEIS) {
+  test(`CIT-68 CA7: ${rotulo} para o pedido em falha_no_provisionamento (${codigo}) com 1 alerta provisionamento e 1 job_esgotado`, { tag: '@CIT-68', timeout: 60_000 }, async (t) => {
+    const pedido = await semearElegivel();
+    await preparar(pedido);
+    const reais = montarFilasReais(t);
+    // o handler falso da fila tem o mesmo relógio: a 2ª execução do conflito de domínio já passou dos 30 s
+    await reais.enfileirar(pedido.pedidoId);
+
+    await esperarAte(() => reais.esgotados().length >= 1 && reais.deProvisionamento().length >= 1, 'alertas do job parado');
+    await new Promise((resolver) => setTimeout(resolver, 200));
+
+    const linha = await pedidoDoBanco(pedido.pedidoId);
+    assert.equal(linha.estado, 'falha_no_provisionamento');
+    assert.equal(linha.falha_motivo, codigo);
+    assert.equal(reais.deProvisionamento().length, 1);
+    assert.equal(reais.deProvisionamento()[0].pedidoId, pedido.pedidoId);
+    assert.equal(reais.deProvisionamento()[0].codigo, codigo);
+    assert.equal(reais.esgotados().length, 1);
+    for (const alerta of reais.alertas) {
+      const texto = montarTextoAlerta(alerta);
+      for (const proibido of ['exemplo-cliente', 'contato@', MARCADOR_CORPO]) {
+        assert.ok(!texto.includes(proibido), `alerta contém ${proibido}`);
+      }
+    }
+  });
+}
+
+test('CIT-68 CA7: erro repetível em todas as tentativas (attempts=2) para em esgotado na última, com 1 alerta provisionamento e 1 job_esgotado', { tag: '@CIT-68', timeout: 60_000 }, async (t) => {
+  const pedido = await semearElegivel();
+  stub.definir('GET /domain/{d}', { status: 500 });
+  const reais = montarFilasReais(t, { tentativas: 2, backoffMs: 50 });
+  await reais.enfileirar(pedido.pedidoId);
+
+  await esperarAte(() => reais.esgotados().length >= 1 && reais.deProvisionamento().length >= 1, 'esgotamento do job');
+  await new Promise((resolver) => setTimeout(resolver, 200));
+
+  const linha = await pedidoDoBanco(pedido.pedidoId);
+  assert.equal(linha.estado, 'falha_no_provisionamento');
+  assert.equal(linha.falha_motivo, 'esgotado');
+  assert.equal(reais.deProvisionamento().length, 1);
+  assert.equal(reais.deProvisionamento()[0].codigo, 'esgotado');
+  assert.equal(reais.esgotados().length, 1);
+  assert.ok(chamadasDe('GET', '/domain/{d}').length >= 2, 'as duas tentativas chamaram a Skymail');
+});
+
+test('CIT-68 CA7: erro repetível antes da última tentativa não para o pedido nem alerta', { tag: '@CIT-68' }, async () => {
+  const pedido = await semearElegivel();
+  stub.definir('GET /domain/{d}', { status: 500 });
+
+  await esperarRepetivel(pedido.pedidoId, { tentativa: { feita: 0, maxima: 2 } });
+
+  assert.equal((await pedidoDoBanco(pedido.pedidoId)).estado, 'pago');
+  assert.equal(alertasDe().length, 0);
+});
+
+test('CIT-68 CA7: erro repetível na última tentativa grava esgotado e enfileira o alerta antes de relançar', { tag: '@CIT-68' }, async () => {
+  const pedido = await semearElegivel();
+  stub.definir('GET /domain/{d}', { status: 500 });
+
+  const erro = await esperarRepetivel(pedido.pedidoId, { tentativa: { feita: 1, maxima: 2 } });
+
+  assert.ok(erro);
+  const linha = await pedidoDoBanco(pedido.pedidoId);
+  assert.equal(linha.estado, 'falha_no_provisionamento');
+  assert.equal(linha.falha_motivo, 'esgotado');
+  const alertas = alertasDe('provisionamento', pedido.pedidoId);
+  assert.equal(alertas.length, 1);
+  assert.equal(alertas[0].data.codigo, 'esgotado');
+});
+
+// ---------------------------------------------------------------------------
+// CA8: dono do recurso
+// ---------------------------------------------------------------------------
+
+test('CIT-68 CA8: pedido B com o domínio já reservado pelo pedido A ativo não faz nenhuma requisição e vai a conflito_dominio com 1 alerta', { tag: '@CIT-68' }, async () => {
+  const pedidoA = await semearElegivel();
+  await executar(pedidoA.pedidoId);
+  assert.equal((await pedidoDoBanco(pedidoA.pedidoId)).estado, 'ativo');
+  const pedidoB = await semearElegivel();
+  const antes = { chamadas: stub.chamadas.length, dominio: posts('/domain'), caixa: posts('/mailbox') };
+
+  await esperarIrrecuperavel(pedidoB.pedidoId);
+
+  assert.equal(stub.chamadas.length, antes.chamadas, '0 requisições novas, nem login');
+  assert.equal(posts('/domain'), 1, 'só o POST do pedido A');
+  assert.equal(posts('/mailbox'), 1, 'só o POST do pedido A');
+  assert.deepEqual(antes, { chamadas: antes.chamadas, dominio: 1, caixa: 1 });
+  const linha = await pedidoDoBanco(pedidoB.pedidoId);
+  assert.equal(linha.estado, 'falha_no_provisionamento');
+  assert.equal(linha.falha_motivo, 'conflito_dominio');
+  assert.equal(alertasDe('provisionamento', pedidoB.pedidoId).length, 1);
+  assert.equal(alertasDe('provisionamento', pedidoB.pedidoId)[0].data.codigo, 'conflito_dominio');
+  assert.equal((await pedidoDoBanco(pedidoA.pedidoId)).estado, 'ativo');
+});
+
+test('CIT-68 CA8: domínio já existente na Skymail sem reserva nem post_enviado_em não recebe POST e vai a conflito_dominio com 1 alerta', { tag: '@CIT-68' }, async () => {
+  const pedido = await semearElegivel();
+  stub.semearDominio({ dominio: DOMINIO, clientId: CLIENT_ID });
+
+  await esperarIrrecuperavel(pedido.pedidoId);
+
+  assert.equal(posts('/domain'), 0);
+  assert.equal(posts('/mailbox'), 0);
+  const linha = await pedidoDoBanco(pedido.pedidoId);
+  assert.equal(linha.estado, 'falha_no_provisionamento');
+  assert.equal(linha.falha_motivo, 'conflito_dominio');
+  const alertas = alertasDe('provisionamento', pedido.pedidoId);
+  assert.equal(alertas.length, 1);
+  assert.equal(alertas[0].data.codigo, 'conflito_dominio');
+});
+
+test('CIT-68 CA8: caixa contato@ já existente na Skymail sem post_enviado_em não recebe POST e vai a conflito_caixa com 1 alerta', { tag: '@CIT-68' }, async () => {
+  const pedido = await semearElegivel();
+  stub.semearCaixa({ endereco: CAIXA, accounttype: PRODUTO_50GB });
+
+  await esperarIrrecuperavel(pedido.pedidoId);
+
+  assert.equal(posts('/mailbox'), 0);
+  const linha = await pedidoDoBanco(pedido.pedidoId);
+  assert.equal(linha.estado, 'falha_no_provisionamento');
+  assert.equal(linha.falha_motivo, 'conflito_caixa');
+  const alertas = alertasDe('provisionamento', pedido.pedidoId);
+  assert.equal(alertas.length, 1);
+  assert.equal(alertas[0].data.codigo, 'conflito_caixa');
+});
+
+test('CIT-68 CA8: dois jobs do mesmo pedido em Promise.all fazem 1 POST de domínio e 1 de caixa e o segundo lança erro repetível sem efeito', { tag: '@CIT-68' }, async () => {
+  const pedido = await semearElegivel();
+  stub.definir('GET /domain/{d}', { atrasoMs: 100 });
+
+  const resultados = await Promise.allSettled([executar(pedido.pedidoId), executar(pedido.pedidoId)]);
+
+  assert.equal(posts('/domain'), 1);
+  assert.equal(posts('/mailbox'), 1);
+  assert.equal(resultados.filter((r) => r.status === 'fulfilled').length, 1);
+  const rejeitados = resultados.filter((r) => r.status === 'rejected');
+  assert.equal(rejeitados.length, 1);
+  assert.ok(!(rejeitados[0].reason instanceof UnrecoverableError), 'trava ocupada é erro repetível');
+  assert.equal((await pedidoDoBanco(pedido.pedidoId)).estado, 'ativo');
+});
+
+test('CIT-68 CA8: trava do pedido ocupada lança erro repetível com 0 requisições e o pedido continua em pago', { tag: '@CIT-68' }, async () => {
+  const pedido = await semearElegivel();
+  const token = await ctx.trava.adquirir(pedido.pedidoId, 60_000, 'provisionamento');
+  assert.equal(typeof token, 'string');
+
+  await esperarRepetivel(pedido.pedidoId);
+
+  assert.equal(stub.chamadas.length, 0);
+  assert.equal((await pedidoDoBanco(pedido.pedidoId)).estado, 'pago');
+});
+
+// ---------------------------------------------------------------------------
+// CA9: a senha não vaza
+// ---------------------------------------------------------------------------
+
+async function senhaEnviada() {
+  const [chamada] = chamadasDe('POST', '/mailbox');
+  assert.ok(chamada, 'POST /mailbox não chegou ao stub');
+  return chamada.corpo.password;
+}
+
+test('CIT-68 CA9: a senha inicial da caixa tem ao menos 43 caracteres base64url (256 bits) e muda a cada pedido', { tag: '@CIT-68' }, async () => {
+  stub.semearLicenca({ productId: PRODUTO_50GB, amount: 4, count: 2 });
+  const pedidoA = await semearElegivel();
+  await executar(pedidoA.pedidoId);
+  const senhaA = await senhaEnviada();
+  const pedidoB = await semearElegivel({ dominio: 'outro-cliente.com.br' });
+  await executar(pedidoB.pedidoId);
+  const senhaB = chamadasDe('POST', '/mailbox')[1].corpo.password;
+
+  assert.match(senhaA, /^[A-Za-z0-9_-]{43,}$/);
+  assert.notEqual(senhaA, senhaB);
+});
+
+test('CIT-68 CA9: a senha enviada ao stub não aparece em nenhuma tabela do fluxo nem no log', { tag: '@CIT-68' }, async () => {
+  const pedido = await semearElegivel();
+
+  await executar(pedido.pedidoId);
+
+  const senha = await senhaEnviada();
+  for (const tabela of TABELAS_DA_SENHA) {
+    const { rows: [linha] } = await banco.admin.query(`SELECT count(*)::int AS n FROM ${tabela} x WHERE position($1 in x::text) > 0`, [senha]);
+    assert.equal(linha.n, 0, `senha encontrada em ${tabela}`);
+  }
+  assert.ok(!captura.texto().includes(senha), 'senha encontrada no log');
+});
+
+test('CIT-68 CA9: a senha não aparece em job.data, failedReason nem stacktrace de um job que falhou depois do POST da caixa', { tag: '@CIT-68', timeout: 60_000 }, async (t) => {
+  const pedido = await semearElegivel();
+  const reais = montarFilasReais(t, { pool: poolComFalhaNoEvento() });
+  const job = await reais.enfileirar(pedido.pedidoId);
+
+  await esperarAte(async () => await job.getState() === 'failed', 'job falhar depois do POST');
+
+  const senha = await senhaEnviada();
+  const falhado = await reais.aux.filas.jobs.getJob(job.id);
+  const bruto = JSON.stringify({
+    data: falhado.data, failedReason: falhado.failedReason, stacktrace: falhado.stacktrace, opts: falhado.opts,
+  });
+  assert.ok(!bruto.includes(senha), 'senha no job da fila');
+  assert.ok(!reais.aux.captura.texto().includes(senha), 'senha no log do worker');
+  for (const alerta of reais.alertas) assert.ok(!JSON.stringify(alerta).includes(senha), 'senha no alerta');
+});
+
+// ---------------------------------------------------------------------------
+// CA10: licença
+// ---------------------------------------------------------------------------
+
+test('CIT-68 CA10: sem licença livre (amount 2, count 2) não há POST de caixa nem compra, o pedido vai a sem_licenca e o alerta sai', { tag: '@CIT-68' }, async () => {
+  const pedido = await semearElegivel();
+  stub.semearLicenca({ productId: PRODUTO_50GB, amount: 2, count: 2 });
+
+  await esperarIrrecuperavel(pedido.pedidoId);
+
+  assert.equal(posts('/mailbox'), 0);
+  assert.equal(comprasDeProduto(), 0);
+  const linha = await pedidoDoBanco(pedido.pedidoId);
+  assert.equal(linha.estado, 'falha_no_provisionamento');
+  assert.equal(linha.falha_motivo, 'sem_licenca');
+  const alertas = alertasDe('provisionamento', pedido.pedidoId);
+  assert.equal(alertas.length, 1);
+  assert.equal(alertas[0].data.codigo, 'sem_licenca');
+});
+
+test('CIT-68 CA10: dois pedidos em paralelo com 1 licença livre fazem 1 POST de caixa e o outro termina em sem_licenca', { tag: '@CIT-68' }, async () => {
+  const pedidoA = await semearElegivel();
+  const pedidoB = await semearElegivel({ dominio: 'outro-cliente.com.br' });
+  stub.definir(ROTULO_LICENCA, { atrasoMs: 100 });
+
+  const resultados = await Promise.allSettled([executar(pedidoA.pedidoId), executar(pedidoB.pedidoId)]);
+
+  assert.equal(posts('/mailbox'), 1, 'a licença livre é consumida uma vez só');
+  assert.equal(resultados.filter((r) => r.status === 'fulfilled').length, 1);
+  const perdedor = resultados[0].status === 'fulfilled' ? pedidoB : pedidoA;
+  const vencedor = perdedor === pedidoA ? pedidoB : pedidoA;
+  // Trava de licença ocupada pode devolver erro repetível na 1ª vez; a nova execução já vê count == amount.
+  const resultadoDoPerdedor = resultados[perdedor === pedidoA ? 0 : 1];
+  if (!(resultadoDoPerdedor.reason instanceof UnrecoverableError)) await esperarIrrecuperavel(perdedor.pedidoId);
+  assert.equal(posts('/mailbox'), 1);
+  assert.equal((await pedidoDoBanco(vencedor.pedidoId)).estado, 'ativo');
+  const linha = await pedidoDoBanco(perdedor.pedidoId);
+  assert.equal(linha.estado, 'falha_no_provisionamento');
+  assert.equal(linha.falha_motivo, 'sem_licenca');
+});
+
+test('CIT-68 CA10: trava de licença ocupada lança erro repetível sem consultar a licença nem enviar o POST da caixa', { tag: '@CIT-68' }, async () => {
+  const pedido = await semearElegivel();
+  const token = await ctx.trava.adquirir(PRODUTO_50GB, 60_000, 'provisionamento_licenca');
+  assert.equal(typeof token, 'string');
+
+  await esperarRepetivel(pedido.pedidoId);
+
+  assert.equal(licencasConsultadas(), 0);
+  assert.equal(posts('/mailbox'), 0);
+  assert.equal(comprasDeProduto(), 0);
+  assert.equal((await pedidoDoBanco(pedido.pedidoId)).estado, 'pago');
+});
+
+test('CIT-68 CA10: POST da caixa com 4xx e consulta 404 vira recusado', { tag: '@CIT-68' }, async () => {
+  const pedido = await semearElegivel();
+  stub.definir('POST /mailbox', { status: 400 });
+
+  await esperarIrrecuperavel(pedido.pedidoId);
+
+  const linha = await pedidoDoBanco(pedido.pedidoId);
+  assert.equal(linha.estado, 'falha_no_provisionamento');
+  assert.equal(linha.falha_motivo, 'recusado');
+});
+
+test('CIT-68 CA10: caixa deste pedido já criada com a licença esgotada termina ativo sem nova consulta de licença', { tag: '@CIT-68' }, async () => {
+  const pedido = await semearElegivel();
+  stub.definir('POST /mailbox', { criaESemResposta: true });
+  await esperarRepetivel(pedido.pedidoId);
+  const consultasAntes = licencasConsultadas();
+  stub.definir('POST /mailbox', undefined);
+  await relogioFalso.dormir(30_000);
+
+  await executar(pedido.pedidoId);
+
+  assert.equal(licencasConsultadas(), consultasAntes, 'sem nova consulta: a licença já foi consumida por este pedido');
+  assert.equal(posts('/mailbox'), 1);
+  assert.equal((await pedidoDoBanco(pedido.pedidoId)).estado, 'ativo');
+});
+
+test('CIT-68 CA10: retry depois de sem_licenca, com a licença liberada, leva o pedido a ativo e limpa o motivo da falha', { tag: '@CIT-68' }, async () => {
+  const pedido = await semearElegivel();
+  stub.semearLicenca({ productId: PRODUTO_50GB, amount: 2, count: 2 });
+  await esperarIrrecuperavel(pedido.pedidoId);
+  assert.equal((await pedidoDoBanco(pedido.pedidoId)).falha_motivo, 'sem_licenca');
+  stub.semearLicenca({ productId: PRODUTO_50GB, amount: 3, count: 2 });
+
+  await executar(pedido.pedidoId);
+
+  const linha = await pedidoDoBanco(pedido.pedidoId);
+  assert.equal(linha.estado, 'ativo');
+  assert.equal(linha.falha_motivo, null);
+  assert.equal(posts('/domain'), 1, 'o domínio criado na 1ª execução não é recriado');
+  assert.equal(posts('/mailbox'), 1);
+  assert.equal((await eventoContaAtivada(pedido.pedidoId)).length, 1);
+});
+
+// ---------------------------------------------------------------------------
+// CA11: flag desligada e config
+// ---------------------------------------------------------------------------
+
+test('CIT-68 CA11: com a flag desligada o registro de consumidores não tem os de provisionamento', { tag: '@CIT-68' }, () => {
+  for (const painelHabilitado of [false, true]) {
+    const registro = consumidoresDoAmbiente({ painelHabilitado, filas, servicoEmailHabilitado: false });
+    assert.deepEqual(Object.keys(registro).filter((nome) => nome.startsWith('provisionamento')), []);
+  }
+});
+
+test('CIT-68 CA11: com a flag ligada o registro tem consumidores para pedido_pago e para conta_titular_criada', { tag: '@CIT-68' }, () => {
+  const registro = consumidoresDoAmbiente({ painelHabilitado: false, filas, servicoEmailHabilitado: true });
+
+  const eventos = Object.entries(registro).filter(([nome]) => nome.startsWith('provisionamento')).flatMap(([, c]) => c.eventos);
+  assert.ok(eventos.includes('pedido_pago'));
+  assert.ok(eventos.includes('conta_titular_criada'));
+});
+
+test('CIT-68 CA11: com a flag desligada, pedido_pago não gera job de provisionamento nem marca em evento_processado', { tag: '@CIT-68' }, async () => {
+  const pedido = await semearElegivel();
+  const registro = consumidoresDoAmbiente({ painelHabilitado: false, filas, servicoEmailHabilitado: false });
+  const eventoId = await emitirEvento(
+    'pedido_pago', { tipo: 'pedido', id: pedido.pedidoId },
+    { pedidoId: pedido.pedidoId, clienteId: pedido.clienteId, assinaturaId: pedido.assinaturaContasId, ciclo: 'mensal', temDominioNovo: false },
+    `pedido_pago-${pedido.pedidoId}`,
+  );
+  for (const [consumidor, definicao] of Object.entries(registro)) {
+    if (definicao.eventos.includes('pedido_pago') && consumidor.startsWith('provisionamento')) {
+      await processarEvento({ pool: banco.app, consumidor, tratar: definicao.tratar, log }, { eventoId });
+    }
+  }
+
+  assert.equal(filas.estado.jobs.length, 0);
+  const marcas = (await banco.admin.query("SELECT count(*)::int AS n FROM evento_processado WHERE consumidor LIKE 'provisionamento%'")).rows[0].n;
+  assert.equal(marcas, 0);
+  assert.equal(stub.chamadas.length, 0);
+});
+
+test('CIT-68 CA11: flag desligada não lê as variáveis novas (valor inválido não derruba a config)', { tag: '@CIT-68' }, () => {
+  assert.doesNotThrow(() => carregarConfigWorker({
+    ...AMBIENTE_BASE_WORKER,
+    CITMAIL_SERVICO_EMAIL_HABILITADO: 'false',
+    CITMAIL_SERVICO_EMAIL_CLIENT_ID: 'abc def',
+    CITMAIL_SERVICO_EMAIL_ACCOUNTTYPE_5GB: 'abc def',
+  }));
+});
+
+for (const nome of [
+  'CITMAIL_SERVICO_EMAIL_CLIENT_ID',
+  'CITMAIL_SERVICO_EMAIL_ACCOUNTTYPE_5GB',
+  'CITMAIL_SERVICO_EMAIL_ACCOUNTTYPE_25GB',
+  'CITMAIL_SERVICO_EMAIL_ACCOUNTTYPE_50GB',
+]) {
+  test(`CIT-68 CA11: flag ligada sem ${nome} falha na carga da config citando o nome`, { tag: '@CIT-68' }, () => {
+    const ambiente = ambienteSkymail(stub.baseUrl, AMBIENTE_PROVISIONAMENTO);
+    delete ambiente[nome];
+
+    assert.throws(() => carregarConfigWorker(ambiente), (erro) => erro.message.includes(nome));
+  });
+}
+
+test('CIT-68 CA11: valor inválido em ACCOUNTTYPE_25GB falha na carga da config citando o nome e sem o valor', { tag: '@CIT-68' }, () => {
+  assert.throws(
+    () => configDeTeste({ CITMAIL_SERVICO_EMAIL_ACCOUNTTYPE_25GB: 'abc def' }),
+    (erro) => erro.message.includes('CITMAIL_SERVICO_EMAIL_ACCOUNTTYPE_25GB') && !erro.message.includes('abc def'),
+  );
+});
+
+// ---------------------------------------------------------------------------
+// CA13: retomada pelo conta_titular_criada
+// ---------------------------------------------------------------------------
+
+test('CIT-68 CA13: pedido pago com titular ausente fica em pago sem requisições e conta_titular_criada leva o pedido a ativo com 1 POST de cada', { tag: '@CIT-68' }, async () => {
+  const pedido = await semearElegivel({ titular: false });
+  await publicarPedidoPago(pedido);
+  await drenarJobs();
+  assert.equal(stub.chamadas.length, 0);
+  assert.equal((await pedidoDoBanco(pedido.pedidoId)).estado, 'pago');
+  const contaId = await adicionarTitular(pedido);
+
+  await publicarContaTitularCriada(pedido, contaId);
+  await drenarJobs();
+
+  assert.equal((await pedidoDoBanco(pedido.pedidoId)).estado, 'ativo');
+  assert.equal(posts('/domain'), 1);
+  assert.equal(posts('/mailbox'), 1);
+});
+
+test('CIT-68 CA13: conta_titular_criada de pedido já ativo não faz nenhuma requisição', { tag: '@CIT-68' }, async () => {
+  const pedido = await semearElegivel();
+  await executar(pedido.pedidoId);
+  assert.equal((await pedidoDoBanco(pedido.pedidoId)).estado, 'ativo');
+  stub.chamadas.length = 0;
+
+  await publicarContaTitularCriada(pedido, pedido.contaId);
+  await drenarJobs();
+
+  assert.equal(stub.chamadas.length, 0);
+  assert.equal((await pedidoDoBanco(pedido.pedidoId)).estado, 'ativo');
+});
+
+test('CIT-68 pedido_pago e conta_titular_criada do mesmo pedido enfileiram um único job e produzem 1 POST de domínio e 1 de caixa', { tag: '@CIT-68', timeout: 60_000 }, async (t) => {
+  const pedido = await semearElegivel();
+  const aux = criarFilasTeste();
+  t.after(() => aux.fechar());
+
+  await publicarPedidoPago(pedido, { filasUsadas: aux.filas });
+  await publicarContaTitularCriada(pedido, pedido.contaId, aux.filas);
+  const enfileirados = await aux.filas.jobs.getJobs(['waiting', 'delayed', 'prioritized', 'paused']);
+  assert.equal(enfileirados.length, 1);
+  assert.equal(enfileirados[0].name, JOB_PROVISIONAMENTO);
+  assert.equal(enfileirados[0].id, `provisionar-${pedido.pedidoId}`);
+  await executar(enfileirados[0].data.pedidoId);
+
+  assert.equal(posts('/domain'), 1);
+  assert.equal(posts('/mailbox'), 1);
+  assert.equal((await pedidoDoBanco(pedido.pedidoId)).estado, 'ativo');
+});
+
+// ---------------------------------------------------------------------------
+// Trava: escopos novos (plano, Riscos)
+// ---------------------------------------------------------------------------
+
+for (const escopo of ['provisionamento', 'provisionamento_licenca']) {
+  test(`CIT-68 trava: o escopo ${escopo} adquire e libera a própria trava`, { tag: '@CIT-68' }, async () => {
+    const token = await ctx.trava.adquirir('id-ficticio', 10_000, escopo);
+
+    assert.equal(typeof token, 'string');
+    assert.equal(await ctx.trava.adquirir('id-ficticio', 10_000, escopo), null, 'segunda aquisição recusada');
+    assert.equal(await ctx.trava.liberar('id-ficticio', token, escopo), true);
+  });
+}
+
+test('CIT-68 trava: escopo fora da lista fechada dá TypeError ao adquirir e ao liberar', { tag: '@CIT-68' }, async () => {
+  const trava = criarTrava({ redis: ctx.redis, prefixo: ctx.prefixo });
+
+  await assert.rejects(trava.adquirir('id-ficticio', 10_000, 'provisionamento_inexistente'), TypeError);
+  await assert.rejects(trava.liberar('id-ficticio', 'token', 'provisionamento_inexistente'), TypeError);
+});
