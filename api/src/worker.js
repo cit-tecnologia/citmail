@@ -7,7 +7,8 @@
 // do alerta de cancelamento (CIT-88); com o adaptador do Asaas, a varredura de reconciliação das
 // alterações de assinatura pendentes (CIT-83); com `PAINEL_HABILITADO`, a varredura da data dos
 // cancelamentos registrados sem data (CIT-289: cálculo só com o adaptador, alerta sempre); com
-// `EXPIRACAO_HABILITADA` e o adaptador, a expiração do pedido não pago (CIT-291).
+// `EXPIRACAO_HABILITADA` e o adaptador, a expiração do pedido não pago (CIT-291); com
+// `CITMAIL_SERVICO_EMAIL_HABILITADO`, os consumidores e o job do provisionamento na Skymail (CIT-68).
 // Sem CORS; o token do Telegram só existe aqui (menor privilégio).
 import { carregarConfigWorker } from './config.js'
 import { criarLogger } from './log.js'
@@ -31,6 +32,8 @@ import { iniciarReconciliacaoAssinaturas } from './assinaturas/reconciliacao.js'
 import { iniciarCalculoDatasCancelamento } from './painel/data-cancelamento.js'
 import { iniciarEfetivacaoCancelamentos } from './painel/efetivacao-cancelamento.js'
 import { iniciarExpiracaoPedidos } from './pedidos/expiracao.js'
+import { criarAdaptadorSkymail } from './skymail/index.js'
+import { criarHandlerProvisionamento, JOB_PROVISIONAMENTO } from './provisionamento/job.js'
 
 let config
 try {
@@ -58,7 +61,13 @@ const filasPublicador = criarFilas({ conexao: conexaoProdutor, ...opcoesFilas })
 
 // O publicador e os handlers usam o mesmo registro: consumidor sem handler iria a `failed`.
 // O alerta do cancelamento (CIT-88) enfileira pelas filas do publicador (falha rápida).
-const consumidores = consumidoresDoAmbiente({ painelHabilitado: config.painelHabilitado, filas: filasPublicador })
+// Provisionamento (CIT-68): consumidores só com `CITMAIL_SERVICO_EMAIL_HABILITADO`, enfileirando pelas
+// filas do publicador.
+const consumidores = consumidoresDoAmbiente({
+  painelHabilitado: config.painelHabilitado,
+  filas: filasPublicador,
+  servicoEmailHabilitado: config.skymailHabilitado
+})
 const handlersConsumidores = criarHandlersDeConsumidores({ pool, consumidores })
 // "Esqueci a senha" (CIT-71): alerta da última tentativa pelas filas do publicador (falha rápida).
 const handlersSenha = criarHandlersSenha({ pool, filas: filasPublicador, painelHabilitado: config.painelHabilitado })
@@ -90,6 +99,20 @@ const handlersEmail = {
     log
   })
 }
+// Provisionamento na Skymail (CIT-68): só com a flag. Adaptador com o log de chamadas pelo pool, trava
+// `provisionamento`/`provisionamento_licenca` na conexão de produtor, alertas pelas filas do publicador.
+const handlersProvisionamento = config.skymailHabilitado
+  ? {
+    [JOB_PROVISIONAMENTO]: criarHandlerProvisionamento({
+      pool,
+      adaptador: criarAdaptadorSkymail(config, { pool }),
+      trava: criarTrava({ redis: conexaoProdutor, prefixo: config.filaPrefixo }),
+      filas: filasPublicador,
+      config,
+      log
+    })
+  }
+  : {}
 const workers = criarWorkers({
   conexao,
   filas,
@@ -97,8 +120,11 @@ const workers = criarWorkers({
   log,
   nodeEnv: config.nodeEnv,
   handlers: config.nodeEnv === 'production'
-    ? { ...handlersConsumidores, ...handlersWebhook, ...handlersEmail, ...handlersSenha }
-    : { ...handlersPadrao, ...handlersConsumidores, ...handlersWebhook, ...handlersEmail, ...handlersSenha },
+    ? { ...handlersConsumidores, ...handlersWebhook, ...handlersEmail, ...handlersSenha, ...handlersProvisionamento }
+    : {
+      ...handlersPadrao, ...handlersConsumidores, ...handlersWebhook, ...handlersEmail, ...handlersSenha,
+      ...handlersProvisionamento
+    },
   enviarAlerta: criarEnvioTelegram({ token: config.telegramBotToken, chatId: config.telegramChatId, log })
 })
 log.info({ prefixo: config.filaPrefixo }, 'worker iniciado')

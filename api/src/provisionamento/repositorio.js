@@ -1,0 +1,105 @@
+// Acesso ao banco do provisionamento (CIT-68). `executor` é o pool (fora de transação) ou o client da
+// transação do chamador. Nenhuma função grava domínio ou endereço em claro: a reserva usa o HMAC.
+import { hmacCaixa } from '../skymail/registro.js'
+
+// Nome normalizado do recurso (minúsculas, sem ponto final) → HMAC-SHA256 hex com o segredo do log.
+export function hmacRecurso(nome, segredo) {
+  return hmacCaixa(String(nome).toLowerCase().replace(/\.+$/, ''), segredo)
+}
+
+/**
+ * Pedido com o que a elegibilidade e o job usam, ou null. `quantidades`: `{ tipo: quantidade }` de
+ * `assinatura_quantidade` da assinatura `contas` (precedência) ou null; `itens`: o retrato do pedido.
+ * `titular`: existe `conta_titular` do cliente do pedido (mesmo critério do webhook).
+ */
+export async function lerPedidoParaProvisionar(executor, pedidoId) {
+  const { rows } = await executor.query(
+    `SELECT p.id, p.estado, p.cliente_id, p.fatura_retida, p.itens,
+            p.provisionamento_incerto_em, p.provisionamento_incerto_recurso,
+            d.nome AS dominio_nome, d.tipo AS dominio_tipo,
+            EXISTS (SELECT 1 FROM conta_titular c WHERE c.cliente_id = p.cliente_id) AS titular,
+            (SELECT json_object_agg(q.tipo, q.quantidade)
+               FROM assinatura_quantidade q
+               JOIN assinatura a ON a.id = q.assinatura_id
+              WHERE a.pedido_id = p.id AND a.tipo = 'contas') AS quantidades
+       FROM pedido p
+       LEFT JOIN pedido_dominio d ON d.pedido_id = p.id AND d.papel = 'principal'
+      WHERE p.id = $1`,
+    [pedidoId]
+  )
+  return rows[0] ?? null
+}
+
+/**
+ * Motivo de inelegibilidade (texto de log) ou null se o pedido pode ser provisionado. `estados`: os
+ * aceitos (o consumidor só `pago`; o job também `falha_no_provisionamento`, para o `job.retry()`).
+ */
+export function motivoInelegivel(pedido, estados) {
+  if (!pedido) return 'pedido_inexistente'
+  if (!estados.includes(pedido.estado)) return 'estado'
+  if (pedido.fatura_retida) return 'fatura_retida'
+  if (pedido.dominio_tipo !== 'existente') return 'dominio_nao_existente'
+  if (!pedido.titular) return 'sem_titular'
+  return null
+}
+
+/**
+ * Reserva o recurso para o pedido (`INSERT ... ON CONFLICT DO NOTHING`) e devolve o dono atual:
+ * `{ pedidoId, postEnviadoEm }` (o desta reserva ou o da já existente).
+ */
+export async function reservarRecurso(cliente, { recursoHmac, tipo, pedidoId }) {
+  const inserido = await cliente.query(
+    `INSERT INTO provisionamento_recurso (recurso_hmac, tipo, pedido_id) VALUES ($1, $2, $3)
+     ON CONFLICT DO NOTHING
+     RETURNING pedido_id, post_enviado_em`,
+    [recursoHmac, tipo, pedidoId]
+  )
+  const linha = inserido.rows[0] ?? (await cliente.query(
+    'SELECT pedido_id, post_enviado_em FROM provisionamento_recurso WHERE recurso_hmac = $1',
+    [recursoHmac]
+  )).rows[0]
+  return { pedidoId: linha.pedido_id, postEnviadoEm: linha.post_enviado_em }
+}
+
+export async function marcarTentativa(cliente, pedidoId) {
+  await cliente.query('UPDATE pedido SET provisionamento_tentado_em = now() WHERE id = $1', [pedidoId])
+}
+
+// Gravado antes do POST de criação: daí em diante, o recurso existente na Skymail é deste pedido.
+export async function marcarPostEnviado(executor, recursoHmac, pedidoId) {
+  await executor.query(
+    'UPDATE provisionamento_recurso SET post_enviado_em = now() WHERE recurso_hmac = $1 AND pedido_id = $2 AND post_enviado_em IS NULL',
+    [recursoHmac, pedidoId]
+  )
+}
+
+/** Efeito incerto num POST de criação: `instante` em ms (o relógio injetado do job). */
+export async function gravarIncerto(executor, pedidoId, recurso, instante) {
+  await executor.query(
+    `UPDATE pedido SET provisionamento_incerto_em = to_timestamp($2::double precision / 1000),
+                       provisionamento_incerto_recurso = $3
+      WHERE id = $1`,
+    [pedidoId, instante, recurso]
+  )
+}
+
+/** CAS para `ativo` (de `pago` ou `falha_no_provisionamento`), limpando o motivo e o incerto. */
+export async function ativarPedido(cliente, pedidoId) {
+  const { rowCount } = await cliente.query(
+    `UPDATE pedido SET estado = 'ativo', falha_motivo = NULL,
+                       provisionamento_incerto_em = NULL, provisionamento_incerto_recurso = NULL
+      WHERE id = $1 AND estado IN ('pago', 'falha_no_provisionamento')`,
+    [pedidoId]
+  )
+  return rowCount === 1
+}
+
+/** CAS para `falha_no_provisionamento` com o código (de `pago` ou já em falha, no reprocessamento). */
+export async function marcarFalha(executor, pedidoId, motivo) {
+  const { rowCount } = await executor.query(
+    `UPDATE pedido SET estado = 'falha_no_provisionamento', falha_motivo = $2
+      WHERE id = $1 AND estado IN ('pago', 'falha_no_provisionamento')`,
+    [pedidoId, motivo]
+  )
+  return rowCount === 1
+}

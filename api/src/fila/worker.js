@@ -106,8 +106,8 @@ export function criarWorkers({
     try {
       if (typeof job?.getState !== 'function') return
       if (await job.getState() === 'failed') {
-        // Alertas do webhook (CIT-64) e do e-mail parado (CIT-65): sem `jobId` no payload,
-        // só o id do bruto ou do envio (UUID ou `-`).
+        // Alertas do webhook (CIT-64), do e-mail parado (CIT-65) e dos demais tipos (até o
+        // provisionamento, CIT-68): sem `jobId` no payload, só os ids validados (UUID ou `-`).
         const ids = job.data?.tipo === 'webhook'
           ? { brutoId: pedidoSeguro(job.data?.brutoId) }
           : job.data?.tipo === 'email_parado'
@@ -121,7 +121,9 @@ export function criarWorkers({
                   ? { assinaturaId: pedidoSeguro(job.data?.assinaturaId) }
                   : job.data?.tipo === 'assinatura'
                     ? { alteracaoId: pedidoSeguro(job.data?.alteracaoId) }
-                    : { jobId: job.data?.jobId }
+                    : job.data?.tipo === 'provisionamento'
+                      ? { pedidoId: pedidoSeguro(job.data?.pedidoId) }
+                      : { jobId: job.data?.jobId }
         log.error(ids, 'alerta falhou')
       }
     } catch (err) {

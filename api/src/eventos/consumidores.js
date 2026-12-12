@@ -1,7 +1,8 @@
 // Consumidores de eventos de domínio (ADR 0005; CIT-166). Cada consumidor recebe o
 // evento num job próprio (`name = <consumidor>`, `jobId = <consumidor>-<eventoId>`) e
 // é idempotente: a marca em `evento_processado` e o efeito no banco vão na mesma
-// transação. Efeito externo (e-mail, Skymail) não é transacional: consultar antes de criar.
+// transação. Efeito externo (e-mail, Skymail) não é transacional: consultar antes de criar (a
+// Skymail vai num job próprio, `provisionar_pedido`, CIT-68).
 import { UnrecoverableError } from 'bullmq'
 import { tarefaRegistroDominio } from '../dominios/consumidor-tarefa-registro.js'
 import { emailCancelamentoData } from '../email/consumidor-cancelamento-data.js'
@@ -10,6 +11,7 @@ import { emailCompraConfirmada } from '../email/consumidor-compra-confirmada.js'
 import { emailDefinicaoSenha } from '../email/consumidor-definicao-senha.js'
 import { handlersPadrao } from '../fila/worker.js'
 import { criarAlertaCancelamento } from '../painel/consumidor-alerta-cancelamento.js'
+import { criarConsumidoresProvisionamento } from '../provisionamento/consumidor.js'
 import { senhaPrimeiroAcesso } from '../senhas/consumidor-primeiro-acesso.js'
 import { buscarEvento, marcarProcessado } from './repositorio.js'
 import { NOMES_EVENTOS } from './vocabulario.js'
@@ -38,19 +40,25 @@ export const consumidoresPadrao = Object.freeze({
  * e-mail ao titular a cada `cancelamento_solicitado`, e `email_cancelamento_data` (CIT-289), que
  * pede o e-mail da data calculada a cada `cancelamento_data_calculada` (os dois não usam fila
  * própria: independem de `filas`); com a flag **e** `filas` (as do publicador), `alerta_cancelamento` (CIT-88), que
- * avisa a equipe a cada `cancelamento_solicitado`. Desligada, nenhum deles.
+ * avisa a equipe a cada `cancelamento_solicitado`. Desligada, nenhum deles. Com
+ * `servicoEmailHabilitado` (`CITMAIL_SERVICO_EMAIL_HABILITADO`) **e** `filas`, `provisionamento_conta` e
+ * `provisionamento_titular` (CIT-68), que enfileiram o provisionamento na Skymail.
  */
-export function consumidoresDoAmbiente({ painelHabilitado, filas }) {
-  return painelHabilitado
-    ? Object.freeze({
-      ...consumidoresPadrao,
-      senha_primeiro_acesso: senhaPrimeiroAcesso,
-      email_definicao_senha: emailDefinicaoSenha,
-      email_cancelamento_solicitado: emailCancelamentoSolicitado,
-      email_cancelamento_data: emailCancelamentoData,
-      ...(filas ? { alerta_cancelamento: criarAlertaCancelamento({ filas }) } : {})
-    })
-    : consumidoresPadrao
+export function consumidoresDoAmbiente({ painelHabilitado, filas, servicoEmailHabilitado = false }) {
+  if (!painelHabilitado && !(servicoEmailHabilitado && filas)) return consumidoresPadrao
+  return Object.freeze({
+    ...consumidoresPadrao,
+    ...(painelHabilitado
+      ? {
+        senha_primeiro_acesso: senhaPrimeiroAcesso,
+        email_definicao_senha: emailDefinicaoSenha,
+        email_cancelamento_solicitado: emailCancelamentoSolicitado,
+        email_cancelamento_data: emailCancelamentoData,
+        ...(filas ? { alerta_cancelamento: criarAlertaCancelamento({ filas }) } : {})
+      }
+      : {}),
+    ...(servicoEmailHabilitado && filas ? criarConsumidoresProvisionamento({ filas }) : {})
+  })
 }
 
 function invalido(motivo) {

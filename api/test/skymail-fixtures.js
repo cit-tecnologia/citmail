@@ -17,6 +17,9 @@ export const ENDERECO = `caixa-marcador@${DOMINIO}`;
 export const SENHA_CAIXA = 'SENHA-CAIXA-MARCADOR';
 export const CLIENT_ID = 'cliente-1';
 export const ACCOUNTTYPE = '55';
+// Provisionamento (CIT-68): `clientId` da revenda e `accounttype` (id do produto) de cada cota.
+export const CLIENT_ID_REVENDA = '9001';
+export const ACCOUNTTYPES = Object.freeze({ '5gb': '101', '25gb': '102', '50gb': '103' });
 
 export const AMBIENTE_BASE_WORKER = {
   REDIS_URL: 'redis://127.0.0.1:56379',
@@ -33,6 +36,11 @@ export function ambienteSkymail(baseUrl, extras = {}) {
     CITMAIL_ADMIN_PASSWORD: SENHA,
     CITMAIL_PRIVATE_KEY: CHAVE_BASE64,
     CITMAIL_SERVICO_EMAIL_LOG_SEGREDO: SEGREDO_LOG,
+    // Provisionamento (CIT-68): obrigatórias com a flag ligada.
+    CITMAIL_SERVICO_EMAIL_CLIENT_ID: CLIENT_ID_REVENDA,
+    CITMAIL_SERVICO_EMAIL_ACCOUNTTYPE_5GB: ACCOUNTTYPES['5gb'],
+    CITMAIL_SERVICO_EMAIL_ACCOUNTTYPE_25GB: ACCOUNTTYPES['25gb'],
+    CITMAIL_SERVICO_EMAIL_ACCOUNTTYPE_50GB: ACCOUNTTYPES['50gb'],
     ...extras,
   };
 }
