@@ -1,0 +1,29 @@
+# Worker da fila do CITMail em homologação (CIT-57; ADRs 0005 e 0006). Instalado na VPS como
+# /etc/systemd/system/citmail-homolog-worker.service; roteiro em docs/homologacao-api.md.
+# Requer systemd >= 245 (LogNamespace). Mesmo app.env da API: as flags precisam coincidir.
+[Unit]
+Description=CITMail worker da fila (homologação)
+After=network.target postgresql.service redis-server.service
+Wants=postgresql.service redis-server.service
+
+[Service]
+Type=simple
+User=citmail-homolog
+Group=citmail-homolog
+WorkingDirectory=/srv/citmail-homolog/current
+ExecStart=/usr/bin/node /srv/citmail-homolog/current/src/worker.js
+EnvironmentFile=/etc/citmail-homolog/app.env
+Restart=on-failure
+RestartSec=5
+# Encerramento gracioso: espera o job ativo e os alertas em curso (ADR 0006, revisão de 2026-10-01).
+TimeoutStopSec=120
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+# O login de migração (dono do schema) não é lido pela API nem pelo worker.
+InaccessiblePaths=-/etc/citmail-homolog/migracao.env
+LogNamespace=citmail-homolog
+
+[Install]
+WantedBy=multi-user.target

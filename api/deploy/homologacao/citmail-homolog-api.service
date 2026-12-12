@@ -1,0 +1,28 @@
+# API do CITMail em homologação (CIT-57; ADR 0006). Instalada na VPS como
+# /etc/systemd/system/citmail-homolog-api.service; roteiro em docs/homologacao-api.md.
+# Requer systemd >= 245 (LogNamespace). Porta 3100 só no loopback, atrás do Caddy.
+[Unit]
+Description=CITMail API (homologação)
+After=network.target postgresql.service redis-server.service
+Wants=postgresql.service redis-server.service
+
+[Service]
+Type=simple
+User=citmail-homolog
+Group=citmail-homolog
+WorkingDirectory=/srv/citmail-homolog/current
+ExecStart=/usr/bin/node /srv/citmail-homolog/current/src/servidor.js
+EnvironmentFile=/etc/citmail-homolog/app.env
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=30
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+# O login de migração (dono do schema) não é lido pela API nem pelo worker.
+InaccessiblePaths=-/etc/citmail-homolog/migracao.env
+LogNamespace=citmail-homolog
+
+[Install]
+WantedBy=multi-user.target
