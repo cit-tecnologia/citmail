@@ -1,0 +1,300 @@
+// Job `provisionar_pedido` (CIT-68; ADR 0017, requisitos da #68): cria na Skymail o domínio existente do
+// pedido e só a caixa do titular (`contato@<domínio>`), depois leva o pedido a `ativo` e emite
+// `conta_ativada` na mesma transação. Sob a trava `provisionamento` do pedido, sem transação aberta
+// durante o HTTP:
+//   1. relê o pedido (aceita `pago` e `falha_no_provisionamento`, para o `job.retry()`);
+//   2. menos de 30 s desde um efeito incerto → adiado, sem HTTP;
+//   3. transação curta: reserva do domínio e da caixa em `provisionamento_recurso` (de outro pedido →
+//      conflito, sem HTTP) e `provisionamento_tentado_em`;
+//   4. domínio: sem `post_enviado_em`, consulta (existe → conflito; 404 → marca e cria); com ele, cria e
+//      aceita `jaExistia`;
+//   5. caixa, com o mesmo critério; sob a trava `provisionamento_licenca` do `accounttype`, consulta a
+//      licença (pulada com `post_enviado_em`), gera a senha, marca e cria;
+//   6. transação curta: CAS para `ativo`, `conta_ativada` e auditoria `caixa_criada`.
+// Parada (molde do e-mail, CIT-65): erro irrecuperável, ou repetível na última tentativa, grava
+// `falha_no_provisionamento` com o código e enfileira o alerta `provisionamento` antes de relançar.
+// A senha inicial vive só numa variável local até o POST: nunca vai a banco, log, evento, job ou erro.
+import { randomBytes, randomUUID } from 'node:crypto'
+import { UnrecoverableError } from 'bullmq'
+import { registrarAuditoria } from '../auditoria/servico.js'
+import { ATRASO_INCERTO_MS } from '../config.js'
+import { registrarEvento } from '../eventos/servico.js'
+import { comPrazo } from '../fila/prazo.js'
+import { ErroSkymail } from '../skymail/erros.js'
+import { classificarErro, FalhaProvisionamento, ProvisionamentoAdiado } from './erros.js'
+import {
+  ativarPedido, gravarIncerto, hmacRecurso, lerPedidoParaProvisionar, marcarFalha, marcarPostEnviado, marcarTentativa,
+  motivoInelegivel, reservarRecurso
+} from './repositorio.js'
+
+export const JOB_PROVISIONAMENTO = 'provisionar_pedido'
+export const NS = Object.freeze(['ns1.emailemnuvem.com.br', 'ns2.emailemnuvem.com.br', 'ns3.emailemnuvem.com.br'])
+export const LOCAL_TITULAR = 'contato'
+// Cotas da maior para a menor: o titular fica com a maior contratada.
+export const TIPOS_CONTA = Object.freeze(['50gb', '25gb', '5gb'])
+// Requisições HTTP no pior caso: login 1 + domínio (GET, GET, POST, GET) 4 + caixa (GET, GET, GET lixeira,
+// POST, GET, GET lixeira) 6 + licença 1.
+export const CHAMADAS_PEDIDO = 12
+// Sob a trava da licença: consulta 1 + `criarCaixa` 5 (sem o GET prévio da caixa).
+export const CHAMADAS_LICENCA = 6
+// Esperas de 429 do transporte (até 3 × 60 s) e o banco sob a trava.
+export const ESPERA_429_MS = 3 * 60000
+export const PIOR_CASO_BANCO_MS = 30000
+const ESTADOS_DO_JOB = ['pago', 'falha_no_provisionamento']
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+/** Teto de uma requisição: o timeout do transporte mais o intervalo mínimo entre envios. */
+export function tetoChamadaMs(config) {
+  return config.skymailTimeoutMs + config.skymailIntervaloMs
+}
+
+/** TTL da trava do pedido: o orçamento inteiro de chamadas, as esperas de 429 e o banco. */
+export function travaProvisionamentoMs(config) {
+  return CHAMADAS_PEDIDO * tetoChamadaMs(config) + ESPERA_429_MS + PIOR_CASO_BANCO_MS
+}
+
+/** TTL da trava de licença: consulta e criação da caixa, as esperas de 429 e o banco. */
+export function travaLicencaMs(config) {
+  return CHAMADAS_LICENCA * tetoChamadaMs(config) + ESPERA_429_MS + PIOR_CASO_BANCO_MS
+}
+
+/**
+ * Plano da caixa do titular: `{ plano, licencasANomear }` ou null sem conta contratada. Quantidades de
+ * `assinatura_quantidade` têm precedência; sem elas, `itens.itens[]` (`tipo: 'conta'`).
+ */
+export function planoDoPedido({ quantidades, itens }) {
+  const contas = Object.fromEntries(TIPOS_CONTA.map((tipo) => [tipo, 0]))
+  if (quantidades !== null && typeof quantidades === 'object') {
+    for (const tipo of TIPOS_CONTA) {
+      if (Number.isSafeInteger(quantidades[tipo]) && quantidades[tipo] > 0) contas[tipo] = quantidades[tipo]
+    }
+  } else {
+    for (const item of Array.isArray(itens?.itens) ? itens.itens : []) {
+      if (item?.tipo === 'conta' && Object.hasOwn(contas, item.chave) && Number.isSafeInteger(item.quantidade) && item.quantidade > 0) {
+        contas[item.chave] += item.quantidade
+      }
+    }
+  }
+  const plano = TIPOS_CONTA.find((tipo) => contas[tipo] > 0)
+  if (!plano) return null
+  return {
+    plano,
+    licencasANomear: { '5gb': contas['5gb'], '25gb': contas['25gb'], '50gb': contas['50gb'], [plano]: contas[plano] - 1 }
+  }
+}
+
+function senhaInicial() {
+  return randomBytes(32).toString('base64url')
+}
+
+async function ouNulo(promessa) {
+  try {
+    return await promessa
+  } catch (erro) {
+    if (erro instanceof ErroSkymail && erro.tipo === 'nao_encontrado') return null
+    throw erro
+  }
+}
+
+async function emTransacao(pool, fn) {
+  const cliente = await pool.connect()
+  let erroDoCliente
+  try {
+    await cliente.query('BEGIN')
+    const resultado = await fn(cliente)
+    await cliente.query('COMMIT')
+    return resultado
+  } catch (erro) {
+    try {
+      await cliente.query('ROLLBACK')
+    } catch (erroRollback) {
+      erroDoCliente = erroRollback
+    }
+    throw erro
+  } finally {
+    cliente.release(erroDoCliente)
+  }
+}
+
+async function enfileirarAlerta({ filas, log }, pedidoId, codigo) {
+  try {
+    await comPrazo(filas.alertas.add('provisionamento', { tipo: 'provisionamento', pedidoId, codigo },
+      { jobId: `alerta-provisionamento-${pedidoId}-${codigo}` }))
+  } catch (err) {
+    log.error({ erro: err?.name, pedidoId, codigo }, 'alerta de provisionamento não enfileirado')
+  }
+}
+
+/**
+ * Handler da fila `jobs` para `provisionar_pedido`.
+ * @param {{ pool: import('pg').Pool, adaptador: object, trava: object, filas: { alertas: object },
+ *   log: object, config: object, relogio?: () => number }} deps `adaptador`: `criarAdaptadorSkymail`;
+ *   `trava`: `criarTrava`; `config`: `carregarConfigWorker` com a flag ligada; `relogio`: ms (base dos 30 s
+ *   e do orçamento de tempo).
+ * @returns {(contexto: { log?: object, tentativa?: { feita: number, maxima: number }, jobId?: string },
+ *   dados: { pedidoId: string }) => Promise<void>}
+ */
+export function criarHandlerProvisionamento({ pool, adaptador, trava, filas, log: logRaiz, config, relogio = Date.now }) {
+  const ttlPedido = travaProvisionamentoMs(config)
+  const ttlLicenca = travaLicencaMs(config)
+  const teto = tetoChamadaMs(config)
+
+  return async function provisionarPedido({ log = logRaiz, tentativa } = {}, { pedidoId } = {}) {
+    if (typeof pedidoId !== 'string' || !UUID.test(pedidoId)) throw new UnrecoverableError('pedidoId inválido')
+    // Mesmo `correlacaoId` do `executarJob` (o `reqId` do log filho) nas linhas de `skymail_chamada`, no
+    // evento e na auditoria; chamado fora do `executarJob` (sem `reqId`), um UUID novo.
+    const contexto = { correlacaoId: log.bindings?.()?.reqId ?? randomUUID(), log }
+    const token = await trava.adquirir(pedidoId, ttlPedido, 'provisionamento')
+    if (!token) throw new ProvisionamentoAdiado('trava_ocupada')
+    const estado = { etapa: 'dominio' }
+    try {
+      const limite = relogio() + ttlPedido - PIOR_CASO_BANCO_MS
+      // Orçamento de tempo antes de cada operação (pior caso de `n` requisições).
+      const chamar = (n, fn) => {
+        if (relogio() + n * teto > limite) throw new ProvisionamentoAdiado('prazo')
+        return fn()
+      }
+      await provisionar({ pedidoId, contexto, estado, chamar, log })
+    } catch (erro) {
+      await parar({ erro, pedidoId, estado, tentativa, log })
+    } finally {
+      try {
+        await trava.liberar(pedidoId, token, 'provisionamento')
+      } catch (err) {
+        // A trava vence sozinha pelo TTL.
+        log.warn({ erro: err?.name, pedidoId }, 'falha ao liberar a trava do provisionamento')
+      }
+    }
+  }
+
+  async function provisionar({ pedidoId, contexto, estado, chamar, log }) {
+    const pedido = await lerPedidoParaProvisionar(pool, pedidoId)
+    const inelegivel = motivoInelegivel(pedido, ESTADOS_DO_JOB)
+    if (inelegivel) {
+      log.info({ pedidoId, motivo: inelegivel }, 'pedido não provisionado')
+      return
+    }
+    const incertoEm = pedido.provisionamento_incerto_em
+    if (incertoEm && relogio() - incertoEm.getTime() < ATRASO_INCERTO_MS) throw new ProvisionamentoAdiado('aguardando_incerto')
+
+    const plano = planoDoPedido(pedido)
+    if (!plano) throw new FalhaProvisionamento('dados_invalidos')
+    const accounttype = config.skymailAccounttypes[plano.plano]
+    const clientId = config.skymailClientId
+    const dominio = String(pedido.dominio_nome).toLowerCase().replace(/\.+$/, '')
+    const caixa = `${LOCAL_TITULAR}@${dominio}`
+    const hmacDominio = hmacRecurso(dominio, config.skymailLogSegredo)
+    const hmacCaixaTitular = hmacRecurso(caixa, config.skymailLogSegredo)
+
+    // Reserva antes de qualquer HTTP: o recurso de outro pedido não recebe nenhuma requisição.
+    const reservas = await emTransacao(pool, async (cliente) => {
+      const doDominio = await reservarRecurso(cliente, { recursoHmac: hmacDominio, tipo: 'dominio', pedidoId })
+      if (doDominio.pedidoId !== pedidoId) throw new FalhaProvisionamento('conflito_dominio')
+      const daCaixa = await reservarRecurso(cliente, { recursoHmac: hmacCaixaTitular, tipo: 'caixa', pedidoId })
+      if (daCaixa.pedidoId !== pedidoId) throw new FalhaProvisionamento('conflito_caixa')
+      await marcarTentativa(cliente, pedidoId)
+      return { dominio: doDominio, caixa: daCaixa }
+    })
+
+    const comIncerto = async (recurso, fn) => {
+      try {
+        return await fn()
+      } catch (erro) {
+        if (classificarErro(erro, estado.etapa).incerto) await gravarIncerto(pool, pedidoId, recurso, relogio())
+        throw erro
+      }
+    }
+
+    estado.etapa = 'dominio'
+    await comIncerto('dominio', async () => {
+      if (!reservas.dominio.postEnviadoEm) {
+        if (await chamar(1, () => ouNulo(adaptador.obterDominio({ dominio }, contexto)))) {
+          throw new FalhaProvisionamento('conflito_dominio')
+        }
+        await marcarPostEnviado(pool, hmacDominio, pedidoId)
+      }
+      await chamar(4, () => adaptador.criarDominio({ dominio, clientId }, contexto))
+    })
+
+    estado.etapa = 'caixa'
+    if (!reservas.caixa.postEnviadoEm) {
+      if (await chamar(1, () => ouNulo(adaptador.obterCaixa({ endereco: caixa }, contexto)))) {
+        throw new FalhaProvisionamento('conflito_caixa')
+      }
+    }
+    const tokenLicenca = await trava.adquirir(accounttype, ttlLicenca, 'provisionamento_licenca')
+    if (!tokenLicenca) throw new ProvisionamentoAdiado('trava_ocupada')
+    try {
+      if (!reservas.caixa.postEnviadoEm) {
+        estado.etapa = 'licenca'
+        const licenca = await chamar(1, () => adaptador.consultarLicenca({ clientId, productId: accounttype }, contexto))
+        if (licenca.contratadas - licenca.emUso < 1) throw new FalhaProvisionamento('sem_licenca')
+        estado.etapa = 'caixa'
+        await marcarPostEnviado(pool, hmacCaixaTitular, pedidoId)
+      }
+      await comIncerto('caixa', () => chamar(5, () =>
+        adaptador.criarCaixa({ endereco: caixa, senha: senhaInicial(), accounttype }, contexto)))
+    } finally {
+      try {
+        await trava.liberar(accounttype, tokenLicenca, 'provisionamento_licenca')
+      } catch (err) {
+        log.warn({ erro: err?.name, pedidoId }, 'falha ao liberar a trava da licença')
+      }
+    }
+
+    estado.etapa = 'ativacao'
+    const ativado = await emTransacao(pool, async (cliente) => {
+      if (!(await ativarPedido(cliente, pedidoId))) return false
+      await registrarEvento(cliente, {
+        nome: 'conta_ativada',
+        agregado: { tipo: 'pedido', id: pedidoId },
+        chaveIdempotencia: `conta_ativada-${pedidoId}`,
+        payload: {
+          pedidoId,
+          clienteId: pedido.cliente_id,
+          dominio,
+          caixaTitular: caixa,
+          plano: plano.plano,
+          licencasANomear: plano.licencasANomear,
+          dns: { ns: [...NS], dkim: 'pendente' }
+        },
+        requestId: contexto.correlacaoId
+      })
+      await registrarAuditoria(cliente, {
+        autor: { tipo: 'sistema', id: null },
+        acao: 'caixa_criada',
+        alvo: { tipo: 'pedido', id: pedidoId },
+        resultado: 'sucesso',
+        ip: null,
+        requestId: contexto.correlacaoId,
+        detalhes: { plano: plano.plano }
+      })
+      return true
+    })
+    log.info({ pedidoId, ativado, plano: plano.plano }, ativado ? 'pedido provisionado' : 'pedido mudou de estado antes da ativação')
+  }
+
+  // Grava a falha e enfileira o alerta antes de relançar, quando o erro é definitivo ou é a última tentativa.
+  async function parar({ erro, pedidoId, estado, tentativa, log }) {
+    if (erro instanceof ProvisionamentoAdiado && erro.semParada) {
+      log.info({ pedidoId, codigo: erro.code }, 'provisionamento adiado')
+      throw erro
+    }
+    const { repetivel, motivo } = classificarErro(erro, estado.etapa)
+    const ultima = tentativa !== undefined && tentativa.feita + 1 >= tentativa.maxima
+    if (repetivel && !ultima) throw erro
+    log.warn({ pedidoId, codigo: motivo, etapa: estado.etapa, erro: erro?.name, tipo: erro?.code }, 'provisionamento parado')
+    try {
+      await marcarFalha(pool, pedidoId, motivo)
+    } catch (err) {
+      log.error({ erro: err?.name, codigo: err?.code, pedidoId }, 'falha do provisionamento não gravada')
+    }
+    await enfileirarAlerta({ filas, log }, pedidoId, motivo)
+    if (!repetivel) {
+      const fim = new UnrecoverableError('provisionamento')
+      fim.code = motivo
+      throw fim
+    }
+    throw erro
+  }
+}
