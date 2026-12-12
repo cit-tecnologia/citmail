@@ -25,7 +25,7 @@ export const LIMITE_CORPO_BYTES = 1024 * 1024
 const ESPERAS_429_MS = [2000, 4000, 8000]
 // Falhas de conexão em que o pedido não chegou a sair (sem efeito possível).
 const ANTES_DO_ENVIO = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'ERR_REDE_BLOQUEADA', 'ERR_INVALID_URL'])
-const MARCADORES_ROTA = { domain: '{d}', mailbox: '{m}', deleted: '{m}', client: '{id}' }
+const MARCADORES_ROTA = { domain: '{d}', mailbox: '{m}', deleted: '{m}', client: '{id}', product: '{p}' }
 
 function dormirReal(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms))

@@ -1,8 +1,8 @@
 // Stub HTTP local da API da Skymail (CIT-67), só para os testes: escuta em 127.0.0.1 (o
 // `sem-rede.js` libera o loopback). Registra cada requisição (método, rótulo da rota,
-// cabeçalhos, corpo decodificado), mantém o estado de domínios, propriedades e caixas e deixa
-// configurar, por rota, status, corpo, atraso, ausência de resposta, 3xx, 429 e "aceita e
-// responde tarde". Todo corpo de erro leva `MARCADOR_CORPO`, para provar que nenhum texto da
+// cabeçalhos, corpo decodificado), mantém o estado de domínios, propriedades, caixas e licenças
+// por produto (CIT-68) e deixa configurar, por rota, status, corpo, atraso, ausência de resposta,
+// 3xx, 429 e "aceita e responde tarde". Todo corpo de erro leva `MARCADOR_CORPO`, para provar que nenhum texto da
 // Skymail chega a erro, log ou resposta. O login emite um `jti` por geração
 // (`JTI-MARCADOR-0001`, `-0002`...) e as demais rotas conferem o JWT HS256 com a chave
 // decodificada de base64 (403 se não confere, como a Skymail real).
@@ -20,6 +20,7 @@ function rotuloDaRota(metodo, caminho) {
   if (/^\/mailbox\/deleted\/[^/]+$/.test(caminho)) return `${metodo} /mailbox/deleted/{m}`;
   if (/^\/mailbox\/[^/]+$/.test(caminho)) return `${metodo} /mailbox/{m}`;
   if (/^\/client\/[^/]+\/product$/.test(caminho)) return `${metodo} /client/{id}/product`;
+  if (/^\/client\/[^/]+\/product\/[^/]+$/.test(caminho)) return `${metodo} /client/{id}/product/{p}`;
   return `${metodo} ${caminho}`;
 }
 
@@ -72,6 +73,8 @@ export async function criarStubSkymail({ chavePrivada } = {}) {
   let propriedades = new Map();
   let caixas = new Map();
   let excluidas = new Map();
+  // Licenças por produto (CIT-68): `{ amount, count }`; `POST /mailbox` com o `accounttype` soma 1 em `count`.
+  let licencas = new Map();
   let geracao = 0;
   let recusarAteGeracao = 0;
   let aoReceber = null;
@@ -153,7 +156,14 @@ export async function criarStubSkymail({ chavePrivada } = {}) {
     if (caminho === '/mailbox' && metodo === 'POST') {
       if (caixas.has(corpo?.mail) || excluidas.has(corpo?.mail)) return erro(409);
       caixas.set(corpo?.mail, { accounttype: corpo?.accounttype, accountstatus: corpo?.accountstatus ?? 'active' });
+      const licenca = licencas.get(String(corpo?.accounttype));
+      if (licenca) licenca.count += 1;
       return { status: 201, corpo: { data: { mail: corpo?.mail } } };
+    }
+    const produto = caminho.match(/^\/client\/[^/]+\/product\/([^/]+)$/);
+    if (produto && metodo === 'GET') {
+      const licenca = licencas.get(produto[1]);
+      return licenca ? { status: 200, corpo: { data: { productId: Number(produto[1]), ...licenca } } } : erro(404);
     }
     return erro(404);
   }
@@ -259,6 +269,22 @@ export async function criarStubSkymail({ chavePrivada } = {}) {
     chamadasDe(rotulo) {
       return chamadas.filter((c) => c.rotulo === rotulo);
     },
+    /** Quantas requisições `metodo` à rota (rótulo sem o método, ex.: `requisicoes('GET', '/mailbox/{m}')`). */
+    requisicoes(metodo, rota) {
+      return chamadas.filter((c) => c.rotulo === `${metodo} ${rota}`).length;
+    },
+    /** Quantos POST à rota (ex.: `postsPor('/domain')`, `postsPor('/mailbox')`). */
+    postsPor(rota) {
+      return chamadas.filter((c) => c.rotulo === `POST ${rota}`).length;
+    },
+    /** Licenças do produto (`GET /client/{id}/product/{p}` → `{ amount, count }`); sem semear, 404. */
+    semearLicenca({ productId, amount, count }) {
+      licencas.set(String(productId), { amount, count });
+    },
+    /** Estado atual da licença do produto (`{ amount, count }`) ou undefined. */
+    licenca(productId) {
+      return licencas.get(String(productId));
+    },
     /** Quantos logins o stub emitiu (a geração atual do token). */
     logins() {
       return geracao;
@@ -306,6 +332,7 @@ export async function criarStubSkymail({ chavePrivada } = {}) {
       propriedades = new Map();
       caixas = new Map();
       excluidas = new Map();
+      licencas = new Map();
       geracao = 0;
       recusarAteGeracao = 0;
       aoReceber = null;

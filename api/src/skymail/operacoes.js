@@ -10,7 +10,7 @@ import { ErroSkymail } from './erros.js'
 // mesmo dono → `{ jaExistia: true }`; outro dono ou caixa na lixeira → `conflito`. 409 ou outro
 // 4xx no POST → nova consulta, com o mesmo tratamento; sem recurso na consulta, o 4xx original
 // segue e o 409 vira `conflito` repetível com efeito incerto (criação possivelmente assíncrona).
-// A exclusão de caixa é repetível (`jaRemovida`).
+// A exclusão de caixa é repetível (`jaRemovida`). A consulta de licença (CIT-68) só lê.
 
 // Hostname estrito (copiado das travas da PoC da CIT-48): minúsculas, rótulos [a-z0-9-] sem
 // hífen nas pontas, ao menos um ponto; nada de `/ ? # %`.
@@ -227,6 +227,21 @@ export function criarOperacoes(cliente) {
         throw semRecursoDepoisDoPost(erro)
       }
       return { jaExistia: false }
+    },
+
+    // GET /client/{id}/product/{productId} → `{ contratadas, emUso }` (`amount` e `count` do
+    // produto; spike CIT-48). Só leitura: a compra continua recusada pelo transporte. Fora de
+    // inteiro não negativo → `resposta_invalida`; produto inexistente → `nao_encontrado`.
+    async consultarLicenca({ clientId, productId }, contexto) {
+      const id = exigirId(clientId)
+      const produto = exigirId(productId)
+      const dados = dadosDe(await chamar('consultarLicenca', 'GET', `/client/${id}/product/${produto}`,
+        { recursoTipo: 'licenca', recursoRef: produto }, contexto))
+      const { amount, count } = dados
+      if (!Number.isInteger(amount) || amount < 0 || !Number.isInteger(count) || count < 0) {
+        throw new ErroSkymail('resposta_invalida')
+      }
+      return { contratadas: amount, emUso: count }
     },
 
     // PUT /mailbox/{m} com `password` (e `displayname`, se `nome` vier).
