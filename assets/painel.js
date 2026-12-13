@@ -727,7 +727,7 @@ function pintarDns(d) {
   const aviso = document.getElementById('dnsAviso');
   aviso.textContent = comAviso ? 'As mudanças podem levar até 48 h para valer.' : '';
   aviso.hidden = !comAviso;
-  const comNs = ativo && (d.nsStatus === 'ausente' || d.nsStatus === 'incorreto');
+  const comNs = ativo && d.estado !== 'verificado' && (d.nsStatus === 'ausente' || d.nsStatus === 'incorreto');
   const ns = document.getElementById('dnsNs');
   ns.textContent = comNs ? 'Os servidores do seu domínio (NS) ainda não apontam para nós.' : '';
   ns.hidden = !comNs;
@@ -810,7 +810,12 @@ async function verificarDns() {
     headers: { 'Content-Type': 'application/json' },
     body: '{}',
   });
-  if (geracao !== geracaoDns) return;
+  if (geracao !== geracaoDns) {
+    // Geração mudada durante o POST: a resposta é descartada, mas a trava e o botão não ficam presos.
+    enviandoDns = false;
+    btn.disabled = false;
+    return;
+  }
   if (status === 202) {
     textoBotaoDns('Verificação solicitada');
     timerReleituraDns = setTimeout(() => {
