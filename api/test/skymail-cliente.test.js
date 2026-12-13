@@ -476,6 +476,14 @@ for (const [rotulo, metodo, caminho, corpo] of [
   ['DKIM com outro seletor', 'POST', `/smtp-out/dkim/${DOMINIO}/outro/configuration`, undefined],
   ['DKIM configuration com corpo', 'POST', `/smtp-out/dkim/${DOMINIO}/skymail/configuration`, { privateKey: 'x' }],
   ['prefixo em maiúsculas', 'POST', '/DNS', undefined],
+  ['default-entries com query string', 'POST', `/dns/${DOMINIO}/entry/default-entries?force=true`, { force: 'false' }],
+  ['DKIM configuration com query string', 'POST', `/smtp-out/dkim/${DOMINIO}/skymail/configuration?x=1`, undefined],
+  ['GET com .. no caminho', 'GET', `/dns/outro.com.br/../${DOMINIO}/entry`, undefined],
+  ['GET com . no caminho', 'GET', `/dns/${DOMINIO}/./entry`, undefined],
+  ['GET com // no caminho', 'GET', `/dns//${DOMINIO}/entry`, undefined],
+  ['GET com % no caminho', 'GET', `/dns/${DOMINIO}%2fx/entry`, undefined],
+  ['GET com %2e%2e no caminho', 'GET', '/dns/%2e%2e/entry', undefined],
+  ['domínio com caractere fora de [a-z0-9.-]', 'GET', '/dns/Exemplo_Cliente.com.br/entry', undefined],
 ]) {
   test(`CIT-333 P2: ${rotulo} é recusado sem envio nem login`, TAG_333, async () => {
     const { cliente, registros } = criarTransporteDeTeste(stub);

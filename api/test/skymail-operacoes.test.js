@@ -6,7 +6,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ErroSkymail } from '../src/skymail/erros.js';
-import { SELETOR_DKIM } from '../src/skymail/operacoes.js';
+import { SELETOR_DKIM } from '../src/skymail/vocabulario.js';
 import { criarStubSkymail, DKIM_PRIVADA_STUB, DKIM_REGISTRO_STUB } from './stub-skymail.js';
 import {
   ACCOUNTTYPE, CHAVE_BASE64, CLIENT_ID, DOMINIO, ENDERECO, SENHA_CAIXA,
@@ -374,8 +374,15 @@ test('CIT-333 P2: consultarDkim com 200 success:false devolve configurado false'
   assert.deepEqual(await adaptador.consultarDkim({ dominio: DOMINIO }, contexto()), { configurado: false, seletor: 'skymail', registro: null });
 });
 
-test('CIT-333 P2: consultarDkim com success:true sem registro rejeita resposta_invalida', TAG_333, async () => {
+test('CIT-333 P2: consultarDkim com success:true sem registro devolve configurado false com semRegistro', TAG_333, async () => {
   stub.definir('GET /smtp-out/dkim/{d}/skymail', { status: 200, corpo: { success: true, data: {} } });
+  const { adaptador } = criarAdaptadorDeTeste(stub);
+  assert.deepEqual(await adaptador.consultarDkim({ dominio: DOMINIO }, contexto()),
+    { configurado: false, seletor: 'skymail', registro: null, semRegistro: true });
+});
+
+test('CIT-333 P2: consultarDkim com success:true e registro vazio rejeita resposta_invalida', TAG_333, async () => {
+  stub.definir('GET /smtp-out/dkim/{d}/skymail', { status: 200, corpo: { success: true, data: { record: '' } } });
   const { adaptador } = criarAdaptadorDeTeste(stub);
   assert.equal((await erroDe(adaptador.consultarDkim({ dominio: DOMINIO }, contexto()))).tipo, 'resposta_invalida');
 });

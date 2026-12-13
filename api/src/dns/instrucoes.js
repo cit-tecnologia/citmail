@@ -2,7 +2,7 @@
 // puras, sem HTTP nem banco. Formato: `{ ns?: [..], registros: [{ tipo, nome, valor, prioridade? }],
 // origem: 'zona' | 'esperado' }`; `ns` só com `origem = 'zona'` (sem zona na Skymail, trocar os NS
 // derrubaria site e e-mail do cliente). Nunca leva a chave privada do DKIM: só o registro público.
-import { SELETOR_DKIM } from '../skymail/operacoes.js'
+import { SELETOR_DKIM } from '../skymail/vocabulario.js'
 
 // Registros esperados do `default-entries` (spike #48), usados quando a zona não está na Skymail.
 export const MX_ESPERADO = 'mx-ha.emailemnuvem.com.br'
@@ -55,12 +55,14 @@ function extras(registros, dominio, { txtPosse, dkimRegistro }) {
  * TXT de posse e o DKIM reais, e os NS da raiz lidos. Outros registros (A, CNAME, SRV) ficam fora.
  */
 export function instrucoesDaZona(entradas, dominio, { txtPosse, dkimRegistro } = {}) {
+  // Nome relativo (`_dmarc`, `skymail._domainkey`) ou FQDN, como na raiz; gravado sempre como FQDN.
+  const fqdn = (nome) => nome === '' || nome === '@' || nome === dominio ? dominio : nome.endsWith(`.${dominio}`) ? nome : `${nome}.${dominio}`
   const dmarc = `_dmarc.${dominio}`
   const dkim = `${SELETOR_DKIM}._domainkey.${dominio}`
   const registros = entradas
     .filter((e) => (e.tipo === 'MX' && naRaiz(e, dominio)) ||
-      (e.tipo === 'TXT' && (naRaiz(e, dominio) ? /^(v=spf1|sky-domain-verification=)/i.test(valorTxt(e.valor)) : e.nome === dmarc || e.nome === dkim)))
-    .map((e) => registro(e.tipo, naRaiz(e, dominio) ? dominio : e.nome, e.tipo === 'TXT' ? valorTxt(e.valor) : e.valor, e.prioridade))
+      (e.tipo === 'TXT' && (naRaiz(e, dominio) ? /^(v=spf1|sky-domain-verification=)/i.test(valorTxt(e.valor)) : fqdn(e.nome) === dmarc || fqdn(e.nome) === dkim)))
+    .map((e) => registro(e.tipo, fqdn(e.nome), e.tipo === 'TXT' ? valorTxt(e.valor) : e.valor, e.prioridade))
   const ns = entradas.filter((e) => e.tipo === 'NS' && naRaiz(e, dominio)).map((e) => semPonto(e.valor))
   return { ns, registros: [...registros, ...extras(registros, dominio, { txtPosse, dkimRegistro })], origem: 'zona' }
 }

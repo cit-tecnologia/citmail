@@ -1,6 +1,6 @@
 import { gerarToken } from './jwt.js'
 import { ErroSkymail } from './erros.js'
-import { SELETOR_DKIM } from './operacoes.js'
+import { SELETOR_DKIM } from './vocabulario.js'
 
 // Transporte HTTP da Skymail (CIT-67; fila, espera do reset e relogin copiados da PoC da CIT-48).
 // - Fila serial por processo: cada vez da fila é um envio HTTP (o login roda dentro da vez de
@@ -34,10 +34,10 @@ const MARCADORES_ROTA = {
   domain: '{d}', mailbox: '{m}', deleted: '{m}', client: '{id}', product: '{p}', dns: '{d}', dkim: '{d}'
 }
 const ROTAS_DNS_PERMITIDAS = [
-  { metodo: 'GET', rota: /^\/dns\/[^/]+\/entry$/ },
-  { metodo: 'POST', rota: /^\/dns\/[^/]+\/entry\/default-entries$/, corpo: (c) => corpoSoForceFalse(c) },
-  { metodo: 'GET', rota: new RegExp(`^/smtp-out/dkim/[^/]+/${SELETOR_DKIM}$`) },
-  { metodo: 'POST', rota: new RegExp(`^/smtp-out/dkim/[^/]+/${SELETOR_DKIM}/configuration$`), corpo: (c) => c === undefined || c === null }
+  { metodo: 'GET', rota: /^\/dns\/[a-z0-9.-]+\/entry$/ },
+  { metodo: 'POST', rota: /^\/dns\/[a-z0-9.-]+\/entry\/default-entries$/, corpo: (c) => corpoSoForceFalse(c) },
+  { metodo: 'GET', rota: new RegExp(`^/smtp-out/dkim/[a-z0-9.-]+/${SELETOR_DKIM}$`) },
+  { metodo: 'POST', rota: new RegExp(`^/smtp-out/dkim/[a-z0-9.-]+/${SELETOR_DKIM}/configuration$`), corpo: (c) => c === undefined || c === null }
 ]
 
 function dormirReal(ms) {
@@ -77,10 +77,15 @@ function corpoSoForceFalse(corpo) {
 }
 
 // Lista branca de `/dns` e `/smtp-out` (CIT-333): criar ou apagar zona, entrada avulsa, SPF no backend
-// (irreversível) e qualquer outra rota desses prefixos são recusados sem envio.
+// (irreversível) e qualquer outra rota desses prefixos são recusados sem envio. Também: query string fora
+// do GET e caminho não normalizado (`..`, `.`, `//`, `%`), que o servidor poderia resolver para outra rota.
 function recusarDnsForaDaLista(metodo, caminho, corpo) {
   const rota = caminho.split('?')[0]
   if (!/^\/(?:dns|smtp-out)(?:\/|$)/i.test(rota)) return
+  const normalizado = new URL(rota, 'http://x').pathname
+  if ((metodo !== 'GET' && caminho.includes('?')) || normalizado !== rota || /%|\/\/|(?:^|\/)\.{1,2}(?:\/|$)/.test(rota)) {
+    throw new ErroSkymail('recusado')
+  }
   const permitida = ROTAS_DNS_PERMITIDAS.some((p) => p.metodo === metodo && p.rota.test(rota) && (!p.corpo || p.corpo(corpo)))
   if (!permitida) throw new ErroSkymail('recusado')
 }

@@ -10,3 +10,6 @@ export const OPERACOES = Object.freeze([
 ])
 
 export const RECURSOS = Object.freeze(['sessao', 'dominio', 'caixa', 'licenca'])
+
+// Seletor fixo do DKIM (CIT-333): constante, não é dado do cliente; o CA12 confirma o valor.
+export const SELETOR_DKIM = 'skymail'

@@ -6,11 +6,12 @@
 //   2. menos de 30 s desde um efeito incerto → adiado, sem HTTP;
 //   3. transação curta: `dns_tentado_em` e `pendente` (sem desfecho anterior);
 //   4. zona: `GET` das entradas; 404 → sem zona (nenhuma escrita em `/dns`). Com zona, sem a marca e sem as
-//      entradas da Skymail, grava a marca e faz um `default-entries`; com a marca, nunca repete. O `GET`
-//      decide `configurado` ou `divergente`;
+//      entradas da Skymail, confere o orçamento, grava a marca e faz um `default-entries`; com a marca, nunca
+//      repete. Erro que garante que o `POST` não saiu (sem efeito incerto) limpa a marca. O `GET` decide
+//      `configurado` ou `divergente`;
 //   5. TXT de posse (`criarPropriedade`, aceita `jaExistia`);
-//   6. DKIM: sem a marca, consulta (configurado → aceita); senão grava a marca e configura uma vez; o `GET`
-//      final decide `dkim_estado`;
+//   6. DKIM: sem a marca, consulta (configurado → aceita); senão grava a marca e configura uma vez (mesma
+//      regra da marca do passo 4); o `GET` final decide `dkim_estado` (`success:true` sem registro → `pendente`);
 //   7. transação curta: desfecho, instruções e `dns_processado` (idempotente: só o primeiro fica).
 // Parada (molde do provisionamento): erro irrecuperável, ou repetível na última tentativa, grava `falha`
 // com o código (CAS: só sem desfecho) e, se gravou, enfileira o alerta `dns` antes de relançar. Nunca toca
@@ -24,12 +25,13 @@ import {
   emTransacao, ESPERA_429_MS, normalizarDominio, orcamentoChamadaMs, ouNulo, PIOR_CASO_BANCO_MS
 } from '../provisionamento/job.js'
 import { hmacRecurso } from '../provisionamento/repositorio.js'
+import { ErroSkymail } from '../skymail/erros.js'
 import { TIMEOUT_ENTRADAS_PADRAO_MS } from '../skymail/operacoes.js'
 import { classificarErroDns, DnsAdiado, FalhaDns } from './erros.js'
 import { entradasDaSkymailPresentes, instrucoesDaZona, instrucoesEsperadas } from './instrucoes.js'
 import {
-  ESTADOS_DESFECHO, gravarDesfechoDns, gravarIncertoDns, lerPedidoParaDns, marcarFalhaDns, marcarPostDns,
-  marcarTentativaDns, temReservaDoDominio
+  ESTADOS_DESFECHO, gravarDesfechoDns, gravarIncertoDns, lerPedidoParaDns, limparMarcaPostDns, marcarFalhaDns,
+  marcarPostDns, marcarTentativaDns, temReservaDoDominio
 } from './repositorio.js'
 
 export const JOB_DNS = 'configurar_dns'
@@ -131,13 +133,29 @@ export function criarHandlerDns({ pool, adaptador, trava, filas, log: logRaiz, c
       }
     }
 
+    // POST único: orçamento conferido antes da marca; erro que garante que nada saiu (429 sem repetição,
+    // login falho, rede antes do envio, recusa local) limpa a marca e o POST volta na próxima tentativa.
+    const postComMarca = (coluna, recurso, fn, ms) => chamar(1, async () => {
+      await marcarPostDns(pool, dominioId, coluna)
+      try {
+        return await comIncerto(recurso, fn)
+      } catch (erro) {
+        if (erro instanceof DnsAdiado || (erro instanceof ErroSkymail && erro.efeitoIncerto !== true)) {
+          try {
+            await limparMarcaPostDns(pool, dominioId, coluna)
+          } catch (err) {
+            log.error({ erro: err?.name, codigo: err?.code, pedidoId, recurso }, 'marca do dns não limpa')
+          }
+        }
+        throw erro
+      }
+    }, ms)
+
     // Zona: só o GET decide; o POST com marca nunca se repete.
     estado.etapa = 'entradas_padrao'
     let entradas = await chamar(2, () => ouNulo(adaptador.consultarEntradasDns({ dominio }, contexto)))
     if (entradas && !pedido.dns_post_entradas_em && !entradasDaSkymailPresentes(entradas, dominio)) {
-      await marcarPostDns(pool, dominioId, 'dns_post_entradas_em')
-      await comIncerto('entradas_padrao', () =>
-        chamar(1, () => adaptador.criarEntradasPadrao({ dominio }, contexto), orcamentoEntradas))
+      await postComMarca('dns_post_entradas_em', 'entradas_padrao', () => adaptador.criarEntradasPadrao({ dominio }, contexto), orcamentoEntradas)
       entradas = await chamar(2, () => adaptador.consultarEntradasDns({ dominio }, contexto))
     }
 
@@ -149,8 +167,7 @@ export function criarHandlerDns({ pool, adaptador, trava, filas, log: logRaiz, c
     if (!pedido.dns_post_dkim_em) {
       const atual = await chamar(1, () => ouNulo(adaptador.consultarDkim({ dominio }, contexto)))
       if (!atual?.configurado) {
-        await marcarPostDns(pool, dominioId, 'dns_post_dkim_em')
-        await comIncerto('dkim', () => chamar(1, () => adaptador.configurarDkim({ dominio }, contexto)))
+        await postComMarca('dns_post_dkim_em', 'dkim', () => adaptador.configurarDkim({ dominio }, contexto))
       }
     }
     const dkim = await chamar(1, () => ouNulo(adaptador.consultarDkim({ dominio }, contexto)))

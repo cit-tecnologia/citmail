@@ -45,6 +45,12 @@ export async function marcarPostDns(executor, dominioId, coluna) {
   await executor.query(`UPDATE pedido_dominio SET ${coluna} = now() WHERE id = $1 AND ${coluna} IS NULL`, [dominioId])
 }
 
+/** Desfaz a marca de um `POST` que certamente não saiu (erro sem efeito incerto): a próxima tentativa o envia. */
+export async function limparMarcaPostDns(executor, dominioId, coluna) {
+  if (coluna !== 'dns_post_entradas_em' && coluna !== 'dns_post_dkim_em') throw new TypeError('dns: marca inválida')
+  await executor.query(`UPDATE pedido_dominio SET ${coluna} = NULL WHERE id = $1`, [dominioId])
+}
+
 /** Efeito incerto num POST: `instante` em ms (o relógio injetado do job). */
 export async function gravarIncertoDns(executor, dominioId, recurso, instante) {
   await executor.query(

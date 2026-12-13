@@ -41,6 +41,7 @@ import { Pool } from 'pg';
 import { montarTextoAlerta } from '../src/alertas/telegram.js';
 import { carregarConfigWorker } from '../src/config.js';
 import { criarConsumidoresDns } from '../src/dns/consumidor.js';
+import { instrucoesDaZona } from '../src/dns/instrucoes.js';
 import { criarHandlerDns, JOB_DNS } from '../src/dns/job.js';
 import { consumidoresDoAmbiente, processarEvento } from '../src/eventos/consumidores.js';
 import { registrarEvento } from '../src/eventos/servico.js';
@@ -310,8 +311,8 @@ function montarFilasReais(t, { tentativas = 1, backoffMs = 50, pool = banco.app 
 /**
  * Zona e DKIM da Skymail no stub (ver suposição 5). Devolve o estado, que o teste pode mudar entre execuções:
  * `existe` (false = 404 sem zona), `entradas`, `count` (força o total anunciado), `postEntradas`
- * (`ok|destruir|erro503|erro400`), `dkim` (`ausente|sem_sucesso|configurado`), `dkimAposPost`, `postDkim`
- * (`ok|destruir|erro503|erro400`), `atrasoMs`, `mx` (valor do MX que o `default-entries` cria).
+ * (`ok|destruir|erro503|erro400|erro429`), `dkim` (`ausente|sem_sucesso|sem_registro|configurado`), `dkimAposPost`,
+ * `postDkim` (`ok|destruir|erro503|erro400|erro429|erro401`), `atrasoMs`, `mx` (valor do MX que o `default-entries` cria).
  */
 function prepararDns({
   zona = true, divergente = false, entradas, mx = MX_PADRAO, postEntradas = 'ok', dkim = 'ausente',
@@ -349,6 +350,7 @@ function prepararDns({
     if (!dns.existe) return { status: 404 };
     if (dns.postEntradas === 'erro503') return { status: 503 };
     if (dns.postEntradas === 'erro400') return { status: 400 };
+    if (dns.postEntradas === 'erro429') return { status: 429 };
     // Como a Skymail: não sobrescreve MX nem TXT v=spf1 existentes e troca os NS.
     if (!tem('MX')) dns.entradas.push(raiz('MX', dns.mx, { priority: 10 }));
     if (!tem('TXT', (v) => v.startsWith('v=spf1'))) dns.entradas.push(raiz('TXT', SPF_PADRAO));
@@ -367,12 +369,15 @@ function prepararDns({
       return atraso({ status: 200, corpo: { success: true, data: { selector: 'skymail', record: REGISTRO_DKIM, privateKey: CHAVE_PRIVADA_DKIM } } });
     }
     if (dns.dkim === 'sem_sucesso') return atraso({ status: 200, corpo: { success: false, message: 'DKIM configuration' } });
+    if (dns.dkim === 'sem_registro') return atraso({ status: 200, corpo: { success: true, data: { selector: 'skymail' } } });
     return atraso({ status: 404 });
   });
 
   stub.definir(R_DKIM_POST, () => {
     if (dns.postDkim === 'erro503') return { status: 503, corpo: { error: MARCADOR_CORPO, privateKey: CHAVE_PRIVADA_DKIM } };
     if (dns.postDkim === 'erro400') return { status: 400 };
+    if (dns.postDkim === 'erro429') return { status: 429 };
+    if (dns.postDkim === 'erro401') return { status: 401 };
     dns.dkim = dns.dkimAposPost;
     if (dns.postDkim === 'destruir') return { destruirSocket: true };
     return atraso({ status: 200, corpo: { success: true, data: { selector: 'skymail', record: REGISTRO_DKIM, privateKey: CHAVE_PRIVADA_DKIM } } });
@@ -633,6 +638,91 @@ test('CIT-333 CA4: com a marca gravada e o GET do DKIM em 404, não repete o POS
 
   assert.equal(quantas(R_DKIM_POST), 0);
   assert.equal((await linhaDns(pedido.pedidoId)).dkim_estado, 'pendente');
+});
+
+test('CIT-333 CA4: depois do POST, success:true sem record deixa o DKIM pendente sem falha nem alerta', { tag: '@CIT-333' }, async () => {
+  const pedido = await semearAtivo();
+  prepararDns({ dkimAposPost: 'sem_registro' });
+
+  await executar(pedido.pedidoId);
+
+  const linha = await linhaDns(pedido.pedidoId);
+  assert.equal(quantas(R_DKIM_POST), 1);
+  assert.equal(linha.dkim_estado, 'pendente');
+  assert.equal(linha.dns_estado, 'configurado');
+  assert.equal(linha.dns_falha_motivo, null);
+  assert.equal(alertasDe().length, 0);
+});
+
+for (const [rotulo, coluna, opcao, rota] of [
+  ['do DKIM', 'dns_post_dkim_em', 'postDkim', R_DKIM_POST],
+  ['default-entries', 'dns_post_entradas_em', 'postEntradas', R_PADRAO],
+]) {
+  test(`CIT-333 CA5: 429 no POST ${rotulo} limpa a marca; a tentativa seguinte faz o POST e termina configurado`, { tag: '@CIT-333' }, async () => {
+    const pedido = await semearAtivo();
+    const dns = prepararDns({ [opcao]: 'erro429' });
+
+    await esperarRepetivel(pedido.pedidoId);
+
+    assert.equal(quantas(rota), 1);
+    const antes = await linhaDns(pedido.pedidoId);
+    assert.equal(antes[coluna], null, 'marca limpa: o POST certamente não teve efeito');
+    assert.equal(antes.dns_incerto_em, null, '429 não é efeito incerto');
+    dns[opcao] = 'ok';
+
+    await executar(pedido.pedidoId);
+
+    assert.equal(quantas(rota), 2, 'a tentativa seguinte faz o POST');
+    const linha = await linhaDns(pedido.pedidoId);
+    assert.notEqual(linha[coluna], null);
+    assert.equal(linha.dns_estado, 'configurado');
+    assert.equal(linha.dkim_estado, 'configurado');
+    assert.equal(alertasDe().length, 0);
+  });
+}
+
+test('CIT-333 CA5: falha de login na vez do POST do DKIM limpa a marca; a tentativa seguinte faz o POST', { tag: '@CIT-333' }, async () => {
+  const pedido = await semearAtivo();
+  const dns = prepararDns({ postDkim: 'erro401' });
+  let loginFalha = false;
+  // 401 no POST invalida o token; o relogin, dentro da vez do POST, falha com 503 (o POST não sai de novo).
+  stub.aoReceber((chamada) => {
+    if (chamada.rotulo === R_DKIM_POST) loginFalha = true;
+  });
+  stub.definir('POST /auth/login', () => (loginFalha ? { status: 503 } : {}));
+
+  await esperarRepetivel(pedido.pedidoId);
+
+  assert.equal(quantas(R_DKIM_POST), 1);
+  const antes = await linhaDns(pedido.pedidoId);
+  assert.equal(antes.dns_post_dkim_em, null, 'marca limpa');
+  assert.equal(antes.dns_incerto_em, null);
+  stub.aoReceber(null);
+  loginFalha = false;
+  dns.postDkim = 'ok';
+
+  await executar(pedido.pedidoId);
+
+  assert.equal(quantas(R_DKIM_POST), 2);
+  const linha = await linhaDns(pedido.pedidoId);
+  assert.notEqual(linha.dns_post_dkim_em, null);
+  assert.equal(linha.dkim_estado, 'configurado');
+});
+
+test('CIT-333 CA1: nomes relativos na zona (_dmarc, skymail._domainkey) entram nas instruções, como FQDN e sem duplicar o DKIM real', { tag: '@CIT-333' }, () => {
+  const entradas = [
+    { tipo: 'MX', nome: '@', valor: MX_PADRAO, prioridade: 10 },
+    { tipo: 'TXT', nome: '', valor: SPF_PADRAO },
+    { tipo: 'TXT', nome: '_dmarc', valor: DMARC_PADRAO },
+    { tipo: 'TXT', nome: 'skymail._domainkey', valor: REGISTRO_DKIM },
+  ];
+
+  const { registros } = instrucoesDaZona(entradas, DOMINIO, { dkimRegistro: REGISTRO_DKIM });
+
+  assert.deepEqual(registros.filter((r) => r.nome === `_dmarc.${DOMINIO}`), [{ tipo: 'TXT', nome: `_dmarc.${DOMINIO}`, valor: DMARC_PADRAO }]);
+  assert.deepEqual(registros.filter((r) => r.nome === `skymail._domainkey.${DOMINIO}`),
+    [{ tipo: 'TXT', nome: `skymail._domainkey.${DOMINIO}`, valor: REGISTRO_DKIM }]);
+  assert.ok(registros.every((r) => r.nome === DOMINIO || r.nome.endsWith(`.${DOMINIO}`)));
 });
 
 // ---------------------------------------------------------------------------

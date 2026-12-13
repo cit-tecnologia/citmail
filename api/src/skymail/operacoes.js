@@ -1,4 +1,5 @@
 import { ErroSkymail } from './erros.js'
+import { SELETOR_DKIM } from './vocabulario.js'
 
 // Operações do adaptador da Skymail (CIT-67), a API pública que a #68 usa. Cada operação recebe
 // os dados e `{ correlacaoId, log }` (o `log` que `executarJob` entrega; o `correlacaoId` vem do
@@ -22,8 +23,7 @@ const PADRAO_ID = /^[A-Za-z0-9-]{1,64}$/
 const CHAVE_TXT = 'sky-domain-verification'
 const NAO_ASCII = /[\u0080-\uffff]/
 const LIMITE_CORRELACAO = 128
-// DNS e DKIM (CIT-333). Seletor fixo do DKIM (constante, n\u00e3o \u00e9 dado do cliente; confirmar no CA12).
-export const SELETOR_DKIM = 'skymail'
+// DNS e DKIM (CIT-333).
 // Entradas por p\u00e1gina do `GET /dns/{d}/entry` e teto de p\u00e1ginas (acima \u2192 `resposta_invalida`).
 export const POR_PAGINA_DNS = 500
 export const MAX_PAGINAS_DNS = 2
@@ -323,14 +323,18 @@ export function criarOperacoes(cliente, { timeoutEntradasPadraoMs = TIMEOUT_ENTR
     },
 
     // GET /smtp-out/dkim/{d}/skymail → `{ configurado, seletor, registro }`. `success:false` →
-    // `configurado: false`; 404 → `nao_encontrado`; `success:true` sem registro → `resposta_invalida`.
-    // Nunca devolve a chave privada (só o seletor e o registro público).
+    // `configurado: false`; `success:true` sem `record` (chave talvez gerada depois; o CA12 confirma) →
+    // `configurado: false` com `semRegistro: true`; 404 → `nao_encontrado`; outro formato →
+    // `resposta_invalida`. Nunca devolve a chave privada (só o seletor e o registro público).
     async consultarDkim({ dominio }, contexto) {
       const d = normalizarDominio(dominio)
       const resposta = await chamar('consultarDkim', 'GET', `/smtp-out/dkim/${d}/${SELETOR_DKIM}`, recursoDominio(d), contexto)
       const corpo = resposta.corpo
       if (corpo?.success === false) return { configurado: false, seletor: SELETOR_DKIM, registro: null }
       const registro = corpo?.data?.record
+      if (corpo?.success === true && (registro === undefined || registro === null)) {
+        return { configurado: false, seletor: SELETOR_DKIM, registro: null, semRegistro: true }
+      }
       if (corpo?.success !== true || typeof registro !== 'string' || registro === '') {
         throw new ErroSkymail('resposta_invalida', { status: resposta.status })
       }
