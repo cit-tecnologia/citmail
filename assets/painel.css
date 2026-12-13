@@ -613,3 +613,37 @@ body.sessao-pendente .app { display: none; }
   .cancelamento-acoes { flex-direction: column-reverse; }
   .cancelamento-botao { width: 100%; white-space: normal; }
 }
+
+/* ── CIT-355: modo restrito (conta suspensa por inadimplência) ── */
+/* Só o essencial fica na tela: o menu some (o JS também marca os itens com `hidden`); o botão do menu no mobile e o #btnSair ficam. */
+body.modo-restrito .sidebar-nav { display: none; }
+#sec-suspensao { --painel-suspensao-max: var(--cit-container-narrow); }
+.suspensao-card { width: 100%; max-width: var(--painel-suspensao-max); margin: 0 auto; min-width: 0; }
+.suspensao-orientacao { font-size: var(--cit-text-body); color: var(--cit-text-primary); margin-bottom: var(--cit-space-5); overflow-wrap: anywhere; }
+.suspensao-nota { font-size: .9375rem; color: var(--cit-text-secondary); margin-bottom: var(--cit-space-4); overflow-wrap: anywhere; }
+.suspensao-lista { list-style: none; display: flex; flex-direction: column; gap: var(--cit-space-3); margin-bottom: var(--cit-space-4); }
+.suspensao-item {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--cit-space-3) var(--cit-space-4);
+  background: var(--cit-bg-base);
+  border: 1px solid var(--cit-border-color); border-radius: var(--cit-radius-lg);
+  box-shadow: var(--cit-shadow-sm);
+  padding: var(--cit-space-4) var(--cit-space-5);
+  font-size: .9375rem; color: var(--cit-text-primary);
+}
+.suspensao-dados { min-width: 0; display: flex; flex-direction: column; gap: var(--cit-space-1); overflow-wrap: anywhere; }
+.suspensao-tipo { font-weight: 600; }
+.suspensao-vencimento { font-size: .875rem; color: var(--cit-text-secondary); }
+.suspensao-valor { font-family: var(--font-title); font-weight: 600; font-size: 1.125rem; white-space: nowrap; }
+.suspensao-pagar, .suspensao-paga { grid-column: 2; grid-row: 1; justify-self: end; }
+.suspensao-pagar { min-height: 44px; height: auto; }
+.suspensao-paga { font-size: .8125rem; font-weight: 600; padding: 2px 10px; border-radius: var(--cit-radius-full); background: var(--cit-success-subtle); color: var(--cit-success-strong); }
+.suspensao-tentar { min-height: 44px; }
+.suspensao-tentar:focus-visible, .suspensao-pagar:focus-visible { outline: 2px solid var(--cit-primary); outline-offset: 2px; }
+@media(max-width:768px) {
+  .suspensao-item { grid-template-columns: minmax(0, 1fr); padding: var(--cit-space-4); }
+  .suspensao-pagar, .suspensao-paga { grid-column: 1; grid-row: auto; text-align: center; }
+  .suspensao-pagar { justify-self: stretch; }
+  .suspensao-paga { justify-self: start; }
+  .suspensao-pagar { white-space: normal; }
+  .suspensao-tentar { width: 100%; }
+}
