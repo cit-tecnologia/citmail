@@ -55,8 +55,10 @@ function secaoAtiva() {
   const ativa = document.querySelector('.section.active');
   return ativa ? ativa.id.replace(/^sec-/, '') : null;
 }
+// CIT-355: hash que o modo restrito ignorou não vira destino; volta a valer no 200 completo da sessão.
+let hashDoRestrito = false;
 function irParaLogin() {
-  const s = secaoDoHash() || secaoAtiva();
+  const s = (hashDoRestrito ? null : secaoDoHash()) || secaoAtiva();
   try {
     if (secaoValida(s)) sessionStorage.setItem(CHAVE_DESTINO, JSON.stringify({ s, t: Date.now() }));
   } catch { /* sem sessionStorage, o login volta ao Dashboard */ }
@@ -215,8 +217,12 @@ async function chamarApi(caminho, opcoes) {
 
 // CIT-355: 403 { erro: 'conta_suspensa' } de qualquer seção (conta suspensa no meio da sessão) reconsulta a sessão, que
 // entra no modo restrito. Chamado depois do teste de geração e antes do ramo do 401.
+// A flag barra o laço 403 → sessão completa → resumo → 403: com ela ligada, só o modo restrito é aceito; completo vira a
+// tela de erro. Sai no modo restrito e nas consultas do usuário (carga inicial, Tentar de novo, pageshow).
+let reconsultaPorSuspensao = false;
 function contaSuspensa(status, dados) {
   if (status !== 403 || dados?.erro !== 'conta_suspensa') return false;
+  reconsultaPorSuspensao = true;
   carregarSessao();
   return true;
 }
@@ -239,9 +245,20 @@ async function carregarSessao() {
     // CIT-355: modo restrito antes dos ramos de bfcache; hash e chave ignorados, nenhuma carga de seção. `modo` ausente
     // ou desconhecido vale como completo (API antiga; quem bloqueia é o servidor).
     if (dados.modo === 'restrito') {
+      reconsultaPorSuspensao = false;
       entrarModoRestrito();
       return;
     }
+    if (reconsultaPorSuspensao) {
+      document.body.classList.add('sessao-pendente');
+      document.getElementById('painelErro').classList.remove('is-hidden');
+      return;
+    }
+    // Saída do modo restrito: menu de volta e #sec-suspensao fechada antes de navegar.
+    hashDoRestrito = false;
+    document.body.classList.remove('modo-restrito');
+    document.querySelectorAll('.sidebar-nav .nav-item').forEach(n => { n.hidden = false; });
+    document.getElementById('sec-suspensao').classList.remove('active');
     carregarResumo();
     const destino = secaoDoHash() || destinoLogin;
     // Volta do modo restrito (nenhuma seção ativa): sem destino, cai no Dashboard.
@@ -1436,6 +1453,18 @@ function limparSuspensao() {
 // Sessão 200 com modo restrito: menu oculto, só #sec-suspensao, sem hash, sem carga de outra seção.
 function entrarModoRestrito() {
   document.body.classList.add('modo-restrito');
+  // Respostas e timers pendentes das seções (releitura e 429 do DNS) são descartados, como em ocultarPainel.
+  liberarVerificarDns();
+  geracaoResumo++;
+  geracaoCaixas++;
+  geracaoFaturas++;
+  geracaoDados++;
+  geracaoCancelamento++;
+  geracaoDns++;
+  consultandoResumo = consultandoCaixas = consultandoFaturas = consultandoDados = consultandoCancelamento = consultandoDns = false;
+  enviandoDados = enviandoCancelamento = false;
+  // O hash fica na URL (reload depois da reativação abre a seção, CA3), mas o irParaLogin não o grava como destino.
+  hashDoRestrito = true;
   document.querySelectorAll('.sidebar-nav .nav-item').forEach(n => {
     n.hidden = true;
     n.classList.remove('active');
@@ -1560,7 +1589,10 @@ document.querySelectorAll('.nav-item[data-section]').forEach(el => {
 document.getElementById('sidebarToggle').addEventListener('click', () => toggleSidebar());
 document.getElementById('sidebarBackdrop').addEventListener('click', () => closeSidebar());
 document.getElementById('btnSair').addEventListener('click', () => sair());
-document.getElementById('btnPainelTentar').addEventListener('click', () => carregarSessao());
+document.getElementById('btnPainelTentar').addEventListener('click', () => {
+  reconsultaPorSuspensao = false;
+  carregarSessao();
+});
 document.getElementById('btnResumoTentar').addEventListener('click', () => carregarResumo());
 document.getElementById('btnTentarCaixas').addEventListener('click', () => carregarCaixas());
 document.getElementById('faturasTentar').addEventListener('click', () => carregarFaturas());
@@ -1596,6 +1628,7 @@ if (origem) {
     if (!e.persisted) return;
     saindo = false;
     document.getElementById('btnSair').disabled = false;
+    reconsultaPorSuspensao = false;
     carregarSessao();
   });
 }
