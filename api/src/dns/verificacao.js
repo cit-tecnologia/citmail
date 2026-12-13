@@ -158,15 +158,21 @@ export function statusDosRegistros({ dominio, instrucoes, status, respostas }) {
 }
 
 /**
- * Avaliação completa de uma execução (sem a regressão, que depende de `dns_verificado_em`).
+ * Avaliação completa de uma execução (sem a regressão, que depende de `dns_verificado_em`). Com `ns` nas
+ * instruções, os registros terminam com o item da delegação (CIT-345), lido pelo `nsStatus` do painel:
+ * `{ tipo: 'NS', nome: dominio, valor: <ns ordenados, separados por espaço>, status, obrigatorio: true }`.
  * @returns {{ resultado: 'verificado' | 'pendente' | 'indeterminado', status: object,
  *   registros: Array<{ tipo, nome, valor, status, obrigatorio }> }}
  */
 export function avaliarVerificacao({ dominio, instrucoes, dkimEstado, respostas }) {
   const status = statusPorTipo({ dominio, instrucoes, dkimEstado, respostas })
+  const ns = nsEsperados(instrucoes)
   return {
     resultado: resultadoDosTipos(status),
     status,
-    registros: statusDosRegistros({ dominio, instrucoes, status, respostas })
+    registros: [
+      ...statusDosRegistros({ dominio, instrucoes, status, respostas }),
+      ...(ns ? [{ tipo: 'NS', nome: dominio, valor: [...ns].sort().join(' '), status: status.ns, obrigatorio: true }] : [])
+    ]
   }
 }
