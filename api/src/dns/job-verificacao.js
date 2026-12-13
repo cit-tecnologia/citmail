@@ -16,6 +16,7 @@
 import { randomUUID } from 'node:crypto'
 import { UnrecoverableError } from 'bullmq'
 import { registrarEvento } from '../eventos/servico.js'
+import { dominioExistenteValido } from '../pedidos/dominio.js'
 import { emTransacao, normalizarDominio, orcamentoChamadaMs, ouNulo, PIOR_CASO_BANCO_MS } from '../provisionamento/job.js'
 import { ErroSkymail } from '../skymail/erros.js'
 import { aplicarAlertaDns, codigoAlvo } from './alerta.js'
@@ -52,7 +53,7 @@ export function proximaVerificacao(iniciadaMs, agoraMs) {
   return Math.min(agoraMs + (agoraMs - iniciadaMs < JANELA_INICIAL_MS ? INTERVALO_INICIAL_MS : INTERVALO_TARDIO_MS), fim)
 }
 
-/** Erro irrecuperável da verificação (hoje só `config_invalida`). */
+/** Erro irrecuperável da verificação: `config_invalida` (Skymail `nao_autorizado`) ou `dados_invalidos` (nome inválido). */
 export class FalhaVerificacao extends Error {
   constructor(codigo) {
     super(`verificacao dns: ${codigo}`)
@@ -90,7 +91,10 @@ export function criarHandlerVerificacaoDns({ pool, adaptador, resolvedor, trava,
     try {
       token = await trava.adquirir(pedidoId, ttl, 'dns')
       if (!token) throw new DnsAdiado('trava_ocupada')
-      const limite = relogio() + ttl - PIOR_CASO_BANCO_MS - orcamentoResolvedorMs
+      // Reserva só o resolvedor, que roda depois da Skymail: o `PIOR_CASO_BANCO_MS` do TTL cobre o banco do job
+      // inteiro (antes e depois das chamadas), como em `provisionamento/job.js` e `dns/job.js`. Descontá-lo aqui
+      // também zeraria a folga (limite = início + 2 × orçamento) e o DKIM pendente nunca seria relido.
+      const limite = relogio() + ttl - orcamentoResolvedorMs
       const chamar = (n, fn) => {
         if (relogio() + n * orcamento > limite) throw new DnsAdiado('prazo')
         return fn()
@@ -126,6 +130,8 @@ export function criarHandlerVerificacaoDns({ pool, adaptador, resolvedor, trava,
     estado.ultimaEm = new Date(agora)
 
     const nome = normalizarDominio(dominio.dominio_nome)
+    // Revalida antes da Skymail e do resolvedor: o nome do banco nunca vai a uma consulta sem passar pela regra.
+    if (!dominioExistenteValido(nome)) throw new FalhaVerificacao('dados_invalidos')
     let instrucoes = dominio.dns_instrucoes ?? { registros: [] }
     let dkimEstado = dominio.dkim_estado
     if (dkimEstado === 'pendente') {
@@ -168,7 +174,7 @@ export function criarHandlerVerificacaoDns({ pool, adaptador, resolvedor, trava,
       dominioId: dominioItemId,
       pedidoId,
       lido: estado.alerta,
-      alvo: codigoAlvo({ origem: 'verificacao', dnsEstado: dominio.dns_estado, resultado, parada }),
+      alvo: codigoAlvo({ origem: 'verificacao', dnsEstado: dominio.dns_estado, resultado, parada, jaVerificado }),
       sufixo: `${tentativa?.feita ?? 0}-${agora}`
     })
     log.info({ pedidoId, dominioItemId, resultado, status: avaliacao.status, publicou, parada }, 'dns verificado')

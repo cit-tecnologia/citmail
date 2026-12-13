@@ -42,7 +42,10 @@ export const LIMITES = {
   // a ~1800 por janela e exige ≥ 30 IPv4 ou /48 para bloquear as vendas. As respostas 409/422 do
   // serviço e os reenvios com a mesma chave também consomem a cota (o limitador fica antes do
   // banco) (ADR 0013, item 4; ADR 0014).
-  pedido: { ip: 10, ip48: 30, global: 300 }
+  pedido: { ip: 10, ip48: 30, global: 300 },
+  // CIT-74: leituras do DNS do domínio (`GET /api/painel/dns`) por conta da sessão. Só banco: o teto (8 por
+  // minuto) cobre a recarga da tela e um acompanhamento periódico do front sem deixar a rota ilimitada.
+  dns: { conta: 120 }
 }
 
 // Janela da regra: a dela (`janelaMs`), a da rota em `LIMITES` ou a padrão.

@@ -13,17 +13,19 @@ export const INALTERADO = Symbol('inalterado')
 /**
  * Código-alvo pela tabela do plano (CA7).
  * @param {{ origem: 'configurar_dns' | 'verificacao' | 'erro', dnsEstado?: string,
- *   resultado?: 'verificado' | 'pendente' | 'regressao' | 'indeterminado', parada?: boolean }} entrada
- *   `parada`: `agora >= iniciada + 7 d`. `origem: 'erro'` = erro irrecuperável da verificação.
+ *   resultado?: 'verificado' | 'pendente' | 'regressao' | 'indeterminado', parada?: boolean,
+ *   jaVerificado?: boolean }} entrada
+ *   `parada`: `agora >= iniciada + 7 d`. `jaVerificado`: `dns_verificado_em` preenchido (com `parada`, nunca
+ *   `dns_nao_verificado`). `origem: 'erro'` = erro irrecuperável da verificação.
  * @returns {string | null | typeof INALTERADO} código, null (nenhum alerta ativo) ou `INALTERADO`
  */
-export function codigoAlvo({ origem, dnsEstado, resultado, parada = false }) {
+export function codigoAlvo({ origem, dnsEstado, resultado, parada = false, jaVerificado = false }) {
   if (origem === 'erro') return 'verificacao_falha'
   if (origem === 'configurar_dns') return dnsEstado === 'divergente' ? 'dns_divergente' : INALTERADO
   if (dnsEstado === 'falha') return INALTERADO
   if (resultado === 'verificado') return null
   if (resultado === 'regressao') return 'dns_regressao'
-  if (parada) return 'dns_nao_verificado'
+  if (parada) return jaVerificado ? INALTERADO : 'dns_nao_verificado'
   if (resultado === 'indeterminado') return INALTERADO
   return dnsEstado === 'divergente' ? 'dns_divergente' : null
 }

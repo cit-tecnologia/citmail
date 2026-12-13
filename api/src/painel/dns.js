@@ -78,8 +78,8 @@ export async function solicitarVerificacaoDns({ banco, filas, conta, agora, log 
   const { rowCount } = await banco.query(
     `UPDATE pedido_dominio SET dns_verificacao_solicitada_em = $2::timestamptz
       WHERE id = $1 AND (dns_verificacao_solicitada_em IS NULL
-        OR dns_verificacao_solicitada_em <= $2::timestamptz - interval '${LIMITE_VERIFICACAO_S} seconds')`,
-    [linha.id, instante]
+        OR dns_verificacao_solicitada_em <= $2::timestamptz - make_interval(secs => $3))`,
+    [linha.id, instante, LIMITE_VERIFICACAO_S]
   )
   if (rowCount !== 1) {
     const restante = lido ? Math.ceil((lido.getTime() + LIMITE_VERIFICACAO_S * 1000 - agora) / 1000) : LIMITE_VERIFICACAO_S

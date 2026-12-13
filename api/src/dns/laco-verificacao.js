@@ -43,7 +43,10 @@ export function iniciarVerificacaoDns({
 
   async function rodar() {
     try {
-      aoCiclo?.(await executarCicloVerificacaoDns({ pool, filas, agora, lote }))
+      // O ciclo fica fora da chamada opcional: `aoCiclo?.(await ...)` não avalia o argumento sem `aoCiclo` (o worker
+      // não passa) e o laço nunca enfileiraria nada.
+      const resultado = await executarCicloVerificacaoDns({ pool, filas, agora, lote })
+      aoCiclo?.(resultado)
     } catch (err) {
       // Erro do ioredis traz host e porta, e o do `pg` pode repetir valores: só nome e código.
       log.warn({ erro: err?.name, codigo: err?.code }, 'ciclo da verificação de dns falhou')
@@ -75,16 +78,18 @@ export function iniciarVerificacaoDns({
  * Montagem no worker: com `config.dnsVerificacaoHabilitado`, o handler `verificar_dns` e o laço; desligada,
  * `{ handlers: {}, iniciarLaco: null }`.
  * @param {{ config: object, pool: object, adaptador: object, trava: object, filas: object, log: object,
- *   resolvedor?: object, relogio?: () => number }} deps `filas`: as do publicador (alertas e o `addBulk` do laço)
+ *   resolvedor?: object, relogio?: () => number }} deps `filas`: as do publicador (alertas e o `addBulk` do laço);
+ *   `relogio` (ms, padrão `Date.now`): o do handler e o do laço
  * @returns {{ handlers: Record<string, Function>, iniciarLaco: null | (() => { close: () => Promise<void> }) }}
  */
-export function montarVerificacaoDns({ config, pool, adaptador, trava, filas, log, resolvedor, relogio }) {
+export function montarVerificacaoDns({ config, pool, adaptador, trava, filas, log, resolvedor, relogio = Date.now }) {
   if (!config.dnsVerificacaoHabilitado) return { handlers: {}, iniciarLaco: null }
   const handler = criarHandlerVerificacaoDns({
     pool, adaptador, trava, filas, log, config, relogio, resolvedor: resolvedor ?? criarResolvedorDns()
   })
   return {
     handlers: { [JOB_VERIFICAR_DNS]: handler },
-    iniciarLaco: () => iniciarVerificacaoDns({ pool, filas, log, intervaloMs: config.dnsVerificacaoIntervaloMs })
+    // O laço lê o mesmo relógio do handler (ms): o "vencido" do SELECT e o `proxima_em` gravado batem.
+    iniciarLaco: () => iniciarVerificacaoDns({ pool, filas, log, intervaloMs: config.dnsVerificacaoIntervaloMs, agora: () => relogio() })
   }
 }

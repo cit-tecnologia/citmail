@@ -549,18 +549,20 @@ export default async function rotasPainel(app, {
     return reply.code(status).send(corpo)
   })
 
-  // CIT-74: DNS do domínio, só com `CITMAIL_DNS_VERIFICACAO_HABILITADO` (desligada, 404). Sem query (400) e
-  // sem limitador (só banco); banco fora → 503 `dns_indisponivel`.
+  // CIT-74: DNS do domínio, só com `CITMAIL_DNS_VERIFICACAO_HABILITADO` (desligada, 404). Sem query (400);
+  // sessão → limite por conta (`LIMITES.dns`; 429 sem banco) → banco; banco fora → 503 `dns_indisponivel`.
   if (dnsHabilitado) {
     app.get('/painel/dns', {
       preHandler: exigirSessao,
       schema: {
         querystring: { type: 'object', additionalProperties: false, properties: {} },
-        response: { 200: respostaDns, 401: respostaErro, 503: respostaErro }
+        response: { 200: respostaDns, 401: respostaErro, 429: resposta429, 503: respostaErro }
       }
     }, async (request, reply) => {
+      const { conta } = request.sessaoPainel
+      if (!(await consumirPorConta({ limitador, request, reply, rota: 'dns', contaId: conta.id }))) return reply
       try {
-        return await lerDnsDoPainel({ banco: app.banco, conta: request.sessaoPainel.conta, agora: agora() })
+        return await lerDnsDoPainel({ banco: app.banco, conta, agora: agora() })
       } catch (erro) {
         request.log.error({ codigo: erro.code ?? erro.name }, 'falha ao ler o dns do painel')
         return reply.code(503).send({ erro: 'dns_indisponivel' })

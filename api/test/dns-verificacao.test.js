@@ -29,8 +29,9 @@
 // 6. Alerta: `filas.alertas.add('dns', { tipo: 'dns', pedidoId, codigo }, { jobId })` com `codigo` em `dns_divergente`,
 //    `dns_regressao`, `dns_nao_verificado`, `verificacao_falha`. A reversão após `add` rejeitado usa CAS.
 // 7. Config do worker: `config.dnsVerificacaoHabilitado`; `CITMAIL_DNS_VERIFICACAO_HABILITADO=true` sem
-//    `CITMAIL_DNS_HABILITADO` lança na carga. A montagem do worker (handler/laço só com a flag) não é coberta aqui
-//    (o worker só sobe como processo), nem `carregarConfig` da API (a flag lida na API é exercitada pelas rotas 404).
+//    `CITMAIL_DNS_HABILITADO` lança na carga. A montagem do worker é coberta por `montarVerificacaoDns` (handler e
+//    laço só com a flag) e `iniciarVerificacaoDns` (agendamento e `close`); o `worker.js` em si só sobe como
+//    processo, e `carregarConfig` da API não é coberta aqui (a flag lida na API é exercitada pelas rotas 404).
 // 8. Sem registro de `registros` para NS: o status do NS só é afirmado pelo resultado (`pendente`), não por linha.
 import { after, afterEach, before, beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -40,7 +41,8 @@ import { montarTextoAlerta } from '../src/alertas/telegram.js';
 import { carregarConfigWorker } from '../src/config.js';
 import { criarHandlerDns } from '../src/dns/job.js';
 import { JOB_VERIFICAR_DNS, criarHandlerVerificacaoDns } from '../src/dns/job-verificacao.js';
-import { executarCicloVerificacaoDns } from '../src/dns/laco-verificacao.js';
+import { executarCicloVerificacaoDns, iniciarVerificacaoDns, montarVerificacaoDns } from '../src/dns/laco-verificacao.js';
+import { LIMITES } from '../src/limite/limitador.js';
 import { orcamentoResolvedorMs } from '../src/dns/resolvedor.js';
 import { criarLogger } from '../src/log.js';
 import { hmacRecurso } from '../src/provisionamento/repositorio.js';
@@ -241,9 +243,11 @@ function criarAdaptador(pool = banco.app) {
   return criarAdaptadorSkymail(config, { pool, relogio: relogio.relogio, dormir: relogio.dormir });
 }
 
-function montarHandler({ resolvedor, pool = banco.app, trava = ctx.trava, filasUsadas = filas } = {}) {
+function montarHandler({
+  resolvedor, pool = banco.app, trava = ctx.trava, filasUsadas = filas, relogioHandler = relogio.relogio,
+} = {}) {
   return criarHandlerVerificacaoDns({
-    pool, adaptador: criarAdaptador(pool), trava, filas: filasUsadas, log, relogio: relogio.relogio, config: configDeTeste(), resolvedor,
+    pool, adaptador: criarAdaptador(pool), trava, filas: filasUsadas, log, relogio: relogioHandler, config: configDeTeste(), resolvedor,
   });
 }
 
@@ -403,6 +407,30 @@ test('CIT-74 CA3: devolve 404 com CITMAIL_DNS_VERIFICACAO_HABILITADO desligada',
 test('CIT-74 CA3: devolve 404 com PAINEL_HABILITADO desligada', TAG, async () => {
   const { app } = appPainel({ painelHabilitado: false });
   assert.equal((await obterDns(app)).statusCode, 404);
+});
+
+test('CIT-74 CA3: limite por conta (LIMITES.dns); a leitura seguinte é 429 com Retry-After, sem banco', TAG, async (t) => {
+  const { app } = appPainel();
+  const { cookie, clienteId } = await contaComSessao(app);
+  const outra = await contaComSessao(app, 'outra');
+  await semear({ clienteId });
+  assert.equal(LIMITES.dns.conta, 120);
+  for (let n = 1; n <= LIMITES.dns.conta; n += 1) assert.equal((await obterDns(app, cookie)).statusCode, 200, `leitura ${n}`);
+  let consultas = 0;
+  const original = banco.app.query;
+  banco.app.query = function contar(texto, ...resto) {
+    if (typeof texto === 'string' && texto.includes('FROM pedido p JOIN pedido_dominio')) consultas += 1;
+    return original.call(this, texto, ...resto);
+  };
+  t.after(() => { banco.app.query = original; });
+
+  const excedida = await obterDns(app, cookie);
+
+  assert.equal(excedida.statusCode, 429);
+  assert.equal(excedida.json().erro, 'muitas_tentativas');
+  assert.equal(excedida.headers['retry-after'], String(excedida.json().esperaSegundos));
+  assert.equal(consultas, 0, 'o 429 não consulta o banco');
+  assert.equal((await obterDns(app, outra.cookie)).statusCode, 200, 'a outra conta tem a própria vaga');
 });
 
 test('CIT-74 CA3: aguardando_publicacao devolve o contrato fixado com nao_verificado antes da 1a verificação', TAG, async () => {
@@ -1004,6 +1032,33 @@ test('CIT-74 CA7: (i) indeterminado deixa dns_alerta_estado inalterado e não al
   assert.equal(alertasDe().length, 0);
 });
 
+test('CIT-74 CA7: domínio já verificado, parado (7 dias) e indeterminado não alerta dns_nao_verificado', TAG, async () => {
+  const pedido = await semear({ verificadoEm: T0 - 8 * DIA, iniciadaEm: T0 - 8 * DIA, proximaEm: null });
+  await verificar(pedido.dominioItemId, { resolvedor: criarResolvedorFalso({ [`MX ${DOMINIO}`]: { erro: 'ETIMEOUT' } }) });
+  const l = await linha(pedido.dominioItemId);
+  assert.equal(l.dns_verificacao_resultado, 'indeterminado');
+  assert.equal(l.dns_alerta_estado, null);
+  assert.equal(alertasDe().length, 0);
+});
+
+test('CIT-74 CA7: job manual depois da parada de domínio já verificado não alerta dns_nao_verificado', TAG, async () => {
+  const pedido = await semear({ verificadoEm: T0 - 8 * DIA, iniciadaEm: T0 - 8 * DIA, proximaEm: null });
+  const resolvedor = criarResolvedorFalso({ [`MX ${DOMINIO}`]: { erro: 'ETIMEOUT' } });
+  await verificar(pedido.dominioItemId, { resolvedor });
+
+  relogio.avancar(10 * MIN);
+  await verificar(pedido.dominioItemId, { resolvedor });
+  publicar(resolvedor, `MX ${DOMINIO}`, [{ exchange: MX_PADRAO, priority: 10 }]);
+  relogio.avancar(10 * MIN);
+  await verificar(pedido.dominioItemId, { resolvedor });
+
+  const l = await linha(pedido.dominioItemId);
+  assert.equal(l.dns_verificacao_resultado, 'verificado');
+  assert.equal(l.dns_alerta_estado, null);
+  assert.equal(l.dns_verificacao_proxima_em, null);
+  assert.equal(alertasDe().length, 0);
+});
+
 test('CIT-74 CA7: domínio em falha não é elegível e mantém a marca, sem consultar DNS', TAG, async () => {
   const pedido = await semear({ dnsEstado: 'falha', alertaEstado: 'dns_divergente' });
   const resolvedor = criarResolvedorFalso();
@@ -1107,6 +1162,18 @@ test('CIT-74 CA8: DKIM pendente não faz POST nem consulta a zona', TAG, async (
   const operacoes = await operacoesDeChamada();
   for (const proibida of ['configurarDkim', 'criarEntradasPadrao', 'consultarEntradasDns']) assert.ok(!operacoes.includes(proibida), proibida);
   assert.equal(stub.chamadas.filter((c) => c.metodo !== 'GET' && c.caminho !== '/auth/login').length, 0);
+});
+
+test('CIT-74 CA8: com relógio que avança 1 ms a cada leitura o DKIM pendente ainda é relido (o prazo tem folga)', TAG, async () => {
+  stub.definir(R_DKIM_GET, DKIM_CONFIGURADO);
+  const pedido = await semear({ dkim: 'pendente', instrucoes: instrucoesPadrao({ dkim: false }) });
+  let instante = T0;
+  const relogioQueAnda = () => { instante += 1; return instante; };
+
+  await verificar(pedido.dominioItemId, { resolvedor: criarResolvedorFalso(), relogioHandler: relogioQueAnda });
+
+  assert.deepEqual(await operacoesDeChamada(), ['login', 'consultarDkim']);
+  assert.equal((await linha(pedido.dominioItemId)).dkim_estado, 'configurado');
 });
 
 test('CIT-74 CA8: dkim_estado configurado não gera nenhuma linha em skymail_chamada', TAG, async () => {
@@ -1219,6 +1286,90 @@ test('CIT-74 CA10: a 2a ocorrência de config_invalida não alerta de novo', TAG
   await rejeicaoDe(verificar(pedido.dominioItemId, { resolvedor: criarResolvedorFalso() }));
 
   assert.equal(alertasDe('verificacao_falha').length, 1);
+});
+
+test('CIT-74 CA10: nome de domínio inválido no banco vira UnrecoverableError dados_invalidos, sem Skymail nem DNS', TAG, async () => {
+  const pedido = await semear({ dkim: 'pendente', instrucoes: instrucoesPadrao({ dkim: false }) });
+  await banco.admin.query("UPDATE pedido_dominio SET nome = 'dominio_invalido.com.br' WHERE id = $1", [pedido.dominioItemId]);
+  const resolvedor = criarResolvedorFalso();
+
+  const erro = await rejeicaoDe(verificar(pedido.dominioItemId, { resolvedor }));
+
+  assert.ok(erro instanceof UnrecoverableError);
+  assert.equal(codigoDe(erro), 'dados_invalidos');
+  assert.equal(resolvedor.chamadas.length, 0);
+  assert.deepEqual(await operacoesDeChamada(), []);
+  assert.equal(alertasDe('verificacao_falha', pedido.pedidoId).length, 1);
+  assert.equal((await linha(pedido.dominioItemId)).dns_verificacao_resultado, null);
+});
+
+test('CIT-74 CA10: montarVerificacaoDns com a flag desligada não monta handler nem laço', TAG, () => {
+  const config = carregarConfigWorker(ambienteSkymail(stub.baseUrl, { ...AMBIENTE, CITMAIL_DNS_VERIFICACAO_HABILITADO: 'false' }));
+  assert.deepEqual(
+    montarVerificacaoDns({ config, pool: banco.app, adaptador: criarAdaptador(), trava: ctx.trava, filas, log }),
+    { handlers: {}, iniciarLaco: null },
+  );
+});
+
+test('CIT-74 CA10: montarVerificacaoDns com a flag ligada monta verificar_dns e o laço com o relógio do worker', TAG, async () => {
+  const vencido = await semear({ iniciadaEm: T0 - DIA, proximaEm: T0 + 1 });
+  relogio.definir(T0 + 2);
+  const resolvedor = criarResolvedorFalso();
+  const montagem = montarVerificacaoDns({
+    config: configDeTeste(), pool: banco.app, adaptador: criarAdaptador(), trava: ctx.trava, filas, log, resolvedor, relogio: relogio.relogio,
+  });
+
+  assert.deepEqual(Object.keys(montagem.handlers), [JOB_VERIFICAR_DNS]);
+  assert.equal(typeof montagem.iniciarLaco, 'function');
+
+  // O laço lê o relógio injetado (T0 + 2): o domínio com proxima_em T0 + 1 está vencido.
+  const laco = montagem.iniciarLaco();
+  for (let i = 0; i < 200 && jobsVerificar().length === 0; i += 1) await new Promise((r) => setTimeout(r, 10));
+  await laco.close();
+  assert.deepEqual(jobsVerificar().map((j) => j.data.dominioItemId), [vencido.dominioItemId]);
+
+  // O handler montado usa o mesmo relógio e o resolvedor injetado.
+  await montagem.handlers[JOB_VERIFICAR_DNS]({ log, tentativa: { feita: 0, maxima: 2 } }, { dominioItemId: vencido.dominioItemId });
+  assert.ok(resolvedor.chamadas.length > 0);
+  assert.equal(ms((await linha(vencido.dominioItemId)).dns_verificacao_ultima_em), T0 + 2);
+});
+
+test('CIT-74 CA10: iniciarVerificacaoDns roda um ciclo ao iniciar, reagenda pelo intervalo e para no close', TAG, async () => {
+  await semear({ iniciadaEm: null });
+  const ciclos = [];
+  const laco = iniciarVerificacaoDns({
+    pool: banco.app, filas, log, intervaloMs: 20, agora: () => new Date(T0), aoCiclo: (r) => ciclos.push(r),
+  });
+  for (let i = 0; i < 300 && ciclos.length < 3; i += 1) await new Promise((r) => setTimeout(r, 10));
+  await laco.close();
+  const aoFechar = ciclos.length;
+
+  assert.ok(aoFechar >= 3, `ciclos: ${aoFechar}`);
+  assert.deepEqual(ciclos[0], { enfileirados: 1 });
+  await new Promise((r) => setTimeout(r, 80));
+  assert.equal(ciclos.length, aoFechar, 'nenhum ciclo depois do close');
+  assert.ok(captura.linhas().some((l) => l.msg === 'verificação de dns iniciada' && l.intervaloMs === 20));
+});
+
+test('CIT-74 CA10: o ciclo que falha no laço só registra nome e código e o laço segue', TAG, async () => {
+  const ciclos = [];
+  let chamadas = 0;
+  const poolQueFalha = {
+    query: async (...args) => {
+      chamadas += 1;
+      if (chamadas === 1) throw Object.assign(new Error('falha simulada do banco'), { code: 'FALHA_SIMULADA' });
+      return banco.app.query(...args);
+    },
+  };
+  const laco = iniciarVerificacaoDns({ pool: poolQueFalha, filas, log, intervaloMs: 20, agora: () => new Date(T0), aoCiclo: (r) => ciclos.push(r) });
+  for (let i = 0; i < 300 && ciclos.length < 1; i += 1) await new Promise((r) => setTimeout(r, 10));
+  await laco.close();
+
+  assert.ok(ciclos.length >= 1);
+  const falha = captura.linhas().find((l) => l.msg === 'ciclo da verificação de dns falhou');
+  assert.ok(falha);
+  assert.equal(falha.codigo, 'FALHA_SIMULADA');
+  assert.ok(!JSON.stringify(falha).includes('falha simulada do banco'));
 });
 
 test('CIT-74 CA10: trava ocupada é repetível, sem alerta e sem consultar DNS', TAG, async () => {
