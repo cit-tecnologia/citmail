@@ -10,7 +10,8 @@
 // `EXPIRACAO_HABILITADA` e o adaptador, a expiração do pedido não pago (CIT-291); com
 // `CITMAIL_SERVICO_EMAIL_HABILITADO`, os consumidores e o job do provisionamento na Skymail (CIT-68) e, com
 // `CITMAIL_DNS_HABILITADO` também, o consumidor e o job do DNS e DKIM do domínio (CIT-333) e, com
-// `CITMAIL_DNS_VERIFICACAO_HABILITADO`, o job e o laço da verificação do DNS (CIT-74).
+// `CITMAIL_DNS_VERIFICACAO_HABILITADO`, o job e o laço da verificação do DNS (CIT-74) e, com
+// `CITMAIL_INADIMPLENCIA_HABILITADO`, os consumidores, o job e a varredura da suspensão por inadimplência (CIT-79).
 // Sem CORS; o token do Telegram só existe aqui (menor privilégio).
 import { carregarConfigWorker } from './config.js'
 import { criarLogger } from './log.js'
@@ -38,6 +39,7 @@ import { criarAdaptadorSkymail } from './skymail/index.js'
 import { criarHandlerProvisionamento, JOB_PROVISIONAMENTO } from './provisionamento/job.js'
 import { criarHandlerDns, JOB_DNS } from './dns/job.js'
 import { montarVerificacaoDns } from './dns/laco-verificacao.js'
+import { montarInadimplencia } from './inadimplencia/laco.js'
 
 let config
 try {
@@ -71,7 +73,8 @@ const consumidores = consumidoresDoAmbiente({
   painelHabilitado: config.painelHabilitado,
   filas: filasPublicador,
   servicoEmailHabilitado: config.skymailHabilitado,
-  dnsHabilitado: config.dnsHabilitado
+  dnsHabilitado: config.dnsHabilitado,
+  inadimplenciaHabilitado: config.inadimplenciaHabilitado
 })
 const handlersConsumidores = criarHandlersDeConsumidores({ pool, consumidores })
 // "Esqueci a senha" (CIT-71): alerta da última tentativa pelas filas do publicador (falha rápida).
@@ -101,6 +104,9 @@ const handlersEmail = {
     responderPara: config.emailResponderPara,
     // Base do link de senha (CIT-72): só com `PAINEL_HABILITADO`; sem ela, `SEM_URL_PAINEL`.
     painelUrlBase: config.painelUrlBase,
+    // E-mails de inadimplência (CIT-80): valor e link da fatura lidos no Asaas no envio.
+    asaas,
+    asaasBaseUrl: config.asaasBaseUrl,
     log
   })
 }
@@ -133,6 +139,12 @@ const verificacaoDns = montarVerificacaoDns({
   config, pool, adaptador: adaptadorSkymail, trava: travaSkymail, filas: filasPublicador, log
 })
 Object.assign(handlersProvisionamento, verificacaoDns.handlers)
+// Inadimplência (CIT-79): handler `ajustar_inadimplencia` e varredura só com `CITMAIL_INADIMPLENCIA_HABILITADO` (que
+// exige a da 68, o webhook e `ASAAS_API_KEY`), com o mesmo adaptador e a trava na conexão de produtor.
+const inadimplencia = montarInadimplencia({
+  config, pool, adaptador: adaptadorSkymail, asaas, trava: travaSkymail, filas: filasPublicador, log
+})
+Object.assign(handlersProvisionamento, inadimplencia.handlers)
 const workers = criarWorkers({
   conexao,
   filas,
@@ -167,6 +179,7 @@ const enfileiradorEmail = iniciarEnfileiradorEmail({
   paradoHoras: config.emailParadoHoras
 })
 const lacoVerificacaoDns = verificacaoDns.iniciarLaco?.() ?? null
+const varreduraInadimplencia = inadimplencia.iniciarLaco?.() ?? null
 const tarefasDominio = iniciarTarefasDominio({
   pool,
   filas: filasPublicador,
@@ -240,6 +253,7 @@ for (const sinal of ['SIGTERM', 'SIGINT']) {
       await enfileiradorEmail.close()
       await tarefasDominio.close()
       await lacoVerificacaoDns?.close()
+      await varreduraInadimplencia?.close()
       await reconciliacaoAssinaturas?.close()
       await datasCancelamento?.close()
       await efetivacaoCancelamentos?.close()

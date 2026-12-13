@@ -5,7 +5,7 @@
 // CIT-83) e cancelamento sem data de encerramento (`tipo: 'cancelamento_sem_data'`, CIT-289) e efetivação do
 // cancelamento (`tipo: 'cancelamento_efetivacao'` e `'cancelamento_pendencia_financeira'`, CIT-290) e expiração
 // do pedido não pago (`tipo: 'expiracao_pedido'`, `'expiracao_fatura_paga'` e `'expiracao_pagamento_parcial'`,
-// CIT-291) e provisionamento parado (`tipo: 'provisionamento'`, CIT-68) e DNS do domínio (`tipo: 'dns'`, CIT-333). O texto leva só ids e códigos, nunca dado pessoal (nem o nome do
+// CIT-291) e provisionamento parado (`tipo: 'provisionamento'`, CIT-68) e DNS do domínio (`tipo: 'dns'`, CIT-333) e inadimplência parada (`tipo: 'inadimplencia'`, CIT-79). O texto leva só ids e códigos, nunca dado pessoal (nem o nome do
 // domínio: o detalhe é pela CLI `npm run dominio`; nem o motivo ou o comentário do cancelamento).
 // O token vai na URL: nunca entra em log nem no erro lançado (erro novo, sem `cause`,
 // porque a `cause` do `fetch` pode repetir a URL).
@@ -90,6 +90,13 @@ const CODIGOS_DNS = new Set([
 ])
 const codigoDnsSeguro = (codigo) => CODIGOS_DNS.has(codigo) ? codigo : '-'
 
+// Códigos do alerta de inadimplência (CIT-79): os de `inadimplencia_conta.falha_codigo` (mesma lista de
+// `CODIGOS_FALHA` em `inadimplencia/vocabulario.js`); outro vira `-`.
+const CODIGOS_INADIMPLENCIA = new Set([
+  'caixa_inexistente', 'config_invalida', 'resposta_invalida', 'recusado', 'dados_invalidos', 'esgotado'
+])
+const codigoInadimplenciaSeguro = (codigo) => CODIGOS_INADIMPLENCIA.has(codigo) ? codigo : '-'
+
 // Sete formatos: `{ jobId, job, pedidoId }` (job esgotado),
 // `{ tipo: 'webhook', codigo, brutoId, pedidoId }` (webhook do Asaas),
 // `{ tipo: 'email_parado', envioId }` (e-mail pendente há mais de `EMAIL_PARADO_HORAS`),
@@ -101,6 +108,10 @@ export function montarTextoAlerta(dados = {}) {
   // `{ tipo: 'dns', pedidoId, codigo }` (CIT-333): DNS do domínio parado em `falha` ou zona divergente.
   if (dados.tipo === 'dns') {
     return `DNS do domínio: pedido=${pedidoSeguro(dados.pedidoId)} codigo=${codigoDnsSeguro(dados.codigo)}`
+  }
+  // `{ tipo: 'inadimplencia', contaId, codigo }` (CIT-79): suspensão ou reativação da conta parada.
+  if (dados.tipo === 'inadimplencia') {
+    return `Inadimplência parada: conta=${pedidoSeguro(dados.contaId)} codigo=${codigoInadimplenciaSeguro(dados.codigo)}`
   }
   // `{ tipo: 'provisionamento', pedidoId, codigo }` (CIT-68): pedido em `falha_no_provisionamento`.
   if (dados.tipo === 'provisionamento') {

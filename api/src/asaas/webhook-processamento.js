@@ -229,17 +229,28 @@ export function criarHandlerWebhook({ pool, asaas, filas, log: logRaiz }) {
 }
 
 // Efeito de pago já aplicado: o mesmo pagamento (outro evento do Asaas, ex.: CONFIRMED e
-// depois RECEIVED) é `pagamento_repetido`; outro pagamento é `pagamento_seguinte`.
-async function pagamentoJaVisto(cliente, bruto) {
-  const repetido = await pagamentoJaAplicado(cliente, bruto.pagamento_id, bruto.id)
-  return { situacao: 'ignorado', codigo: repetido ? 'pagamento_repetido' : 'pagamento_seguinte' }
+// depois RECEIVED) é `pagamento_repetido`; outro pagamento (o seguinte ao 1º, de contas ou de domínios)
+// emite `cobranca_paga` (CIT-79) na transação do webhook, com o valor já conferido (CIT-83). Sem
+// consumidor (flag da inadimplência desligada), o evento se perde no publicador.
+async function pagamentoJaVisto(cliente, { bruto, assinatura, pedido, requestId }) {
+  if (await pagamentoJaAplicado(cliente, bruto.pagamento_id, bruto.id)) {
+    return { situacao: 'ignorado', codigo: 'pagamento_repetido' }
+  }
+  await registrarEvento(cliente, {
+    nome: 'cobranca_paga',
+    agregado: { tipo: 'assinatura', id: assinatura.id },
+    chaveIdempotencia: `cobranca_paga-${bruto.pagamento_id}`,
+    payload: { clienteId: pedido.cliente_id, assinaturaId: assinatura.id, cobrancaAsaasId: bruto.pagamento_id },
+    requestId
+  })
+  return { situacao: 'processado', codigo: 'cobranca_paga' }
 }
 
 // Pago, assinatura de contas: só o 1º pagamento (pedido em `aguardando_pagamento`). Com
 // domínio novo já pago e registrado pela equipe (CIT-77, registro antes das contas), vai
 // direto a `pago` e emite também `dominio_registrado`, na mesma transação.
 async function aplicarContasPagas(cliente, { bruto, assinatura, pedidoId, requestId }, pedido) {
-  if (pedido.estado !== 'aguardando_pagamento') return pagamentoJaVisto(cliente, bruto)
+  if (pedido.estado !== 'aguardando_pagamento') return pagamentoJaVisto(cliente, { bruto, assinatura, pedido, requestId })
   const temDominioNovo = pedido.tem_dominio_novo
   const dominioRegistrado = temDominioNovo && pedido.dominio_pago_em !== null && pedido.dominio_registrado_em !== null
   const novoEstado = !temDominioNovo || dominioRegistrado
@@ -291,7 +302,7 @@ async function aplicarContasPagas(cliente, { bruto, assinatura, pedidoId, reques
 
 // Pago, assinatura de domínios: só o 1º pagamento (`dominio_pago_em` nulo).
 async function aplicarDominiosPagos(cliente, { bruto, assinatura, pedidoId, requestId }, pedido) {
-  if (pedido.dominio_pago_em !== null) return pagamentoJaVisto(cliente, bruto)
+  if (pedido.dominio_pago_em !== null) return pagamentoJaVisto(cliente, { bruto, assinatura, pedido, requestId })
   await marcarDominioPago(cliente, pedidoId)
   await registrarEvento(cliente, {
     nome: 'dominio_pago',

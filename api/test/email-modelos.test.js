@@ -112,9 +112,9 @@ describe('registro de modelos', () => {
     versao: 1, carregar: () => null, assunto: () => 'a', html: () => 'b', texto: () => 'c'
   };
 
-  test('o registro de produção tem o compra_confirmada, os de senha (CIT-72) e o cancelamento_solicitado (CIT-89) e o cancelamento_data_calculada (CIT-289); o de fora de produção acrescenta o teste_exemplo', () => {
-    assert.deepEqual(Object.keys(modelosPadrao), ['compra_confirmada', 'senha_primeiro_acesso', 'senha_redefinicao', 'cancelamento_solicitado', 'cancelamento_data_calculada']);
-    assert.deepEqual(Object.keys(modelosForaDeProducao), ['compra_confirmada', 'senha_primeiro_acesso', 'senha_redefinicao', 'cancelamento_solicitado', 'cancelamento_data_calculada', 'teste_exemplo']);
+  test('o registro de produção tem o compra_confirmada, os de senha (CIT-72) e o cancelamento_solicitado (CIT-89), o cancelamento_data_calculada (CIT-289) e os de DNS (CIT-75); o de fora de produção acrescenta o teste_exemplo', () => {
+    assert.deepEqual(Object.keys(modelosPadrao), ['compra_confirmada', 'senha_primeiro_acesso', 'senha_redefinicao', 'cancelamento_solicitado', 'cancelamento_data_calculada', 'dns_instrucoes', 'dominio_verificado', 'conta_suspensa', 'conta_reativada']);
+    assert.deepEqual(Object.keys(modelosForaDeProducao), ['compra_confirmada', 'senha_primeiro_acesso', 'senha_redefinicao', 'cancelamento_solicitado', 'cancelamento_data_calculada', 'dns_instrucoes', 'dominio_verificado', 'conta_suspensa', 'conta_reativada', 'teste_exemplo']);
   });
 
   test('NODE_ENV ausente ou production usa o registro de produção; test e development, o completo', () => {
