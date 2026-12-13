@@ -497,12 +497,19 @@ export function carregarConfigWorker(env = process.env) {
   if (skymailHabilitado && config.filaBackoffMs < ATRASO_INCERTO_MS) {
     throw new Error(`FILA_BACKOFF_MS inválida: com CITMAIL_SERVICO_EMAIL_HABILITADO, use ao menos ${ATRASO_INCERTO_MS}`)
   }
+  // DNS e DKIM do domínio provisionado (CIT-333): flag própria, desligada por padrão, que exige a da 68 (o
+  // `default-entries` troca os NS da zona sem volta pela API). Só liga depois do CA12 em homologação.
+  const dnsHabilitado = lerBooleano(env, 'CITMAIL_DNS_HABILITADO', false)
+  if (dnsHabilitado && !skymailHabilitado) {
+    throw new Error('CITMAIL_DNS_HABILITADO inválida: exige CITMAIL_SERVICO_EMAIL_HABILITADO=true')
+  }
   return {
     ...config, databaseUrl, outboxIntervaloMs, dominioTarefasIntervaloMs, telegramBotToken, telegramChatId,
     webhookAsaasHabilitado, ...asaas,
     painelHabilitado,
     expiracaoHabilitada,
     skymailHabilitado,
+    dnsHabilitado,
     ...(skymailHabilitado ? lerSkymail(env, config.nodeEnv === 'production') : {}),
     ...(painelHabilitado ? { painelUrlBase: lerPainelUrlBase(env, config.nodeEnv) } : {}),
     ...lerEmail(env, config.nodeEnv)

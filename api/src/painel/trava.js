@@ -5,12 +5,13 @@
 // compartilham: as duas escritas são serializadas por cliente) e `expiracao` (expiração do pedido não
 // pago, CIT-291, com o id do pedido no lugar do cliente), `provisionamento` (provisionamento do pedido na
 // Skymail, CIT-68, com o id do pedido) e `provisionamento_licenca` (consulta e consumo da licença de um
-// produto da Skymail, CIT-68, com o `accounttype`), independentes. Chave `<prefixo>:trava:<escopo>:<clienteId>` (fora de
+// produto da Skymail, CIT-68, com o `accounttype`) e `dns` (DNS e DKIM do domínio do pedido, CIT-333, com o
+// id do pedido), independentes. Chave `<prefixo>:trava:<escopo>:<clienteId>` (fora de
 // `limite:*`), `SET NX PX` com token aleatório; a liberação só apaga a chave se o valor for o
 // token de quem a adquiriu.
 import { randomBytes } from 'node:crypto'
 
-const ESCOPOS = new Set(['dados', 'cancelamento', 'expiracao', 'provisionamento', 'provisionamento_licenca'])
+const ESCOPOS = new Set(['dados', 'cancelamento', 'expiracao', 'provisionamento', 'provisionamento_licenca', 'dns'])
 
 // KEYS[1]: a chave da trava; ARGV[1]: o token. 1 se apagou, 0 se a trava é de outro (ou venceu).
 const SCRIPT_LIBERAR = `

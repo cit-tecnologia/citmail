@@ -95,7 +95,13 @@ function senhaInicial() {
   return randomBytes(32).toString('base64url')
 }
 
-async function ouNulo(promessa) {
+/** Nome do domínio normalizado como na reserva (minúsculas, sem ponto final); também usado pelo DNS (CIT-333). */
+export function normalizarDominio(nome) {
+  return String(nome).toLowerCase().replace(/\.+$/, '')
+}
+
+/** 404 da Skymail (`nao_encontrado`) vira null; os demais erros seguem. */
+export async function ouNulo(promessa) {
   try {
     return await promessa
   } catch (erro) {
@@ -104,7 +110,8 @@ async function ouNulo(promessa) {
   }
 }
 
-async function emTransacao(pool, fn) {
+/** Transação curta no pool: `BEGIN`, `fn(cliente)`, `COMMIT` (ou `ROLLBACK` e relança). */
+export async function emTransacao(pool, fn) {
   const cliente = await pool.connect()
   let erroDoCliente
   try {
@@ -194,7 +201,7 @@ export function criarHandlerProvisionamento({ pool, adaptador, trava, filas, log
     if (!plano) throw new FalhaProvisionamento('dados_invalidos')
     const accounttype = config.skymailAccounttypes[plano.plano]
     const clientId = config.skymailClientId
-    const dominio = String(pedido.dominio_nome).toLowerCase().replace(/\.+$/, '')
+    const dominio = normalizarDominio(pedido.dominio_nome)
     const caixa = `${LOCAL_TITULAR}@${dominio}`
     const hmacDominio = hmacRecurso(dominio, config.skymailLogSegredo)
     const hmacCaixaTitular = hmacRecurso(caixa, config.skymailLogSegredo)

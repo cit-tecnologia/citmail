@@ -10,6 +10,7 @@ import { emailCancelamentoSolicitado } from '../email/consumidor-cancelamento-so
 import { emailCompraConfirmada } from '../email/consumidor-compra-confirmada.js'
 import { emailDefinicaoSenha } from '../email/consumidor-definicao-senha.js'
 import { handlersPadrao } from '../fila/worker.js'
+import { criarConsumidoresDns } from '../dns/consumidor.js'
 import { criarAlertaCancelamento } from '../painel/consumidor-alerta-cancelamento.js'
 import { criarConsumidoresProvisionamento } from '../provisionamento/consumidor.js'
 import { senhaPrimeiroAcesso } from '../senhas/consumidor-primeiro-acesso.js'
@@ -42,9 +43,11 @@ export const consumidoresPadrao = Object.freeze({
  * própria: independem de `filas`); com a flag **e** `filas` (as do publicador), `alerta_cancelamento` (CIT-88), que
  * avisa a equipe a cada `cancelamento_solicitado`. Desligada, nenhum deles. Com
  * `servicoEmailHabilitado` (`CITMAIL_SERVICO_EMAIL_HABILITADO`) **e** `filas`, `provisionamento_conta` e
- * `provisionamento_titular` (CIT-68), que enfileiram o provisionamento na Skymail.
+ * `provisionamento_titular` (CIT-68), que enfileiram o provisionamento na Skymail; com ela, `dnsHabilitado`
+ * (`CITMAIL_DNS_HABILITADO`) **e** `filas`, `dns_dominio` (CIT-333), que enfileira o DNS e o DKIM do domínio a
+ * cada `conta_ativada`.
  */
-export function consumidoresDoAmbiente({ painelHabilitado, filas, servicoEmailHabilitado = false }) {
+export function consumidoresDoAmbiente({ painelHabilitado, filas, servicoEmailHabilitado = false, dnsHabilitado = false }) {
   if (!painelHabilitado && !(servicoEmailHabilitado && filas)) return consumidoresPadrao
   return Object.freeze({
     ...consumidoresPadrao,
@@ -57,7 +60,8 @@ export function consumidoresDoAmbiente({ painelHabilitado, filas, servicoEmailHa
         ...(filas ? { alerta_cancelamento: criarAlertaCancelamento({ filas }) } : {})
       }
       : {}),
-    ...(servicoEmailHabilitado && filas ? criarConsumidoresProvisionamento({ filas }) : {})
+    ...(servicoEmailHabilitado && filas ? criarConsumidoresProvisionamento({ filas }) : {}),
+    ...(servicoEmailHabilitado && dnsHabilitado && filas ? criarConsumidoresDns({ filas }) : {})
   })
 }
 

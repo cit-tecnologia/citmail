@@ -2,9 +2,10 @@
 // CIT-166). O CHECK de `evento.nome` só confere o formato: nome novo entra aqui e no
 // anexo, sem migração. `cobranca_paga` é nome proposto (`assinatura_cancelada` confirmado na CIT-290),
 // a confirmar antes do emissor (E3-H4). `dominio_registrado` (CIT-77): todos os
-// domínios novos do pedido registrados pela equipe, sem consumidor até a #68.
+// domínios novos do pedido registrados pela equipe, sem consumidor até a #68. `dns_processado` (CIT-333):
+// primeiro desfecho do DNS do domínio principal (mudanças posteriores são da #74).
 export const NOMES_EVENTOS = Object.freeze([
   'pedido_pago', 'dominio_pago', 'dominio_registrado', 'conta_titular_criada', 'cobranca_vencida', 'cobranca_paga',
   'definicao_senha_solicitada', 'conta_ativada', 'dominio_verificado', 'conta_suspensa', 'conta_reativada',
-  'cancelamento_solicitado', 'assinatura_cancelada', 'cancelamento_data_calculada'
+  'cancelamento_solicitado', 'assinatura_cancelada', 'cancelamento_data_calculada', 'dns_processado'
 ])
