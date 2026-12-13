@@ -11,6 +11,7 @@ import {
   CANCELAMENTO_TIMEOUT_MS, gerarSufixoProtocolo, lerCancelamento, MOTIVOS_CANCELAMENTO, solicitarCancelamento
 } from './cancelamento.js'
 import { alterarDados, DADOS_TIMEOUT_MS, lerDados } from './dados.js'
+import { ESTADOS_DNS, lerDnsDoPainel, solicitarVerificacaoDns } from './dns.js'
 import { DESCRICOES_FATURA, ESTADOS_FATURA, montarFaturas } from './faturas.js'
 import { consumirNaRota, consumirPorConta, EMAIL_ASCII, LIMITES, responderLimite, resposta429 } from '../limite/limitador.js'
 import { HASH_FALSO, hashPadrao } from './senha.js'
@@ -163,6 +164,31 @@ const resposta400Cancelamento = objetoFechado({
   }
 }, ['erro'])
 
+// DNS do domínio (CIT-74): contrato fixado, schema fechado em todos os níveis; `prioridade` só em MX e `ns` só
+// quando as instruções o trazem.
+const DATA_HORA = { type: ['string', 'null'] }
+const respostaDns = objetoFechado({
+  estado: { type: 'string', enum: ESTADOS_DNS },
+  dominio: { type: ['string', 'null'] },
+  dkim: { type: ['string', 'null'], enum: ['configurado', 'em_geracao', null] },
+  registros: {
+    type: 'array',
+    items: objetoFechado({
+      tipo: { type: 'string', enum: ['MX', 'TXT', 'NS'] },
+      nome: { type: 'string' },
+      valor: { type: 'string' },
+      prioridade: { type: 'integer' },
+      obrigatorio: { type: 'boolean' },
+      status: { type: 'string', enum: ['ok', 'ausente', 'incorreto', 'indeterminado', 'nao_verificado', 'informativo'] }
+    }, ['tipo', 'nome', 'valor', 'obrigatorio', 'status'])
+  },
+  ns: { type: 'array', items: { type: 'string' } },
+  verificadoEm: DATA_HORA,
+  ultimaVerificacaoEm: DATA_HORA,
+  aviso48h: { type: 'boolean' }
+}, ['estado', 'dominio', 'dkim', 'registros', 'verificadoEm', 'ultimaVerificacaoEm', 'aviso48h'])
+const respostaVerificarDns = objetoFechado({ enfileirado: { type: 'boolean', const: true } })
+
 // Sessão amarrada à senha (CIT-71): epoch ms de `senha_definida_em`, ou null.
 function epochDaSenha(conta) {
   return conta.senha_definida_em ? conta.senha_definida_em.getTime() : null
@@ -215,7 +241,8 @@ export function criarExigirSessao({ sessoes, banco }) {
 export default async function rotasPainel(app, {
   origens, sessoes, limitador, trava, hash = hashPadrao, auditoria, asaas, faturaTimeoutMs = FATURA_TIMEOUT_MS,
   auditoriaTransacional = registrarAuditoria, dadosTimeoutMs = DADOS_TIMEOUT_MS,
-  cancelamentoTimeoutMs = CANCELAMENTO_TIMEOUT_MS, gerarSufixo = gerarSufixoProtocolo
+  cancelamentoTimeoutMs = CANCELAMENTO_TIMEOUT_MS, gerarSufixo = gerarSufixoProtocolo,
+  dnsHabilitado = false, filas, agora = Date.now
 }) {
   const registrar = auditoria ?? ((dados) => registrarAuditoria(app.banco, dados))
 
@@ -521,4 +548,44 @@ export default async function rotasPainel(app, {
     })
     return reply.code(status).send(corpo)
   })
+
+  // CIT-74: DNS do domínio, só com `CITMAIL_DNS_VERIFICACAO_HABILITADO` (desligada, 404). Sem query (400) e
+  // sem limitador (só banco); banco fora → 503 `dns_indisponivel`.
+  if (dnsHabilitado) {
+    app.get('/painel/dns', {
+      preHandler: exigirSessao,
+      schema: {
+        querystring: { type: 'object', additionalProperties: false, properties: {} },
+        response: { 200: respostaDns, 401: respostaErro, 503: respostaErro }
+      }
+    }, async (request, reply) => {
+      try {
+        return await lerDnsDoPainel({ banco: app.banco, conta: request.sessaoPainel.conta, agora: agora() })
+      } catch (erro) {
+        request.log.error({ codigo: erro.code ?? erro.name }, 'falha ao ler o dns do painel')
+        return reply.code(503).send({ erro: 'dns_indisponivel' })
+      }
+    })
+
+    // "Verificar agora": `Origin` (403) → schema (corpo vazio) → sessão → domínio elegível (404 `sem_dominio`) →
+    // 1 por minuto por domínio (429 com `Retry-After`) → job na fila (fora → 503 e o limite revertido).
+    app.post('/painel/dns/verificar', {
+      onRequest: exigirOrigem,
+      preHandler: exigirSessao,
+      schema: {
+        body: corpoVazio,
+        response: { 202: respostaVerificarDns, 401: respostaErro, 403: respostaErro, 404: respostaErro, 429: resposta429, 503: respostaErro }
+      }
+    }, async (request, reply) => {
+      let saida
+      try {
+        saida = await solicitarVerificacaoDns({ banco: app.banco, filas, conta: request.sessaoPainel.conta, agora: agora(), log: request.log })
+      } catch (erro) {
+        request.log.error({ codigo: erro.code ?? erro.name }, 'falha ao solicitar a verificação do dns')
+        return reply.code(503).send({ erro: 'dns_indisponivel' })
+      }
+      if (saida.esperaSegundos) reply.header('retry-after', String(saida.esperaSegundos))
+      return reply.code(saida.status).send(saida.corpo)
+    })
+  }
 }
