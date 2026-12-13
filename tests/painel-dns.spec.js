@@ -457,8 +457,7 @@ test.describe('CIT-345 painel: aba DNS', { tag: '@CIT-345' }, () => {
       await abrirDns(page, { verificar: 503 });
       await page.locator('#btnVerificarDns').click();
       await expect(page.locator('#btnVerificarDns')).toBeEnabled();
-      await expect(page.locator('#sec-dns .alert-error, #toastWrap')).not.toHaveText('');
-      expect((await page.locator('#sec-dns').innerText()) + (await page.locator('#toastWrap').innerText())).toMatch(/n[ãa]o foi poss[ií]vel|tente|indispon/i);
+      await expect(page.locator('#toastWrap')).toContainText('Não foi possível solicitar a verificação agora. Tente de novo.');
       descartar(erros);
     });
 
