@@ -1,5 +1,5 @@
 // Login do painel (ADR 0008; CIT-70): POST /api/painel/login, POST /api/painel/logout e
-// GET /api/painel/sessao. Registradas só com `PAINEL_HABILITADO` (app.js). Sem sessões
+// GET /api/painel/sessao (com `modo`, #355; modo restrito no ADR 0018). Registradas só com `PAINEL_HABILITADO` (app.js). Sem sessões
 // (fora de produção sem `REDIS_URL`) ou com o Redis fora, 503 antes do banco e do hash.
 // Toda resposta leva `Cache-Control: no-store`.
 // Limite de tentativas do login (CIT-78, ADR 0013): `Origin` → schema → Redis pronto
@@ -17,6 +17,7 @@ import { DESCRICOES_FATURA, ESTADOS_FATURA, montarFaturas } from './faturas.js'
 import { consumirNaRota, consumirPorConta, EMAIL_ASCII, LIMITES, responderLimite, resposta429 } from '../limite/limitador.js'
 import { HASH_FALSO, hashPadrao } from './senha.js'
 import { CHAVES_ADDON, ESTADOS_RESUMO, FATURA_TIMEOUT_MS, montarResumo, PLANOS_SKYBOX } from './resumo.js'
+import { MAX_FATURAS_SUSPENSAO, montarSuspensao } from './suspensao.js'
 
 export const COOKIE_SESSAO = '__Host-citmail_sessao'
 // `__Host-`: `Secure`, `Path=/` e sem `Domain`. Sem `Max-Age`/`Expires`: cookie de sessão do navegador.
@@ -209,6 +210,31 @@ const respostaCaixas = objetoFechado({
   }
 })
 
+// Sessão (#355): `modo` diz se a conta está suspensa por inadimplência (`restrito`) ou não (`completo`).
+const respostaSessao = objetoFechado({ email: { type: 'string' }, modo: { type: 'string', enum: ['completo', 'restrito'] } })
+
+// Faturas da conta suspensa (#355): sem ids; `valor_centavos` e `pagar_url` opcionais; `indisponivel` só `true`.
+const respostaSuspensao = objetoFechado({
+  faturas: {
+    type: 'array',
+    maxItems: MAX_FATURAS_SUSPENSAO,
+    items: objetoFechado({
+      tipo: { type: 'string', enum: ['contas', 'dominios'] },
+      vencimento: DATA_FATURA,
+      situacao: { type: 'string', enum: ['aberta', 'paga'] },
+      valor_centavos: { type: 'integer', minimum: 0 },
+      pagar_url: { type: 'string' }
+    }, ['tipo', 'vencimento', 'situacao'])
+  },
+  indisponivel: { type: 'boolean', enum: [true] }
+}, ['faturas'])
+
+// Conta que entra (e fica) em modo restrito (#355, ADR 0018): só a suspensa por inadimplência. Motivo NULL
+// segue fora (401, como antes).
+function suspensaPorInadimplencia(conta) {
+  return conta?.estado === 'suspensa' && conta.motivo_suspensao === 'inadimplencia'
+}
+
 // Sessão amarrada à senha (CIT-71): epoch ms de `senha_definida_em`, ou null.
 function epochDaSenha(conta) {
   return conta.senha_definida_em ? conta.senha_definida_em.getTime() : null
@@ -220,12 +246,15 @@ const corpoVazio = { type: 'object', additionalProperties: false, properties: {}
 /**
  * Fábrica do preHandler das rotas autenticadas do painel (CIT-71): lê a sessão do cookie,
  * confere a conta e renova. Recusa com 401 (apagando a sessão) quando a conta não está
- * `ativa`, quando a sessão não tem `senhaEm` (anterior à CIT-71) ou quando `senhaEm`
- * diverge do valor atual da conta (senha trocada: segunda defesa, além de `encerrarTodas`).
- * Redis ou banco fora: 503. Válida: `request.sessaoPainel = { sessao, conta }` (a rota
- * decora o request com `sessaoPainel`).
+ * `ativa` nem suspensa por inadimplência, quando a sessão não tem `senhaEm` (anterior à
+ * CIT-71) ou quando `senhaEm` diverge do valor atual da conta (senha trocada: segunda defesa,
+ * além de `encerrarTodas`). Redis ou banco fora: 503. Conta suspensa por inadimplência (#355,
+ * ADR 0018): depois da renovação, 403 `conta_suspensa` sem apagar a sessão, salvo na instância
+ * com `permitirSuspensa` (allowlist por instância: `/sessao` e `/suspensao`). Válida:
+ * `request.sessaoPainel = { sessao, conta, modo }`, `modo` `restrito` | `completo` (a rota decora o
+ * request com `sessaoPainel`).
  */
-export function criarExigirSessao({ sessoes, banco }) {
+export function criarExigirSessao({ sessoes, banco, permitirSuspensa = false }) {
   return async function exigirSessao(request, reply) {
     const indisponivel = () => reply.code(503).send({ erro: 'sessao_indisponivel' })
     if (!sessoes?.pronto()) return indisponivel()
@@ -245,7 +274,7 @@ export function criarExigirSessao({ sessoes, banco }) {
       conta = await buscarContaPorId(banco, sessao.dados.contaId)
       const senhaConfere = conta !== null && Object.hasOwn(sessao.dados, 'senhaEm') &&
         sessao.dados.senhaEm === epochDaSenha(conta)
-      if (conta?.estado !== 'ativa' || !senhaConfere) {
+      if ((conta?.estado !== 'ativa' && !suspensaPorInadimplencia(conta)) || !senhaConfere) {
         await sessoes.apagar(sessao.idHash, sessao.dados.contaId)
         return semSessao()
       }
@@ -254,7 +283,9 @@ export function criarExigirSessao({ sessoes, banco }) {
       request.log.error({ codigo: erro.code ?? erro.name }, 'falha ao conferir a sessão do painel')
       return indisponivel()
     }
-    request.sessaoPainel = { sessao, conta }
+    const restrito = suspensaPorInadimplencia(conta)
+    if (restrito && !permitirSuspensa) return reply.code(403).send({ erro: 'conta_suspensa' })
+    request.sessaoPainel = { sessao, conta, modo: restrito ? 'restrito' : 'completo' }
   }
 }
 
@@ -262,7 +293,7 @@ export default async function rotasPainel(app, {
   origens, sessoes, limitador, trava, hash = hashPadrao, auditoria, asaas, faturaTimeoutMs = FATURA_TIMEOUT_MS,
   auditoriaTransacional = registrarAuditoria, dadosTimeoutMs = DADOS_TIMEOUT_MS,
   cancelamentoTimeoutMs = CANCELAMENTO_TIMEOUT_MS, gerarSufixo = gerarSufixoProtocolo,
-  dnsHabilitado = false, filas, agora = Date.now
+  dnsHabilitado = false, filas, agora = Date.now, asaasBaseUrl
 }) {
   const registrar = auditoria ?? ((dados) => registrarAuditoria(app.banco, dados))
 
@@ -336,7 +367,9 @@ export default async function rotasPainel(app, {
       return responderLimite(reply, consumo.excedida.pttl)
     }
     const conta = await buscarContaParaLogin(app.banco, email)
-    const podeEntrar = conta?.estado === 'ativa' && typeof conta.senha_hash === 'string'
+    // #355 (ADR 0018): a conta suspensa por inadimplência entra, em modo restrito.
+    const restrito = suspensaPorInadimplencia(conta)
+    const podeEntrar = (conta?.estado === 'ativa' || restrito) && typeof conta.senha_hash === 'string'
     // Sempre uma verificação: e-mail inexistente e conta sem login usam o hash falso, e o
     // resultado dessa verificação é ignorado de propósito (só iguala o tempo de resposta).
     const confere = await hash.verificar(podeEntrar ? conta.senha_hash : HASH_FALSO, senha)
@@ -381,7 +414,8 @@ export default async function rotasPainel(app, {
       autor: { tipo: 'cliente', id: conta.cliente_id },
       acao: 'login',
       alvo: { tipo: 'conta', id: conta.id },
-      resultado: 'sucesso'
+      resultado: 'sucesso',
+      ...(restrito ? { detalhes: { modo: 'restrito' } } : {})
     })
     reply.setCookie(COOKIE_SESSAO, id, OPCOES_COOKIE)
     return reply.code(204).send()
@@ -402,21 +436,40 @@ export default async function rotasPainel(app, {
     return reply.code(204).send()
   })
 
+  // #355 (ADR 0018): toda rota autenticada usa `exigirSessao` (conta suspensa por inadimplência → 403);
+  // só a allowlist (`/sessao` e `/suspensao`) usa `exigirSessaoRestrita`. Rota nova nasce bloqueada.
   const exigirSessao = criarExigirSessao({ sessoes, banco: app.banco })
+  const exigirSessaoRestrita = criarExigirSessao({ sessoes, banco: app.banco, permitirSuspensa: true })
 
   app.decorateRequest('sessaoPainel', null)
 
   app.get('/painel/sessao', {
-    preHandler: exigirSessao,
+    preHandler: exigirSessaoRestrita,
     schema: {
-      response: {
-        200: { type: 'object', additionalProperties: false, required: ['email'], properties: { email: { type: 'string' } } },
-        401: respostaErro,
-        503: respostaErro
-      }
+      response: { 200: respostaSessao, 401: respostaErro, 403: respostaErro, 503: respostaErro }
     }
   }, async (request) => {
-    return { email: request.sessaoPainel.conta.email }
+    return { email: request.sessaoPainel.conta.email, modo: request.sessaoPainel.modo }
+  })
+
+  // #355 (ADR 0018): faturas da conta suspensa por inadimplência, sempre registrada. Sem parâmetro (query → 400).
+  // Ordem: sessão restrita → limite por conta (`LIMITES.suspensao`; 429 sem banco nem Asaas) → banco → Asaas
+  // (`montarSuspensao`, falha parcial por item). Conta ativa → `{ faturas: [] }`; banco fora → 503.
+  app.get('/painel/suspensao', {
+    preHandler: exigirSessaoRestrita,
+    schema: {
+      querystring: { type: 'object', additionalProperties: false, properties: {} },
+      response: { 200: respostaSuspensao, 401: respostaErro, 403: respostaErro, 429: resposta429, 503: respostaErro }
+    }
+  }, async (request, reply) => {
+    const { conta } = request.sessaoPainel
+    if (!(await consumirPorConta({ limitador, request, reply, rota: 'suspensao', contaId: conta.id }))) return reply
+    try {
+      return await montarSuspensao({ banco: app.banco, asaas, conta, log: request.log, faturaTimeoutMs, asaasBaseUrl })
+    } catch (erro) {
+      request.log.error({ codigo: erro.code ?? erro.name }, 'falha ao ler as faturas da suspensão')
+      return reply.code(503).send({ erro: 'suspensao_indisponivel' })
+    }
   })
 
   // CIT-73: `cliente_id` vem do banco pela conta da sessão (o `clienteId` gravado na sessão
@@ -427,7 +480,7 @@ export default async function rotasPainel(app, {
     preHandler: exigirSessao,
     schema: {
       querystring: { type: 'object', additionalProperties: false, properties: {} },
-      response: { 200: respostaResumo, 401: respostaErro, 429: resposta429, 503: respostaErro }
+      response: { 200: respostaResumo, 401: respostaErro, 403: respostaErro, 429: resposta429, 503: respostaErro }
     }
   }, async (request, reply) => {
     const { conta } = request.sessaoPainel
@@ -454,7 +507,7 @@ export default async function rotasPainel(app, {
     preHandler: exigirSessao,
     schema: {
       querystring: { type: 'object', additionalProperties: false, properties: {} },
-      response: { 200: respostaFaturas, 401: respostaErro, 429: resposta429, 503: respostaErro }
+      response: { 200: respostaFaturas, 401: respostaErro, 403: respostaErro, 429: resposta429, 503: respostaErro }
     }
   }, async (request, reply) => {
     const { conta } = request.sessaoPainel
@@ -476,7 +529,7 @@ export default async function rotasPainel(app, {
     preHandler: exigirSessao,
     schema: {
       querystring: { type: 'object', additionalProperties: false, properties: {} },
-      response: { 200: respostaDados, 401: respostaErro, 503: respostaErro }
+      response: { 200: respostaDados, 401: respostaErro, 403: respostaErro, 503: respostaErro }
     }
   }, async (request, reply) => {
     try {
@@ -521,7 +574,7 @@ export default async function rotasPainel(app, {
     preHandler: exigirSessao,
     schema: {
       querystring: { type: 'object', additionalProperties: false, properties: {} },
-      response: { 200: respostaCancelamento, 401: respostaErro, 503: respostaErro }
+      response: { 200: respostaCancelamento, 401: respostaErro, 403: respostaErro, 503: respostaErro }
     }
   }, async (request, reply) => {
     try {
@@ -576,7 +629,7 @@ export default async function rotasPainel(app, {
     preHandler: exigirSessao,
     schema: {
       querystring: { type: 'object', additionalProperties: false, properties: {} },
-      response: { 200: respostaCaixas, 401: respostaErro, 429: resposta429, 503: respostaErro }
+      response: { 200: respostaCaixas, 401: respostaErro, 403: respostaErro, 429: resposta429, 503: respostaErro }
     }
   }, async (request, reply) => {
     const { conta } = request.sessaoPainel
@@ -600,7 +653,7 @@ export default async function rotasPainel(app, {
       preHandler: exigirSessao,
       schema: {
         querystring: { type: 'object', additionalProperties: false, properties: {} },
-        response: { 200: respostaDns, 401: respostaErro, 429: resposta429, 503: respostaErro }
+        response: { 200: respostaDns, 401: respostaErro, 403: respostaErro, 429: resposta429, 503: respostaErro }
       }
     }, async (request, reply) => {
       const { conta } = request.sessaoPainel

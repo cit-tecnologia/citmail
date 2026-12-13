@@ -24,9 +24,11 @@ export async function buscarContaPorClienteOuEmail(executor, clienteId, email) {
 
 // Login do painel (CIT-70): mesma normalização da gravação. Só leitura (o papel da
 // aplicação tem `SELECT`); o `senha_hash` nunca sai deste módulo para log nem resposta.
+// `motivo_suspensao` (#355): a conta suspensa por inadimplência entra em modo restrito.
 export async function buscarContaParaLogin(executor, email) {
   const resultado = await executor.query(
-    'SELECT id, cliente_id, estado, senha_hash, senha_definida_em FROM conta_titular WHERE email = lower(btrim($1))',
+    `SELECT id, cliente_id, estado, motivo_suspensao, senha_hash, senha_definida_em
+       FROM conta_titular WHERE email = lower(btrim($1))`,
     [email]
   )
   return resultado.rows[0] ?? null
@@ -34,9 +36,10 @@ export async function buscarContaParaLogin(executor, email) {
 
 // Sessão do painel (CIT-70): e-mail, estado e data da senha (CIT-71) atuais da conta da sessão.
 // `cliente_id` (CIT-73): o dono dos dados do resumo vem daqui, nunca da sessão.
+// `motivo_suspensao` (#355): decide o modo restrito da sessão (ADR 0018).
 export async function buscarContaPorId(executor, id) {
   const resultado = await executor.query(
-    'SELECT id, cliente_id, email, estado, senha_definida_em FROM conta_titular WHERE id = $1',
+    'SELECT id, cliente_id, email, estado, motivo_suspensao, senha_definida_em FROM conta_titular WHERE id = $1',
     [id]
   )
   return resultado.rows[0] ?? null

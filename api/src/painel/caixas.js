@@ -41,8 +41,9 @@ function caixaDa(linha) {
     caixa: {
       endereco: `${LOCAL_TITULAR}@${dominio}`,
       tamanho,
-      // A rota só chega aqui com conta `ativa` (`exigirSessao` dá 401 a `suspensa` e `cancelada`); o estado
-      // `suspensa` existe para uso futuro (#355) e para quem chamar `lerCaixasDoPainel` direto.
+      // A rota só chega aqui com conta `ativa` (`exigirSessao` dá 403 `conta_suspensa` à suspensa por
+      // inadimplência e 401 às demais `suspensa` e à `cancelada`, ADR 0018); o estado `suspensa` fica para quem
+      // chamar `lerCaixasDoPainel` direto.
       estado: linha.conta_estado === 'suspensa' ? 'suspensa' : 'ativa',
       criadaEm: linha.ocorrido_em ? linha.ocorrido_em.toISOString() : null
     }
