@@ -8,7 +8,8 @@
 // alterações de assinatura pendentes (CIT-83); com `PAINEL_HABILITADO`, a varredura da data dos
 // cancelamentos registrados sem data (CIT-289: cálculo só com o adaptador, alerta sempre); com
 // `EXPIRACAO_HABILITADA` e o adaptador, a expiração do pedido não pago (CIT-291); com
-// `CITMAIL_SERVICO_EMAIL_HABILITADO`, os consumidores e o job do provisionamento na Skymail (CIT-68).
+// `CITMAIL_SERVICO_EMAIL_HABILITADO`, os consumidores e o job do provisionamento na Skymail (CIT-68) e, com
+// `CITMAIL_DNS_HABILITADO` também, o consumidor e o job do DNS e DKIM do domínio (CIT-333).
 // Sem CORS; o token do Telegram só existe aqui (menor privilégio).
 import { carregarConfigWorker } from './config.js'
 import { criarLogger } from './log.js'
@@ -34,6 +35,7 @@ import { iniciarEfetivacaoCancelamentos } from './painel/efetivacao-cancelamento
 import { iniciarExpiracaoPedidos } from './pedidos/expiracao.js'
 import { criarAdaptadorSkymail } from './skymail/index.js'
 import { criarHandlerProvisionamento, JOB_PROVISIONAMENTO } from './provisionamento/job.js'
+import { criarHandlerDns, JOB_DNS } from './dns/job.js'
 
 let config
 try {
@@ -66,7 +68,8 @@ const filasPublicador = criarFilas({ conexao: conexaoProdutor, ...opcoesFilas })
 const consumidores = consumidoresDoAmbiente({
   painelHabilitado: config.painelHabilitado,
   filas: filasPublicador,
-  servicoEmailHabilitado: config.skymailHabilitado
+  servicoEmailHabilitado: config.skymailHabilitado,
+  dnsHabilitado: config.dnsHabilitado
 })
 const handlersConsumidores = criarHandlersDeConsumidores({ pool, consumidores })
 // "Esqueci a senha" (CIT-71): alerta da última tentativa pelas filas do publicador (falha rápida).
@@ -101,16 +104,25 @@ const handlersEmail = {
 }
 // Provisionamento na Skymail (CIT-68): só com a flag. Adaptador com o log de chamadas pelo pool, trava
 // `provisionamento`/`provisionamento_licenca` na conexão de produtor, alertas pelas filas do publicador.
+// DNS e DKIM (CIT-333): só com `CITMAIL_DNS_HABILITADO` (que exige a da 68), com o mesmo adaptador (a fila
+// serial do transporte é uma por processo) e a trava `dns`.
+const adaptadorSkymail = config.skymailHabilitado ? criarAdaptadorSkymail(config, { pool }) : undefined
+const travaSkymail = config.skymailHabilitado ? criarTrava({ redis: conexaoProdutor, prefixo: config.filaPrefixo }) : undefined
 const handlersProvisionamento = config.skymailHabilitado
   ? {
     [JOB_PROVISIONAMENTO]: criarHandlerProvisionamento({
       pool,
-      adaptador: criarAdaptadorSkymail(config, { pool }),
-      trava: criarTrava({ redis: conexaoProdutor, prefixo: config.filaPrefixo }),
+      adaptador: adaptadorSkymail,
+      trava: travaSkymail,
       filas: filasPublicador,
       config,
       log
-    })
+    }),
+    ...(config.dnsHabilitado
+      ? {
+        [JOB_DNS]: criarHandlerDns({ pool, adaptador: adaptadorSkymail, trava: travaSkymail, filas: filasPublicador, config, log })
+      }
+      : {})
   }
   : {}
 const workers = criarWorkers({
