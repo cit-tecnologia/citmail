@@ -1621,6 +1621,23 @@ test('CIT-345 CA7: linha antiga sem item NS: ok se verificado, senão nao_verifi
   assert.equal(corpo.nsStatus, 'ok');
 });
 
+test('CIT-345 CA7: item NS de um conjunto antigo (NS esperados mudados) cai no fallback', TAG_345, async () => {
+  const { app } = appPainel();
+  const antigo = [{ tipo: 'NS', nome: DOMINIO, valor: 'ns1.antigo-provedor.net ns2.antigo-provedor.net', status: 'incorreto', obrigatorio: true }];
+
+  const a = await contaComSessao(app);
+  const pendente = await semear({ clienteId: a.clienteId });
+  await gravarRegistros(pendente.dominioItemId, antigo);
+  assert.equal((await dnsOk(app, a.cookie)).nsStatus, 'nao_verificado');
+
+  const b = await contaComSessao(app);
+  const verificado = await semear({ clienteId: b.clienteId, verificadoEm: T0 - HORA, iniciadaEm: T0 - 2 * HORA });
+  await gravarRegistros(verificado.dominioItemId, [{ ...antigo[0], status: 'ausente' }]);
+  const corpo = await dnsOk(app, b.cookie);
+  assert.equal(corpo.estado, 'verificado');
+  assert.equal(corpo.nsStatus, 'ok');
+});
+
 test('CIT-345 CA7: nsStatus é null sem ns nas instruções e em sem_dominio', TAG_345, async () => {
   const { app } = appPainel();
   const { cookie, clienteId } = await contaComSessao(app);

@@ -59,8 +59,10 @@ export async function lerDnsDoPainel({ banco, conta, agora }) {
   })
   const iniciada = linha.dns_verificacao_iniciada_em
   const ns = Array.isArray(instrucoes.ns) && instrucoes.ns.length > 0 ? { ns: [...instrucoes.ns] } : {}
-  // Item `NS` gravado pela verificação; linha antiga sem ele: `ok` se verificado, senão `nao_verificado`.
-  const itemNs = lidos.find((r) => r.tipo === 'NS')
+  // Item `NS` gravado pela verificação, casado pelo valor (NS esperados ordenados, como o worker grava); linha antiga
+  // sem ele ou NS esperados mudados: `ok` se verificado, senão `nao_verificado`.
+  const nsEsperados = ns.ns ? [...ns.ns].sort().join(' ') : null
+  const itemNs = lidos.find((r) => r.tipo === 'NS' && r.valor === nsEsperados)
   const nsStatus = !ns.ns ? null
     : NS_STATUS.includes(itemNs?.status) ? itemNs.status
       : estado === 'verificado' ? 'ok' : 'nao_verificado'
