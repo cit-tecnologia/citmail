@@ -438,7 +438,9 @@ export function carregarConfig(
     ...asaas,
     ...lerWebhook(env, nodeEnv),
     ...dominios,
-    ...lerPainel(env, nodeEnv, corsOrigens, dominios.dominiosHabilitado || asaas.pedidosHabilitado)
+    ...lerPainel(env, nodeEnv, corsOrigens, dominios.dominiosHabilitado || asaas.pedidosHabilitado),
+    // Rotas de DNS do painel (CIT-74): só com `PAINEL_HABILITADO` também; desligada por padrão.
+    dnsVerificacaoHabilitado: lerBooleano(env, 'CITMAIL_DNS_VERIFICACAO_HABILITADO', false)
   }
 }
 
@@ -503,6 +505,13 @@ export function carregarConfigWorker(env = process.env) {
   if (dnsHabilitado && !skymailHabilitado) {
     throw new Error('CITMAIL_DNS_HABILITADO inválida: exige CITMAIL_SERVICO_EMAIL_HABILITADO=true')
   }
+  // Verificação do DNS (CIT-74): flag própria, desligada por padrão, que exige a da 333; o laço roda a cada
+  // `DNS_VERIFICACAO_INTERVALO_MS`.
+  const dnsVerificacaoHabilitado = lerBooleano(env, 'CITMAIL_DNS_VERIFICACAO_HABILITADO', false)
+  if (dnsVerificacaoHabilitado && !dnsHabilitado) {
+    throw new Error('CITMAIL_DNS_VERIFICACAO_HABILITADO inválida: exige CITMAIL_DNS_HABILITADO=true')
+  }
+  const dnsVerificacaoIntervaloMs = lerInteiro(env, 'DNS_VERIFICACAO_INTERVALO_MS', 300000, 60000, 3600000)
   return {
     ...config, databaseUrl, outboxIntervaloMs, dominioTarefasIntervaloMs, telegramBotToken, telegramChatId,
     webhookAsaasHabilitado, ...asaas,
@@ -510,6 +519,8 @@ export function carregarConfigWorker(env = process.env) {
     expiracaoHabilitada,
     skymailHabilitado,
     dnsHabilitado,
+    dnsVerificacaoHabilitado,
+    dnsVerificacaoIntervaloMs,
     ...(skymailHabilitado ? lerSkymail(env, config.nodeEnv === 'production') : {}),
     ...(painelHabilitado ? { painelUrlBase: lerPainelUrlBase(env, config.nodeEnv) } : {}),
     ...lerEmail(env, config.nodeEnv)

@@ -83,9 +83,10 @@ const CODIGOS_PROVISIONAMENTO = new Set([
 ])
 const codigoProvisionamentoSeguro = (codigo) => CODIGOS_PROVISIONAMENTO.has(codigo) ? codigo : '-'
 
-// Códigos do alerta de DNS (CIT-333): os de `dns_falha_motivo` mais `dns_divergente`; outro vira `-`.
+// Códigos do alerta de DNS (CIT-333): os de `dns_falha_motivo` mais os de `dns_alerta_estado` (CIT-74); outro vira `-`.
 const CODIGOS_DNS = new Set([
-  'resposta_invalida', 'recusado', 'dados_invalidos', 'esgotado', 'config_invalida', 'inelegivel', 'dns_divergente'
+  'resposta_invalida', 'recusado', 'dados_invalidos', 'esgotado', 'config_invalida', 'inelegivel', 'dns_divergente',
+  'dns_regressao', 'dns_nao_verificado', 'verificacao_falha'
 ])
 const codigoDnsSeguro = (codigo) => CODIGOS_DNS.has(codigo) ? codigo : '-'
 

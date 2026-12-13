@@ -9,7 +9,8 @@
 // cancelamentos registrados sem data (CIT-289: cálculo só com o adaptador, alerta sempre); com
 // `EXPIRACAO_HABILITADA` e o adaptador, a expiração do pedido não pago (CIT-291); com
 // `CITMAIL_SERVICO_EMAIL_HABILITADO`, os consumidores e o job do provisionamento na Skymail (CIT-68) e, com
-// `CITMAIL_DNS_HABILITADO` também, o consumidor e o job do DNS e DKIM do domínio (CIT-333).
+// `CITMAIL_DNS_HABILITADO` também, o consumidor e o job do DNS e DKIM do domínio (CIT-333) e, com
+// `CITMAIL_DNS_VERIFICACAO_HABILITADO`, o job e o laço da verificação do DNS (CIT-74).
 // Sem CORS; o token do Telegram só existe aqui (menor privilégio).
 import { carregarConfigWorker } from './config.js'
 import { criarLogger } from './log.js'
@@ -36,6 +37,7 @@ import { iniciarExpiracaoPedidos } from './pedidos/expiracao.js'
 import { criarAdaptadorSkymail } from './skymail/index.js'
 import { criarHandlerProvisionamento, JOB_PROVISIONAMENTO } from './provisionamento/job.js'
 import { criarHandlerDns, JOB_DNS } from './dns/job.js'
+import { montarVerificacaoDns } from './dns/laco-verificacao.js'
 
 let config
 try {
@@ -125,6 +127,12 @@ const handlersProvisionamento = config.skymailHabilitado
       : {})
   }
   : {}
+// Verificação do DNS (CIT-74): handler `verificar_dns` e laço só com `CITMAIL_DNS_VERIFICACAO_HABILITADO` (que
+// exige a da 333), com o mesmo adaptador e a mesma trava `dns`; resolvedor do DNS público com servidores fixos.
+const verificacaoDns = montarVerificacaoDns({
+  config, pool, adaptador: adaptadorSkymail, trava: travaSkymail, filas: filasPublicador, log
+})
+Object.assign(handlersProvisionamento, verificacaoDns.handlers)
 const workers = criarWorkers({
   conexao,
   filas,
@@ -158,6 +166,7 @@ const enfileiradorEmail = iniciarEnfileiradorEmail({
   intervaloMs: config.outboxIntervaloMs,
   paradoHoras: config.emailParadoHoras
 })
+const lacoVerificacaoDns = verificacaoDns.iniciarLaco?.() ?? null
 const tarefasDominio = iniciarTarefasDominio({
   pool,
   filas: filasPublicador,
@@ -230,6 +239,7 @@ for (const sinal of ['SIGTERM', 'SIGINT']) {
       await enfileiradorWebhook?.close()
       await enfileiradorEmail.close()
       await tarefasDominio.close()
+      await lacoVerificacaoDns?.close()
       await reconciliacaoAssinaturas?.close()
       await datasCancelamento?.close()
       await efetivacaoCancelamentos?.close()
