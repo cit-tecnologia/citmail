@@ -567,7 +567,8 @@ export default async function rotasPainel(app, {
   })
 
   // CIT-81: caixas da conta. Sem query (400); sessão → limite por conta (`LIMITES.caixas`; 429 sem banco) → banco;
-  // banco fora → 503 `caixas_indisponiveis`. Log só com o código do erro, nunca o endereço.
+  // banco fora → 503 `caixas_indisponiveis`. Linha descartada → warn `caixa_descartada` com o `pedidoId`. Log só com o
+  // código do erro ou o `pedidoId`, nunca o endereço.
   app.get('/painel/caixas', {
     preHandler: exigirSessao,
     schema: {
@@ -578,7 +579,11 @@ export default async function rotasPainel(app, {
     const { conta } = request.sessaoPainel
     if (!(await consumirPorConta({ limitador, request, reply, rota: 'caixas', contaId: conta.id }))) return reply
     try {
-      return await lerCaixasDoPainel({ banco: app.banco, conta, agora: agora() })
+      const { corpo, descartes } = await lerCaixasDoPainel({ banco: app.banco, conta, agora: agora() })
+      for (const { pedidoId, motivo } of descartes) {
+        request.log.warn({ motivo: 'caixa_descartada', pedidoId, causa: motivo }, 'caixa descartada na lista do painel')
+      }
+      return corpo
     } catch (erro) {
       request.log.error({ codigo: erro.code ?? erro.name }, 'falha ao ler as caixas do painel')
       return reply.code(503).send({ erro: 'caixas_indisponiveis' })

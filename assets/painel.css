@@ -426,6 +426,7 @@ body.sessao-pendente .app { display: none; }
   font-size: .9375rem; color: var(--cit-text-primary);
 }
 .caixa-campo { min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: var(--cit-space-1); overflow-wrap: anywhere; }
+/* Repete o .sr-only em vez de usar a classe: no mobile (abaixo) o rótulo vira visível, porque o cabeçalho some. */
 .caixa-rotulo {
   position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
   overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;

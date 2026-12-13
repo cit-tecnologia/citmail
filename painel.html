@@ -136,7 +136,7 @@
 
     <!-- ===================== E-MAILS (CIT-81) ===================== -->
     <section class="section" id="sec-emails">
-      <h1 class="sr-only">E-mails</h1>
+      <h1 class="sr-only" id="emailsTitulo">E-mails</h1>
       <p class="caixas-nota" id="emailsCarregando" role="status" hidden>Carregando caixas…</p>
       <div class="alert alert-error" id="emailsErro" role="alert" hidden>
         <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#circle-x"></use></svg>
@@ -153,7 +153,7 @@
       <div class="caixas-cabecalho" id="emailsCabecalho" aria-hidden="true" hidden>
         <span>Endereço</span><span>Tamanho</span><span>Estado</span><span>Criada em</span>
       </div>
-      <ul class="caixas-lista" id="emailsLista" hidden></ul>
+      <ul class="caixas-lista" id="emailsLista" aria-labelledby="emailsTitulo" hidden></ul>
     </section>
 
     <!-- ===================== FINANCEIRO (CIT-86) ===================== -->

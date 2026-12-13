@@ -131,13 +131,34 @@ test('CIT-81 CA5: domínio com maiúsculas e ponto final → endereço normaliza
   assert.equal((await caixasOk(cookie)).caixas[0].endereco, 'contato@exemplo-maiusculo.com.br');
 });
 
-test('CIT-81 CA5: auditoria com plano inválido → linha descartada, sem 500; as outras ficam', TAG, async () => {
+test('CIT-81 CA5: auditoria sem detalhes.plano válido → tamanho por planoDoPedido, criadaEm da auditoria', TAG, async () => {
   const { cookie, clienteId } = await contaComSessao();
-  const invalido = await pedidoAtivo(clienteId, { dominio: 'invalido.com.br', criadoEm: '2026-01-01T00:00:00Z' });
+  const semPlano = await pedidoAtivo(clienteId, { dominio: 'sem-plano.com.br', itens: itensConta('25gb'), criadoEm: '2026-01-01T00:00:00Z' });
+  const invalido = await pedidoAtivo(clienteId, { dominio: 'plano-invalido.com.br', itens: itensConta('50gb'), criadoEm: '2026-02-01T00:00:00Z' });
+  const criadaSemPlano = await auditarCaixa(semPlano.pedidoId, undefined);
+  const criadaInvalido = await auditarCaixa(invalido.pedidoId, '2gb');
+  assert.deepStrictEqual((await caixasOk(cookie)).caixas, [
+    { endereco: 'contato@sem-plano.com.br', tamanho: '25gb', estado: 'ativa', criadaEm: criadaSemPlano },
+    { endereco: 'contato@plano-invalido.com.br', tamanho: '50gb', estado: 'ativa', criadaEm: criadaInvalido },
+  ]);
+});
+
+test('CIT-81 CA5: plano inválido na auditoria e no pedido → linha descartada, sem 500, com warn sem o endereço', TAG, async () => {
+  const { cookie, clienteId } = await contaComSessao();
+  const invalido = await pedidoAtivo(clienteId, { dominio: 'descartado-do-log.com.br', itens: itensConta('2gb'), criadoEm: '2026-01-01T00:00:00Z' });
   const valido = await pedidoAtivo(clienteId, { dominio: 'valido.com.br', criadoEm: '2026-02-01T00:00:00Z' });
   await auditarCaixa(invalido.pedidoId, '2gb');
   await auditarCaixa(valido.pedidoId, '25gb');
+  const antes = teste.captura.linhas().length;
+
   assert.deepEqual((await caixasOk(cookie)).caixas.map((c) => c.endereco), ['contato@valido.com.br']);
+
+  const avisos = teste.captura.linhas().slice(antes).filter((l) => l.motivo === 'caixa_descartada');
+  assert.equal(avisos.length, 1);
+  assert.equal(avisos[0].level, 40);
+  assert.equal(avisos[0].pedidoId, String(invalido.pedidoId));
+  assert.equal(avisos[0].causa, 'plano_invalido');
+  assert.ok(!teste.captura.texto().includes('descartado-do-log.com.br'), 'nenhum log com o domínio ou o endereço');
 });
 
 test('CIT-81 CA5: query → 400; sem sessão → 401; conta cancelada → 401', TAG, async () => {
@@ -224,7 +245,8 @@ test('CIT-81 CA5: lerCaixasDoPainel com conta suspensa → estado suspensa', TAG
   const { pedidoId } = await pedidoAtivo(conta.clienteId, { dominio: 'suspensa.com.br' });
   await auditarCaixa(pedidoId, '5gb');
   const agora = Date.parse('2026-12-10T12:00:00Z');
-  const corpo = await lerCaixasDoPainel({ banco: teste.pool, conta: { id: conta.contaId, cliente_id: conta.clienteId }, agora });
+  const { corpo, descartes } = await lerCaixasDoPainel({ banco: teste.pool, conta: { id: conta.contaId, cliente_id: conta.clienteId }, agora });
+  assert.deepEqual(descartes, []);
   assert.equal(corpo.atualizadoEm, '2026-12-10T12:00:00.000Z');
   assert.deepEqual(corpo.caixas.map((c) => [c.endereco, c.estado]), [['contato@suspensa.com.br', 'suspensa']]);
 });

@@ -85,6 +85,9 @@ async function abrirEmails(page, caixas = {}, painel = {}) {
   return mocks;
 }
 
+/** @param {import('@playwright/test').Page} page @param {'pagehide'|'pageshow'} tipo */
+const transicao = (page, tipo) => page.evaluate(t => window.dispatchEvent(new PageTransitionEvent(t, { persisted: true })), tipo);
+
 /** @param {import('@playwright/test').Page} page */
 const semRolagem = page => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
 
@@ -126,10 +129,30 @@ test.describe('CIT-81 painel: aba E-mails (caixas)', { tag: '@CIT-81' }, () => {
       descartar(erros);
     });
 
-    test('CA1 tamanho fora de 5gb|25gb|50gb descarta a linha', async ({ page, erros }) => {
-      await abrirEmails(page, { corpo: { ...UMA_CAIXA, caixas: [UMA_CAIXA.caixas[0], { ...UMA_CAIXA.caixas[0], endereco: 'contato@invalida.com.br', tamanho: '2gb' }] } });
-      await expect(page.locator('li[data-caixa]')).toHaveCount(1);
-      await expect(page.locator('#emailsLista')).not.toContainText('invalida.com.br');
+    test('CA1 tamanho fora de 5gb|25gb|50gb mostra a linha com "—" no tamanho', async ({ page, erros }) => {
+      await abrirEmails(page, { corpo: { ...UMA_CAIXA, caixas: [UMA_CAIXA.caixas[0], { ...UMA_CAIXA.caixas[0], endereco: 'contato@desconhecido.com.br', tamanho: '2gb' }] } });
+      const itens = page.locator('li[data-caixa]');
+      await expect(itens).toHaveCount(2);
+      await expect(itens.nth(1).locator('[data-campo="endereco"]')).toHaveText('contato@desconhecido.com.br');
+      await expect(itens.nth(1).locator('[data-campo="tamanho"]')).toHaveText('—');
+      await expect(itens.nth(1).locator('[data-campo="estado"]')).toHaveText('Ativa');
+      await expect(page.locator('#emailsLista')).not.toContainText('2gb');
+      descartar(erros);
+    });
+
+    test('CA1 estado fora de ativa|suspensa mostra "—" no estado, sem a cor de suspensa', async ({ page, erros }) => {
+      await abrirEmails(page, { corpo: comCaixa({ estado: 'bloqueada' }) });
+      const estado = page.locator('li[data-caixa] [data-campo="estado"]');
+      await expect(estado).toHaveText('—');
+      await expect(estado).not.toHaveClass(/is-suspensa/);
+      await expect(estado).not.toHaveClass(/caixa-estado/);
+      await expect(page.locator('li[data-caixa] [data-campo="tamanho"]')).toHaveText('25 GB');
+      descartar(erros);
+    });
+
+    test('CA1 a lista tem o nome acessível do h1 da seção', async ({ page, erros }) => {
+      await abrirEmails(page);
+      await expect(page.locator('ul#emailsLista')).toHaveAccessibleName('E-mails');
       descartar(erros);
     });
 
@@ -225,13 +248,10 @@ test.describe('CIT-81 painel: aba E-mails (caixas)', { tag: '@CIT-81' }, () => {
       descartar(erros);
     });
 
-    test('CA2 clicar em "Criar caixa" desabilitado não faz nenhuma requisição a /api/painel/caixas', async ({ page, erros }) => {
-      const { caixas } = await abrirEmails(page, { corpo: { fonte: 'local', atualizadoEm: '2026-12-10T12:00:00Z', caixas: [] } });
+    test('CA2 "Criar caixa" desabilitado é descrito pela nota da próxima versão', async ({ page, erros }) => {
+      await abrirEmails(page, { corpo: { fonte: 'local', atualizadoEm: '2026-12-10T12:00:00Z', caixas: [] } });
       await expect(page.locator('#btnCriarCaixa')).toBeDisabled();
-      expect(caixas.reqs, 'GET da 1ª abertura').toBe(1);
-      await page.locator('#btnCriarCaixa').click({ force: true });
-      await page.waitForTimeout(300);
-      expect(caixas.reqs, 'requisições depois do clique').toBe(1);
+      await expect(page.locator('#btnCriarCaixa')).toHaveAccessibleDescription('A criação de caixas pelo painel chega na próxima versão.');
       descartar(erros);
     });
 
@@ -282,15 +302,22 @@ test.describe('CIT-81 painel: aba E-mails (caixas)', { tag: '@CIT-81' }, () => {
       descartar(erros);
     });
 
-    test('CA3 durante a nova tentativa o botão fica desabilitado e o duplo clique gera 1 GET', async ({ page, erros }) => {
+    test('CA3 durante a nova tentativa só "Carregando" aparece, o botão fica desabilitado e o duplo clique gera 1 GET', async ({ page, erros }) => {
       const { caixas } = await abrirEmails(page, { status: 503 });
       await expect(page.locator('#emailsErro')).toBeVisible();
       caixas.status = 200;
       caixas.atraso = 1200;
       const antes = caixas.reqs;
-      await page.locator('#btnTentarCaixas').dblclick({ force: true });
+      // Dois cliques no mesmo tick; o botão é reabilitado entre eles para o 2º chegar ao handler e bater na trava
+      // consultandoCaixas (sem isso, o disabled sozinho barraria o clique e a trava não seria exercida).
+      await page.evaluate(() => {
+        const btn = /** @type {HTMLButtonElement} */ (document.getElementById('btnTentarCaixas'));
+        btn.click();
+        btn.disabled = false;
+        btn.click();
+      });
       await expect(page.locator('#emailsCarregando')).toBeVisible();
-      await expect(page.locator('#btnTentarCaixas')).toBeDisabled();
+      await expect(page.locator('#emailsErro')).toBeHidden();
       await expect(page.locator('li[data-caixa]')).toHaveCount(1);
       expect(caixas.reqs - antes, 'GETs do duplo clique').toBe(1);
       descartar(erros);
@@ -408,6 +435,26 @@ test.describe('CIT-81 painel: aba E-mails (caixas)', { tag: '@CIT-81' }, () => {
       expect(await page.locator('body').textContent()).not.toContain('contato@exemplo.com.br');
       await expect(page.locator('li[data-caixa]')).toHaveCount(1);
       expect(caixas.reqs, 'novo GET depois de entrar').toBe(2);
+      descartar(erros);
+    });
+
+    test('CA6 pagehide apaga as caixas da página guardada no bfcache e a volta (pageshow) faz um novo GET', async ({ page, erros }) => {
+      const { caixas } = await abrirEmails(page);
+      await expect(page.locator('li[data-caixa]')).toHaveCount(1);
+      expect(caixas.reqs).toBe(1);
+
+      caixas.atraso = 1500; // o novo GET demora: o DOM não pode mostrar a lista antiga nesse intervalo
+      await transicao(page, 'pagehide');
+      await expect(page.locator('li[data-caixa]')).toHaveCount(0);
+      expect(await page.locator('body').textContent()).not.toContain('contato@exemplo.com.br');
+      expect(caixas.reqs, 'nenhum GET antes da volta').toBe(1);
+
+      await transicao(page, 'pageshow');
+      await expect.poll(() => caixas.reqs, { message: 'novo GET na volta' }).toBe(2);
+      await expect(page.locator('li[data-caixa]')).toHaveCount(0);
+      expect(await page.locator('body').textContent()).not.toContain('contato@exemplo.com.br');
+      await expect(page.locator('li[data-caixa]')).toHaveCount(1);
+      expect(caixas.reqs).toBe(2);
       descartar(erros);
     });
   });

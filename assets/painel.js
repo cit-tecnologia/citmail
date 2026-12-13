@@ -431,22 +431,25 @@ function campoCaixa(rotulo, campo, texto) {
   return div;
 }
 
-// Item fora do formato → null (ignorado). Tudo por textContent.
+// Item sem endereço → null (ignorado). Tamanho ou estado fora do enum → "—" no campo, sem cor de estado (não some em
+// silêncio). Tudo por textContent.
 function criarItemCaixa(c) {
-  if (!c || typeof c !== 'object' || typeof c.endereco !== 'string' || c.endereco === ''
-    || !Object.prototype.hasOwnProperty.call(ROTULOS_TAMANHO_CAIXA, c.tamanho)
-    || !Object.prototype.hasOwnProperty.call(ROTULOS_ESTADO_CAIXA, c.estado)) return null;
+  if (!c || typeof c !== 'object' || typeof c.endereco !== 'string' || c.endereco === '') return null;
+  const tamanhoConhecido = Object.prototype.hasOwnProperty.call(ROTULOS_TAMANHO_CAIXA, c.tamanho);
+  const estadoConhecido = Object.prototype.hasOwnProperty.call(ROTULOS_ESTADO_CAIXA, c.estado);
   const li = document.createElement('li');
   li.className = 'caixa-item';
   li.dataset.caixa = '';
-  const estado = campoCaixa('Estado', 'estado', ROTULOS_ESTADO_CAIXA[c.estado]);
-  const valorEstado = estado.querySelector('[data-campo="estado"]');
-  valorEstado.classList.add('caixa-estado');
-  if (c.estado === 'suspensa') valorEstado.classList.add('is-suspensa');
-  valorEstado.dataset.estado = c.estado;
+  const estado = campoCaixa('Estado', 'estado', estadoConhecido ? ROTULOS_ESTADO_CAIXA[c.estado] : '—');
+  if (estadoConhecido) {
+    const valorEstado = estado.querySelector('[data-campo="estado"]');
+    valorEstado.classList.add('caixa-estado');
+    if (c.estado === 'suspensa') valorEstado.classList.add('is-suspensa');
+    valorEstado.dataset.estado = c.estado;
+  }
   li.append(
     campoCaixa('Endereço', 'endereco', c.endereco),
-    campoCaixa('Tamanho', 'tamanho', ROTULOS_TAMANHO_CAIXA[c.tamanho]),
+    campoCaixa('Tamanho', 'tamanho', tamanhoConhecido ? ROTULOS_TAMANHO_CAIXA[c.tamanho] : '—'),
     estado,
     campoCaixa('Criada em', 'criadaEm', formatarDataCaixa(c.criadaEm)),
   );
@@ -475,6 +478,7 @@ async function carregarCaixas() {
   const btn = document.getElementById('btnTentarCaixas');
   const erro = document.getElementById('emailsErro');
   btn.disabled = true;
+  erro.hidden = true;
   limparCaixas();
   document.getElementById('emailsCarregando').hidden = false;
   const { status, dados } = await chamarApi('/api/painel/caixas', { method: 'GET' });
@@ -483,7 +487,6 @@ async function carregarCaixas() {
   btn.disabled = false;
   document.getElementById('emailsCarregando').hidden = true;
   if (status === 200 && dados && typeof dados === 'object' && Array.isArray(dados.caixas)) {
-    erro.hidden = true;
     pintarCaixas(dados.caixas);
     return;
   }
