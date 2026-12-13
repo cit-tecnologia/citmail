@@ -10,6 +10,7 @@ import { emailCancelamentoSolicitado } from '../email/consumidor-cancelamento-so
 import { emailCompraConfirmada } from '../email/consumidor-compra-confirmada.js'
 import { emailDnsInstrucoes, emailDominioVerificado } from '../email/consumidor-dns.js'
 import { emailDefinicaoSenha } from '../email/consumidor-definicao-senha.js'
+import { emailContaReativada, emailContaSuspensa } from '../email/consumidor-inadimplencia.js'
 import { handlersPadrao } from '../fila/worker.js'
 import { criarConsumidoresDns } from '../dns/consumidor.js'
 import { criarConsumidoresInadimplencia } from '../inadimplencia/consumidor.js'
@@ -55,13 +56,15 @@ export const consumidoresPadrao = Object.freeze({
  * independem de `filas` e do painel (sem `painelUrlBase`, o e-mail sai sem link). Com `inadimplenciaHabilitado`
  * (`CITMAIL_INADIMPLENCIA_HABILITADO`) **e** `filas`, `inadimplencia_vencida` (`cobranca_vencida`) e
  * `inadimplencia_paga` (`cobranca_paga`) (CIT-79): a flag exige `WEBHOOK_ASAAS_HABILITADO`, que produz os dois
- * eventos (mesma regra da 75: a condição é a flag que produz os eventos consumidos).
+ * eventos (mesma regra da 75: a condição é a flag que produz os eventos consumidos). Com `inadimplenciaHabilitado`,
+ * mesmo sem `filas`, `email_conta_suspensa` (`conta_suspensa`) e `email_conta_reativada` (`conta_reativada`)
+ * (CIT-80): sem fila própria e sem depender do painel, pela mesma regra.
  */
 export function consumidoresDoAmbiente({
   painelHabilitado, filas, servicoEmailHabilitado = false, dnsHabilitado = false, inadimplenciaHabilitado = false
 }) {
   const comInadimplencia = inadimplenciaHabilitado && Boolean(filas)
-  if (!painelHabilitado && !dnsHabilitado && !comInadimplencia && !(servicoEmailHabilitado && filas)) return consumidoresPadrao
+  if (!painelHabilitado && !dnsHabilitado && !inadimplenciaHabilitado && !(servicoEmailHabilitado && filas)) return consumidoresPadrao
   return Object.freeze({
     ...consumidoresPadrao,
     ...(painelHabilitado
@@ -76,7 +79,8 @@ export function consumidoresDoAmbiente({
     ...(servicoEmailHabilitado && filas ? criarConsumidoresProvisionamento({ filas }) : {}),
     ...(servicoEmailHabilitado && dnsHabilitado && filas ? criarConsumidoresDns({ filas }) : {}),
     ...(dnsHabilitado ? { email_dns_instrucoes: emailDnsInstrucoes, email_dominio_verificado: emailDominioVerificado } : {}),
-    ...(comInadimplencia ? criarConsumidoresInadimplencia({ filas }) : {})
+    ...(comInadimplencia ? criarConsumidoresInadimplencia({ filas }) : {}),
+    ...(inadimplenciaHabilitado ? { email_conta_suspensa: emailContaSuspensa, email_conta_reativada: emailContaReativada } : {})
   })
 }
 
