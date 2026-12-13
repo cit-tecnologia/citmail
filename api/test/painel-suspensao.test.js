@@ -4,10 +4,11 @@
 // dados fictícios.
 import { after, before, beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { construirAppTeste, criarSessoesTeste, semearContaPainel, semearPedidoPainel } from './auxiliares.js';
+import { construirAppTeste, criarSessoesTeste, semearContaPainel, semearPedidoPainel, semearSolicitacao } from './auxiliares.js';
 import { registrarAuditoria } from '../src/auditoria/servico.js';
 import { ErroAsaas } from '../src/asaas/cliente.js';
 import { reativarConta } from '../src/inadimplencia/repositorio.js';
+import { emitirToken } from '../src/senhas/servico.js';
 
 const TAG = { tag: '@CIT-355' };
 const ORIGEM_PAINEL = 'http://localhost:4200';
@@ -38,6 +39,7 @@ const consumos = new Map();
 let ctx;
 let teste;
 let contador = 0;
+const rotasRegistradas = new Set(); // `MÉTODO /caminho` de todas as rotas `/api/*` do app (hook `onRoute`)
 
 before(async () => {
   ctx = criarSessoesTeste();
@@ -53,6 +55,9 @@ before(async () => {
   teste = await construirAppTeste({
     sobrescritasConfig: {
       corsOrigens: [ORIGEM_PAINEL], painelOrigens: [ORIGEM_PAINEL], asaasBaseUrl: 'https://api-sandbox.asaas.com/v3',
+      // CA4: todas as flags que registram rotas `/api/*`, para a enumeração ver o app inteiro.
+      painelHabilitado: true, dominiosHabilitado: true, pedidosHabilitado: true, webhookAsaasHabilitado: true,
+      dnsVerificacaoHabilitado: true,
     },
     asaas,
     painel: {
@@ -60,6 +65,14 @@ before(async () => {
       auditoria: (dados) => registrarAuditoria(teste.pool, dados),
     },
   });
+  // Antes do `ready`: as rotas dos plugins só são registradas depois e herdam este hook.
+  teste.app.addHook('onRoute', (rota) => {
+    for (const metodo of [rota.method].flat()) {
+      if (metodo === 'HEAD' || metodo === 'OPTIONS') continue; // HEAD automático dos GET; preflight do CORS
+      if (rota.url.startsWith('/api/')) rotasRegistradas.add(`${metodo} ${rota.url}`);
+    }
+  });
+  await teste.app.ready();
 });
 
 after(async () => {
@@ -100,6 +113,7 @@ async function entrar(email) {
 }
 
 const get = (url, id) => teste.app.inject({ method: 'GET', url, cookies: { [NOME_COOKIE]: id } });
+const postSenha = (url, id, payload) => teste.app.inject({ method: 'POST', url, headers: { origin: ORIGEM_PAINEL }, payload });
 const post = (url, id, payload) => teste.app.inject({ method: 'POST', url, headers: { origin: ORIGEM_PAINEL }, cookies: { [NOME_COOKIE]: id }, payload });
 
 // Pendências abertas da conta: `[{ cobranca, tipo, vencimento }]`, numa assinatura de cada tipo de um pedido ativo.
@@ -276,4 +290,87 @@ test('CIT-355 CA4: /suspensao com query → 400; conta ativa → vazia; banco fo
   for (let i = 2; i <= 10; i++) assert.equal((await get('/api/painel/suspensao', id)).statusCode, 200, `carga ${i}`);
   const excedida = await get('/api/painel/suspensao', id);
   assert.equal(excedida.statusCode, 429);
+});
+
+// Enumeração de todas as rotas `/api/*` (todas as flags ligadas): cada uma é pública, da allowlist ou bloqueada
+// com 403 para a conta suspensa. Rota nova, de qualquer prefixo, quebra este teste até ser classificada.
+const PUBLICAS = [
+  'POST /api/pedidos', 'POST /api/pedidos/status', 'POST /api/orcamento', 'GET /api/dominios/disponibilidade',
+  'POST /api/asaas/webhook', 'POST /api/painel/login', 'POST /api/painel/logout', 'POST /api/painel/senha/esqueci',
+  'POST /api/painel/senha/validar', 'POST /api/painel/senha/definir',
+];
+const ALLOWLIST = ['GET /api/painel/sessao', 'GET /api/painel/suspensao'];
+// Bloqueadas: rota → corpo válido (só nos POST). Rota bloqueada sem entrada aqui falha o teste.
+const CORPO_VALIDO = new Map([
+  ['GET /api/painel/resumo', undefined], ['GET /api/painel/faturas', undefined], ['GET /api/painel/dados', undefined],
+  ['GET /api/painel/caixas', undefined], ['GET /api/painel/cancelamento', undefined], ['GET /api/painel/dns', undefined],
+  ['POST /api/painel/dados', { nome: 'Titular Ficticio', telefone: '11999990000' }],
+  ['POST /api/painel/cancelamento', { motivo: 'preco' }],
+  ['POST /api/painel/dns/verificar', {}],
+]);
+// Fora do inventário (CIT-92): saúde e rotas de exemplo.
+const FORA_DO_ESCOPO = (rota) => /^(GET|POST) \/api\/(health|exemplos)(\/|$)/.test(rota);
+
+test('CIT-355 CA4: enumeração das rotas /api/*: PUBLICAS e ALLOWLIST exatas; as demais dão 403 conta_suspensa sem limitador nem Asaas', TAG, async () => {
+  const todas = [...rotasRegistradas].filter((r) => !FORA_DO_ESCOPO(r)).sort();
+  const classificadas = new Set([...PUBLICAS, ...ALLOWLIST, ...CORPO_VALIDO.keys()]);
+  assert.deepEqual(todas.filter((r) => !classificadas.has(r)), [], 'rota nova sem classificação: entrar em PUBLICAS, ALLOWLIST ou responder 403');
+  assert.deepEqual([...classificadas].filter((r) => !todas.includes(r)).sort(), [], 'rota classificada que não existe mais');
+  for (const r of [...PUBLICAS, ...ALLOWLIST]) assert.ok(todas.includes(r), `${r} registrada`);
+  const bloqueadas = todas.filter((r) => !PUBLICAS.includes(r) && !ALLOWLIST.includes(r));
+  assert.deepEqual(bloqueadas, [...CORPO_VALIDO.keys()].sort());
+  assert.equal(bloqueadas.length, 9);
+
+  const conta = await novaConta();
+  const id = await entrar(conta.email);
+  consumos.clear();
+  for (const rota of bloqueadas) {
+    const [metodo, url] = rota.split(' ');
+    const resposta = metodo === 'GET' ? await get(url, id) : await post(url, id, CORPO_VALIDO.get(rota));
+    assert.equal(resposta.statusCode, 403, rota);
+    assert.equal(resposta.body, '{"erro":"conta_suspensa"}', rota);
+    assert.equal((await get('/api/painel/sessao', id)).statusCode, 200, `${rota}: sessão mantida`);
+  }
+  assert.deepEqual([...consumos.entries()], [], 'nenhum consumo do limitador nas rotas bloqueadas');
+  assert.deepEqual(espiao.chamadas, [], 'nenhuma chamada ao Asaas');
+
+  // Controle positivo: a mesma sessão consome 1 vaga de `suspensao` na rota da allowlist.
+  assert.equal((await get('/api/painel/suspensao', id)).statusCode, 200);
+  assert.deepEqual([...consumos.entries()], [['suspensao', 1]]);
+});
+
+test('CIT-355 CA1: conta sem_senha suspensa define a senha (204, sem cookie) e depois entra em modo restrito', TAG, async () => {
+  const email = `titular${contador++}@exemplo.com.br`;
+  const { contaId } = await semearContaPainel(teste.pool, { email, estado: 'sem_senha' });
+  await suspender(contaId);
+  assert.equal((await login(email)).statusCode, 401, 'sem senha, o login falha');
+  const token = await emitirToken(teste.pool, await semearSolicitacao(teste.pool, { contaId, tipo: 'primeiro_acesso' }));
+
+  const definida = await postSenha('/api/painel/senha/definir', null, { token, senha: SENHA });
+  assert.equal(definida.statusCode, 204);
+  assert.equal(definida.headers['set-cookie'], undefined, 'definir não cria sessão');
+  const { rows: [conta] } = await teste.pool.query('SELECT estado, motivo_suspensao FROM conta_titular WHERE id = $1', [contaId]);
+  assert.deepEqual(conta, { estado: 'suspensa', motivo_suspensao: 'inadimplencia' });
+
+  const id = await entrar(email);
+  assert.deepEqual((await get('/api/painel/sessao', id)).json(), { email, modo: 'restrito' });
+});
+
+test('CIT-355 CA4: motivo NULL nos pontos do plano: login 401 credenciais_invalidas; rota bloqueada e /suspensao → 401', TAG, async () => {
+  const conta = await novaConta({ suspensa: false });
+  const id = await entrar(conta.email);
+  await suspender(conta.contaId, null);
+  const bloqueada = await get('/api/painel/resumo', id);
+  assert.equal(bloqueada.statusCode, 401);
+  assert.equal(bloqueada.body, '{"erro":"sem_sessao"}');
+
+  const outra = await novaConta({ motivo: null });
+  const resposta = await login(outra.email);
+  assert.equal(resposta.statusCode, 401);
+  assert.equal(resposta.body, '{"erro":"credenciais_invalidas"}');
+
+  const terceira = await novaConta({ suspensa: false });
+  const idTerceira = await entrar(terceira.email);
+  await suspender(terceira.contaId, null);
+  assert.equal((await get('/api/painel/suspensao', idTerceira)).statusCode, 401);
 });
