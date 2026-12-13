@@ -49,7 +49,7 @@ const VALOR_HOSTIL = '<script>&\'"';
 const NS = ['ns1.emailemnuvem.com.br', 'ns2.emailemnuvem.com.br', 'ns3.emailemnuvem.com.br'];
 const DKIM = 'v=DKIM1; k=rsa; p=CHAVE-PUBLICA-STUB';
 const SPF = 'v=spf1 include:spf.emailemnuvem.com.br -all';
-const INVISIVEIS = /[\u200B-\u200F\u202A-\u202E]/;
+const INVISIVEIS = /[\u00AD\u061C\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF]/;
 
 const REGISTROS_SEM_DKIM = [
   { tipo: 'MX', nome: DOMINIO, valor: 'mx-ha.emailemnuvem.com.br', prioridade: 10 },
@@ -297,6 +297,16 @@ test('CIT-75 CA1: a prioridade do MX aparece depois do valor', TAG, async () => 
   assert.match(html, /Prioridade: 10/);
 });
 
+test('CIT-75 CA1: prioridade não inteira sai sem a prioridade, e o MX continua na lista', TAG, async () => {
+  const mx = { tipo: 'MX', nome: DOMINIO, valor: 'mx-ha.emailemnuvem.com.br', prioridade: '10' };
+  const { stub } = await fluxoInstrucoes({
+    instrucoes: { origem: 'esperado', registros: [mx, ...REGISTROS.slice(1)] }
+  });
+  const { texto, html } = lerMensagem(stub.mensagens[0]);
+  assert.match(texto, /^- MX \| Nome: exemplo-cliente\.com\.br \| Valor: mx-ha\.emailemnuvem\.com\.br$/m);
+  assert.doesNotMatch(texto + html, /Prioridade/);
+});
+
 test('CIT-75 CA1: o DKIM longo quebra por CSS no HTML, sem truncar', TAG, async () => {
   const longo = `v=DKIM1; k=rsa; p=${'A'.repeat(400)}`;
   const { stub } = await fluxoInstrucoes({
@@ -426,8 +436,10 @@ test('CIT-75 CA3: o estado lido no envio decide, não o do payload (o payload se
   });
   await consumirInstrucoes(eventoId);
   await ajustarDominio(pedido.dominioItemId, { dnsEstado: 'divergente' });
-  await enviar(await envioDaChave(`dns_instrucoes-${pedido.pedidoId}`), stub);
+  const linha = await envioDaChave(`dns_instrucoes-${pedido.pedidoId}`);
+  await enviar(linha, stub);
   assert.equal(stub.mensagens.length, 0);
+  assert.equal((await linhaDe(banco, linha.id)).erro_codigo, 'DNS_DIVERGENTE');
 });
 
 test('CIT-75 CA3: DNS_DIVERGENTE corrigido e reiniciarEnvio reabrem a linha, que o handler então envia', TAG, async () => {
@@ -462,6 +474,25 @@ test('CIT-75 CA4: DKIM pendente traz a frase do DKIM e nenhum _domainkey', TAG, 
   for (const corpo of [html, texto]) {
     assert.ok(corpo.includes('A chave DKIM ainda está sendo gerada'));
     assert.ok(corpo.includes('aba DNS do painel'));
+    assert.doesNotMatch(corpo, /_domainkey/);
+  }
+});
+
+test('CIT-75 CA4: dkim_estado nulo conta como pendente e traz a frase do DKIM', TAG, async () => {
+  const { stub } = await fluxoInstrucoes({
+    dkimEstado: null, instrucoes: { origem: 'esperado', registros: REGISTROS_SEM_DKIM }
+  });
+  const { html, texto } = lerMensagem(stub.mensagens[0]);
+  for (const corpo of [html, texto]) assert.ok(corpo.includes('A chave DKIM ainda está sendo gerada'));
+});
+
+test('CIT-75 CA4: dkim configurado sem o registro _domainkey nas instruções traz a frase do DKIM', TAG, async () => {
+  const { stub } = await fluxoInstrucoes({
+    dkimEstado: 'configurado', instrucoes: { origem: 'esperado', registros: REGISTROS_SEM_DKIM }
+  });
+  const { html, texto } = lerMensagem(stub.mensagens[0]);
+  for (const corpo of [html, texto]) {
+    assert.ok(corpo.includes('A chave DKIM ainda está sendo gerada'));
     assert.doesNotMatch(corpo, /_domainkey/);
   }
 });
@@ -640,6 +671,37 @@ test('CIT-75 CA6: pedido cancelado no envio do verificado fica nao_enviado com P
   assert.equal((await linhaDe(banco, linha.id)).erro_codigo, 'PEDIDO_INATIVO');
 });
 
+test('CIT-75 CA6: item de domínio inexistente nos refs fica nao_enviado com SEM_PEDIDO', TAG, async () => {
+  const { stub, linha } = await fluxoVerificado({}, {
+    aposConsumir: ({ pedidoId }) => banco.admin.query('UPDATE email_envio SET refs = $1::jsonb', [
+      JSON.stringify({ pedidoId, dominioItemId: randomUUID() })
+    ])
+  });
+  assert.equal(stub.mensagens.length, 0);
+  assert.equal((await linhaDe(banco, linha.id)).erro_codigo, 'SEM_PEDIDO');
+});
+
+test('CIT-75 CA6: fatura retida no envio do verificado fica nao_enviado com PEDIDO_INATIVO', TAG, async () => {
+  const { stub, linha } = await fluxoVerificado({}, {
+    aposConsumir: ({ pedidoId }) => banco.admin.query('UPDATE pedido SET fatura_retida = true WHERE id = $1', [pedidoId])
+  });
+  assert.equal(stub.mensagens.length, 0);
+  assert.equal((await linhaDe(banco, linha.id)).erro_codigo, 'PEDIDO_INATIVO');
+});
+
+test('CIT-75 CA6: domínio com papel extra ou tipo novo no verificado fica nao_enviado com SEM_DOMINIO', TAG, async () => {
+  // O CHECK da tabela só aceita `extra` com `novo`.
+  for (const ajuste of ["papel = 'extra', tipo = 'novo'", "tipo = 'novo'"]) {
+    const { stub, linha } = await fluxoVerificado({}, {
+      aposConsumir: ({ dominioItemId }) => banco.admin.query(
+        `UPDATE pedido_dominio SET ${ajuste} WHERE id = $1`, [dominioItemId]
+      )
+    });
+    assert.equal(stub.mensagens.length, 0, ajuste);
+    assert.equal((await linhaDe(banco, linha.id)).erro_codigo, 'SEM_DOMINIO', ajuste);
+  }
+});
+
 test('CIT-75 CA6: pedido inexistente nos refs do verificado fica nao_enviado com SEM_PEDIDO', TAG, async () => {
   const { stub, linha } = await fluxoVerificado({}, {
     aposConsumir: ({ dominioItemId }) => banco.admin.query('UPDATE email_envio SET refs = $1::jsonb', [
@@ -761,6 +823,30 @@ test('CIT-75 CA8: caracteres invisíveis e bidi no valor do SPF saem removidos d
   assert.doesNotMatch(html + texto, INVISIVEIS);
   assert.ok(html.includes(SPF));
   assert.ok(texto.includes(SPF));
+});
+
+test('CIT-75 CA8: isolados de direção, BOM e demais caracteres de formato saem removidos do HTML e do texto', TAG, async () => {
+  const spfSujo = 'v=spf1\u2067 include\u2069:spf.emailemnuvem.com.br\uFEFF -all\u2060\u00AD';
+  const { stub } = await fluxoInstrucoes({
+    instrucoes: { origem: 'esperado', registros: REGISTROS.map((r) => (r.valor === SPF ? { ...r, valor: spfSujo } : r)) }
+  });
+  const { html, texto } = lerMensagem(stub.mensagens[0]);
+  assert.doesNotMatch(html + texto, INVISIVEIS);
+  assert.ok(html.includes(SPF));
+  assert.ok(texto.includes(SPF));
+});
+
+test('CIT-75 CA8: registro cujo valor ou nome só tem caracteres de controle ou invisíveis é descartado', TAG, async () => {
+  const lixo = [
+    { tipo: 'TXT', nome: DOMINIO, valor: '\u0007\u200B' },
+    { tipo: 'TXT', nome: '\u0001\uFEFF', valor: 'valor-orfao-stub' }
+  ];
+  const { stub } = await fluxoInstrucoes({
+    instrucoes: { origem: 'esperado', registros: [...REGISTROS, ...lixo] }
+  });
+  const { texto } = lerMensagem(stub.mensagens[0]);
+  assert.equal((texto.match(/^- (MX|TXT) \| /gm) ?? []).length, 5);
+  assert.ok(!texto.includes('valor-orfao-stub'));
 });
 
 test('CIT-75 CA8: caractere invisível no nome do domínio sai removido das instruções e do verificado', TAG, async () => {

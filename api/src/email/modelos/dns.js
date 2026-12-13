@@ -1,4 +1,4 @@
-import { destinatarioValido, html, texto } from '../html.js'
+import { destinatarioValido, html, limparLinha, texto } from '../html.js'
 
 // E-mails de DNS do domínio existente (CIT-75): `dns_instrucoes`, do consumidor
 // `email_dns_instrucoes` (`dns_processado`), com os registros a publicar (ou os NS a apontar),
@@ -18,32 +18,32 @@ const MAX_NS = 10
 const ESTADOS_COM_INSTRUCOES = new Set(['aguardando_dns_externo', 'configurado'])
 
 /**
- * Remove os caracteres de largura zero e de marca de direção (U+200B–U+200F) e os de controle
- * bidirecional (U+202A–U+202E), que `limparLinha` mantém. Local: `limparLinha` é compartilhado.
+ * Remove os caracteres de formato Unicode (`\p{Cf}`: largura zero, marcas de direção, controles
+ * bidirecionais, U+FEFF, U+00AD etc.), que `limparLinha` mantém e a validação de entrada
+ * (`^\P{C}*$`) recusa. Local: `limparLinha` é compartilhado.
  */
-export function semInvisiveis(valor) {
+function semInvisiveis(valor) {
   if (valor === null || valor === undefined) return ''
-  return String(valor).replace(/[\u200b-\u200f\u202a-\u202e]/g, '')
+  return String(valor).replace(/\p{Cf}/gu, '')
 }
 
-const preenchido = (valor) => typeof valor === 'string' && semInvisiveis(valor).trim() !== ''
+const preenchido = (valor) => typeof valor === 'string' && limparLinha(semInvisiveis(valor)).trim() !== ''
 
 const linkDoPainel = (painelUrlBase) => (painelUrlBase ? `${new URL(PAGINA, painelUrlBase).href}#dns` : null)
 
 const pedidoInativo = (linha) => linha.estado !== 'ativo' || linha.fatura_retida === true
 
-// MX/TXT com nome e valor, prioridade inteira ou ausente, na ordem das instruções; o DKIM só
+// MX/TXT com nome e valor (a prioridade só se inteira), na ordem das instruções; o DKIM só
 // com `dkim_estado = 'configurado'`.
 function registrosAListar(instrucoes, dkimConfigurado) {
   const registros = Array.isArray(instrucoes?.registros) ? instrucoes.registros : []
   return registros
     .filter((r) => (r?.tipo === 'MX' || r?.tipo === 'TXT') && preenchido(r.nome) && preenchido(r.valor) &&
-      (r.prioridade === undefined || Number.isSafeInteger(r.prioridade)) &&
       (dkimConfigurado || !/_domainkey/i.test(r.nome)))
     .slice(0, MAX_REGISTROS)
-    .map((r) => (r.prioridade === undefined
-      ? { tipo: r.tipo, nome: r.nome, valor: r.valor }
-      : { tipo: r.tipo, nome: r.nome, valor: r.valor, prioridade: r.prioridade }))
+    .map((r) => (Number.isSafeInteger(r.prioridade)
+      ? { tipo: r.tipo, nome: r.nome, valor: r.valor, prioridade: r.prioridade }
+      : { tipo: r.tipo, nome: r.nome, valor: r.valor }))
 }
 
 function nsAListar(instrucoes) {
@@ -55,14 +55,14 @@ function limparVariaveis(v) {
   return {
     nome: semInvisiveis(v.nome),
     dominio: semInvisiveis(v.dominio),
-    link: v.link ? semInvisiveis(v.link) : null,
+    link: v.link,
     estado: v.estado,
     dkimPendente: v.dkimPendente === true,
     registros: (v.registros ?? []).map((r) => ({
       tipo: semInvisiveis(r.tipo),
       nome: semInvisiveis(r.nome),
       valor: semInvisiveis(r.valor),
-      prioridade: r.prioridade === undefined || r.prioridade === null ? null : semInvisiveis(r.prioridade)
+      prioridade: r.prioridade === undefined ? null : semInvisiveis(r.prioridade)
     })),
     ns: (v.ns ?? []).map(semInvisiveis)
   }
@@ -114,7 +114,8 @@ export const dnsInstrucoes = {
     if (!destinatarioValido(linha.contato_email)) return null
 
     const link = linkDoPainel(contexto.painelUrlBase)
-    const dkimPendente = aguardando && linha.dkim_estado !== 'configurado'
+    const dkimPendente = aguardando &&
+      (linha.dkim_estado !== 'configurado' || !registros.some((r) => /_domainkey/i.test(r.nome)))
     contexto.log?.info(
       { pedidoId, estado, dkimPendente, registros: registros.length, ns: ns.length, comLink: link !== null },
       'instruções de DNS montadas'
