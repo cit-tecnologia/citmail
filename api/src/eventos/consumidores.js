@@ -12,6 +12,7 @@ import { emailDnsInstrucoes, emailDominioVerificado } from '../email/consumidor-
 import { emailDefinicaoSenha } from '../email/consumidor-definicao-senha.js'
 import { handlersPadrao } from '../fila/worker.js'
 import { criarConsumidoresDns } from '../dns/consumidor.js'
+import { criarConsumidoresInadimplencia } from '../inadimplencia/consumidor.js'
 import { criarAlertaCancelamento } from '../painel/consumidor-alerta-cancelamento.js'
 import { criarConsumidoresProvisionamento } from '../provisionamento/consumidor.js'
 import { senhaPrimeiroAcesso } from '../senhas/consumidor-primeiro-acesso.js'
@@ -51,10 +52,16 @@ export const consumidoresPadrao = Object.freeze({
  * eventos, porque o publicador marca como publicado o evento sem consumidor (o e-mail se perderia sem
  * linha em `email_envio`); `servicoEmailHabilitado` já é exigida pela config com o DNS, e
  * `dnsVerificacaoHabilitado` é redundante (`dominio_verificado` só nasce com ela). Sem fila própria:
- * independem de `filas` e do painel (sem `painelUrlBase`, o e-mail sai sem link).
+ * independem de `filas` e do painel (sem `painelUrlBase`, o e-mail sai sem link). Com `inadimplenciaHabilitado`
+ * (`CITMAIL_INADIMPLENCIA_HABILITADO`) **e** `filas`, `inadimplencia_vencida` (`cobranca_vencida`) e
+ * `inadimplencia_paga` (`cobranca_paga`) (CIT-79): a flag exige `WEBHOOK_ASAAS_HABILITADO`, que produz os dois
+ * eventos (mesma regra da 75: a condição é a flag que produz os eventos consumidos).
  */
-export function consumidoresDoAmbiente({ painelHabilitado, filas, servicoEmailHabilitado = false, dnsHabilitado = false }) {
-  if (!painelHabilitado && !dnsHabilitado && !(servicoEmailHabilitado && filas)) return consumidoresPadrao
+export function consumidoresDoAmbiente({
+  painelHabilitado, filas, servicoEmailHabilitado = false, dnsHabilitado = false, inadimplenciaHabilitado = false
+}) {
+  const comInadimplencia = inadimplenciaHabilitado && Boolean(filas)
+  if (!painelHabilitado && !dnsHabilitado && !comInadimplencia && !(servicoEmailHabilitado && filas)) return consumidoresPadrao
   return Object.freeze({
     ...consumidoresPadrao,
     ...(painelHabilitado
@@ -68,7 +75,8 @@ export function consumidoresDoAmbiente({ painelHabilitado, filas, servicoEmailHa
       : {}),
     ...(servicoEmailHabilitado && filas ? criarConsumidoresProvisionamento({ filas }) : {}),
     ...(servicoEmailHabilitado && dnsHabilitado && filas ? criarConsumidoresDns({ filas }) : {}),
-    ...(dnsHabilitado ? { email_dns_instrucoes: emailDnsInstrucoes, email_dominio_verificado: emailDominioVerificado } : {})
+    ...(dnsHabilitado ? { email_dns_instrucoes: emailDnsInstrucoes, email_dominio_verificado: emailDominioVerificado } : {}),
+    ...(comInadimplencia ? criarConsumidoresInadimplencia({ filas }) : {})
   })
 }
 
