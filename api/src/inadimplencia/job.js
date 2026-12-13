@@ -25,11 +25,11 @@ import {
   emTransacao, LOCAL_TITULAR, normalizarDominio, orcamentoChamadaMs, PIOR_CASO_BANCO_MS
 } from '../provisionamento/job.js'
 import { hmacRecurso } from '../provisionamento/repositorio.js'
-import { classificarErro, InadimplenciaAdiada } from './erros.js'
+import { classificarErro, FalhaInadimplencia, InadimplenciaAdiada } from './erros.js'
 import {
   assinaturasDaSuspensao, baixarSemReleitura, criarMarca, garantirEstadoConta, gravarCobrancaSuspensao, gravarIncerto,
   gravarReleitura, lerConta, lerDominiosAtivos, lerPendenciasAbertas, lerReservasCaixa, limparFalha, limparMarca,
-  marcarContaConferida, marcarFalha, reativarConta, reescreverMarca, suspenderConta, tudoRelido
+  marcarContaConferida, marcarContaTentada, marcarFalha, reativarConta, reescreverMarca, suspenderConta, tudoRelido
 } from './repositorio.js'
 import {
   FUSO, JOB_INADIMPLENCIA, MAX_CAIXAS, MAX_PENDENCIAS, STATUS_PAGO, STATUS_REMOVIDO, STATUS_VENCIDO
@@ -38,7 +38,9 @@ import {
 export { JOB_INADIMPLENCIA }
 
 // Requisições no pior caso: Skymail = login + ida + volta da corrida; Asaas = 1ª releitura + 2ª da cobrança
-// que suspende, mais uma espera de 429 do Asaas por execução (teto de 60 s).
+// que suspende, mais uma espera de 429 do Asaas por execução (teto de 60 s). O login entra na reserva da 1ª
+// chamada à Skymail da execução (`execucao.loginReservado`), então a reserva máxima (login + ida + volta) é
+// exatamente `CHAMADAS_SKYMAIL` orçamentos e o TTL continua cobrindo o pior caso.
 export const CHAMADAS_SKYMAIL = 1 + 2 * MAX_CAIXAS
 export const CHAMADAS_ASAAS = MAX_PENDENCIAS + 1
 export const ESPERA_429_ASAAS_MAX_MS = 60000
@@ -99,7 +101,7 @@ export function criarHandlerInadimplencia({
       token = await trava.adquirir(contaId, ttl, 'inadimplencia')
       if (!token) throw new InadimplenciaAdiada('trava_ocupada')
       const limite = relogio() + ttl - FOLGA_MS - PIOR_CASO_BANCO_MS
-      await ajustar({ contaId, contexto, limite, log, execucao: { usou429: false } })
+      await ajustar({ contaId, contexto, limite, log, execucao: { usou429: false, loginReservado: false } })
       await limparFalha(pool, contaId)
     } catch (erro) {
       await parar({ erro, contaId, tentativa, log })
@@ -114,6 +116,13 @@ export function criarHandlerInadimplencia({
     }
   }
 
+  // Login da Skymail (1 requisição, com espera de 429) na reserva da 1ª chamada à Skymail da execução.
+  function reservarLogin(execucao) {
+    if (execucao.loginReservado) return 0
+    execucao.loginReservado = true
+    return 1
+  }
+
   // Orçamento antes de cada PUT: `n` requisições da Skymail (com as esperas de 429) e `asaasExtra` ms do Asaas.
   function chamar(limite, n, fn, asaasExtra = 0) {
     if (relogio() + n * orcamento + asaasExtra > limite) throw new InadimplenciaAdiada('prazo')
@@ -122,8 +131,12 @@ export function criarHandlerInadimplencia({
 
   // Releitura de uma cobrança: `{ resultado: 'paga'|'removida'|'vencida'|'outro', status, vencimento }`. 429: uma
   // espera (`Retry-After` ou 2 s, teto 60 s, dentro do `limite`) e uma repetição por execução, só se
-  // `esperar429`; senão `limite` (repetível).
-  async function lerCobranca(cobrancaAsaasId, { limite, execucao, esperar429 }) {
+  // `esperar429`; senão `limite` (repetível). Pagamento de outra assinatura (`subscription` diferente da
+  // `asaas_assinatura_id` da pendência) → `recusado` (irrecuperável, com alerta): nunca é esperado (o webhook só
+  // grava a pendência da própria assinatura), então indica dado trocado; parar e alertar é o lado seguro (nem
+  // suspende nem reativa por uma leitura alheia) e, com o `tentada_em`, a conta não prende o topo da varredura.
+  async function lerCobranca({ cobranca_asaas_id: cobrancaAsaasId, asaas_assinatura_id: asaasAssinaturaId },
+    { limite, execucao, esperar429, contaId, log }) {
     for (;;) {
       if (relogio() + asaasMs > limite) throw new InadimplenciaAdiada('prazo')
       let pagamento
@@ -142,7 +155,11 @@ export function criarHandlerInadimplencia({
         }
         throw erro
       }
-      const { status, dueDate } = pagamento
+      const { status, dueDate, subscription } = pagamento
+      if (subscription !== asaasAssinaturaId) {
+        log.warn({ contaId, motivo: 'assinatura_divergente' }, 'inadimplencia: pagamento de outra assinatura')
+        throw new FalhaInadimplencia('recusado')
+      }
       const vencimento = typeof dueDate === 'string' && DATA.test(dueDate) ? dueDate : null
       if (STATUS_PAGO.includes(status)) return { resultado: 'paga', status, vencimento }
       if (status === STATUS_REMOVIDO) return { resultado: 'removida', status, vencimento }
@@ -183,18 +200,26 @@ export function criarHandlerInadimplencia({
       log.info({ contaId, motivo: 'conta_cancelada' }, 'inadimplencia: nada a fazer')
       return
     }
+    if (conta.estado === 'suspensa' && (conta.motivo_suspensao !== 'inadimplencia' || conta.suspensa_em === null)) {
+      // Suspensão de outro motivo (manual, #85): não é deste job.
+      log.info({ contaId, motivo: 'outra_suspensao' }, 'inadimplencia: nada a fazer')
+      return
+    }
 
+    // `tentada_em` antes do HTTP: a varredura ordena por ele, então conta que falha (4xx, `caixa_inexistente`)
+    // também vai para o fim da fila.
+    await marcarContaTentada(pool, contaId, instante)
     const pendencias = await lerPendenciasAbertas(pool, contaId, MAX_PENDENCIAS)
     const relidas = []
     for (const pendencia of pendencias) {
-      const leitura = await lerCobranca(pendencia.cobranca_asaas_id, { limite, execucao, esperar429: true })
+      const leitura = await lerCobranca(pendencia, { limite, execucao, esperar429: true, contaId, log })
       if (leitura.resultado === 'outro') log.info({ contaId, status: leitura.status }, 'inadimplencia: status não conta')
       relidas.push({ ...pendencia, ...leitura, vencimento: leitura.vencimento ?? pendencia.vencimento })
     }
     const relido = await emTransacao(pool, async (cliente) => {
       for (const p of relidas) await gravarReleitura(cliente, p, instante)
       await marcarContaConferida(cliente, contaId, instante)
-      return tudoRelido(cliente, contaId, instante)
+      return tudoRelido(cliente, contaId, relidas.map((p) => p.id))
     })
 
     const vencidas = relidas.filter((p) => p.resultado === 'vencida')
@@ -202,7 +227,8 @@ export function criarHandlerInadimplencia({
       .filter((p) => p.pedido_estado === 'ativo' && assinaturaVigente({ estado: p.assinatura_estado, encerra_em: p.encerra_em }, hoje) &&
         alemDaTolerancia(p.vencimento, config.inadimplenciaToleranciaDias, hoje))
       .sort((a, b) => (a.vencimento < b.vencimento ? -1 : a.vencimento > b.vencimento ? 1 : 0))
-    const emAberto = vencidas.length > 0
+    // Pendência aberta não relida nesta execução conta como em aberto (o status antigo não é guardado).
+    const emAberto = vencidas.length > 0 || !relido
     const caixas = await caixasConhecidas(conta.cliente_id)
     const comMarca = marca.caixa_alvo !== null
     const passo = { contaId, contexto, limite, log, execucao, caixas, agora, instante }
@@ -217,17 +243,16 @@ export function criarHandlerInadimplencia({
     const vigente = (await assinaturasDaSuspensao(pool, { clienteId: conta.cliente_id, cobrancaSuspensao: marca.cobranca_suspensao }))
       .some((a) => assinaturaVigente(a, hoje))
     if ((emAberto || !vigente) && comMarca) return suspender({ ...passo, marca, cobranca: null, modo: 'reafirmar' })
-    if (emAberto) return
+    if (emAberto) {
+      // Sem job de continuação: o que faltou reler entra no próximo ciclo da varredura.
+      if (vencidas.length === 0) log.info({ contaId, motivo: 'releitura_incompleta' }, 'inadimplencia: reativação adiada')
+      return
+    }
     if (!vigente) {
       log.info({ contaId, motivo: 'assinatura_encerrada' }, 'inadimplencia: conta continua suspensa')
       return
     }
-    if (!relido) {
-      // Sem job de continuação: o que faltou reler entra no próximo ciclo da varredura.
-      log.info({ contaId, motivo: 'releitura_incompleta' }, 'inadimplencia: reativação adiada')
-      return
-    }
-    return restaurar({ ...passo, reativar: true, cobrancaSuspensao: marca.cobranca_suspensao })
+    return restaurar({ ...passo, reativar: true, cobrancaSuspensao: marca.cobranca_suspensao, suspensaEm: conta.suspensa_em })
   }
 
   // S: sentido `disabled` (`suspender`: linha 2, com a 2ª releitura e o CAS da conta; `reafirmar`: linha 5).
@@ -237,8 +262,9 @@ export function criarHandlerInadimplencia({
     let aplicados = 0
     try {
       for (let i = 0; i < caixas.length; i += 1) {
-        // Reserva da volta: a ida restante, a 2ª releitura e todo o PUT `active` de uma corrida.
-        const reserva = modo === 'suspender' ? caixas.length - i + caixas.length : caixas.length - i
+        // Reserva da volta: a ida restante, a 2ª releitura e todo o PUT `active` de uma corrida (mais o login, na
+        // 1ª chamada à Skymail da execução).
+        const reserva = (modo === 'suspender' ? caixas.length - i + caixas.length : caixas.length - i) + reservarLogin(execucao)
         await chamar(limite, reserva, () => adaptador.suspenderCaixa({ endereco: caixas[i] }, contexto),
           modo === 'suspender' ? asaasMs : 0)
         aplicados += 1
@@ -260,7 +286,7 @@ export function criarHandlerInadimplencia({
       return
     }
     // 2ª releitura sem a espera de 429 (repetível `limite`): a marca `disabled` fica e a próxima execução decide.
-    const leitura = await lerCobranca(cobranca.cobranca_asaas_id, { limite, execucao, esperar429: false })
+    const leitura = await lerCobranca(cobranca, { limite, execucao, esperar429: false, contaId, log })
     if (leitura.resultado !== 'vencida') {
       await emTransacao(pool, (cliente) => gravarReleitura(cliente, { id: cobranca.id, ...leitura }, instante))
       log.info({ contaId, correlacaoId: contexto.correlacaoId, status: leitura.status }, 'inadimplencia: corrida revertida')
@@ -272,7 +298,8 @@ export function criarHandlerInadimplencia({
       await registrarEvento(cliente, {
         nome: 'conta_suspensa',
         agregado: { tipo: 'conta_titular', id: contaId },
-        chaveIdempotencia: `conta_suspensa-${contaId}-${cobranca.cobranca_asaas_id}`,
+        // Instante da suspensão na chave: cada ciclo suspende → reativa → suspende gera eventos novos.
+        chaveIdempotencia: `conta_suspensa-${contaId}-${agora}`,
         payload: { contaId, cobrancaAsaasId: cobranca.cobranca_asaas_id, motivo: 'inadimplencia' },
         requestId: contexto.correlacaoId
       })
@@ -293,12 +320,12 @@ export function criarHandlerInadimplencia({
 
   // R: sentido `active` (`reativar`: linha 9, com o CAS da conta; senão linha 3 ou volta da corrida). A marca
   // nunca é limpa em erro.
-  async function restaurar({ contaId, contexto, limite, log, caixas, reativar, cobrancaSuspensao }) {
+  async function restaurar({ contaId, contexto, limite, log, execucao, caixas, reativar, cobrancaSuspensao, suspensaEm }) {
     const instante = new Date(relogio()).toISOString()
     await reescreverMarca(pool, contaId, 'active', instante)
     try {
       for (let i = 0; i < caixas.length; i += 1) {
-        await chamar(limite, caixas.length - i, () => adaptador.reativarCaixa({ endereco: caixas[i] }, contexto))
+        await chamar(limite, caixas.length - i + reservarLogin(execucao), () => adaptador.reativarCaixa({ endereco: caixas[i] }, contexto))
       }
     } catch (erro) {
       if (classificarErro(erro).incerto) await gravarIncerto(pool, contaId, instante)
@@ -306,12 +333,12 @@ export function criarHandlerInadimplencia({
     }
     const resultado = await emTransacao(pool, async (cliente) => {
       if (reativar) {
-        if (!(await reativarConta(cliente, contaId))) return 'conta_mudou'
-        const cobranca = cobrancaSuspensao ?? 'sem_cobranca'
+        // CAS no `suspensa_em` lido: a chave leva o instante da suspensão que esta reativação encerra.
+        if (!(await reativarConta(cliente, contaId, suspensaEm))) return 'conta_mudou'
         await registrarEvento(cliente, {
           nome: 'conta_reativada',
           agregado: { tipo: 'conta_titular', id: contaId },
-          chaveIdempotencia: `conta_reativada-${contaId}-${cobranca}`,
+          chaveIdempotencia: `conta_reativada-${contaId}-${suspensaEm.getTime()}`,
           payload: { contaId, cobrancaAsaasId: cobrancaSuspensao ?? null },
           requestId: contexto.correlacaoId
         })

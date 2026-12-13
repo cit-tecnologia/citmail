@@ -176,7 +176,8 @@ function configDeTeste(extras = {}) {
 /**
  * Asaas falso: `tabela` = `{ <pagamento>: [resposta, ...] }`. Cada chamada a `buscarPagamento(id)` consome a próxima
  * resposta da sequência (a última se repete). Resposta `Error` é lançada; objeto é devolvido. `aoChamar(id, n)` roda antes
- * da resposta (permite avançar o relógio). Pagamento fora da tabela → `ErroAsaas('nao_encontrado', 404)`.
+ * da resposta (permite avançar o relógio). Pagamento fora da tabela → `ErroAsaas('nao_encontrado', 404)`. Sem
+ * `subscription` na resposta, vale a `asaas_assinatura_id` da pendência gravada (a do próprio pagamento).
  */
 function criarAsaasFalso(tabela = {}, { aoChamar } = {}) {
   const contagem = new Map();
@@ -194,7 +195,12 @@ function criarAsaasFalso(tabela = {}, { aoChamar } = {}) {
       if (sequencia === undefined) throw new ErroAsaas('nao_encontrado', 404);
       const resposta = sequencia[Math.min(n, sequencia.length) - 1];
       if (resposta instanceof Error) throw resposta;
-      return { subscription: 'sub_ficticia', value: 49.9, ...resposta };
+      const { rows } = await banco.admin.query(
+        `SELECT a.asaas_assinatura_id FROM inadimplencia_cobranca ic JOIN assinatura a ON a.id = ic.assinatura_id
+          WHERE ic.cobranca_asaas_id = $1`,
+        [id],
+      );
+      return { subscription: rows[0]?.asaas_assinatura_id ?? 'sub_ficticia', value: 49.9, ...resposta };
     },
   };
 }
@@ -775,7 +781,7 @@ test('CIT-79 CA4: a suspensão grava um conta_suspensa com chave e payload exato
   assert.equal(eventos.length, 1);
   assert.equal(eventos[0].agregado_tipo, 'conta_titular');
   assert.equal(eventos[0].agregado_id, contaId);
-  assert.equal(eventos[0].chave_idempotencia, `conta_suspensa-${contaId}-pay_venc_0001`);
+  assert.equal(eventos[0].chave_idempotencia, `conta_suspensa-${contaId}-${T}`);
   assert.deepEqual(eventos[0].payload, { contaId, cobrancaAsaasId: 'pay_venc_0001', motivo: 'inadimplencia' });
 });
 
@@ -895,7 +901,7 @@ test('CIT-79 CA5: a reativação grava um conta_reativada com chave e payload ex
 
   const eventos = await eventosDe('conta_reativada');
   assert.equal(eventos.length, 1);
-  assert.equal(eventos[0].chave_idempotencia, `conta_reativada-${contaId}-pay_venc_0001`);
+  assert.equal(eventos[0].chave_idempotencia, `conta_reativada-${contaId}-${T - DIA}`);
   assert.deepEqual(eventos[0].payload, { contaId, cobrancaAsaasId: 'pay_venc_0001' });
   const auditorias = await auditoriasDe('conta_reativada');
   assert.equal(auditorias.length, 1);
@@ -1410,6 +1416,140 @@ test('CIT-79 CA9: com a 11ª pendência OVERDUE a 2ª execução mantém a conta
 
   assert.equal((await contaDoBanco(pedido.contaId)).estado, 'suspensa');
   assert.equal(putsDoStub().length, 0);
+});
+
+test('CIT-79 CA9: 2 pendências OVERDUE relidas no ciclo anterior e 10 relidas agora pagas não reativam a conta', TAG, async () => {
+  const pedido = await cenarioSuspensa({ pendencia: false });
+  const tabela = {};
+  for (let i = 1; i <= 12; i += 1) {
+    const id = `pay_mult_${String(i).padStart(2, '0')}`;
+    const vencimento = `2026-10-${String(i).padStart(2, '0')}`;
+    const anterior = i > 10;
+    await semearPendencia({
+      assinaturaId: pedido.assinaturaContasId, contaId: pedido.contaId, cobranca: id, vencimento,
+      conferidaEm: anterior ? T - HORA : null,
+    });
+    tabela[id] = [{ status: anterior ? 'OVERDUE' : 'RECEIVED', dueDate: vencimento }];
+  }
+  const asaas = criarAsaasFalso(tabela);
+
+  await executar(pedido.contaId, { asaas });
+
+  assert.equal(asaas.total(), 10);
+  assert.ok(!asaas.chamadas.includes('pay_mult_11') && !asaas.chamadas.includes('pay_mult_12'), 'as 2 do ciclo anterior não são relidas');
+  assert.equal(putsDoStub().length, 0);
+  assert.equal((await contaDoBanco(pedido.contaId)).estado, 'suspensa');
+  assert.equal(await quantosEventos('conta_reativada'), 0);
+  assert.equal((await pendenciaDoBanco('pay_mult_11')).situacao, 'aberta');
+  assert.match(captura.texto(), /releitura_incompleta/);
+});
+
+test('CIT-79 CA6: o 2º ciclo suspende, reativa e suspende de novo com eventos novos (instante da suspensão na chave)', TAG, async () => {
+  const pedido = await cenario();
+  const { contaId } = pedido;
+  const segunda = 'pay_venc_0002';
+
+  await executar(contaId);
+  await avancar(HORA);
+  await executar(contaId, { asaas: criarAsaasFalso({ [COBRANCA]: [recebida()] }) });
+  await semearPendencia({ assinaturaId: pedido.assinaturaContasId, contaId, cobranca: segunda });
+  await avancar(HORA);
+  await executar(contaId, { asaas: criarAsaasFalso({ [segunda]: [overdue()] }) });
+  await avancar(HORA);
+  await executar(contaId, { asaas: criarAsaasFalso({ [segunda]: [recebida()] }) });
+
+  assert.deepEqual(statusDosPuts(), ['disabled', 'active', 'disabled', 'active']);
+  assert.equal((await contaDoBanco(contaId)).estado, 'ativa');
+  const segundaSuspensao = T + 2 * HORA;
+  assert.deepEqual((await eventosDe('conta_suspensa')).map((e) => [e.chave_idempotencia, e.payload.cobrancaAsaasId]), [
+    [`conta_suspensa-${contaId}-${T}`, COBRANCA],
+    [`conta_suspensa-${contaId}-${segundaSuspensao}`, segunda],
+  ]);
+  assert.deepEqual((await eventosDe('conta_reativada')).map((e) => [e.chave_idempotencia, e.payload.cobrancaAsaasId]), [
+    [`conta_reativada-${contaId}-${T}`, COBRANCA],
+    [`conta_reativada-${contaId}-${segundaSuspensao}`, segunda],
+  ]);
+  assert.equal((await auditoriasDe('conta_suspensa')).length, 2);
+  assert.equal((await auditoriasDe('conta_reativada')).length, 2);
+});
+
+test('CIT-79 CA7: o login da Skymail entra na reserva da 1ª chamada: sobrar só ida, 2ª releitura e volta adia por prazo', TAG, async () => {
+  const { contaId } = await cenario();
+  const config = configDeTeste();
+  const orcamento = orcamentoChamadaMs(config);
+  // Sobra exatamente PUT disabled + PUT active (2 × orçamento) + 2ª releitura: sem o login na reserva, o PUT sairia.
+  const asaas = criarAsaasFalso({ [COBRANCA]: [overdue()] }, {
+    aoChamar: async (_id, n) => { if (n === 1) await avancar(tempoUtilMs(config) - 2 * orcamento - config.asaasTimeoutMs); },
+  });
+
+  await esperarRepetivel(contaId, 'prazo', { asaas });
+
+  assert.equal(stub.chamadas.length, 0, 'nenhuma requisição à Skymail, nem login');
+  assert.equal((await contaDoBanco(contaId)).estado, 'ativa');
+});
+
+test('CIT-79 CA13: pagamento de outra assinatura na releitura é irrecuperável com recusado, sem PUT e com a pendência intocada', TAG, async () => {
+  const { contaId } = await cenario();
+  const asaas = criarAsaasFalso({ [COBRANCA]: [{ ...overdue(), subscription: 'sub_de_outra_assinatura' }] });
+
+  await esperarIrrecuperavel(contaId, 'recusado', { asaas });
+
+  assert.equal(putsDoStub().length, 0);
+  assert.equal((await contaDoBanco(contaId)).estado, 'ativa');
+  const pendencia = await pendenciaDoBanco();
+  assert.equal(pendencia.situacao, 'aberta');
+  assert.equal(pendencia.conferida_em, null);
+  assert.equal(alertasDe('recusado').length, 1);
+  assert.match(captura.texto(), /assinatura_divergente/);
+});
+
+test('CIT-79 CA9: conta suspensa sem motivo de inadimplência não é revista pela varredura nem reativada pelo job', TAG, async () => {
+  const { contaId } = await cenarioSuspensa();
+  await banco.admin.query('UPDATE conta_titular SET suspensa_em = NULL, motivo_suspensao = NULL WHERE id = $1', [contaId]);
+  await banco.admin.query(
+    "UPDATE inadimplencia_cobranca SET situacao = 'quitada', motivo_resolucao = 'paga', resolvida_em = $2::timestamptz WHERE conta_titular_id = $1",
+    [contaId, new Date(T - HORA)],
+  );
+
+  await ciclo();
+  const asaas = criarAsaasFalso({ [COBRANCA]: [recebida()] });
+  await executar(contaId, { asaas });
+
+  assert.deepEqual(contasEnfileiradas(), []);
+  assert.equal(asaas.total(), 0);
+  assert.equal(putsDoStub().length, 0);
+  assert.equal((await contaDoBanco(contaId)).estado, 'suspensa');
+  assert.match(captura.texto(), /outra_suspensao/);
+});
+
+test('CIT-79 CA5: cobranca_paga com a cobrança de outra assinatura não quita a pendência', TAG, async () => {
+  const pedido = await cenarioSuspensa();
+  const eventoId = await emitirPaga(pedido, COBRANCA, pedido.assinaturaDominiosId);
+
+  await rodarConsumidores('cobranca_paga', eventoId);
+
+  assert.equal((await pendenciaDoBanco()).situacao, 'aberta');
+});
+
+test('CIT-79 CA12: suspensa cuja releitura falhou (4xx do Asaas) grava tentada_em e sai do rodízio por 24 h', TAG, async () => {
+  const falha = await contaLeve({ estado: 'suspensa' });
+  const outra = await contaLeve({ estado: 'suspensa' });
+  const asaas = criarAsaasFalso({ [falha.cobranca]: [new ErroAsaas('http_4xx', 400)] });
+
+  await esperarIrrecuperavel(falha.contaId, 'recusado', { asaas });
+  const { rows: [linha] } = await banco.admin.query(
+    'SELECT tentada_em, conferida_em FROM inadimplencia_conta WHERE conta_titular_id = $1', [falha.contaId],
+  );
+  assert.equal(linha.tentada_em.getTime(), T);
+  assert.equal(linha.conferida_em, null);
+
+  await avancar(HORA);
+  await ciclo();
+  assert.deepEqual(contasEnfileiradas(), [outra.contaId]);
+  filas.estado.jobs.length = 0;
+  await avancar(DIA);
+  await ciclo();
+  assert.ok(contasEnfileiradas().includes(falha.contaId), 'depois de 24 h volta ao rodízio');
 });
 
 // ---------------------------------------------------------------------------

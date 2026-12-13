@@ -61,7 +61,7 @@ export function criarConsumidoresInadimplencia({ filas, relogio = Date.now }) {
 
   async function paga({ cliente, evento, log }) {
     const { clienteId, assinaturaId, cobrancaAsaasId } = validarPayload(evento.payload, { comVencimento: false })
-    const quitada = await quitarPorCobranca(cliente, cobrancaAsaasId, new Date(relogio()).toISOString())
+    const quitada = await quitarPorCobranca(cliente, cobrancaAsaasId, assinaturaId, new Date(relogio()).toISOString())
     const assinatura = await lerAssinaturaDoCliente(cliente, assinaturaId, clienteId)
     if (!assinatura) throw new UnrecoverableError('assinatura de outro cliente ou inexistente')
     if (assinatura.tipo !== 'contas') {

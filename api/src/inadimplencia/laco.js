@@ -3,7 +3,7 @@
 // depois da última conferência; até `LIMITE_VARREDURA`) e o rodízio das suspensas sem revisão nas últimas 24 h (até
 // `LIMITE_REVISAO_SUSPENSAS`, sem tirar vaga das novas) → `addBulk` de `ajustar_inadimplencia` com `jobId`
 // `inadimplencia-<contaId>`. A varredura não chama o Asaas nem alerta; nada é marcado (o job grava
-// `conferida_em`). Fila fora → o próximo ciclo tenta. Também a montagem no worker (`montarInadimplencia`).
+// `conferida_em` e `tentada_em`). Fila fora → o próximo ciclo tenta. Também a montagem no worker (`montarInadimplencia`).
 import { comPrazo } from '../fila/prazo.js'
 import { criarHandlerInadimplencia, JOB_INADIMPLENCIA } from './job.js'
 import { buscarPrioritarias, buscarSuspensasParaRevisao } from './repositorio.js'

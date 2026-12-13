@@ -34,13 +34,13 @@ export async function inserirPendencia(executor, { cobrancaAsaasId, assinaturaId
   return rowCount === 1
 }
 
-/** CAS `aberta → quitada (paga)` pela cobrança. true se gravou. */
-export async function quitarPorCobranca(executor, cobrancaAsaasId, instante) {
+/** CAS `aberta → quitada (paga)` pela cobrança da assinatura dada. true se gravou. */
+export async function quitarPorCobranca(executor, cobrancaAsaasId, assinaturaId, instante) {
   const { rowCount } = await executor.query(
     `UPDATE inadimplencia_cobranca
-        SET situacao = 'quitada', motivo_resolucao = 'paga', resolvida_em = $2::timestamptz, conferida_em = $2::timestamptz
-      WHERE cobranca_asaas_id = $1 AND situacao = 'aberta'`,
-    [cobrancaAsaasId, instante]
+        SET situacao = 'quitada', motivo_resolucao = 'paga', resolvida_em = $3::timestamptz, conferida_em = $3::timestamptz
+      WHERE cobranca_asaas_id = $1 AND assinatura_id = $2 AND situacao = 'aberta'`,
+    [cobrancaAsaasId, assinaturaId, instante]
   )
   return rowCount === 1
 }
@@ -51,10 +51,10 @@ export async function lerCaixaAlvo(executor, contaId) {
   return rows[0]?.caixa_alvo ?? null
 }
 
-/** Conta para o job: `{ id, cliente_id, estado, com_senha }` ou null. */
+/** Conta para o job: `{ id, cliente_id, estado, suspensa_em, motivo_suspensao }` ou null. */
 export async function lerConta(executor, contaId) {
   const { rows } = await executor.query(
-    'SELECT id, cliente_id, estado, senha_hash IS NOT NULL AS com_senha FROM conta_titular WHERE id = $1',
+    'SELECT id, cliente_id, estado, suspensa_em, motivo_suspensao FROM conta_titular WHERE id = $1',
     [contaId]
   )
   return rows[0] ?? null
@@ -97,11 +97,11 @@ export async function baixarSemReleitura(executor, contaId, instante) {
 
 /**
  * Até `limite` pendências `contas` abertas da conta, em `conferida_em NULLS FIRST, vencimento`, com a assinatura
- * (`estado`, `encerra_em`) e o estado do pedido.
+ * (`asaas_assinatura_id`, `estado`, `encerra_em`) e o estado do pedido.
  */
 export async function lerPendenciasAbertas(executor, contaId, limite) {
   const { rows } = await executor.query(
-    `SELECT ic.id, ic.cobranca_asaas_id, ic.vencimento::text AS vencimento, ic.assinatura_id,
+    `SELECT ic.id, ic.cobranca_asaas_id, ic.vencimento::text AS vencimento, a.asaas_assinatura_id,
             a.estado AS assinatura_estado, a.encerra_em::text AS encerra_em, p.estado AS pedido_estado
        FROM inadimplencia_cobranca ic
        JOIN assinatura a ON a.id = ic.assinatura_id
@@ -143,15 +143,25 @@ export async function marcarContaConferida(executor, contaId, instante) {
   )
 }
 
-/** "Tudo relido": nenhuma pendência `contas` aberta da conta sem releitura nas últimas 24 h. */
-export async function tudoRelido(executor, contaId, instante) {
+/** `inadimplencia_conta.tentada_em` = instante: execução que chegou à releitura, com sucesso ou não (ordem da varredura). */
+export async function marcarContaTentada(executor, contaId, instante) {
+  await executor.query(
+    'UPDATE inadimplencia_conta SET tentada_em = $2::timestamptz WHERE conta_titular_id = $1',
+    [contaId, instante]
+  )
+}
+
+/**
+ * "Tudo relido": nenhuma pendência `contas` aberta da conta fora de `relidas` (ids relidos nesta execução). A
+ * releitura de outra execução não vale: o status lido nela não é guardado.
+ */
+export async function tudoRelido(executor, contaId, relidas) {
   const { rows } = await executor.query(
     `SELECT NOT EXISTS (
        SELECT 1 FROM inadimplencia_cobranca
-        WHERE conta_titular_id = $1 AND situacao = 'aberta' AND tipo = 'contas'
-          AND (conferida_em IS NULL OR conferida_em <= $2::timestamptz - make_interval(secs => $3))
+        WHERE conta_titular_id = $1 AND situacao = 'aberta' AND tipo = 'contas' AND NOT (id = ANY($2::uuid[]))
      ) AS tudo`,
-    [contaId, instante, JANELA_S]
+    [contaId, relidas]
   )
   return rows[0].tudo
 }
@@ -207,7 +217,7 @@ export async function lerReservasCaixa(executor, hmacs) {
  */
 export async function criarMarca(executor, contaId, alvo, instante) {
   const { rowCount } = await executor.query(
-    `UPDATE inadimplencia_conta SET caixa_alvo = $2, put_enviado_em = $3::timestamptz, tentada_em = $3::timestamptz
+    `UPDATE inadimplencia_conta SET caixa_alvo = $2, put_enviado_em = $3::timestamptz
       WHERE conta_titular_id = $1 AND caixa_alvo IS NULL`,
     [contaId, alvo, instante]
   )
@@ -217,7 +227,7 @@ export async function criarMarca(executor, contaId, alvo, instante) {
 /** Reescreve a marca (herdada ou do sentido `active`) com o instante desta execução. */
 export async function reescreverMarca(executor, contaId, alvo, instante) {
   await executor.query(
-    `UPDATE inadimplencia_conta SET caixa_alvo = $2, put_enviado_em = $3::timestamptz, tentada_em = $3::timestamptz
+    `UPDATE inadimplencia_conta SET caixa_alvo = $2, put_enviado_em = $3::timestamptz
       WHERE conta_titular_id = $1`,
     [contaId, alvo, instante]
   )
@@ -255,14 +265,17 @@ export async function suspenderConta(executor, contaId, instante) {
   return rowCount === 1
 }
 
-/** CAS `suspensa → ativa|sem_senha` (pela senha), zerando data e motivo. true se gravou. */
-export async function reativarConta(executor, contaId) {
+/**
+ * CAS `suspensa → ativa|sem_senha` (pela senha), zerando data e motivo, só na suspensão por inadimplência com o
+ * `suspensa_em` lido pelo job. true se gravou.
+ */
+export async function reativarConta(executor, contaId, suspensaEm) {
   const { rowCount } = await executor.query(
     `UPDATE conta_titular
         SET estado = CASE WHEN senha_hash IS NOT NULL THEN 'ativa' ELSE 'sem_senha' END,
             suspensa_em = NULL, motivo_suspensao = NULL
-      WHERE id = $1 AND estado = 'suspensa'`,
-    [contaId]
+      WHERE id = $1 AND estado = 'suspensa' AND motivo_suspensao = 'inadimplencia' AND suspensa_em = $2::timestamptz`,
+    [contaId, suspensaEm]
   )
   return rowCount === 1
 }
@@ -317,11 +330,11 @@ export async function buscarPrioritarias(executor, { instante, toleranciaDias, l
              AND p.vencimento + $2::int <= ${HOJE(1)}
              AND pe.estado = 'ativo'
              AND (a.estado = 'ativa' OR (a.estado = 'cancelamento_solicitado' AND a.encerra_em >= ${HOJE(1)}))))
-        OR (c.estado = 'suspensa' AND EXISTS (
+        OR (c.estado = 'suspensa' AND c.motivo_suspensao = 'inadimplencia' AND EXISTS (
           SELECT 1 FROM inadimplencia_cobranca p
            WHERE p.conta_titular_id = c.id AND p.situacao <> 'aberta'
              AND (ic.conferida_em IS NULL OR p.resolvida_em > ic.conferida_em))))
-      ORDER BY (ic.caixa_alvo IS NOT NULL) DESC, ic.conferida_em ASC NULLS FIRST,
+      ORDER BY (ic.caixa_alvo IS NOT NULL) DESC, GREATEST(ic.conferida_em, ic.tentada_em) ASC NULLS FIRST,
                (SELECT min(p.vencimento) FROM inadimplencia_cobranca p
                  WHERE p.conta_titular_id = c.id AND p.situacao = 'aberta') ASC NULLS LAST, c.id
       LIMIT $3`,
@@ -330,15 +343,19 @@ export async function buscarPrioritarias(executor, { instante, toleranciaDias, l
   return rows.map((linha) => linha.id)
 }
 
-/** Varredura, rodízio (b): suspensas fora de `excluir` sem revisão nas últimas 24 h, `conferida_em NULLS FIRST`. */
+/**
+ * Varredura, rodízio (b): suspensas por inadimplência fora de `excluir` sem tentativa nas últimas 24 h, pela mais
+ * recente entre `conferida_em` e `tentada_em` (`NULLS FIRST`): conta que falha também sai do topo.
+ */
 export async function buscarSuspensasParaRevisao(executor, { instante, excluir, limite }) {
   const { rows } = await executor.query(
     `SELECT c.id
        FROM conta_titular c
        LEFT JOIN inadimplencia_conta ic ON ic.conta_titular_id = c.id
-      WHERE c.estado = 'suspensa' AND NOT (c.id = ANY($2::uuid[]))
-        AND (ic.conferida_em IS NULL OR ic.conferida_em <= $1::timestamptz - make_interval(secs => $4))
-      ORDER BY ic.conferida_em ASC NULLS FIRST, c.id
+      WHERE c.estado = 'suspensa' AND c.motivo_suspensao = 'inadimplencia' AND NOT (c.id = ANY($2::uuid[]))
+        AND (GREATEST(ic.conferida_em, ic.tentada_em) IS NULL
+             OR GREATEST(ic.conferida_em, ic.tentada_em) <= $1::timestamptz - make_interval(secs => $4))
+      ORDER BY GREATEST(ic.conferida_em, ic.tentada_em) ASC NULLS FIRST, c.id
       LIMIT $3`,
     [instante, excluir, limite, JANELA_S]
   )
