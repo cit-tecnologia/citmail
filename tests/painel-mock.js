@@ -45,6 +45,9 @@ export const CONTRA_SITE_PUBLICADO = !!process.env.CITMAIL_BASE_URL;
  * @property {number} [atrasoCancelamento]  CIT-88: atraso (ms) das respostas de GET e POST /cancelamento (lido na chegada do pedido)
  * @property {number|'abort'} solicitarCancelamento  CIT-88: resposta de POST /api/painel/cancelamento (padrão 201 com `corpoSolicitar`)
  * @property {any} [corpoSolicitar]    CIT-88: corpo do POST (201 ou erro); omitido = `CANCELAMENTO_CRIADO` ou o corpo padrão do status
+ * @property {number|'abort'} dns     CIT-345: resposta de GET /api/painel/dns (padrão 200 com `corpoDns`)
+ * @property {any} corpoDns            CIT-345: corpo do 200 de GET /dns (padrão: `DNS_PADRAO`)
+ * @property {number|'abort'} verificarDns  CIT-345: resposta de POST /api/painel/dns/verificar (padrão 202, sem corpo)
  * @property {{ rota: string, metodo: string, corpo: any }[]} reqs  requisições recebidas, em ordem
  */
 
@@ -59,6 +62,8 @@ const CORPO_ERRO = {
   dados: { 401: { erro: 'sem_sessao' }, 503: { erro: 'dados_indisponiveis' } },
   salvarDados: { 400: { erro: 'dados_invalidos', campos: ['telefone'] }, 401: { erro: 'sem_sessao' }, 403: { erro: 'origem_recusada' }, 409: { erro: 'cadastro_em_conferencia' }, 503: { erro: 'asaas_indisponivel' } },
   cancelamento: { 401: { erro: 'sem_sessao' }, 503: { erro: 'cancelamento_indisponivel' } },
+  dns: { 401: { erro: 'sem_sessao' }, 503: { erro: 'dns_indisponivel' } },
+  verificarDns: { 401: { erro: 'sem_sessao' }, 403: { erro: 'origem_recusada' }, 404: { erro: 'sem_dominio' }, 503: { erro: 'verificacao_indisponivel' } },
   solicitarCancelamento: { 400: { erro: 'dados_invalidos', campos: ['comentario'] }, 401: { erro: 'sem_sessao' }, 403: { erro: 'origem_recusada' }, 409: { erro: 'cancelamento_em_andamento' }, 503: { erro: 'cancelamento_indisponivel' } },
   validar: { 400: { erro: 'requisicao_invalida' }, 403: { erro: 'origem_recusada' }, 410: { erro: 'link_invalido' }, 503: { erro: 'sessao_indisponivel' } },
   definir: { 400: { erro: 'senha_fora_da_politica' }, 403: { erro: 'origem_recusada' }, 410: { erro: 'link_invalido' }, 503: { erro: 'sessao_indisponivel' } },
@@ -78,6 +83,12 @@ export const CAIXAS_PADRAO = {
   fonte: 'local',
   atualizadoEm: '2026-12-10T12:00:00Z',
   caixas: [{ endereco: 'contato@exemplo.com.br', tamanho: '25gb', estado: 'ativa', criadaEm: '2026-12-01T13:00:00Z' }],
+};
+
+/** CIT-345: corpo padrão de GET /api/painel/dns (em configuração, sem registros). */
+export const DNS_PADRAO = {
+  estado: 'em_configuracao', dominio: 'exemplo-a.com.br', dkim: null, registros: [],
+  verificadoEm: null, ultimaVerificacaoEm: null, aviso48h: false, nsStatus: null, situacao: null,
 };
 
 /** CIT-86: corpo padrão de GET /api/painel/faturas (uma vencida com boleto, uma paga com comprovante e uma pendente). */
@@ -134,7 +145,7 @@ function responder(route, status, corpo, limite) {
  */
 export async function mockarPainel(page, inicial = {}) {
   /** @type {EstadoPainel} */
-  const estado = { sessao: 401, login: 401, logout: 204, esqueci: 202, validar: 200, definir: 204, tipo: 'primeiro_acesso', email: EMAIL, esperaSegundos: 840, resumo: 200, corpoResumo: RESUMO_PADRAO, caixas: 200, corpoCaixas: CAIXAS_PADRAO, faturas: 200, corpoFaturas: FATURAS_PADRAO, dados: 200, corpoDados: DADOS_PADRAO, salvarDados: 200, cancelamento: 200, corpoCancelamento: { aberta: false }, solicitarCancelamento: 201, reqs: [], ...inicial };
+  const estado = { sessao: 401, login: 401, logout: 204, esqueci: 202, validar: 200, definir: 204, tipo: 'primeiro_acesso', email: EMAIL, esperaSegundos: 840, resumo: 200, corpoResumo: RESUMO_PADRAO, caixas: 200, corpoCaixas: CAIXAS_PADRAO, faturas: 200, corpoFaturas: FATURAS_PADRAO, dados: 200, corpoDados: DADOS_PADRAO, salvarDados: 200, cancelamento: 200, corpoCancelamento: { aberta: false }, solicitarCancelamento: 201, dns: 200, corpoDns: DNS_PADRAO, verificarDns: 202, reqs: [], ...inicial };
   // CIT-78: 429 em qualquer rota (login, esqueci, validar, definir); corpo e espera vêm do estado, lidos na hora da resposta
   const resp = (route, status, corpo) => responder(route, status, corpo, estado);
   const registrar = (rota, req) => {
@@ -170,6 +181,18 @@ export async function mockarPainel(page, inicial = {}) {
     if (atraso) await new Promise(resolve => setTimeout(resolve, atraso));
     if (status === 200) return resp(route, 200, corpo);
     return resp(route, status, CORPO_ERRO.faturas[/** @type {number} */ (status)]);
+  });
+  // CIT-345: GET do DNS e "Verificar agora" (o POST fica em estado.reqs como 'dns:post')
+  await page.route('**/api/painel/dns', async route => {
+    registrar('dns', route.request());
+    const { dns: status, corpoDns: corpo } = estado;
+    if (status === 200) return resp(route, 200, corpo);
+    return resp(route, status, CORPO_ERRO.dns[/** @type {number} */ (status)]);
+  });
+  await page.route('**/api/painel/dns/verificar', async route => {
+    registrar('dns:post', route.request());
+    const status = estado.verificarDns;
+    return resp(route, status, CORPO_ERRO.verificarDns[/** @type {number} */ (status)]);
   });
   // CIT-87: GET e POST na mesma rota; o POST fica em estado.reqs como 'dados:post' (corpo enviado)
   await page.route('**/api/painel/dados', async route => {
@@ -234,7 +257,7 @@ export async function mockarPainel(page, inicial = {}) {
   return estado;
 }
 
-/** Quantas vezes a rota foi chamada. @param {EstadoPainel} estado @param {'sessao'|'resumo'|'caixas'|'faturas'|'dados'|'dados:post'|'cancelamento'|'cancelamento:post'|'login'|'logout'|'esqueci'|'validar'|'definir'} rota */
+/** Quantas vezes a rota foi chamada. @param {EstadoPainel} estado @param {'sessao'|'resumo'|'caixas'|'faturas'|'dados'|'dados:post'|'cancelamento'|'cancelamento:post'|'dns'|'dns:post'|'login'|'logout'|'esqueci'|'validar'|'definir'} rota */
 export const chamadas = (estado, rota) => estado.reqs.filter(r => r.rota === rota).length;
 
 /**
@@ -244,7 +267,7 @@ export const chamadas = (estado, rota) => estado.reqs.filter(r => r.rota === rot
  */
 export function descartarPainel(erros) {
   for (let i = erros.length - 1; i >= 0; i--) {
-    if (/\/api\/painel\/(sessao|resumo|caixas|faturas|dados|cancelamento|login|logout|senha\/(esqueci|validar|definir))$/.test(erros[i].split(' ').slice(1).join(' '))) erros.splice(i, 1);
+    if (/\/api\/painel\/(sessao|resumo|caixas|faturas|dados|cancelamento|dns|dns\/verificar|login|logout|senha\/(esqueci|validar|definir))$/.test(erros[i].split(' ').slice(1).join(' '))) erros.splice(i, 1);
   }
 }
 

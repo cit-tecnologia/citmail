@@ -39,10 +39,44 @@ const SECTION_TITLES = {
   financeiro: 'Financeiro',
   dados: 'Dados cadastrais',
   cancelamento: 'Cancelamento',
+  dns: 'DNS',
 };
+const secaoValida = id => typeof id === 'string' && Object.prototype.hasOwnProperty.call(SECTION_TITLES, id);
+
+// Retorno do login à seção (CIT-345): `{ s: <id>, t: <ms> }` no sessionStorage, só com id de SECTION_TITLES (nunca
+// URL); vale por 10 min e é removido no 200 da sessão, usado ou não.
+const CHAVE_DESTINO = 'citmail.painel.destino';
+const PRAZO_DESTINO_MS = 10 * 60 * 1000;
+function secaoDoHash() {
+  const id = location.hash.slice(1);
+  return secaoValida(id) ? id : null;
+}
+function secaoAtiva() {
+  const ativa = document.querySelector('.section.active');
+  return ativa ? ativa.id.replace(/^sec-/, '') : null;
+}
+function irParaLogin() {
+  const s = secaoDoHash() || secaoAtiva();
+  try {
+    if (secaoValida(s)) sessionStorage.setItem(CHAVE_DESTINO, JSON.stringify({ s, t: Date.now() }));
+  } catch { /* sem sessionStorage, o login volta ao Dashboard */ }
+  location.replace('login.html');
+}
+// Lê e sempre remove a chave; destino só dentro do prazo.
+function consumirDestino() {
+  let destino = null;
+  try {
+    const d = JSON.parse(sessionStorage.getItem(CHAVE_DESTINO));
+    const idade = Date.now() - d?.t;
+    if (d && secaoValida(d.s) && Number.isFinite(idade) && idade >= 0 && idade <= PRAZO_DESTINO_MS) destino = d.s;
+  } catch { /* chave corrompida: ignorada */ }
+  try { sessionStorage.removeItem(CHAVE_DESTINO); } catch { /* sem sessionStorage */ }
+  return destino;
+}
 
 function navigate(id) {
-  if (!Object.prototype.hasOwnProperty.call(SECTION_TITLES, id)) return;
+  if (!secaoValida(id)) return;
+  history.replaceState(null, '', `#${id}`);
   document.querySelectorAll('.section').forEach(s => s.classList.remove('active'));
   document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
   document.getElementById('sec-' + id).classList.add('active');
@@ -51,6 +85,7 @@ function navigate(id) {
   document.getElementById('topbarTitle').textContent = SECTION_TITLES[id] || id;
   if (id === 'emails' && !caixasCarregadas) carregarCaixas();
   if (id === 'financeiro' && !faturasCarregadas) carregarFaturas();
+  if (id === 'dns' && !dnsCarregado) carregarDns();
   if (id === 'dados') abrirDados();
   if (id === 'cancelamento') abrirCancelamento();
   closeSidebar();
@@ -140,6 +175,13 @@ function ocultarPainel() {
   limparCancelamentoAberto();
   // Mesma regra dos dados: formulário preenchido fica (a volta do bfcache não o apaga); vazio, a seção é apagada.
   if (!cancelamentoSujo()) limparCancelamento();
+  geracaoDns++;
+  consultandoDns = false;
+  dnsCarregado = false;
+  document.getElementById('btnTentarDns').disabled = false;
+  limparDns();
+  document.getElementById('dnsErro').hidden = true;
+  liberarVerificarDns();
 }
 
 // setTimeout + abort (e não AbortSignal.timeout) para o page.clock dos testes controlar o prazo.
@@ -174,6 +216,15 @@ async function carregarSessao() {
     preencherUsuario(dados.email);
     document.body.classList.remove('sessao-pendente');
     carregarResumo();
+    // CIT-345: hash válido vence a chave do retorno do login; a chave sai sempre. Só depois do 200, nunca antes.
+    const destinoLogin = consumirDestino();
+    const destino = secaoDoHash() || destinoLogin;
+    if (destino && destino !== secaoAtiva()) {
+      navigate(destino);
+      return;
+    }
+    // bfcache: a seção DNS aberta na volta recarrega os registros apagados no pagehide.
+    if (document.getElementById('sec-dns').classList.contains('active') && !dnsCarregado) carregarDns();
     // bfcache: a seção E-mails ou Financeiro aberta na volta recarrega a lista apagada no pagehide.
     if (document.getElementById('sec-emails').classList.contains('active') && !caixasCarregadas) carregarCaixas();
     // bfcache: a seção Financeiro aberta na volta recarrega as faturas apagadas no pagehide.
@@ -183,7 +234,7 @@ async function carregarSessao() {
     return;
   }
   if (status === 401) {
-    location.replace('login.html');
+    irParaLogin();
     return;
   }
   document.getElementById('painelErro').classList.remove('is-hidden');
@@ -385,7 +436,7 @@ async function carregarResumo() {
   }
   if (status === 401) {
     ocultarPainel();
-    location.replace('login.html');
+    irParaLogin();
     return;
   }
   document.getElementById('resumoErroMsg').textContent = status === 429 ? mensagemLimite(dados?.esperaSegundos) : MSG_RESUMO_FALHA;
@@ -492,11 +543,294 @@ async function carregarCaixas() {
   }
   if (status === 401) {
     ocultarPainel();
-    location.replace('login.html');
+    irParaLogin();
     return;
   }
   document.getElementById('emailsErroMsg').textContent = status === 429 ? mensagemLimite(dados?.esperaSegundos) : MSG_CAIXAS_FALHA;
   erro.hidden = false;
+}
+
+/* ── DNS DO DOMÍNIO (CIT-345) ── */
+const MSG_DNS_FALHA = 'Não foi possível consultar o DNS agora.';
+const MSG_DNS_INDISPONIVEL = 'Verificação de DNS indisponível no momento.';
+const MSG_VERIFICAR_FALHA = 'Não foi possível solicitar a verificação agora. Tente de novo.';
+const CONTATO_SUPORTE = 'comercial@citmail.com.br';
+const ESTADOS_DNS = new Set(['sem_dominio', 'em_configuracao', 'aguardando_publicacao', 'verificado', 'falha']);
+const TEXTOS_SITUACAO_DNS = Object.freeze({
+  aguardando_registros: 'Faltam registros no seu provedor de domínio. Confira a lista abaixo.',
+  aguardando_dns_externo: 'Aguardando a publicação no seu provedor de DNS.',
+  divergente: 'Algum valor no seu provedor está diferente do indicado abaixo.',
+});
+const TEXTOS_STATUS_DNS = Object.freeze({
+  ok: 'Correto',
+  ausente: 'Não encontrado',
+  incorreto: 'Valor diferente',
+  indeterminado: 'Não foi possível conferir',
+  nao_verificado: 'Aguardando verificação',
+  informativo: 'Opcional',
+});
+const CLASSES_STATUS_DNS = Object.freeze({
+  ok: 'is-ok', ausente: 'is-erro', incorreto: 'is-erro', indeterminado: 'is-alerta', nao_verificado: 'is-alerta',
+});
+const formatoVerificadoDns = new Intl.DateTimeFormat('pt-BR', {
+  timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit',
+});
+const RELEITURA_DNS_MS = 5000;
+const REABILITAR_DNS_MS = 60000;
+
+let geracaoDns = 0;
+let consultandoDns = false;
+let dnsCarregado = false;   // uma carga por exibição do painel; "Tentar novamente" recarrega
+let enviandoDns = false;    // trava do duplo clique em "Verificar agora"
+let timerContagemDns = null;
+let timerReleituraDns = null;
+let timerReabilitarDns = null;
+
+// Apaga a lista e os estados: a cópia do bfcache e a próxima sessão não guardam registros.
+function limparDns() {
+  document.getElementById('dnsLista').textContent = '';
+  document.getElementById('dnsEstadoTexto').textContent = '';
+  document.getElementById('dnsEstado').removeAttribute('data-estado');
+  document.getElementById('dnsAviso').textContent = '';
+  document.getElementById('dnsNs').textContent = '';
+  ['dnsInstrucao', 'dnsCarregando', 'dnsEstado', 'dnsAviso', 'dnsNs', 'dnsAcoes', 'dnsCabecalho', 'dnsLista'].forEach(id => {
+    document.getElementById(id).hidden = true;
+  });
+}
+
+// Texto do botão sem perder o ícone do sprite.
+function textoBotaoDns(texto) {
+  const btn = document.getElementById('btnVerificarDns');
+  Array.from(btn.childNodes).forEach(n => { if (n.nodeType === Node.TEXT_NODE) n.remove(); });
+  btn.appendChild(document.createTextNode(` ${texto}`));
+}
+
+// Limpa os timers da aba e devolve o botão ao estado inicial (saída do painel).
+function liberarVerificarDns() {
+  clearInterval(timerContagemDns);
+  clearTimeout(timerReleituraDns);
+  clearTimeout(timerReabilitarDns);
+  timerContagemDns = timerReleituraDns = timerReabilitarDns = null;
+  enviandoDns = false;
+  document.getElementById('btnVerificarDns').disabled = false;
+  textoBotaoDns('Verificar agora');
+}
+
+function formatarVerificadoDns(iso) {
+  const instante = typeof iso === 'string' ? new Date(iso) : null;
+  return instante && !Number.isNaN(instante.getTime()) ? formatoVerificadoDns.format(instante) : '—';
+}
+
+// Rótulo do tipo para o aria-label do Copiar: o TXT ganha o papel (SPF, DKIM, DMARC), o MX a prioridade.
+function rotuloTipoDns(r) {
+  if (r.tipo === 'MX') return Number.isInteger(r.prioridade) ? `MX prioridade ${r.prioridade}` : 'MX';
+  if (r.tipo === 'TXT') {
+    if (/^v=spf1(\s|$)/i.test(r.valor)) return 'SPF';
+    if (/^v=DMARC1/i.test(r.valor) || /^_dmarc\./i.test(r.nome)) return 'DMARC';
+    if (/\._domainkey\./i.test(r.nome)) return 'DKIM';
+  }
+  return String(r.tipo);
+}
+
+function campoDns(rotulo, classe, texto, tag = 'span') {
+  const div = document.createElement('div');
+  div.className = 'dns-campo';
+  const r = document.createElement('span');
+  r.className = 'dns-rotulo';
+  r.textContent = rotulo;
+  const v = document.createElement(tag);
+  v.className = classe;
+  v.textContent = texto;
+  div.append(r, v);
+  return div;
+}
+
+async function copiarValorDns(valor, codigo) {
+  try {
+    if (!navigator.clipboard || typeof navigator.clipboard.writeText !== 'function') throw new Error('sem clipboard');
+    await navigator.clipboard.writeText(valor);
+    showToast('Copiado', 'success');
+  } catch {
+    const selecao = getSelection();
+    const faixa = document.createRange();
+    faixa.selectNodeContents(codigo);
+    selecao.removeAllRanges();
+    selecao.addRange(faixa);
+    showToast('Selecione e copie manualmente', 'info');
+  }
+}
+
+// Registro sem tipo, nome ou valor em texto → null (ignorado). Tudo por textContent, setAttribute e dataset.
+function criarItemDns(r, rotulosUsados) {
+  if (!r || typeof r !== 'object' || typeof r.tipo !== 'string' || typeof r.nome !== 'string' || typeof r.valor !== 'string') return null;
+  let rotulo = rotuloTipoDns(r);
+  const base = rotulo;
+  for (let n = 2; rotulosUsados.has(`${rotulo} de ${r.nome}`); n++) rotulo = `${base} (${n})`;
+  rotulosUsados.add(`${rotulo} de ${r.nome}`);
+  const li = document.createElement('li');
+  li.className = 'dns-item';
+  li.dataset.registro = rotulo;
+  const tipo = campoDns('Tipo', 'dns-tipo', r.tipo);
+  // Prioridade do MX na mesma linha do tipo ("MX 10"), sem mudar o texto de .dns-tipo nem a altura do campo.
+  if (r.tipo === 'MX' && Number.isInteger(r.prioridade)) {
+    const linha = document.createElement('span');
+    const prioridade = document.createElement('span');
+    prioridade.className = 'dns-prioridade';
+    const rotuloPrioridade = document.createElement('span');
+    rotuloPrioridade.className = 'sr-only';
+    rotuloPrioridade.textContent = 'prioridade ';
+    prioridade.append(rotuloPrioridade, String(r.prioridade));
+    linha.append(tipo.querySelector('.dns-tipo'), ' ', prioridade);
+    tipo.appendChild(linha);
+  }
+  const valor = campoDns('Valor', 'dns-valor', r.valor, 'code');
+  const conhecido = Object.prototype.hasOwnProperty.call(TEXTOS_STATUS_DNS, r.status);
+  const status = campoDns('Status', 'dns-status', conhecido ? TEXTOS_STATUS_DNS[r.status] : '—');
+  const classeStatus = CLASSES_STATUS_DNS[r.status];
+  if (classeStatus) status.querySelector('.dns-status').classList.add(classeStatus);
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'dns-copiar';
+  btn.setAttribute('aria-label', `Copiar valor do registro ${rotulo} de ${r.nome}`);
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('class', 'icon');
+  svg.setAttribute('aria-hidden', 'true');
+  const use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
+  use.setAttribute('href', 'assets/icons.svg#copy');
+  svg.appendChild(use);
+  btn.appendChild(svg);
+  const codigo = valor.querySelector('.dns-valor');
+  btn.addEventListener('click', () => copiarValorDns(r.valor, codigo));
+  li.append(tipo, campoDns('Nome', 'dns-nome', r.nome), valor, status, btn);
+  return li;
+}
+
+function dnsValido(d) {
+  return !!d && typeof d === 'object' && ESTADOS_DNS.has(d.estado) && Array.isArray(d.registros);
+}
+
+function pintarDns(d) {
+  const estado = document.getElementById('dnsEstado');
+  const frases = [];
+  if (d.estado === 'sem_dominio') frases.push('Seu domínio é gerenciado por nós; não há DNS a configurar.');
+  else if (d.estado === 'falha') frases.push(`Não foi possível configurar o seu domínio. Fale com o suporte: ${CONTATO_SUPORTE}.`);
+  else if (d.estado === 'verificado') frases.push(`Domínio verificado em ${formatarVerificadoDns(d.verificadoEm)}`);
+  else if (d.estado === 'em_configuracao') frases.push('Estamos configurando o seu domínio.');
+  else if (Object.prototype.hasOwnProperty.call(TEXTOS_SITUACAO_DNS, d.situacao)) frases.push(TEXTOS_SITUACAO_DNS[d.situacao]);
+  const ativo = d.estado !== 'sem_dominio' && d.estado !== 'falha';
+  if (ativo && d.dkim === 'em_geracao') frases.push('Assinatura de segurança (DKIM) em preparação, volte em alguns minutos.');
+  estado.dataset.estado = d.estado;
+  document.getElementById('dnsEstadoTexto').textContent = frases.join(' ');
+  estado.hidden = frases.length === 0;
+  // Texto só quando visível: oculto, o elemento fica vazio.
+  const comAviso = d.estado === 'aguardando_publicacao' && d.aviso48h === true;
+  const aviso = document.getElementById('dnsAviso');
+  aviso.textContent = comAviso ? 'As mudanças podem levar até 48 h para valer.' : '';
+  aviso.hidden = !comAviso;
+  const comNs = ativo && (d.nsStatus === 'ausente' || d.nsStatus === 'incorreto');
+  const ns = document.getElementById('dnsNs');
+  ns.textContent = comNs ? 'Os servidores do seu domínio (NS) ainda não apontam para nós.' : '';
+  ns.hidden = !comNs;
+  document.getElementById('dnsAcoes').hidden = !ativo;
+  const lista = document.getElementById('dnsLista');
+  if (ativo) {
+    const rotulos = new Set();
+    d.registros.forEach(r => {
+      const li = criarItemDns(r, rotulos);
+      if (li) lista.appendChild(li);
+    });
+  }
+  const comItens = lista.children.length > 0;
+  lista.hidden = !comItens;
+  document.getElementById('dnsCabecalho').hidden = !comItens;
+  document.getElementById('dnsInstrucao').hidden = !comItens;
+}
+
+// GET /api/painel/dns, na 1ª abertura da aba DNS, em "Tentar novamente" e na releitura após o 202: 200 pinta os
+// estados e a lista; 401 volta ao login; 404 (verificação desligada), demais respostas, rede e corpo fora do formato,
+// #dnsErro. Resposta de geração antiga é descartada.
+async function carregarDns() {
+  if (consultandoDns) return;
+  consultandoDns = true;
+  dnsCarregado = true;
+  const geracao = ++geracaoDns;
+  const btn = document.getElementById('btnTentarDns');
+  const erro = document.getElementById('dnsErro');
+  btn.disabled = true;
+  erro.hidden = true;
+  limparDns();
+  document.getElementById('dnsCarregando').hidden = false;
+  const { status, dados } = await chamarApi('/api/painel/dns', { method: 'GET' });
+  if (geracao !== geracaoDns) return;
+  consultandoDns = false;
+  btn.disabled = false;
+  document.getElementById('dnsCarregando').hidden = true;
+  if (status === 200 && dnsValido(dados)) {
+    pintarDns(dados);
+    return;
+  }
+  if (status === 401) {
+    ocultarPainel();
+    irParaLogin();
+    return;
+  }
+  document.getElementById('dnsErroMsg').textContent = status === 429 ? mensagemLimite(dados?.esperaSegundos)
+    : status === 404 ? MSG_DNS_INDISPONIVEL : MSG_DNS_FALHA;
+  erro.hidden = false;
+}
+
+// 429 do POST: contagem por `esperaSegundos` (inteiro 1..900; fora disso, 60) até um prazo absoluto.
+function contagemVerificarDns(espera) {
+  const segundos = Number.isInteger(espera) && espera >= 1 && espera <= 900 ? espera : 60;
+  const prazo = Date.now() + segundos * 1000;
+  const btn = document.getElementById('btnVerificarDns');
+  btn.disabled = true;
+  const passo = () => {
+    const restante = Math.ceil((prazo - Date.now()) / 1000);
+    if (restante <= 0) {
+      liberarVerificarDns();
+      return;
+    }
+    textoBotaoDns(`Tente de novo em ${restante} s`);
+  };
+  passo();
+  timerContagemDns = setInterval(passo, 1000);
+}
+
+// POST /api/painel/dns/verificar: 202 relê o GET aos 5 s e reabilita o botão aos 60 s; 429 conta a espera; 401 volta
+// ao login; 404, 503 e rede reabilitam o botão com um aviso.
+async function verificarDns() {
+  if (enviandoDns) return;
+  enviandoDns = true;
+  const geracao = geracaoDns;
+  const btn = document.getElementById('btnVerificarDns');
+  btn.disabled = true;
+  const { status, dados } = await chamarApi('/api/painel/dns/verificar', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: '{}',
+  });
+  if (geracao !== geracaoDns) return;
+  if (status === 202) {
+    textoBotaoDns('Verificação solicitada');
+    timerReleituraDns = setTimeout(() => {
+      timerReleituraDns = null;
+      carregarDns();
+    }, RELEITURA_DNS_MS);
+    timerReabilitarDns = setTimeout(() => liberarVerificarDns(), REABILITAR_DNS_MS);
+    return;
+  }
+  if (status === 401) {
+    ocultarPainel();
+    irParaLogin();
+    return;
+  }
+  if (status === 429) {
+    contagemVerificarDns(dados?.esperaSegundos);
+    return;
+  }
+  liberarVerificarDns();
+  showToast(MSG_VERIFICAR_FALHA, 'error');
 }
 
 /* ── FATURAS (CIT-86) ── */
@@ -633,7 +967,7 @@ async function carregarFaturas() {
   }
   if (status === 401) {
     ocultarPainel();
-    location.replace('login.html');
+    irParaLogin();
     return;
   }
   document.getElementById('faturasErroMsg').textContent = status === 429 ? mensagemLimite(dados?.esperaSegundos) : MSG_FATURAS_FALHA;
@@ -746,7 +1080,7 @@ async function carregarDados() {
   }
   if (status === 401) {
     ocultarPainel();
-    location.replace('login.html');
+    irParaLogin();
     return;
   }
   document.getElementById('dadosErroMsg').textContent = status === 429 ? mensagemLimite(dados?.esperaSegundos) : MSG_DADOS_FALHA;
@@ -793,7 +1127,7 @@ async function salvarDados() {
   }
   if (status === 401) {
     ocultarPainel();
-    location.replace('login.html');
+    irParaLogin();
     return;
   }
   const codigo = dados && typeof dados.erro === 'string' ? dados.erro : '';
@@ -945,7 +1279,7 @@ async function carregarCancelamento() {
   }
   if (status === 401) {
     ocultarPainel();
-    location.replace('login.html');
+    irParaLogin();
     return;
   }
   document.getElementById('cancelamento-erro-msg').textContent = status === 429 ? mensagemLimite(dados?.esperaSegundos) : MSG_CANCELAMENTO_FALHA;
@@ -1014,7 +1348,7 @@ async function confirmarCancelamento() {
   }
   if (status === 401) {
     ocultarPainel();
-    location.replace('login.html');
+    irParaLogin();
     return;
   }
   // 400 da regra (`['comentario']`) ou do schema (`[{ campo, mensagem }]`).
@@ -1057,6 +1391,8 @@ async function sair() {
   });
   if (status === 204) {
     ocultarPainel();
+    // Logout não é saída por 401: o próximo login começa no Dashboard (CIT-345).
+    try { sessionStorage.removeItem(CHAVE_DESTINO); } catch { /* sem sessionStorage */ }
     location.replace('login.html');
     return;
   }
@@ -1078,6 +1414,8 @@ document.getElementById('btnPainelTentar').addEventListener('click', () => carre
 document.getElementById('btnResumoTentar').addEventListener('click', () => carregarResumo());
 document.getElementById('btnTentarCaixas').addEventListener('click', () => carregarCaixas());
 document.getElementById('faturasTentar').addEventListener('click', () => carregarFaturas());
+document.getElementById('btnTentarDns').addEventListener('click', () => carregarDns());
+document.getElementById('btnVerificarDns').addEventListener('click', () => verificarDns());
 document.getElementById('dadosTentar').addEventListener('click', () => carregarDados());
 document.getElementById('dadosTelefone').addEventListener('input', e => { e.target.value = maskPhone(e.target.value); });
 document.getElementById('formDados').addEventListener('submit', e => {
@@ -1095,6 +1433,11 @@ document.getElementById('cancelamento-confirmar').addEventListener('click', () =
 
 if (origem) {
   carregarSessao();
+  // CIT-345: hash da URL abre a seção (desconhecido → Dashboard); com a sessão pendente, o 200 aplica o hash.
+  window.addEventListener('hashchange', () => {
+    if (document.body.classList.contains('sessao-pendente')) return;
+    navigate(secaoDoHash() || 'dashboard');
+  });
   // bfcache: a cópia guardada sai sem o e-mail, o resumo nem as faturas e, ao voltar, a sessão é consultada de novo.
   // (consultandoSessao volta a false para o pageshow reconsultar mesmo com o fetch da ida ainda pendente)
   window.addEventListener('pagehide', () => { consultandoSessao = false; ocultarPainel(); });
