@@ -87,7 +87,7 @@ test.describe('CIT-355 painel: modo restrito da conta suspensa', { tag: '@CIT-35
     test('CA1 modo restrito não faz nenhuma requisição às seções e consulta /suspensao uma vez', async ({ page, erros }) => {
       const estado = await abrirRestrito(page);
       await expect(page.locator('#suspensaoCarregando')).toBeHidden();
-      await page.waitForTimeout(400);
+      await expect(page.locator('#suspensaoSemFaturas')).toBeVisible();
       expect(requisicoesDeSecao(estado)).toBe(0);
       expect(chamadas(estado, 'suspensao')).toBe(1);
       descartarPainel(erros);
@@ -96,7 +96,7 @@ test.describe('CIT-355 painel: modo restrito da conta suspensa', { tag: '@CIT-35
     for (const hash of ['#financeiro', '#dns']) {
       test(`CA1 o hash ${hash} é ignorado: continua em #sec-suspensao, sem requisição às seções`, async ({ page, erros }) => {
         const estado = await abrirRestrito(page, {}, `painel.html${hash}`);
-        await page.waitForTimeout(400);
+        await expect(page.locator('#suspensaoSemFaturas')).toBeVisible();
         await expect(page.locator('#sec-suspensao')).toHaveClass(/active/);
         await expect(page.locator(`#sec-${hash.slice(1)}`)).not.toHaveClass(/active/);
         expect(requisicoesDeSecao(estado)).toBe(0);
@@ -106,8 +106,12 @@ test.describe('CIT-355 painel: modo restrito da conta suspensa', { tag: '@CIT-35
 
     test('CA1 hashchange para #dados em modo restrito não muda a tela nem pede a seção', async ({ page, erros }) => {
       const estado = await abrirRestrito(page);
-      await page.evaluate(() => { location.hash = '#dados'; });
-      await page.waitForTimeout(400);
+      // Resolve depois dos ouvintes do hashchange (o do painel foi registrado antes).
+      await page.evaluate(() => new Promise(r => {
+        window.addEventListener('hashchange', () => setTimeout(r), { once: true });
+        location.hash = '#dados';
+      }));
+      await expect(page.locator('#suspensaoSemFaturas')).toBeVisible();
       await expect(page.locator('#sec-suspensao')).toHaveClass(/active/);
       await expect(page.locator('#sec-dados')).not.toHaveClass(/active/);
       await expect(page.locator('body')).toHaveClass(/modo-restrito/);
@@ -118,7 +122,8 @@ test.describe('CIT-355 painel: modo restrito da conta suspensa', { tag: '@CIT-35
     test('CA1 pageshow com persisted em modo restrito não pede nenhuma seção', async ({ page, erros }) => {
       const estado = await abrirRestrito(page);
       await transicao(page, 'pageshow');
-      await page.waitForTimeout(400);
+      await expect.poll(() => chamadas(estado, 'suspensao'), { message: 'GET /suspensao depois do pageshow' }).toBe(2);
+      await expect(page.locator('#suspensaoSemFaturas')).toBeVisible();
       await expect(page.locator('#sec-suspensao')).toHaveClass(/active/);
       expect(requisicoesDeSecao(estado)).toBe(0);
       descartarPainel(erros);
@@ -129,10 +134,20 @@ test.describe('CIT-355 painel: modo restrito da conta suspensa', { tag: '@CIT-35
         if (location.pathname.endsWith('/painel.html')) sessionStorage.setItem(k, JSON.stringify({ s: 'dns', t }));
       }, [CHAVE_DESTINO, Date.now()]);
       const estado = await abrirRestrito(page);
-      await page.waitForTimeout(400);
+      await expect(page.locator('#suspensaoSemFaturas')).toBeVisible();
       await expect(page.locator('#sec-dns')).not.toHaveClass(/active/);
       expect(await page.evaluate(k => sessionStorage.getItem(k), CHAVE_DESTINO)).toBeNull();
       expect(chamadas(estado, 'dns')).toBe(0);
+      descartarPainel(erros);
+    });
+
+    test('CA1 401 no modo restrito aberto com #dns não grava a seção do hash como destino do login', async ({ page, erros }) => {
+      const estado = await abrirRestrito(page, { suspensao: 503 }, 'painel.html#dns');
+      await expect(page.locator('#btnSuspensaoTentar')).toBeVisible();
+      estado.suspensao = 401;
+      await page.locator('#btnSuspensaoTentar').click();
+      await page.waitForURL(/login\.html/);
+      expect(await page.evaluate(k => sessionStorage.getItem(k), CHAVE_DESTINO)).toBeNull();
       descartarPainel(erros);
     });
 
@@ -234,6 +249,18 @@ test.describe('CIT-355 painel: modo restrito da conta suspensa', { tag: '@CIT-35
         await page.waitForTimeout(500);
         await expect(page.locator('#dadosSalvar')).toBeEnabled();
         expect(chamadas(estado, 'sessao')).toBe(1);
+        await expect(page.locator('body')).not.toHaveClass(/modo-restrito/);
+        descartarPainel(erros);
+      });
+
+      test('CA1 /sessao completo com resumo 403 conta_suspensa: no máximo 2 GET /sessao e a tela de erro, sem laço', async ({ page, erros }) => {
+        const estado = await mockarPainel(page, { sessao: 200, modo: 'completo', resumo: 403, corpo403: { resumo: CONTA_SUSPENSA } });
+        await page.goto('painel.html');
+        await expect(page.locator('#painelErro')).toBeVisible();
+        await expect.poll(() => chamadas(estado, 'sessao')).toBe(2);
+        await page.waitForTimeout(500);
+        expect(chamadas(estado, 'sessao')).toBe(2);
+        expect(chamadas(estado, 'resumo')).toBe(1);
         await expect(page.locator('body')).not.toHaveClass(/modo-restrito/);
         descartarPainel(erros);
       });

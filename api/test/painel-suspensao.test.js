@@ -308,8 +308,9 @@ const CORPO_VALIDO = new Map([
   ['POST /api/painel/cancelamento', { motivo: 'preco' }],
   ['POST /api/painel/dns/verificar', {}],
 ]);
-// Fora do inventário (CIT-92): saúde e rotas de exemplo.
-const FORA_DO_ESCOPO = (rota) => /^(GET|POST) \/api\/(health|exemplos)(\/|$)/.test(rota);
+// Fora do inventário (CIT-92): saúde e rotas de exemplo, pelos nomes exatos (`/exemplos/job` só existe com fila).
+const ROTAS_FORA_DO_ESCOPO = new Set(['GET /api/health', 'POST /api/exemplos', 'POST /api/exemplos/job']);
+const FORA_DO_ESCOPO = (rota) => ROTAS_FORA_DO_ESCOPO.has(rota);
 
 test('CIT-355 CA4: enumeração das rotas /api/*: PUBLICAS e ALLOWLIST exatas; as demais dão 403 conta_suspensa sem limitador nem Asaas', TAG, async () => {
   const todas = [...rotasRegistradas].filter((r) => !FORA_DO_ESCOPO(r)).sort();
