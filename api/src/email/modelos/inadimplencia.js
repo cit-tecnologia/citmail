@@ -8,9 +8,10 @@ import { destinatarioValido, html, texto } from '../html.js'
 // `email_conta_reativada` (`conta_reativada`). `refs = { contaId, cobrancaAsaasId?, suspensaEm }`
 // (`suspensaEm` em ms inteiro: o `suspensa_em` do fato). Destinatário: só `conta_titular.email`.
 // O estado é lido no envio. Na suspensão, valor e link da fatura vêm de um GET no Asaas no envio
-// (`buscarPagamento`), e o link só passa por `urlFaturaDoAmbiente`; erro do Asaas que não seja 404
+// (`buscarPagamento`), e o link só passa por `urlFaturaDoAmbiente`; `ErroAsaas` que não seja 404
 // relança (a fila tenta de novo) e, na última tentativa, o e-mail sai sem link e sem valor, com o
-// vencimento da pendência. Logs só com ids, códigos e booleanos: nunca e-mail, URL ou valor.
+// vencimento da pendência (D3). Erro de outro tipo sempre relança; sem cliente Asaas, sai sem link já
+// na 1ª tentativa. Logs só com ids, códigos e booleanos: nunca e-mail, URL ou valor.
 // Texto sem "painel" e sem senha até a #355; mudou o texto, sobe a `versao`.
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const COBRANCA = /^[A-Za-z0-9_]{1,64}$/
@@ -41,7 +42,7 @@ const OUTRAS_COBRANCAS = 'Há outras cobranças em atraso nesta conta; os links 
 const REATIVACAO_AUTOMATICA = 'Assim que o pagamento for confirmado, o e-mail é reativado automaticamente; se você já pagou, não precisa fazer nada.'
 const REATIVADA = 'Seu e-mail CITMail foi reativado: as caixas voltaram a enviar e receber mensagens.'
 
-const SQL_SUSPENSA = `SELECT c.email, c.estado, c.suspensa_em,
+const SQL_SUSPENSA = `SELECT c.estado, c.suspensa_em,
        (SELECT to_char(i.vencimento, 'YYYY-MM-DD') FROM inadimplencia_cobranca i
          WHERE i.conta_titular_id = c.id AND i.cobranca_asaas_id = $2) AS vencimento,
        (SELECT count(*)::int FROM inadimplencia_cobranca i
@@ -55,13 +56,16 @@ const suspensaNoFato = (linha, suspensaEm) =>
   linha.estado === 'suspensa' && linha.suspensa_em instanceof Date && linha.suspensa_em.getTime() === suspensaEm
 
 // GET da cobrança no envio: `{ semEnvio }`, `{ pagamento }` (status `OVERDUE`), `{ statusOutro: true }`
-// ou `{ falhou: true }` (última tentativa). Erro que não seja 404 relança fora da última tentativa.
+// ou `{ falhou: true }` (sem cliente Asaas, ou `ErroAsaas` na última tentativa). `ErroAsaas` que não
+// seja 404 relança fora da última tentativa; erro de outro tipo (bug, parsing) relança sempre.
 async function lerCobranca(cobrancaAsaasId, contexto) {
+  if (!contexto.asaas) return { falhou: true }
   let pagamento
   try {
     pagamento = await contexto.asaas.buscarPagamento(cobrancaAsaasId)
   } catch (err) {
-    if (err instanceof ErroAsaas && err.status === 404) return { semEnvio: 'COBRANCA_REMOVIDA' }
+    if (!(err instanceof ErroAsaas)) throw err
+    if (err.status === 404) return { semEnvio: 'COBRANCA_REMOVIDA' }
     if (!contexto.ultimaTentativa) throw err
     return { falhou: true }
   }
@@ -93,23 +97,25 @@ export const contaSuspensa = {
     const leitura = await lerCobranca(cobrancaAsaasId, contexto)
     if (leitura.semEnvio) return { semEnvio: leitura.semEnvio }
     // Releitura depois do GET: a conta pode ter sido reativada (ou suspensa de novo) durante a chamada.
+    // O destinatário também vem da releitura (o e-mail do titular pode ter mudado durante o GET).
     const { rows: [atual] } = await cliente.query(
-      'SELECT estado, suspensa_em FROM conta_titular WHERE id = $1', [contaId]
+      'SELECT email, estado, suspensa_em FROM conta_titular WHERE id = $1', [contaId]
     )
     if (!atual || !suspensaNoFato(atual, suspensaEm)) return { semEnvio: 'CONTA_NAO_SUSPENSA' }
-    if (!destinatarioValido(linha.email)) return null
-    avisarDominioSuspenso(linha, contaId, contexto.log)
+    if (!destinatarioValido(atual.email)) return null
+    avisarDominioSuspenso({ email: atual.email, dominios: linha.dominios }, contaId, contexto.log)
 
     const pagamento = leitura.pagamento
     const link = pagamento ? urlFaturaDoAmbiente(pagamento.invoiceUrl, contexto.asaasBaseUrl) : null
     const valor = pagamento ? formatarReais(pagamento.value) : null
     const vencimento = formatarData(pagamento?.dueDate) ?? formatarData(linha.vencimento)
     contexto.log?.info(
-      { contaId, comLink: link !== null, comValor: valor !== null, statusOutro: leitura.statusOutro === true },
+      { contaId, comLink: link !== null, comValor: valor !== null, statusOutro: leitura.statusOutro === true,
+        consultaFalhou: leitura.falhou === true },
       'suspensão por inadimplência montada'
     )
     return {
-      destinatario: linha.email,
+      destinatario: atual.email,
       variaveis: { vencimento, valor, link, outrasCobrancas: linha.abertas > 1 }
     }
   },

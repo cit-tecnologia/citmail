@@ -507,6 +507,16 @@ test('CIT-80 CA5: conta que vira ativa durante o GET OVERDUE fica nao_enviado co
   await esperarSemEnvio(fluxo, 'CONTA_NAO_SUSPENSA');
 });
 
+test('CIT-80 CA5: e-mail do titular trocado durante o GET vai ao endereço relido', TAG, async () => {
+  const novo = 'titular80-novo@exemplo.test';
+  const asaas = criarAsaasFalso(PAGAMENTO_OK, {
+    aoChamar: () => banco.admin.query('UPDATE conta_titular SET email = $2 WHERE id = $1', [CONTA, novo])
+  });
+  const { stub } = await fluxoSuspensa({ asaas });
+  assert.equal(stub.mensagens.length, 1);
+  assert.deepEqual(stub.mensagens[0].rcptTo, [novo]);
+});
+
 // --- CA6 ------------------------------------------------------------------
 
 async function contratoRecusado(nome, evento, consumidor) {
@@ -640,6 +650,36 @@ test('CIT-80 CA8: GET 401 na 1ª tentativa também relança um erro recuperável
   assert.equal(stub.mensagens.length, 0);
   assert.equal((await linhaDe(banco, linha.id)).estado, 'pendente');
   assert.equal(asaas.total(), 1);
+});
+
+test('CIT-80 CA8: TypeError na última tentativa relança (não vira envio sem link), com a linha pendente e 1 GET', TAG, async () => {
+  const { erro, stub, linha, asaas } = await fluxoSuspensa({
+    asaas: criarAsaasFalso(new TypeError('resposta inesperada')), tentativa: { feita: 2, maxima: 3 }, capturarErro: true
+  });
+  assert.ok(erro instanceof TypeError, 'o handler deveria relançar o TypeError');
+  assert.equal(stub.mensagens.length, 0);
+  assert.equal((await linhaDe(banco, linha.id)).estado, 'pendente');
+  assert.equal(asaas.total(), 1);
+});
+
+test('CIT-80 CA8: sem cliente Asaas envia sem href e sem valor já na 1ª tentativa, com consultaFalhou no log', TAG, async () => {
+  const { stub, linha } = await fluxoSuspensa({ asaas: null, tentativa: { feita: 0, maxima: 3 } });
+  assert.equal((await linhaDe(banco, linha.id)).estado, 'enviado');
+  assert.equal(stub.mensagens.length, 1);
+  const { html, texto } = lerMensagem(stub.mensagens[0]);
+  assert.equal(hrefs(html), 0);
+  for (const corpo of [html, texto]) {
+    assert.doesNotMatch(corpo, /R\$/);
+    assert.ok(corpo.includes('20/11/2026'));
+  }
+  assert.ok(captura.linhas().some((l) => l.consultaFalhou === true));
+});
+
+test('CIT-80 CA8: GET 503 na última tentativa registra consultaFalhou true e statusOutro false no log', TAG, async () => {
+  await fluxoSuspensa({ asaas: criarAsaasFalso(ERRO_503()), tentativa: { feita: 2, maxima: 3 } });
+  const montada = captura.linhas().find((l) => l.consultaFalhou !== undefined);
+  assert.equal(montada?.consultaFalhou, true);
+  assert.equal(montada?.statusOutro, false);
 });
 
 test('CIT-80 CA8: GET REFUNDED envia sem href e sem valor, porque a conta segue suspensa', TAG, async () => {
