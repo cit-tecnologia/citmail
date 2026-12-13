@@ -126,6 +126,7 @@ test('CIT-333 CA11: o down com coluna nova preenchida é recusado (P0001) e as c
   await comBancoMigrado(async (url, pool) => {
     const { dominioId } = await semearDominio(pool);
     await pool.query("UPDATE pedido_dominio SET dkim_estado = 'pendente' WHERE id = $1", [dominioId]);
+    await aplicarMigracoes(url, 'down', 1); // dns_verificacao (CIT-74), vazia, sai antes da migração testada
     await assert.rejects(aplicarMigracoes(url, 'down', 1), (erro) => {
       assert.match(erro.message, /dns: down recusado/);
       assert.equal(erro.code, 'P0001');
@@ -138,6 +139,7 @@ test('CIT-333 CA11: o down com coluna nova preenchida é recusado (P0001) e as c
 test('CIT-333 CA11: o down com linha do log de operação nova é recusado (P0001)', TAG, async () => {
   await comBancoMigrado(async (url, pool) => {
     await pool.query(INSERT_CHAMADA, ['consultarDkim', DOMINIO]);
+    await aplicarMigracoes(url, 'down', 1); // dns_verificacao (CIT-74), vazia, sai antes da migração testada
     await assert.rejects(aplicarMigracoes(url, 'down', 1), (erro) => erro.code === 'P0001');
     assert.equal(await colunasNovas(pool), 10);
   });
@@ -146,6 +148,7 @@ test('CIT-333 CA11: o down com linha do log de operação nova é recusado (P000
 test('CIT-333 CA11: o down com tudo limpo remove as colunas e as operações, e o up seguinte as recria', TAG, async () => {
   await comBancoMigrado(async (url, pool) => {
     await semearDominio(pool);
+    await aplicarMigracoes(url, 'down', 1); // dns_verificacao (CIT-74), vazia, sai antes da migração testada
     await aplicarMigracoes(url, 'down', 1);
     assert.equal(await colunasNovas(pool), 0);
     assert.equal(await codigoDeErro(pool.query(INSERT_CHAMADA, ['consultarDkim', DOMINIO])), '23514');
