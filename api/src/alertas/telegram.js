@@ -5,7 +5,7 @@
 // CIT-83) e cancelamento sem data de encerramento (`tipo: 'cancelamento_sem_data'`, CIT-289) e efetivação do
 // cancelamento (`tipo: 'cancelamento_efetivacao'` e `'cancelamento_pendencia_financeira'`, CIT-290) e expiração
 // do pedido não pago (`tipo: 'expiracao_pedido'`, `'expiracao_fatura_paga'` e `'expiracao_pagamento_parcial'`,
-// CIT-291) e provisionamento parado (`tipo: 'provisionamento'`, CIT-68). O texto leva só ids e códigos, nunca dado pessoal (nem o nome do
+// CIT-291) e provisionamento parado (`tipo: 'provisionamento'`, CIT-68) e DNS do domínio (`tipo: 'dns'`, CIT-333). O texto leva só ids e códigos, nunca dado pessoal (nem o nome do
 // domínio: o detalhe é pela CLI `npm run dominio`; nem o motivo ou o comentário do cancelamento).
 // O token vai na URL: nunca entra em log nem no erro lançado (erro novo, sem `cause`,
 // porque a `cause` do `fetch` pode repetir a URL).
@@ -83,6 +83,12 @@ const CODIGOS_PROVISIONAMENTO = new Set([
 ])
 const codigoProvisionamentoSeguro = (codigo) => CODIGOS_PROVISIONAMENTO.has(codigo) ? codigo : '-'
 
+// Códigos do alerta de DNS (CIT-333): os de `dns_falha_motivo` mais `dns_divergente`; outro vira `-`.
+const CODIGOS_DNS = new Set([
+  'resposta_invalida', 'recusado', 'dados_invalidos', 'esgotado', 'config_invalida', 'inelegivel', 'dns_divergente'
+])
+const codigoDnsSeguro = (codigo) => CODIGOS_DNS.has(codigo) ? codigo : '-'
+
 // Sete formatos: `{ jobId, job, pedidoId }` (job esgotado),
 // `{ tipo: 'webhook', codigo, brutoId, pedidoId }` (webhook do Asaas),
 // `{ tipo: 'email_parado', envioId }` (e-mail pendente há mais de `EMAIL_PARADO_HORAS`),
@@ -91,6 +97,10 @@ const codigoProvisionamentoSeguro = (codigo) => CODIGOS_PROVISIONAMENTO.has(codi
 // solicitado pelo titular; `encerraEm` `pendente` quando registrado sem data, CIT-289) e `{ tipo: 'assinatura', codigo, alteracaoId, assinaturaId }` (alteração
 // da quantidade de contas pendente ou falha, CIT-83), com os ids validados.
 export function montarTextoAlerta(dados = {}) {
+  // `{ tipo: 'dns', pedidoId, codigo }` (CIT-333): DNS do domínio parado em `falha` ou zona divergente.
+  if (dados.tipo === 'dns') {
+    return `DNS do domínio: pedido=${pedidoSeguro(dados.pedidoId)} codigo=${codigoDnsSeguro(dados.codigo)}`
+  }
   // `{ tipo: 'provisionamento', pedidoId, codigo }` (CIT-68): pedido em `falha_no_provisionamento`.
   if (dados.tipo === 'provisionamento') {
     return `Provisionamento parado: pedido=${pedidoSeguro(dados.pedidoId)} codigo=${codigoProvisionamentoSeguro(dados.codigo)}`
@@ -159,6 +169,9 @@ export function montarTextoAlerta(dados = {}) {
 
 // Campos do log sem Telegram, com os mesmos ids validados do texto.
 function camposDoLog(dados) {
+  if (dados.tipo === 'dns') {
+    return { tipo: 'dns', codigo: codigoDnsSeguro(dados.codigo), pedido: pedidoSeguro(dados.pedidoId) }
+  }
   if (dados.tipo === 'provisionamento') {
     return { tipo: 'provisionamento', codigo: codigoProvisionamentoSeguro(dados.codigo), pedido: pedidoSeguro(dados.pedidoId) }
   }
