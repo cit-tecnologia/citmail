@@ -137,14 +137,18 @@ export async function solicitarEmail(cliente, dados, modelos = modelosDoAmbiente
  * RCPT/DATA, grava `falhou` e lança `ErroEmailDefinitivo`; na última tentativa
  * (`contexto.tentativa`), grava `falhou` antes de relançar.
  *
- * `carregar(pool, refs, { log, painelUrlBase })` pode devolver `{ semEnvio: '<CODIGO>' }`
+ * `carregar(pool, refs, { log, painelUrlBase, asaas, asaasBaseUrl, ultimaTentativa })` pode devolver `{ semEnvio: '<CODIGO>' }`
  * (CIT-72): código no formato de `erro_codigo` → `nao_enviado` com ele, sem retry nem
  * alerta; fora do formato → `UnrecoverableError` (a linha fica `pendente`). Depois do
  * `marcarEnviado`, o hook opcional `aposEnviar(pool, refs, { tokenHash, log })` recebe o
  * `tokenHash` devolvido pelo `carregar`; falha do hook vai ao log e não relança (relançar
- * reenviaria).
+ * reenviaria). `asaas` (cliente do Asaas) e `asaasBaseUrl` (CIT-80) são opcionais e só os modelos
+ * de inadimplência os usam; `ultimaTentativa` diz se esta é a última tentativa do job (sem
+ * `tentativa` → false), para o modelo decidir entre relançar e enviar sem o dado de terceiro.
  */
-export function criarHandlerEmail({ pool, modelos, transporte, remetente, responderPara, painelUrlBase, log: logRaiz }) {
+export function criarHandlerEmail({
+  pool, modelos, transporte, remetente, responderPara, painelUrlBase, asaas, asaasBaseUrl, log: logRaiz
+}) {
   validarModelos(modelos)
   const envelopeFrom = enderecoDoRemetente(remetente)
   return async function enviarEmail({ log = logRaiz, tentativa } = {}, { envioId, geracao } = {}) {
@@ -171,7 +175,8 @@ export function criarHandlerEmail({ pool, modelos, transporte, remetente, respon
     }
 
     const logDoEnvio = log.child?.({ envioId }) ?? log
-    const dados = await modelo.carregar(pool, envio.refs, { log: logDoEnvio, painelUrlBase })
+    const ultimaTentativa = tentativa !== undefined && tentativa.feita + 1 >= tentativa.maxima
+    const dados = await modelo.carregar(pool, envio.refs, { log: logDoEnvio, painelUrlBase, asaas, asaasBaseUrl, ultimaTentativa })
     if (dados?.semEnvio !== undefined) {
       if (typeof dados.semEnvio !== 'string' || !CODIGO_ERRO.test(dados.semEnvio)) {
         throw new UnrecoverableError('semEnvio inválido')
@@ -207,8 +212,7 @@ export function criarHandlerEmail({ pool, modelos, transporte, remetente, respon
     } catch (err) {
       // O erro original (com o endereço) não sai daqui: nem log, nem fila, nem `cause`.
       const { code, responseCode, erroCodigo, definitivo } = classificarErroEmail(err)
-      const ultima = tentativa !== undefined && tentativa.feita + 1 >= tentativa.maxima
-      const estado = definitivo || ultima ? 'falhou' : 'pendente'
+      const estado = definitivo || ultimaTentativa ? 'falhou' : 'pendente'
       await marcarFalha(pool, envioId, geracao, { erroCodigo, destinatarioMascarado, definitiva: estado === 'falhou' })
       log.warn({ ...campos, estado, erro_codigo: erroCodigo }, 'envio de e-mail falhou')
       throw definitivo ? new ErroEmailDefinitivo({ code, responseCode }) : new ErroEmail({ code, responseCode })
