@@ -76,3 +76,9 @@ export function instrucoesEsperadas(dominio, { txtPosse, dkimRegistro } = {}) {
   ]
   return { registros: [...registros, ...extras(registros, dominio, { txtPosse, dkimRegistro })], origem: 'esperado' }
 }
+
+/** DKIM relido como configurado (CIT-74): as instruções com o registro DKIM, sem duplicar o que já existe. */
+export function acrescentarDkim(instrucoes, dominio, dkimRegistro) {
+  const registros = instrucoes?.registros ?? []
+  return { ...instrucoes, registros: [...registros, ...extras(registros, dominio, { dkimRegistro })] }
+}

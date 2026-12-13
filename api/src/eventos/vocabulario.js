@@ -3,7 +3,8 @@
 // anexo, sem migração. `cobranca_paga` é nome proposto (`assinatura_cancelada` confirmado na CIT-290),
 // a confirmar antes do emissor (E3-H4). `dominio_registrado` (CIT-77): todos os
 // domínios novos do pedido registrados pela equipe, sem consumidor até a #68. `dns_processado` (CIT-333):
-// primeiro desfecho do DNS do domínio principal (mudanças posteriores são da #74).
+// primeiro desfecho do DNS do domínio principal. `dominio_verificado` (CIT-74): produzido pelo job `verificar_dns`
+// no primeiro "verificado" do domínio principal; consumidor previsto: #71/#72.
 export const NOMES_EVENTOS = Object.freeze([
   'pedido_pago', 'dominio_pago', 'dominio_registrado', 'conta_titular_criada', 'cobranca_vencida', 'cobranca_paga',
   'definicao_senha_solicitada', 'conta_ativada', 'dominio_verificado', 'conta_suspensa', 'conta_reativada',

@@ -12,7 +12,8 @@
 //   5. TXT de posse (`criarPropriedade`, aceita `jaExistia`);
 //   6. DKIM: sem a marca, consulta (configurado → aceita); senão grava a marca e configura uma vez (mesma
 //      regra da marca do passo 4); o `GET` final decide `dkim_estado` (`success:true` sem registro → `pendente`);
-//   7. transação curta: desfecho, instruções e `dns_processado` (idempotente: só o primeiro fica).
+//   7. transação curta: desfecho, instruções e `dns_processado` (idempotente: só o primeiro fica); `divergente`
+//      alerta pela deduplicação por estado (`alerta.js`, CIT-74).
 // Parada (molde do provisionamento): erro irrecuperável, ou repetível na última tentativa, grava `falha`
 // com o código (CAS: só sem desfecho) e, se gravou, enfileira o alerta `dns` antes de relançar. Nunca toca
 // `pedido.estado`. Log, erro e alerta não levam domínio nem valor de registro DNS.
@@ -27,6 +28,7 @@ import {
 import { hmacRecurso } from '../provisionamento/repositorio.js'
 import { ErroSkymail } from '../skymail/erros.js'
 import { TIMEOUT_ENTRADAS_PADRAO_MS } from '../skymail/operacoes.js'
+import { aplicarAlertaDns, codigoAlvo } from './alerta.js'
 import { classificarErroDns, DnsAdiado, FalhaDns } from './erros.js'
 import { entradasDaSkymailPresentes, instrucoesDaZona, instrucoesEsperadas } from './instrucoes.js'
 import {
@@ -189,9 +191,11 @@ export function criarHandlerDns({ pool, adaptador, trava, filas, log: logRaiz, c
         requestId: contexto.correlacaoId
       })
     })
-    if (dnsEstado === 'divergente') {
-      await enfileirarAlerta({ filas, log }, pedidoId, 'dns_divergente', `${tentativa?.feita ?? 0}-${relogio()}`)
-    }
+    // Deduplicado por estado (CIT-74): só a mudança para `divergente` alerta.
+    await aplicarAlertaDns({ pool, filas, log }, {
+      dominioId, pedidoId, lido: pedido.dns_alerta_estado, alvo: codigoAlvo({ origem: 'configurar_dns', dnsEstado }),
+      sufixo: `${tentativa?.feita ?? 0}-${relogio()}`
+    })
     log.info({ pedidoId, estado: dnsEstado, dkim: dkimEstado, primeiro: !desfechoAnterior }, 'dns processado')
   }
 
