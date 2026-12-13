@@ -218,6 +218,20 @@ test.describe('CIT-345 painel: aba DNS', { tag: '@CIT-345' }, () => {
       descartar(erros);
     });
 
+    test('CA1 hash #dns prevalece sobre a chave de destino válida {s:"financeiro"} e a chave é removida', async ({ page, erros }) => {
+      await mockarPainel(page, { sessao: 200 });
+      await mockarDns(page);
+      await page.addInitScript(([k, t]) => {
+        if (location.pathname.endsWith('/painel.html')) sessionStorage.setItem(k, JSON.stringify({ s: 'financeiro', t }));
+      }, [CHAVE_DESTINO, Date.now()]);
+      await page.goto('painel.html#dns');
+      await expect(page.locator('#painelEmail')).toHaveText(EMAIL);
+      await expect(page.locator('#sec-dns')).toHaveClass(/active/);
+      await expect(page.locator('#sec-financeiro')).not.toHaveClass(/active/);
+      expect(await page.evaluate(k => sessionStorage.getItem(k), CHAVE_DESTINO)).toBeNull();
+      descartar(erros);
+    });
+
     test('CA1 GET do DNS com 401 com a aba aberta vai ao login e deixa a chave com s:"dns"', async ({ page, erros }) => {
       await abrir(page, { status: 401 });
       await irParaDns(page);
@@ -371,6 +385,14 @@ test.describe('CIT-345 painel: aba DNS', { tag: '@CIT-345' }, () => {
       descartar(erros);
     });
 
+    test('CA4 verificado com nsStatus ausente omite o aviso do NS (#dnsNs oculto e vazio)', async ({ page, erros }) => {
+      await abrirDns(page, { corpo: corpoDns({ estado: 'verificado', situacao: null, verificadoEm: '2026-12-13T13:30:00Z', nsStatus: 'ausente' }) });
+      await expect(page.locator('#dnsEstado')).toContainText('Domínio verificado em 13/12/2026, 10:30');
+      await expect(page.locator('#dnsNs')).toBeHidden();
+      await expect(page.locator('#dnsNs')).toBeEmpty();
+      descartar(erros);
+    });
+
     test('CA4 falha com outro motivo mostra o mesmo texto genérico', async ({ page, erros }) => {
       await abrirDns(page, { corpo: corpoDns({ estado: 'falha', situacao: null, registros: [], motivo: 'outro_codigo_interno' }) });
       await expect(page.locator('#dnsEstado')).toContainText('Não foi possível configurar o seu domínio. Fale com o suporte:');
@@ -413,9 +435,10 @@ test.describe('CIT-345 painel: aba DNS', { tag: '@CIT-345' }, () => {
       const antes = dns.reqs;
       await page.locator('#btnVerificarDns').click();
       await expect(page.locator('#btnVerificarDns')).toBeDisabled();
+      // O texto é pintado na mesma tarefa que agenda os timers: daqui em diante a releitura está a 5 s.
+      await expect(page.locator('#btnVerificarDns')).toHaveText(/Verificação solicitada/);
       expect(dns.postReqs).toBe(1);
       await page.clock.runFor(4900);
-      await assentar(page);
       expect(dns.reqs - antes, 'GET aos 4,9 s').toBe(0);
       await page.clock.runFor(100);
       await expect.poll(() => dns.reqs - antes, { message: 'GET aos 5 s' }).toBe(1);
@@ -592,6 +615,8 @@ test.describe('CIT-345 painel: aba DNS', { tag: '@CIT-345' }, () => {
       await congelar(page);
       await page.locator('#btnVerificarDns').click();
       await expect(page.locator('#btnVerificarDns')).toBeDisabled();
+      // Só depois do 202 os timers existem: sem esta espera o pagehide viria antes e o teste passaria sem a limpeza.
+      await expect(page.locator('#btnVerificarDns')).toHaveText(/Verificação solicitada/);
       const antes = dns.reqs;
       await transicao(page, 'pagehide');
       await expect(page.locator('li[data-registro]')).toHaveCount(0);
