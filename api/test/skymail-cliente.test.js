@@ -7,7 +7,7 @@ import { ErroSkymail } from '../src/skymail/erros.js';
 import { criarLogger } from '../src/log.js';
 import { criarClienteSkymail, LIMITE_CORPO_BYTES } from '../src/skymail/cliente.js';
 import { criarCapturaDeLog } from './auxiliares.js';
-import { criarStubSkymail, MARCADOR_CORPO } from './stub-skymail.js';
+import { criarStubSkymail, DKIM_REGISTRO_STUB, ID_A_RAIZ_STUB, MARCADOR_CORPO } from './stub-skymail.js';
 import {
   ACCOUNTTYPE, CHAVE_BASE64, CHAVE_TEXTO, CLIENT_ID, DOMINIO, ENDERECO, JTI_1, SENHA, SENHA_CAIXA, USUARIO,
   contexto, criarAdaptadorDeTeste, criarPoolFalso, criarRelogioFalso, criarTransporteDeTeste, erroDe,
@@ -106,6 +106,41 @@ const OPERACOES = [
     rotulo: 'DELETE /mailbox/{m}',
     conferir: (c) => assert.equal(c.caminho, `/mailbox/${ENDERECO}`),
   },
+  // DNS e DKIM (CIT-333).
+  {
+    nome: 'consultarEntradasDns',
+    preparar: () => stub.semearZona({ dominio: DOMINIO }),
+    chamar: (a) => a.consultarEntradasDns({ dominio: DOMINIO }, contexto()),
+    rotulo: 'GET /dns/{d}/entry',
+    conferir: (c) => assert.deepEqual(c.query, { page: '1', per_page: '500' }),
+    resultado: (r) => assert.deepEqual(r, [
+      { id: ID_A_RAIZ_STUB, tipo: 'A', nome: DOMINIO, valor: '192.0.2.10', ttl: 3600, prioridade: null },
+    ]),
+  },
+  {
+    nome: 'criarEntradasPadrao',
+    preparar: () => stub.semearZona({ dominio: DOMINIO }),
+    chamar: (a) => a.criarEntradasPadrao({ dominio: DOMINIO }, contexto()),
+    rotulo: 'POST /dns/{d}/entry/default-entries',
+    conferir: (c) => assert.deepEqual(c.corpo, { force: 'false' }),
+    resultado: (r) => assert.deepEqual(r, {}),
+  },
+  {
+    nome: 'consultarDkim',
+    preparar: () => stub.semearDkim({ dominio: DOMINIO, configurado: true }),
+    chamar: (a) => a.consultarDkim({ dominio: DOMINIO }, contexto()),
+    rotulo: 'GET /smtp-out/dkim/{d}/skymail',
+    conferir: (c) => assert.equal(c.caminho, `/smtp-out/dkim/${DOMINIO}/skymail`),
+    resultado: (r) => assert.deepEqual(r, { configurado: true, seletor: 'skymail', registro: DKIM_REGISTRO_STUB }),
+  },
+  {
+    nome: 'configurarDkim',
+    preparar: () => {},
+    chamar: (a) => a.configurarDkim({ dominio: DOMINIO }, contexto()),
+    rotulo: 'POST /smtp-out/dkim/{d}/skymail/configuration',
+    conferir: (c) => assert.equal(c.corpo, undefined),
+    resultado: (r) => assert.deepEqual(r, {}),
+  },
 ];
 
 for (const operacao of OPERACOES) {
@@ -115,7 +150,9 @@ for (const operacao of OPERACOES) {
     const resultado = await operacao.chamar(adaptador);
     const chamada = stub.chamadasDe(operacao.rotulo).at(-1);
     assert.ok(chamada, `esperava ${operacao.rotulo}`);
-    if (chamada.metodo !== 'GET' && chamada.metodo !== 'DELETE') assert.equal(chamada.cabecalhos['content-type'], FORM);
+    if (chamada.metodo !== 'GET' && chamada.metodo !== 'DELETE' && chamada.corpo !== undefined) {
+      assert.equal(chamada.cabecalhos['content-type'], FORM);
+    }
     operacao.conferir(chamada);
     operacao.resultado?.(resultado);
   });
@@ -402,4 +439,60 @@ test('CA6: o log do pino mascara mail, skymailSenha, skymailChavePrivada e skyma
   const texto = captura.texto();
   for (const valor of [ENDERECO, SENHA, CHAVE_BASE64, 'SEGREDO-X']) assert.ok(!texto.includes(valor), `vazou ${valor}`);
   assert.ok(texto.includes('[mascarado]'));
+});
+
+// CIT-333 (P2): rótulos, lista branca de /dns e /smtp-out e timeout por requisição ----------------
+
+const TAG_333 = { tag: '@CIT-333' };
+
+test('CIT-333 P2: as 4 rotas de DNS e DKIM têm rota_modelo fixa, sem o domínio', TAG_333, async () => {
+  stub.semearZona({ dominio: DOMINIO });
+  const { cliente, registros } = criarTransporteDeTeste(stub);
+  await cliente.requisitar('GET', `/dns/${DOMINIO}/entry?page=1&per_page=500`, { operacao: 'consultarEntradasDns', recursoTipo: 'dominio' });
+  await cliente.requisitar('POST', `/dns/${DOMINIO}/entry/default-entries`, { operacao: 'criarEntradasPadrao', recursoTipo: 'dominio', corpo: { force: 'false' } });
+  await cliente.requisitar('POST', `/smtp-out/dkim/${DOMINIO}/skymail/configuration`, { operacao: 'configurarDkim', recursoTipo: 'dominio' });
+  await cliente.requisitar('GET', `/smtp-out/dkim/${DOMINIO}/skymail`, { operacao: 'consultarDkim', recursoTipo: 'dominio' });
+  const rotas = registros.filter((r) => r.operacao !== 'login').map((r) => r.rotaModelo);
+  assert.deepEqual(rotas, [
+    'GET /dns/{d}/entry',
+    'POST /dns/{d}/entry/default-entries',
+    'POST /smtp-out/dkim/{d}/skymail/configuration',
+    'GET /smtp-out/dkim/{d}/skymail',
+  ]);
+  for (const rota of rotas) assert.ok(!rota.includes(DOMINIO));
+});
+
+for (const [rotulo, metodo, caminho, corpo] of [
+  ['POST /dns (criar zona)', 'POST', '/dns', { domain: DOMINIO }],
+  ['DELETE /dns/{d} (apagar zona)', 'DELETE', `/dns/${DOMINIO}`, undefined],
+  ['POST /dns/{d}/entry (entrada avulsa)', 'POST', `/dns/${DOMINIO}/entry`, { type: 'MX' }],
+  ['DELETE /dns/{d}/entry/{id}', 'DELETE', `/dns/${DOMINIO}/entry/${ID_A_RAIZ_STUB}`, undefined],
+  ['POST /smtp-out/spf/{d} (irreversível)', 'POST', `/smtp-out/spf/${DOMINIO}`, undefined],
+  ['GET /smtp-out/{d}/dkim', 'GET', `/smtp-out/${DOMINIO}/dkim`, undefined],
+  ['default-entries com force=true', 'POST', `/dns/${DOMINIO}/entry/default-entries`, { force: 'true' }],
+  ['default-entries sem corpo', 'POST', `/dns/${DOMINIO}/entry/default-entries`, undefined],
+  ['default-entries com campo a mais', 'POST', `/dns/${DOMINIO}/entry/default-entries`, { force: 'false', extra: '1' }],
+  ['GET /dns/{d}/entry com método trocado (DELETE)', 'DELETE', `/dns/${DOMINIO}/entry`, undefined],
+  ['DKIM com outro seletor', 'POST', `/smtp-out/dkim/${DOMINIO}/outro/configuration`, undefined],
+  ['DKIM configuration com corpo', 'POST', `/smtp-out/dkim/${DOMINIO}/skymail/configuration`, { privateKey: 'x' }],
+  ['prefixo em maiúsculas', 'POST', '/DNS', undefined],
+]) {
+  test(`CIT-333 P2: ${rotulo} é recusado sem envio nem login`, TAG_333, async () => {
+    const { cliente, registros } = criarTransporteDeTeste(stub);
+    const erro = await erroDe(cliente.requisitar(metodo, caminho, { corpo, operacao: 'consultarEntradasDns', recursoTipo: 'dominio' }));
+    assert.ok(erro instanceof ErroSkymail);
+    assert.equal(erro.tipo, 'recusado');
+    assert.equal(stub.chamadas.length, 0);
+    assert.equal(registros.length, 0);
+  });
+}
+
+test('CIT-333 P2: timeoutMs por requisição vale só para ela; as demais seguem o do construtor', TAG_333, async () => {
+  stub.semearZona({ dominio: DOMINIO });
+  stub.definir('GET /dns/{d}/entry', { atrasoMs: 400 });
+  const { cliente } = criarTransporteDeTeste(stub);
+  const lenta = await cliente.requisitar('GET', `/dns/${DOMINIO}/entry`, { operacao: 'consultarEntradasDns', recursoTipo: 'dominio', timeoutMs: 1500 });
+  assert.equal(lenta.status, 200);
+  const erro = await erroDe(cliente.requisitar('GET', `/dns/${DOMINIO}/entry`, { operacao: 'consultarEntradasDns', recursoTipo: 'dominio' }));
+  assert.equal(erro.tipo, 'timeout');
 });

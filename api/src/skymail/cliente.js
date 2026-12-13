@@ -1,5 +1,6 @@
 import { gerarToken } from './jwt.js'
 import { ErroSkymail } from './erros.js'
+import { SELETOR_DKIM } from './operacoes.js'
 
 // Transporte HTTP da Skymail (CIT-67; fila, espera do reset e relogin copiados da PoC da CIT-48).
 // - Fila serial por processo: cada vez da fila é um envio HTTP (o login roda dentro da vez de
@@ -14,6 +15,9 @@ import { ErroSkymail } from './erros.js'
 // - `redirect: 'manual'`: qualquer 3xx vira `resposta_invalida`, sem seguir o destino.
 // - Corpo de 2xx lido com teto de 1 MiB (`content-length` ou bytes lidos): acima → `resposta_invalida`.
 // - Compra recusada no código: `POST /client/{id}/product` e `confirm_purchase`, sem envio.
+// - DNS e DKIM (CIT-333) por lista branca: em `/dns` e `/smtp-out`, só as 4 rotas do job de DNS (com o
+//   método certo; `default-entries` só com `force=false`); o resto é recusado sem envio.
+// - `timeoutMs` por requisição (padrão: o do construtor; teto `TETO_TIMEOUT_MS`).
 // - `registrar` roda por requisição HTTP depois de liberar a vez da fila; falha ao gravar não
 //   derruba a chamada.
 
@@ -22,10 +26,19 @@ export const INTERVALO_PADRAO_MS = 1000
 export const MAX_TENTATIVAS_429 = 3
 export const TETO_ESPERA_429_MS = 60_000
 export const LIMITE_CORPO_BYTES = 1024 * 1024
+export const TETO_TIMEOUT_MS = 30_000
 const ESPERAS_429_MS = [2000, 4000, 8000]
 // Falhas de conexão em que o pedido não chegou a sair (sem efeito possível).
 const ANTES_DO_ENVIO = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'ERR_REDE_BLOQUEADA', 'ERR_INVALID_URL'])
-const MARCADORES_ROTA = { domain: '{d}', mailbox: '{m}', deleted: '{m}', client: '{id}', product: '{p}' }
+const MARCADORES_ROTA = {
+  domain: '{d}', mailbox: '{m}', deleted: '{m}', client: '{id}', product: '{p}', dns: '{d}', dkim: '{d}'
+}
+const ROTAS_DNS_PERMITIDAS = [
+  { metodo: 'GET', rota: /^\/dns\/[^/]+\/entry$/ },
+  { metodo: 'POST', rota: /^\/dns\/[^/]+\/entry\/default-entries$/, corpo: (c) => corpoSoForceFalse(c) },
+  { metodo: 'GET', rota: new RegExp(`^/smtp-out/dkim/[^/]+/${SELETOR_DKIM}$`) },
+  { metodo: 'POST', rota: new RegExp(`^/smtp-out/dkim/[^/]+/${SELETOR_DKIM}/configuration$`), corpo: (c) => c === undefined || c === null }
+]
 
 function dormirReal(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms))
@@ -57,6 +70,19 @@ function recusarCompra(metodo, caminho, corpo) {
   const confirmacao = caminho.includes('confirm_purchase') ||
     (corpo !== null && typeof corpo === 'object' && Object.hasOwn(corpo, 'confirm_purchase'))
   if (compra || confirmacao) throw new ErroSkymail('recusado')
+}
+
+function corpoSoForceFalse(corpo) {
+  return corpo !== null && typeof corpo === 'object' && Object.keys(corpo).length === 1 && corpo.force === 'false'
+}
+
+// Lista branca de `/dns` e `/smtp-out` (CIT-333): criar ou apagar zona, entrada avulsa, SPF no backend
+// (irreversível) e qualquer outra rota desses prefixos são recusados sem envio.
+function recusarDnsForaDaLista(metodo, caminho, corpo) {
+  const rota = caminho.split('?')[0]
+  if (!/^\/(?:dns|smtp-out)(?:\/|$)/i.test(rota)) return
+  const permitida = ROTAS_DNS_PERMITIDAS.some((p) => p.metodo === metodo && p.rota.test(rota) && (!p.corpo || p.corpo(corpo)))
+  if (!permitida) throw new ErroSkymail('recusado')
 }
 
 function erroDoStatus(status, metodo) {
@@ -132,14 +158,14 @@ export function criarClienteSkymail({
 
   // Um envio HTTP. Nunca rejeita: devolve `{ status, corpo, cabecalhos }` ou `{ erro }`, com a
   // duração e o status para o log. Corpo de erro nunca é lido.
-  async function enviar(metodo, caminho, { corpo, autenticado }) {
+  async function enviar(metodo, caminho, { corpo, autenticado, limiteMs = timeoutMs }) {
     const espera = Math.max(ultimoEnvio + intervaloMs, liberadoEm) - relogio()
     if (espera > 0) await dormir(espera)
     ultimoEnvio = relogio()
 
     const cabecalhos = { Accept: 'application/json' }
     if (autenticado) cabecalhos.Authorization = `bearer ${token}`
-    const sinal = AbortSignal.timeout(timeoutMs)
+    const sinal = AbortSignal.timeout(limiteMs)
     const opcoes = { method: metodo, headers: cabecalhos, redirect: 'manual', signal: sinal }
     if (corpo !== undefined && corpo !== null) {
       cabecalhos['Content-Type'] = 'application/x-www-form-urlencoded'
@@ -227,11 +253,16 @@ export function criarClienteSkymail({
    * @param {string} metodo
    * @param {string} caminho rota com query, já validada pelo chamador
    * @param {{ corpo?: object, repetir?: boolean, operacao?: string, recursoTipo?: string,
-   *   recursoRef?: string | null, endereco?: string, correlacaoId?: string, log?: object }} [opcoes]
+   *   recursoRef?: string | null, endereco?: string, correlacaoId?: string, log?: object,
+   *   timeoutMs?: number }} [opcoes] `timeoutMs`: só desta requisição (inteiro positivo, até `TETO_TIMEOUT_MS`)
    */
   async function requisitar(metodo, caminho, opcoes = {}) {
     const { corpo, repetir = true, operacao, recursoTipo, recursoRef = null, endereco, correlacaoId, log } = opcoes
+    const limiteMs = Number.isSafeInteger(opcoes.timeoutMs) && opcoes.timeoutMs > 0
+      ? Math.min(opcoes.timeoutMs, TETO_TIMEOUT_MS)
+      : timeoutMs
     recusarCompra(metodo, caminho, corpo)
+    recusarDnsForaDaLista(metodo, caminho, corpo)
     const dados = { operacao, metodo, rotaModelo: modelarRota(metodo, caminho), recursoTipo, recursoRef, endereco, correlacaoId }
     let tentativa = 0
     let recusas401 = 0
@@ -257,7 +288,7 @@ export function criarClienteSkymail({
           }
         }
         const geracaoUsada = geracao
-        const saida = await enviar(metodo, caminho, { corpo, autenticado: true })
+        const saida = await enviar(metodo, caminho, { corpo, autenticado: true, limiteMs })
         linhas.push(linhaDe(saida, { ...dados, tentativa }))
         // Só o 401 com o token vigente o invalida; o próximo da fila faz o login. Hoje a fila serial
         // torna a geração sempre igual aqui (nada troca o token entre o envio e esta linha); a

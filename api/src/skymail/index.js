@@ -10,9 +10,10 @@ export { ErroSkymail } from './erros.js'
  * pelo `pool`, nunca pelo client de transação do chamador.
  * @param {object} config config do worker (`carregarConfigWorker`)
  * @param {{ pool?: { query: Function }, fetch?: typeof fetch, relogio?: () => number,
- *   dormir?: (ms: number) => Promise<void>, registrar?: Function }} [dependencias]
+ *   dormir?: (ms: number) => Promise<void>, registrar?: Function, timeoutEntradasPadraoMs?: number }} [dependencias]
+ *   `timeoutEntradasPadraoMs`: só nos testes (CIT-333; padrão `TIMEOUT_ENTRADAS_PADRAO_MS`)
  */
-export function criarAdaptadorSkymail(config, { pool, fetch, relogio, dormir, registrar } = {}) {
+export function criarAdaptadorSkymail(config, { pool, fetch, relogio, dormir, registrar, timeoutEntradasPadraoMs } = {}) {
   if (!config?.skymailHabilitado) return undefined
   // Flag ligada sem destino do log é erro de montagem: falha na partida, não a cada chamada.
   if (!registrar && (!pool || !config.skymailLogSegredo)) {
@@ -30,5 +31,5 @@ export function criarAdaptadorSkymail(config, { pool, fetch, relogio, dormir, re
     dormir,
     registrar: registrar ?? criarRegistro({ pool, segredo: config.skymailLogSegredo })
   })
-  return criarOperacoes(cliente)
+  return criarOperacoes(cliente, { timeoutEntradasPadraoMs })
 }
