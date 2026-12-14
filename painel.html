@@ -9,7 +9,7 @@
   <link rel="apple-touch-icon" sizes="180x180" href="assets/brand/apple-touch-icon.png" />
   <link rel="stylesheet" href="assets/fonts.css" />
   <link rel="stylesheet" href="assets/tokens.css" />
-  <link rel="stylesheet" href="assets/painel.css?v=8" />
+  <link rel="stylesheet" href="assets/painel.css?v=9" />
 </head>
 <body class="sessao-pendente">
 
@@ -31,6 +31,9 @@
     </a>
     <a class="nav-item" data-section="emails">
       <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#mails"></use></svg> E-mails
+    </a>
+    <a class="nav-item" data-section="dns">
+      <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#globe"></use></svg> DNS
     </a>
     <a class="nav-item" data-section="financeiro">
       <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#receipt"></use></svg> Financeiro
@@ -154,6 +157,33 @@
         <span>Endereço</span><span>Tamanho</span><span>Estado</span><span>Criada em</span>
       </div>
       <ul class="caixas-lista" id="emailsLista" aria-labelledby="emailsTitulo" hidden></ul>
+    </section>
+
+    <!-- ===================== DNS (CIT-345) ===================== -->
+    <section class="section" id="sec-dns">
+      <h1 class="sr-only" id="dnsTitulo">DNS</h1>
+      <p class="dns-nota" id="dnsInstrucao" hidden>Copie cada valor e cole no painel onde você registrou o domínio.</p>
+      <p class="dns-nota" id="dnsCarregando" role="status" hidden>Carregando registros…</p>
+      <div class="alert alert-error" id="dnsErro" role="alert" hidden>
+        <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#circle-x"></use></svg>
+        <span class="alerta-corpo">
+          <span id="dnsErroMsg">Não foi possível consultar o DNS agora.</span>
+          <button type="button" class="btn btn-primary" id="btnTentarDns"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#refresh-cw"></use></svg> Tentar novamente</button>
+        </span>
+      </div>
+      <div class="dns-estado" id="dnsEstado" role="status" hidden>
+        <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#globe"></use></svg>
+        <span id="dnsEstadoTexto"></span>
+      </div>
+      <p class="dns-aviso" id="dnsAviso" hidden></p>
+      <p class="dns-aviso is-alerta" id="dnsNs" hidden></p>
+      <div class="dns-acoes" id="dnsAcoes" hidden>
+        <button type="button" class="btn btn-primary" id="btnVerificarDns"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#refresh-cw"></use></svg> Verificar agora</button>
+      </div>
+      <div class="dns-cabecalho" id="dnsCabecalho" aria-hidden="true" hidden>
+        <span>Tipo</span><span>Nome</span><span>Valor</span><span>Status</span><span></span>
+      </div>
+      <ul class="dns-lista" id="dnsLista" aria-labelledby="dnsTitulo" hidden></ul>
     </section>
 
     <!-- ===================== FINANCEIRO (CIT-86) ===================== -->
@@ -297,8 +327,8 @@
 </div>
 
 <!-- TOAST CONTAINER -->
-<div class="toast-wrap" id="toastWrap"></div>
+<div class="toast-wrap" id="toastWrap" role="status" aria-live="polite"></div>
 
-<script src="assets/painel.js?v=14"></script>
+<script src="assets/painel.js?v=15"></script>
 </body>
 </html>

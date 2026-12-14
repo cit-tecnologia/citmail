@@ -339,15 +339,16 @@ test.describe('CIT-73 painel: resumo do dashboard', { tag: '@CIT-73' }, () => {
   });
 
   test.describe('CA3 — menu do painel', () => {
-    test('CA3 o menu tem cinco itens (dashboard, e-mails, financeiro, dados e cancelamento) e cinco seções, sem [data-ir-para], "Em breve" nem .empty-state', async ({ page, erros }) => {
+    test('CA3 o menu tem seis itens (dashboard, e-mails, DNS, financeiro, dados e cancelamento) e seis seções, sem [data-ir-para], "Em breve" nem .empty-state', async ({ page, erros }) => {
       await abrir(page);
-      await expect(page.locator('.nav-item')).toHaveCount(5);
+      await expect(page.locator('.nav-item')).toHaveCount(6);
       await expect(page.locator('.nav-item[data-section="dashboard"]')).toHaveCount(1);
       await expect(page.locator('.nav-item[data-section="emails"]')).toHaveCount(1);
       await expect(page.locator('.nav-item[data-section="financeiro"]')).toHaveCount(1);
       await expect(page.locator('.nav-item[data-section="dados"]')).toHaveCount(1);
       await expect(page.locator('.nav-item[data-section="cancelamento"]')).toHaveCount(1);
-      await expect(page.locator('.section')).toHaveCount(5);
+      await expect(page.locator('.nav-item[data-section="dns"]')).toHaveCount(1);
+      await expect(page.locator('.section')).toHaveCount(6);
       await expect(page.locator('#sec-emails')).toHaveCount(1);
       await expect(page.locator('[data-ir-para]')).toHaveCount(0);
       await expect(page.locator('.nav-section-label')).toHaveCount(1);
@@ -410,10 +411,10 @@ test.describe('CIT-73 painel: resumo do dashboard', { tag: '@CIT-73' }, () => {
   });
 
   test.describe('CA6 — regressão', () => {
-    test('CA6 painel.html referencia painel.js?v=14 e painel.css?v=8', () => {
+    test('CA6 painel.html referencia painel.js?v=15 e painel.css?v=9', () => {
       const html = ler('painel.html');
-      expect(html).toContain('assets/painel.js?v=14"');
-      expect(html).toContain('assets/painel.css?v=8"');
+      expect(html).toContain('assets/painel.js?v=15"');
+      expect(html).toContain('assets/painel.css?v=9"');
     });
 
     test('CA6 ROTULOS_PAINEL de assets/painel.js é igual aos rótulos de api/src/pedidos/estados.js', () => {

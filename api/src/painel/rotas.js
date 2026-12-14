@@ -12,7 +12,7 @@ import {
 } from './cancelamento.js'
 import { lerCaixasDoPainel, TETO_CAIXAS } from './caixas.js'
 import { alterarDados, DADOS_TIMEOUT_MS, lerDados } from './dados.js'
-import { ESTADOS_DNS, lerDnsDoPainel, solicitarVerificacaoDns } from './dns.js'
+import { ESTADOS_DNS, NS_STATUS, SITUACOES_DNS, lerDnsDoPainel, solicitarVerificacaoDns } from './dns.js'
 import { DESCRICOES_FATURA, ESTADOS_FATURA, montarFaturas } from './faturas.js'
 import { consumirNaRota, consumirPorConta, EMAIL_ASCII, LIMITES, responderLimite, resposta429 } from '../limite/limitador.js'
 import { HASH_FALSO, hashPadrao } from './senha.js'
@@ -186,8 +186,11 @@ const respostaDns = objetoFechado({
   ns: { type: 'array', items: { type: 'string' } },
   verificadoEm: DATA_HORA,
   ultimaVerificacaoEm: DATA_HORA,
-  aviso48h: { type: 'boolean' }
-}, ['estado', 'dominio', 'dkim', 'registros', 'verificadoEm', 'ultimaVerificacaoEm', 'aviso48h'])
+  aviso48h: { type: 'boolean' },
+  // CIT-345: aditivos e sempre presentes; `null` fora do caso (sem `ns`; fora de `aguardando_publicacao`).
+  nsStatus: { type: ['string', 'null'], enum: [...NS_STATUS, null] },
+  situacao: { type: ['string', 'null'], enum: [...SITUACOES_DNS, null] }
+}, ['estado', 'dominio', 'dkim', 'registros', 'verificadoEm', 'ultimaVerificacaoEm', 'aviso48h', 'nsStatus', 'situacao'])
 const respostaVerificarDns = objetoFechado({ enfileirado: { type: 'boolean', const: true } })
 
 // Caixas do painel (CIT-81): lista derivada do banco local (`fonte` só `local` até a sincronização com a Skymail).

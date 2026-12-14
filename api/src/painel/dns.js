@@ -20,6 +20,10 @@ const SELECT_DOMINIO = `SELECT d.id, d.nome, d.dns_estado, d.dkim_estado, d.dns_
    LIMIT 1`
 
 const ELEGIVEL = ['configurado', 'aguardando_dns_externo', 'divergente']
+// CIT-345: vocabulários aditivos do GET. `situacao` só em `aguardando_publicacao`, a partir do `dns_estado`.
+export const NS_STATUS = Object.freeze(['ok', 'ausente', 'incorreto', 'indeterminado', 'nao_verificado'])
+export const SITUACOES_DNS = Object.freeze(['aguardando_registros', 'aguardando_dns_externo', 'divergente'])
+const SITUACAO_DO_ESTADO = { configurado: 'aguardando_registros', aguardando_dns_externo: 'aguardando_dns_externo', divergente: 'divergente' }
 
 function estadoDo(linha) {
   if (!linha) return 'sem_dominio'
@@ -34,10 +38,14 @@ export async function lerDnsDoPainel({ banco, conta, agora }) {
   const linha = rows[0] ?? null
   const estado = estadoDo(linha)
   if (!linha) {
-    return { estado, dominio: null, dkim: null, registros: [], verificadoEm: null, ultimaVerificacaoEm: null, aviso48h: false }
+    return {
+      estado, dominio: null, dkim: null, registros: [], verificadoEm: null, ultimaVerificacaoEm: null, aviso48h: false,
+      nsStatus: null, situacao: null
+    }
   }
   const instrucoes = linha.dns_instrucoes ?? { registros: [] }
-  const gravados = new Map((linha.dns_verificacao_registros ?? []).map((r) => [chaveRegistro(r), r.status]))
+  const lidos = linha.dns_verificacao_registros ?? []
+  const gravados = new Map(lidos.map((r) => [chaveRegistro(r), r.status]))
   const registros = (instrucoes.registros ?? []).map((r) => {
     const papel = papelDoRegistro(r, linha.nome)
     return {
@@ -51,6 +59,13 @@ export async function lerDnsDoPainel({ banco, conta, agora }) {
   })
   const iniciada = linha.dns_verificacao_iniciada_em
   const ns = Array.isArray(instrucoes.ns) && instrucoes.ns.length > 0 ? { ns: [...instrucoes.ns] } : {}
+  // Item `NS` gravado pela verificação, casado pelo valor (NS esperados ordenados, como o worker grava); linha antiga
+  // sem ele ou NS esperados mudados: `ok` se verificado, senão `nao_verificado`.
+  const nsEsperados = ns.ns ? [...ns.ns].sort().join(' ') : null
+  const itemNs = lidos.find((r) => r.tipo === 'NS' && r.valor === nsEsperados)
+  const nsStatus = !ns.ns ? null
+    : NS_STATUS.includes(itemNs?.status) ? itemNs.status
+      : estado === 'verificado' ? 'ok' : 'nao_verificado'
   return {
     estado,
     dominio: linha.nome,
@@ -59,7 +74,9 @@ export async function lerDnsDoPainel({ banco, conta, agora }) {
     ...ns,
     verificadoEm: linha.dns_verificado_em?.toISOString() ?? null,
     ultimaVerificacaoEm: linha.dns_verificacao_ultima_em?.toISOString() ?? null,
-    aviso48h: estado === 'aguardando_publicacao' && (!iniciada || agora - iniciada.getTime() < JANELA_AVISO_MS)
+    aviso48h: estado === 'aguardando_publicacao' && (!iniciada || agora - iniciada.getTime() < JANELA_AVISO_MS),
+    nsStatus,
+    situacao: estado === 'aguardando_publicacao' ? SITUACAO_DO_ESTADO[linha.dns_estado] ?? null : null
   }
 }
 

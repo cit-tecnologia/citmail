@@ -32,7 +32,8 @@
 //    `CITMAIL_DNS_HABILITADO` lança na carga. A montagem do worker é coberta por `montarVerificacaoDns` (handler e
 //    laço só com a flag) e `iniciarVerificacaoDns` (agendamento e `close`); o `worker.js` em si só sobe como
 //    processo, e `carregarConfig` da API não é coberta aqui (a flag lida na API é exercitada pelas rotas 404).
-// 8. Sem registro de `registros` para NS: o status do NS só é afirmado pelo resultado (`pendente`), não por linha.
+// 8. Sem registro de `registros` para NS: o status do NS só é afirmado pelo resultado (`pendente`), não por linha
+//    (desde a CIT-345, o item `NS` gravado é coberto pelos testes `@CIT-345` no fim do arquivo).
 import { after, afterEach, before, beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { UnrecoverableError } from 'bullmq';
@@ -458,6 +459,8 @@ test('CIT-74 CA3: aguardando_publicacao devolve o contrato fixado com nao_verifi
     verificadoEm: null,
     ultimaVerificacaoEm: null,
     aviso48h: true,
+    nsStatus: 'nao_verificado',
+    situacao: 'aguardando_registros',
   });
 });
 
@@ -470,6 +473,7 @@ test('CIT-74 CA3: sem_dominio para cliente sem pedido ativo, com registros vazio
   assert.ok(ns === undefined || ns === null);
   assert.deepEqual(corpo, {
     estado: 'sem_dominio', dominio: null, dkim: null, registros: [], verificadoEm: null, ultimaVerificacaoEm: null, aviso48h: false,
+    nsStatus: null, situacao: null,
   });
 });
 
@@ -1539,4 +1543,142 @@ test('CIT-74 CA11: DKIM pendente sem registro conhecido nunca resulta verificado
   const pedido = await semear({ dkim: 'pendente', instrucoes: instrucoesPadrao({ dkim: false }) });
   await verificar(pedido.dominioItemId, { resolvedor: criarResolvedorFalso() });
   assert.notEqual((await linha(pedido.dominioItemId)).dns_verificacao_resultado, 'verificado');
+});
+
+// ---------------------------------------------------------------------------
+// CIT-345 CA7: item `NS` gravado pelo worker; `nsStatus` e `situacao` aditivos no GET
+// ---------------------------------------------------------------------------
+
+const TAG_345 = { tag: '@CIT-345' };
+const NS_ORDENADOS = [...NS].sort().join(' ');
+const itemNsDe = (registros) => registros.filter((r) => r.tipo === 'NS');
+
+test('CIT-345 CA7: a verificação grava o item NS ok quando a delegação confere', TAG_345, async () => {
+  const caso = await rodarCaso({ tabela: { [`NS ${DOMINIO}`]: [...NS].reverse() } });
+  assert.deepEqual(itemNsDe(caso.registros), [{ tipo: 'NS', nome: DOMINIO, valor: NS_ORDENADOS, status: 'ok', obrigatorio: true }]);
+  assert.equal(caso.registros.at(-1).tipo, 'NS', 'o item NS vem depois dos registros das instruções');
+});
+
+test('CIT-345 CA7: a verificação grava o item NS ausente sem resposta de NS', TAG_345, async () => {
+  const resolvedor = criarResolvedorFalso();
+  remover(resolvedor, `NS ${DOMINIO}`);
+  const caso = await rodarCaso({ resolvedor });
+  assert.deepEqual(itemNsDe(caso.registros), [{ tipo: 'NS', nome: DOMINIO, valor: NS_ORDENADOS, status: 'ausente', obrigatorio: true }]);
+});
+
+test('CIT-345 CA7: a verificação grava o item NS incorreto com outra delegação', TAG_345, async () => {
+  const caso = await rodarCaso({ tabela: { [`NS ${DOMINIO}`]: ['ns1.outro-provedor.net', 'ns2.outro-provedor.net'] } });
+  assert.deepEqual(itemNsDe(caso.registros), [{ tipo: 'NS', nome: DOMINIO, valor: NS_ORDENADOS, status: 'incorreto', obrigatorio: true }]);
+  assert.equal(caso.dns_verificacao_resultado, 'pendente');
+});
+
+test('CIT-345 CA7: sem ns nas instruções a verificação não grava item NS', TAG_345, async () => {
+  const caso = await rodarCaso({ instrucoes: instrucoesPadrao({ ns: false }) });
+  assert.deepEqual(itemNsDe(caso.registros), []);
+});
+
+/** Grava `dns_verificacao_registros` direto (simula a linha escrita pelo worker, nova ou antiga). */
+async function gravarRegistros(dominioItemId, registros) {
+  await banco.admin.query('UPDATE pedido_dominio SET dns_verificacao_registros = $2::jsonb WHERE id = $1', [dominioItemId, JSON.stringify(registros)]);
+}
+
+test('CIT-345 CA7: GET devolve nsStatus lido do item NS gravado', TAG_345, async () => {
+  const { app } = appPainel();
+  for (const status of ['ok', 'ausente', 'incorreto', 'indeterminado']) {
+    const { cookie, clienteId } = await contaComSessao(app);
+    const pedido = await semear({ clienteId });
+    await gravarRegistros(pedido.dominioItemId, [{ tipo: 'NS', nome: DOMINIO, valor: NS_ORDENADOS, status, obrigatorio: true }]);
+    const corpo = await dnsOk(app, cookie);
+    assert.equal(corpo.nsStatus, status);
+    assert.equal(corpo.registros.some((r) => r.tipo === 'NS'), false, 'o item NS não vira linha de registro');
+  }
+});
+
+test('CIT-345 CA7: GET depois da verificação real devolve nsStatus incorreto', TAG_345, async () => {
+  const { app } = appPainel();
+  const { cookie, clienteId } = await contaComSessao(app);
+  const pedido = await semear({ clienteId });
+  await verificar(pedido.dominioItemId, { resolvedor: criarResolvedorFalso({ [`NS ${DOMINIO}`]: ['ns1.outro-provedor.net'] }) });
+  const corpo = await dnsOk(app, cookie);
+  assert.equal(corpo.nsStatus, 'incorreto');
+  assert.equal(corpo.estado, 'aguardando_publicacao');
+});
+
+test('CIT-345 CA7: linha antiga sem item NS: ok se verificado, senão nao_verificado', TAG_345, async () => {
+  const { app } = appPainel();
+  const antigo = [{ tipo: 'MX', nome: DOMINIO, valor: MX_PADRAO, status: 'ok', obrigatorio: true }];
+
+  const a = await contaComSessao(app);
+  const pendente = await semear({ clienteId: a.clienteId });
+  await gravarRegistros(pendente.dominioItemId, antigo);
+  assert.equal((await dnsOk(app, a.cookie)).nsStatus, 'nao_verificado');
+
+  const b = await contaComSessao(app);
+  const verificado = await semear({ clienteId: b.clienteId, verificadoEm: T0 - HORA, iniciadaEm: T0 - 2 * HORA });
+  await gravarRegistros(verificado.dominioItemId, antigo);
+  const corpo = await dnsOk(app, b.cookie);
+  assert.equal(corpo.estado, 'verificado');
+  assert.equal(corpo.nsStatus, 'ok');
+});
+
+test('CIT-345 CA7: item NS de um conjunto antigo (NS esperados mudados) cai no fallback', TAG_345, async () => {
+  const { app } = appPainel();
+  const antigo = [{ tipo: 'NS', nome: DOMINIO, valor: 'ns1.antigo-provedor.net ns2.antigo-provedor.net', status: 'incorreto', obrigatorio: true }];
+
+  const a = await contaComSessao(app);
+  const pendente = await semear({ clienteId: a.clienteId });
+  await gravarRegistros(pendente.dominioItemId, antigo);
+  assert.equal((await dnsOk(app, a.cookie)).nsStatus, 'nao_verificado');
+
+  const b = await contaComSessao(app);
+  const verificado = await semear({ clienteId: b.clienteId, verificadoEm: T0 - HORA, iniciadaEm: T0 - 2 * HORA });
+  await gravarRegistros(verificado.dominioItemId, [{ ...antigo[0], status: 'ausente' }]);
+  const corpo = await dnsOk(app, b.cookie);
+  assert.equal(corpo.estado, 'verificado');
+  assert.equal(corpo.nsStatus, 'ok');
+});
+
+test('CIT-345 CA7: nsStatus é null sem ns nas instruções e em sem_dominio', TAG_345, async () => {
+  const { app } = appPainel();
+  const { cookie, clienteId } = await contaComSessao(app);
+  assert.equal((await dnsOk(app, cookie)).nsStatus, null, 'sem_dominio');
+  const pedido = await semear({ clienteId, instrucoes: instrucoesPadrao({ ns: false }) });
+  await gravarRegistros(pedido.dominioItemId, [{ tipo: 'NS', nome: DOMINIO, valor: NS_ORDENADOS, status: 'ok', obrigatorio: true }]);
+  const corpo = await dnsOk(app, cookie);
+  assert.equal(corpo.nsStatus, null);
+  assert.ok(Object.hasOwn(corpo, 'nsStatus'));
+});
+
+test('CIT-345 CA7: situacao distingue os 3 valores em aguardando_publicacao', TAG_345, async () => {
+  const { app } = appPainel();
+  const casos = { configurado: 'aguardando_registros', aguardando_dns_externo: 'aguardando_dns_externo', divergente: 'divergente' };
+  for (const [dnsEstado, situacao] of Object.entries(casos)) {
+    const { cookie, clienteId } = await contaComSessao(app);
+    await semear({ clienteId, dnsEstado });
+    const corpo = await dnsOk(app, cookie);
+    assert.equal(corpo.estado, 'aguardando_publicacao');
+    assert.equal(corpo.situacao, situacao, dnsEstado);
+  }
+});
+
+test('CIT-345 CA7: situacao é null fora de aguardando_publicacao e não há campo de motivo', TAG_345, async () => {
+  const { app } = appPainel();
+  const casos = [
+    { estado: 'sem_dominio', semente: null },
+    { estado: 'em_configuracao', semente: { dnsEstado: 'pendente' } },
+    { estado: 'verificado', semente: { verificadoEm: T0 - HORA, iniciadaEm: T0 - 2 * HORA } },
+    { estado: 'falha', semente: { dnsEstado: 'falha', motivo: MOTIVO_VALIDO } },
+  ];
+  for (const { estado, semente } of casos) {
+    const { cookie, clienteId } = await contaComSessao(app);
+    if (semente) await semear({ clienteId, ...semente });
+    const resposta = await obterDns(app, cookie);
+    assert.equal(resposta.statusCode, 200, resposta.body);
+    const corpo = resposta.json();
+    assert.equal(corpo.estado, estado);
+    assert.equal(corpo.situacao, null, estado);
+    assert.ok(Object.hasOwn(corpo, 'situacao'));
+    assert.equal(Object.keys(corpo).some((k) => /motivo/i.test(k)), false);
+    assert.ok(!resposta.body.includes(MOTIVO_VALIDO));
+  }
 });

@@ -2,7 +2,7 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { test, expect } from './fixtures.js';
 import { test as testSemErros } from '@playwright/test';
-import { BASE_API, EMAIL, SENHA, mockarPainel, descartarPainel } from './painel-mock.js';
+import { DNS_PADRAO, BASE_API, EMAIL, SENHA, mockarPainel, descartarPainel } from './painel-mock.js';
 
 // CIT-49: landing e checkout sem handler nem script inline, com CSP por meta (ADR 0013).
 // Ver .omc/plans/CIT-49.md ("Testes por critério") para o desenho de cada verificação.
@@ -256,7 +256,8 @@ test.describe('CSP — landing e checkout', { tag: '@CIT-49' }, () => {
 // CIT-70: login e painel só existem por inteiro no modo API (http://localhost:4200, com /api/painel/* mockado por
 // tests/painel-mock.js); no modo local o formulário fica oculto e o painel redireciona para o login.
 // CIT-73: menu sem [data-ir-para]. CIT-86: o menu ganhou Financeiro (a lista vem do mock de /faturas). CIT-87: e Dados cadastrais (GET e POST mockados).
-const SECTION_TITLES_PAINEL = { dashboard: 'Dashboard', emails: 'E-mails', financeiro: 'Financeiro', dados: 'Dados cadastrais', cancelamento: 'Cancelamento' };
+// CIT-345: e DNS (lista montada por script, com o mock de /dns trazendo um registro).
+const SECTION_TITLES_PAINEL = { dashboard: 'Dashboard', emails: 'E-mails', dns: 'DNS', financeiro: 'Financeiro', dados: 'Dados cadastrais', cancelamento: 'Cancelamento' };
 /** Percorre os fluxos do login por clique, exceto o login válido (fica de fora porque zera window.__csp ao
  * navegar — ver CA3 "login + redirecionamento"). Exige o modo API (baseURL = BASE_API). Devolve o estado do mock. */
 async function percorrerLogin(page, estado) {
@@ -307,7 +308,13 @@ async function irParaSecao(page, secao, testInfo) {
 /** Percorre o painel com a sessão mockada (200): carga e menu. "Sair" fica por conta do chamador
  * (`sair()`), porque navega para o login e zera window.__csp. Exige o modo API (baseURL = BASE_API). */
 async function percorrerPainel(page, testInfo) {
-  const estado = await mockarPainel(page, { sessao: 200 });
+  const estado = await mockarPainel(page, {
+    sessao: 200,
+    corpoDns: {
+      ...DNS_PADRAO, estado: 'aguardando_publicacao', situacao: 'aguardando_registros', aviso48h: true,
+      registros: [{ tipo: 'MX', nome: 'exemplo-a.com.br', valor: 'mx.exemplo-ficticio.com.br', prioridade: 10, obrigatorio: true, status: 'nao_verificado' }],
+    },
+  });
   await page.goto('painel.html', { waitUntil: 'networkidle' });
   await expect(page.locator('#painelEmail')).toHaveText(EMAIL);
 
@@ -317,6 +324,8 @@ async function percorrerPainel(page, testInfo) {
     await expect(page.locator('#topbarTitle')).toHaveText(SECTION_TITLES_PAINEL[secao]);
     // CIT-81: a aba E-mails monta a lista (mock 200) sem violação
     if (secao === 'emails') await expect(page.locator('#emailsLista > li[data-caixa]')).toHaveCount(1);
+    // CIT-345: a aba DNS monta a lista (mock 200) sem violação
+    if (secao === 'dns') await expect(page.locator('#dnsLista > li[data-registro]')).toHaveCount(1);
   }
   // CIT-87: um envio do formulário de Dados cadastrais (mock 200) também não pode gerar violação
   await irParaSecao(page, 'dados', testInfo);
