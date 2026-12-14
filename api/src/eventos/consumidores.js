@@ -8,9 +8,11 @@ import { tarefaRegistroDominio } from '../dominios/consumidor-tarefa-registro.js
 import { emailCancelamentoData } from '../email/consumidor-cancelamento-data.js'
 import { emailCancelamentoSolicitado } from '../email/consumidor-cancelamento-solicitado.js'
 import { emailCompraConfirmada } from '../email/consumidor-compra-confirmada.js'
+import { emailDnsInstrucoes, emailDominioVerificado } from '../email/consumidor-dns.js'
 import { emailDefinicaoSenha } from '../email/consumidor-definicao-senha.js'
 import { handlersPadrao } from '../fila/worker.js'
 import { criarConsumidoresDns } from '../dns/consumidor.js'
+import { criarConsumidoresInadimplencia } from '../inadimplencia/consumidor.js'
 import { criarAlertaCancelamento } from '../painel/consumidor-alerta-cancelamento.js'
 import { criarConsumidoresProvisionamento } from '../provisionamento/consumidor.js'
 import { senhaPrimeiroAcesso } from '../senhas/consumidor-primeiro-acesso.js'
@@ -45,10 +47,21 @@ export const consumidoresPadrao = Object.freeze({
  * `servicoEmailHabilitado` (`CITMAIL_SERVICO_EMAIL_HABILITADO`) **e** `filas`, `provisionamento_conta` e
  * `provisionamento_titular` (CIT-68), que enfileiram o provisionamento na Skymail; com ela, `dnsHabilitado`
  * (`CITMAIL_DNS_HABILITADO`) **e** `filas`, `dns_dominio` (CIT-333), que enfileira o DNS e o DKIM do domínio a
- * cada `conta_ativada`.
+ * cada `conta_ativada`. Com `dnsHabilitado`, `email_dns_instrucoes` (`dns_processado`) e
+ * `email_dominio_verificado` (`dominio_verificado`) (CIT-75): a condição é só a flag que produz os
+ * eventos, porque o publicador marca como publicado o evento sem consumidor (o e-mail se perderia sem
+ * linha em `email_envio`); `servicoEmailHabilitado` já é exigida pela config com o DNS, e
+ * `dnsVerificacaoHabilitado` é redundante (`dominio_verificado` só nasce com ela). Sem fila própria:
+ * independem de `filas` e do painel (sem `painelUrlBase`, o e-mail sai sem link). Com `inadimplenciaHabilitado`
+ * (`CITMAIL_INADIMPLENCIA_HABILITADO`) **e** `filas`, `inadimplencia_vencida` (`cobranca_vencida`) e
+ * `inadimplencia_paga` (`cobranca_paga`) (CIT-79): a flag exige `WEBHOOK_ASAAS_HABILITADO`, que produz os dois
+ * eventos (mesma regra da 75: a condição é a flag que produz os eventos consumidos).
  */
-export function consumidoresDoAmbiente({ painelHabilitado, filas, servicoEmailHabilitado = false, dnsHabilitado = false }) {
-  if (!painelHabilitado && !(servicoEmailHabilitado && filas)) return consumidoresPadrao
+export function consumidoresDoAmbiente({
+  painelHabilitado, filas, servicoEmailHabilitado = false, dnsHabilitado = false, inadimplenciaHabilitado = false
+}) {
+  const comInadimplencia = inadimplenciaHabilitado && Boolean(filas)
+  if (!painelHabilitado && !dnsHabilitado && !comInadimplencia && !(servicoEmailHabilitado && filas)) return consumidoresPadrao
   return Object.freeze({
     ...consumidoresPadrao,
     ...(painelHabilitado
@@ -61,7 +74,9 @@ export function consumidoresDoAmbiente({ painelHabilitado, filas, servicoEmailHa
       }
       : {}),
     ...(servicoEmailHabilitado && filas ? criarConsumidoresProvisionamento({ filas }) : {}),
-    ...(servicoEmailHabilitado && dnsHabilitado && filas ? criarConsumidoresDns({ filas }) : {})
+    ...(servicoEmailHabilitado && dnsHabilitado && filas ? criarConsumidoresDns({ filas }) : {}),
+    ...(dnsHabilitado ? { email_dns_instrucoes: emailDnsInstrucoes, email_dominio_verificado: emailDominioVerificado } : {}),
+    ...(comInadimplencia ? criarConsumidoresInadimplencia({ filas }) : {})
   })
 }
 

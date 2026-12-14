@@ -465,6 +465,26 @@ export function carregarConfigBanco(env = process.env) {
   return { nodeEnv, logLevel: env.LOG_LEVEL || 'info', databaseUrl }
 }
 
+// Suspensão e reativação por inadimplência (CIT-79): flag própria, desligada por padrão. Desligada, nenhuma
+// outra variável da 79 é lida. Ligada, exige a Skymail (CIT-68: `FILA_BACKOFF_MS` ≥ 30 s vem com ela), o
+// webhook do Asaas (que produz `cobranca_vencida` e `cobranca_paga`) e `ASAAS_API_KEY` (releitura da cobrança).
+function lerInadimplencia(env, { skymailHabilitado, webhookAsaasHabilitado, asaasApiKey }) {
+  const inadimplenciaHabilitado = lerBooleano(env, 'CITMAIL_INADIMPLENCIA_HABILITADO', false)
+  if (!inadimplenciaHabilitado) return { inadimplenciaHabilitado }
+  if (!skymailHabilitado) {
+    throw new Error('CITMAIL_INADIMPLENCIA_HABILITADO inválida: exige CITMAIL_SERVICO_EMAIL_HABILITADO=true')
+  }
+  if (!webhookAsaasHabilitado) {
+    throw new Error('CITMAIL_INADIMPLENCIA_HABILITADO inválida: exige WEBHOOK_ASAAS_HABILITADO=true')
+  }
+  if (!asaasApiKey) throw new Error('CITMAIL_INADIMPLENCIA_HABILITADO inválida: exige ASAAS_API_KEY')
+  return {
+    inadimplenciaHabilitado,
+    inadimplenciaToleranciaDias: lerInteiro(env, 'CITMAIL_INADIMPLENCIA_TOLERANCIA_DIAS', 10, 1, 60),
+    inadimplenciaIntervaloMs: lerInteiro(env, 'INADIMPLENCIA_INTERVALO_MS', 3600000, 60000, 86400000)
+  }
+}
+
 // Configuração do worker: a da fila, o banco (outbox de eventos, CIT-166) e o Telegram
 // (ADR 0011), obrigatório em produção. Só este processo recebe o token (menor privilégio).
 // Com `WEBHOOK_ASAAS_HABILITADO` (mesmo padrão da API), lê também chave, URL e timeout do
@@ -513,6 +533,7 @@ export function carregarConfigWorker(env = process.env) {
   }
   const dnsVerificacaoIntervaloMs = lerInteiro(env, 'DNS_VERIFICACAO_INTERVALO_MS', 300000, 60000, 3600000)
   return {
+    ...lerInadimplencia(env, { skymailHabilitado, webhookAsaasHabilitado, asaasApiKey: asaas.asaasApiKey }),
     ...config, databaseUrl, outboxIntervaloMs, dominioTarefasIntervaloMs, telegramBotToken, telegramChatId,
     webhookAsaasHabilitado, ...asaas,
     painelHabilitado,

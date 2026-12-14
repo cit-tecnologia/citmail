@@ -16,12 +16,30 @@ export const METODO_ATUALIZAR_CLIENTE = 'PUT'
 export const METODO_ATUALIZAR_ASSINATURA = 'PUT'
 
 export class ErroAsaas extends Error {
-  constructor(tipo, status) {
+  // `retryAfterMs` (CIT-79): só no 429, a espera pedida pelo `Retry-After` (ausente ou inválido → undefined).
+  constructor(tipo, status, { retryAfterMs } = {}) {
     super(`asaas: ${tipo}`)
     this.name = 'ErroAsaas'
     this.tipo = tipo
     this.status = status
+    if (retryAfterMs !== undefined) this.retryAfterMs = retryAfterMs
   }
+}
+
+/**
+ * `Retry-After` em ms: segundos inteiros ou data HTTP (relativa a `agora`, ms). Ausente ou inválido →
+ * undefined; data no passado → 0.
+ */
+export function lerRetryAfterMs(valor, agora = Date.now()) {
+  if (typeof valor !== 'string' || valor.trim() === '') return undefined
+  const texto = valor.trim()
+  if (/^\d+$/.test(texto)) {
+    const segundos = Number(texto)
+    return Number.isSafeInteger(segundos * 1000) ? segundos * 1000 : undefined
+  }
+  const instante = Date.parse(texto)
+  if (!Number.isFinite(instante) || !/^[A-Za-z]{3}, /.test(texto)) return undefined
+  return Math.max(0, instante - agora)
 }
 
 // Valores do Asaas em reais. Exato para centavos inteiros (CA17).
@@ -102,6 +120,9 @@ export function criarClienteAsaas({ baseUrl, apiKey, timeoutMs, fetch = globalTh
     if (status < 200 || status > 299) {
       // O corpo de erro nunca é lido: não chega a log nem a resposta.
       resposta.body?.cancel().catch(() => {})
+      if (status === 429) {
+        throw new ErroAsaas('http_4xx', status, { retryAfterMs: lerRetryAfterMs(resposta.headers?.get?.('retry-after') ?? undefined) })
+      }
       if (status >= 400 && status <= 499) throw new ErroAsaas('http_4xx', status)
       if (status >= 500) throw new ErroAsaas('http_5xx', status)
       throw new ErroAsaas('resposta_invalida', status)
