@@ -9,7 +9,7 @@
   <link rel="apple-touch-icon" sizes="180x180" href="assets/brand/apple-touch-icon.png" />
   <link rel="stylesheet" href="assets/fonts.css" />
   <link rel="stylesheet" href="assets/tokens.css" />
-  <link rel="stylesheet" href="assets/painel.css?v=9" />
+  <link rel="stylesheet" href="assets/painel.css?v=10" />
 </head>
 <body class="sessao-pendente">
 
@@ -312,6 +312,27 @@
       </div>
     </section>
 
+    <!-- ===================== CONTA SUSPENSA (CIT-355) ===================== -->
+    <section class="section" id="sec-suspensao">
+      <div class="suspensao-card">
+        <h1 class="sr-only" id="suspensaoTitulo">Conta suspensa</h1>
+        <div class="alert alert-error" id="suspensaoAviso" role="alert">
+          <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#circle-alert"></use></svg>
+          <span>Sua conta está suspensa por falta de pagamento.</span>
+        </div>
+        <p class="suspensao-orientacao" id="suspensaoOrientacao">Pague as faturas de contas de e-mail em aberto para reativar o acesso. A reativação é automática depois da confirmação do pagamento; recarregue a página mais tarde.</p>
+        <p class="suspensao-nota" id="suspensaoCarregando" role="status" hidden>Carregando faturas…</p>
+        <div class="alert alert-error" id="suspensaoErro" role="alert" hidden>
+          <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#circle-x"></use></svg>
+          <span>Não foi possível carregar as faturas agora.</span>
+        </div>
+        <p class="suspensao-nota" id="suspensaoSemLink" hidden>Não foi possível carregar o link da fatura agora. Ela também foi enviada por e-mail.</p>
+        <p class="suspensao-nota" id="suspensaoSemFaturas" hidden>Não há fatura em aberto. Se você já pagou, a reativação é automática depois da confirmação; recarregue a página mais tarde.</p>
+        <ul class="suspensao-lista" id="suspensaoFaturas" aria-labelledby="suspensaoTitulo" hidden></ul>
+        <button type="button" class="btn btn-primary suspensao-tentar" id="btnSuspensaoTentar" hidden><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#refresh-cw"></use></svg> Tentar novamente</button>
+      </div>
+    </section>
+
   </main>
 </div>
 
@@ -329,6 +350,6 @@
 <!-- TOAST CONTAINER -->
 <div class="toast-wrap" id="toastWrap" role="status" aria-live="polite"></div>
 
-<script src="assets/painel.js?v=15"></script>
+<script src="assets/painel.js?v=16"></script>
 </body>
 </html>

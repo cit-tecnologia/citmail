@@ -55,8 +55,10 @@ function secaoAtiva() {
   const ativa = document.querySelector('.section.active');
   return ativa ? ativa.id.replace(/^sec-/, '') : null;
 }
+// CIT-355: hash que o modo restrito ignorou não vira destino; volta a valer no 200 completo da sessão.
+let hashDoRestrito = false;
 function irParaLogin() {
-  const s = secaoDoHash() || secaoAtiva();
+  const s = (hashDoRestrito ? null : secaoDoHash()) || secaoAtiva();
   try {
     if (secaoValida(s)) sessionStorage.setItem(CHAVE_DESTINO, JSON.stringify({ s, t: Date.now() }));
   } catch { /* sem sessionStorage, o login volta ao Dashboard */ }
@@ -75,7 +77,8 @@ function consumirDestino() {
 }
 
 function navigate(id) {
-  if (!secaoValida(id)) return;
+  // CIT-355: no modo restrito nenhuma seção abre (nem por clique, nem por hash).
+  if (!secaoValida(id) || document.body.classList.contains('modo-restrito')) return;
   history.replaceState(null, '', `#${id}`);
   document.querySelectorAll('.section').forEach(s => s.classList.remove('active'));
   document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
@@ -139,6 +142,14 @@ function preencherUsuario(email) {
 function ocultarPainel() {
   document.body.classList.add('sessao-pendente');
   preencherUsuario('');
+  // CIT-355: sai do modo restrito; o próximo 200 da sessão decide o modo de novo.
+  document.body.classList.remove('modo-restrito');
+  document.querySelectorAll('.sidebar-nav .nav-item').forEach(n => { n.hidden = false; });
+  document.getElementById('sec-suspensao').classList.remove('active');
+  geracaoSuspensao++;
+  consultandoSuspensao = false;
+  document.getElementById('btnSuspensaoTentar').disabled = false;
+  limparSuspensao();
   geracaoResumo++;
   consultandoResumo = false;
   document.getElementById('btnResumoTentar').disabled = false;
@@ -193,8 +204,9 @@ async function chamarApi(caminho, opcoes) {
   try {
     const r = await fetch(`${origem}${caminho}`, { ...opcoes, credentials: 'include', cache: 'no-store', signal: controlador.signal });
     status = r.status;
-    // O corpo só é lido no 200 e no 201, no 400 e no 409 (código do erro) e no 429 (espera do limite).
-    dados = [200, 201, 400, 409, 429].includes(status) ? await r.json().catch(() => null) : null;
+    // O corpo só é lido no 200 e no 201, no 400, no 403 e no 409 (código do erro) e no 429 (espera do limite). 403 de
+    // proxy com HTML vira null (não é conta suspensa).
+    dados = [200, 201, 400, 403, 409, 429].includes(status) ? await r.json().catch(() => null) : null;
   } catch {
     status = 0;
   } finally {
@@ -203,7 +215,20 @@ async function chamarApi(caminho, opcoes) {
   return { status, dados };
 }
 
-// GET /api/painel/sessao: 200 mostra o painel; 401 volta ao login; demais respostas e rede, tela de erro.
+// CIT-355: 403 { erro: 'conta_suspensa' } de qualquer seção (conta suspensa no meio da sessão) reconsulta a sessão, que
+// entra no modo restrito. Chamado depois do teste de geração e antes do ramo do 401.
+// A flag barra o laço 403 → sessão completa → resumo → 403: com ela ligada, só o modo restrito é aceito; completo vira a
+// tela de erro. Sai no modo restrito e nas consultas do usuário (carga inicial, Tentar de novo, pageshow).
+let reconsultaPorSuspensao = false;
+function contaSuspensa(status, dados) {
+  if (status !== 403 || dados?.erro !== 'conta_suspensa') return false;
+  reconsultaPorSuspensao = true;
+  carregarSessao();
+  return true;
+}
+
+// GET /api/painel/sessao: 200 mostra o painel (modo restrito ou completo); 401 volta ao login; demais respostas e rede,
+// tela de erro.
 let consultandoSessao = false;
 async function carregarSessao() {
   if (consultandoSessao) return;
@@ -215,12 +240,30 @@ async function carregarSessao() {
   if (status === 200 && dados && typeof dados.email === 'string' && dados.email !== '') {
     preencherUsuario(dados.email);
     document.body.classList.remove('sessao-pendente');
-    carregarResumo();
     // CIT-345: hash válido vence a chave do retorno do login; a chave sai sempre. Só depois do 200, nunca antes.
     const destinoLogin = consumirDestino();
+    // CIT-355: modo restrito antes dos ramos de bfcache; hash e chave ignorados, nenhuma carga de seção. `modo` ausente
+    // ou desconhecido vale como completo (API antiga; quem bloqueia é o servidor).
+    if (dados.modo === 'restrito') {
+      reconsultaPorSuspensao = false;
+      entrarModoRestrito();
+      return;
+    }
+    if (reconsultaPorSuspensao) {
+      document.body.classList.add('sessao-pendente');
+      document.getElementById('painelErro').classList.remove('is-hidden');
+      return;
+    }
+    // Saída do modo restrito: menu de volta e #sec-suspensao fechada antes de navegar.
+    hashDoRestrito = false;
+    document.body.classList.remove('modo-restrito');
+    document.querySelectorAll('.sidebar-nav .nav-item').forEach(n => { n.hidden = false; });
+    document.getElementById('sec-suspensao').classList.remove('active');
+    carregarResumo();
     const destino = secaoDoHash() || destinoLogin;
-    if (destino && destino !== secaoAtiva()) {
-      navigate(destino);
+    // Volta do modo restrito (nenhuma seção ativa): sem destino, cai no Dashboard.
+    if ((destino && destino !== secaoAtiva()) || !secaoValida(secaoAtiva())) {
+      navigate(destino || 'dashboard');
       return;
     }
     // bfcache: a seção DNS aberta na volta recarrega os registros apagados no pagehide.
@@ -254,13 +297,13 @@ const ROTULOS_PAINEL = Object.freeze({
 });
 const TIPOS_CONTA = ['5gb', '25gb', '50gb'];
 const EM_USO_PENDENTE = 'disponível após a ativação das caixas';
-const CONTATO_COMERCIAL = 'mailto:comercial@citmail.com.br';
 
 // Texto, classe do alerta e ação por estado; `ativa` não mostra alerta.
 const ALERTAS_ESTADO = Object.freeze({
   em_ativacao: { classe: 'alert-blue', icone: 'info', texto: 'Estamos ativando seu serviço. As caixas aparecem aqui assim que estiverem prontas.' },
   dominio_pendente: { classe: 'alert-blue', icone: 'info', texto: 'O pagamento do domínio ainda não foi confirmado.' },
-  suspensa: { classe: 'alert-error', icone: 'circle-alert', texto: 'Sua conta está suspensa.', acao: { texto: 'Falar com o comercial', href: CONTATO_COMERCIAL } },
+  // CIT-355: defesa (a API não devolve resumo de conta suspensa); sem link, só a nota.
+  suspensa: { classe: 'alert-error', icone: 'circle-alert', texto: 'Sua conta está suspensa.', nota: 'Recarregue a página para ver as faturas.' },
   sem_servico: { classe: 'alert-blue', icone: 'info', texto: 'Você ainda não tem um serviço ativo.', acao: { texto: 'Contratar o CITMail', href: 'checkout.html' } },
 });
 const ESTADOS_RESUMO = new Set(['ativa', ...Object.keys(ALERTAS_ESTADO)]);
@@ -313,7 +356,7 @@ function pintarAlerta(estado, dominio) {
   document.getElementById('alertaEstadoIcone').setAttribute('href', `assets/icons.svg#${cfg.icone}`);
   document.getElementById('alertaEstadoTexto').textContent = cfg.texto;
   let acao = cfg.acao;
-  let nota = null;
+  let nota = cfg.nota || null;
   if (estado === 'dominio_pendente') {
     const url = urlFaturaSegura(dominio ? dominio.fatura_dominio_url : null);
     if (url) acao = { texto: 'Pagar o domínio', href: url, externo: true };
@@ -434,6 +477,7 @@ async function carregarResumo() {
     pintarResumo(dados);
     return;
   }
+  if (contaSuspensa(status, dados)) return;
   if (status === 401) {
     ocultarPainel();
     irParaLogin();
@@ -541,6 +585,7 @@ async function carregarCaixas() {
     pintarCaixas(dados.caixas);
     return;
   }
+  if (contaSuspensa(status, dados)) return;
   if (status === 401) {
     ocultarPainel();
     irParaLogin();
@@ -769,6 +814,7 @@ async function carregarDns() {
     pintarDns(dados);
     return;
   }
+  if (contaSuspensa(status, dados)) return;
   if (status === 401) {
     ocultarPainel();
     irParaLogin();
@@ -825,6 +871,7 @@ async function verificarDns() {
     timerReabilitarDns = setTimeout(() => liberarVerificarDns(), REABILITAR_DNS_MS);
     return;
   }
+  if (contaSuspensa(status, dados)) return;
   if (status === 401) {
     ocultarPainel();
     irParaLogin();
@@ -970,6 +1017,7 @@ async function carregarFaturas() {
     pintarFaturas(dados);
     return;
   }
+  if (contaSuspensa(status, dados)) return;
   if (status === 401) {
     ocultarPainel();
     irParaLogin();
@@ -1083,6 +1131,7 @@ async function carregarDados() {
     pintarDados(dados);
     return;
   }
+  if (contaSuspensa(status, dados)) return;
   if (status === 401) {
     ocultarPainel();
     irParaLogin();
@@ -1130,6 +1179,7 @@ async function salvarDados() {
     showToast('Dados atualizados.', 'success');
     return;
   }
+  if (contaSuspensa(status, dados)) return;
   if (status === 401) {
     ocultarPainel();
     irParaLogin();
@@ -1282,6 +1332,7 @@ async function carregarCancelamento() {
     if (dados.aberta === false) etapaCancelamento('form');
     return;
   }
+  if (contaSuspensa(status, dados)) return;
   if (status === 401) {
     ocultarPainel();
     irParaLogin();
@@ -1337,6 +1388,7 @@ async function confirmarCancelamento() {
     // aberta → estado aberto; senão, o aviso de falha abaixo.
     const lida = await chamarApi('/api/painel/cancelamento', { method: 'GET' });
     if (geracao !== geracaoCancelamento) return;
+    if (contaSuspensa(lida.status, lida.dados)) return;
     if (lida.status === 200 && lida.dados?.aberta === true && pintarCancelamentoAberto(lida.dados)) {
       enviandoCancelamento = false;
       btn.disabled = false;
@@ -1351,6 +1403,7 @@ async function confirmarCancelamento() {
     if (!pintarCancelamentoAberto(dados)) carregarCancelamento();
     return;
   }
+  if (contaSuspensa(status, dados)) return;
   if (status === 401) {
     ocultarPainel();
     irParaLogin();
@@ -1380,6 +1433,127 @@ async function confirmarCancelamento() {
     return;
   }
   avisoCancelamento(MSG_SOLICITAR_FALHA, true);
+}
+
+/* ── CONTA SUSPENSA (CIT-355) ── */
+const ROTULOS_TIPO_SUSPENSAO = Object.freeze({ contas: 'Contas de e-mail', dominios: 'Domínio' });
+const MAX_FATURAS_SUSPENSAO = 10;
+
+let geracaoSuspensao = 0;
+let consultandoSuspensao = false;   // trava do duplo clique em "Tentar novamente"
+
+// Apaga a lista e os estados: a cópia do bfcache e a próxima sessão não guardam faturas.
+function limparSuspensao() {
+  document.getElementById('suspensaoFaturas').textContent = '';
+  ['suspensaoFaturas', 'suspensaoCarregando', 'suspensaoErro', 'suspensaoSemLink', 'suspensaoSemFaturas', 'btnSuspensaoTentar'].forEach(id => {
+    document.getElementById(id).hidden = true;
+  });
+}
+
+// Sessão 200 com modo restrito: menu oculto, só #sec-suspensao, sem hash, sem carga de outra seção.
+function entrarModoRestrito() {
+  document.body.classList.add('modo-restrito');
+  // Respostas e timers pendentes das seções (releitura e 429 do DNS) são descartados, como em ocultarPainel.
+  liberarVerificarDns();
+  geracaoResumo++;
+  geracaoCaixas++;
+  geracaoFaturas++;
+  geracaoDados++;
+  geracaoCancelamento++;
+  geracaoDns++;
+  consultandoResumo = consultandoCaixas = consultandoFaturas = consultandoDados = consultandoCancelamento = consultandoDns = false;
+  enviandoDados = enviandoCancelamento = false;
+  // O hash fica na URL (reload depois da reativação abre a seção, CA3), mas o irParaLogin não o grava como destino.
+  hashDoRestrito = true;
+  document.querySelectorAll('.sidebar-nav .nav-item').forEach(n => {
+    n.hidden = true;
+    n.classList.remove('active');
+  });
+  document.querySelectorAll('.section').forEach(s => s.classList.remove('active'));
+  document.getElementById('sec-suspensao').classList.add('active');
+  document.getElementById('topbarTitle').textContent = 'Conta suspensa';
+  closeSidebar();
+  carregarSuspensao();
+}
+
+function campoSuspensao(classe, texto) {
+  const span = document.createElement('span');
+  span.className = classe;
+  span.textContent = texto;
+  return span;
+}
+
+// Item fora do formato → null (ignorado). Tudo por textContent; link só em `aberta` e com URL aprovada.
+function criarItemSuspensao(f) {
+  if (!f || typeof f !== 'object' || !Object.prototype.hasOwnProperty.call(ROTULOS_TIPO_SUSPENSAO, f.tipo)
+    || (f.situacao !== 'aberta' && f.situacao !== 'paga')) return null;
+  const vencimento = formatarData(f.vencimento);
+  if (!vencimento) return null;
+  const li = document.createElement('li');
+  li.className = 'suspensao-item';
+  li.dataset.fatura = f.tipo;
+  const dados = document.createElement('div');
+  dados.className = 'suspensao-dados';
+  dados.append(campoSuspensao('suspensao-tipo', ROTULOS_TIPO_SUSPENSAO[f.tipo]), campoSuspensao('suspensao-vencimento', `Vence em ${vencimento}`));
+  if (f.situacao === 'aberta' && inteiroNaoNegativo(f.valor_centavos)) dados.appendChild(campoSuspensao('suspensao-valor', formatarReais(f.valor_centavos)));
+  li.appendChild(dados);
+  if (f.situacao === 'paga') {
+    li.appendChild(campoSuspensao('suspensao-paga', 'Pagamento identificado.'));
+    return li;
+  }
+  const url = urlFaturaSegura(f.pagar_url);
+  if (url) {
+    const a = document.createElement('a');
+    a.className = 'btn btn-primary suspensao-pagar';
+    a.setAttribute('href', url);
+    a.setAttribute('target', '_blank');
+    a.setAttribute('rel', 'noopener noreferrer');
+    a.textContent = 'Pagar a fatura';
+    li.appendChild(a);
+  }
+  return li;
+}
+
+function pintarSuspensao(d) {
+  const lista = document.getElementById('suspensaoFaturas');
+  d.faturas.slice(0, MAX_FATURAS_SUSPENSAO).forEach(f => {
+    const li = criarItemSuspensao(f);
+    if (li) lista.appendChild(li);
+  });
+  const vazia = lista.children.length === 0;
+  lista.hidden = vazia;
+  document.getElementById('suspensaoSemFaturas').hidden = !vazia;
+  const indisponivel = d.indisponivel === true;
+  document.getElementById('suspensaoSemLink').hidden = !indisponivel;
+  document.getElementById('btnSuspensaoTentar').hidden = !indisponivel;
+}
+
+// GET /api/painel/suspensao, ao entrar no modo restrito e em "Tentar novamente": 200 pinta a lista (ou o vazio); 401
+// volta ao login; demais respostas, rede e corpo fora do formato, #suspensaoErro. Resposta de geração antiga é descartada.
+async function carregarSuspensao() {
+  if (consultandoSuspensao) return;
+  consultandoSuspensao = true;
+  const geracao = ++geracaoSuspensao;
+  const btn = document.getElementById('btnSuspensaoTentar');
+  btn.disabled = true;
+  limparSuspensao();
+  document.getElementById('suspensaoCarregando').hidden = false;
+  const { status, dados } = await chamarApi('/api/painel/suspensao', { method: 'GET' });
+  if (geracao !== geracaoSuspensao) return;
+  consultandoSuspensao = false;
+  btn.disabled = false;
+  document.getElementById('suspensaoCarregando').hidden = true;
+  if (status === 200 && dados && typeof dados === 'object' && Array.isArray(dados.faturas)) {
+    pintarSuspensao(dados);
+    return;
+  }
+  if (status === 401) {
+    ocultarPainel();
+    irParaLogin();
+    return;
+  }
+  document.getElementById('suspensaoErro').hidden = false;
+  btn.hidden = false;
 }
 
 // POST /api/painel/logout: 204 volta ao login; 403, 5xx ou rede mantêm o painel com um aviso.
@@ -1415,7 +1589,10 @@ document.querySelectorAll('.nav-item[data-section]').forEach(el => {
 document.getElementById('sidebarToggle').addEventListener('click', () => toggleSidebar());
 document.getElementById('sidebarBackdrop').addEventListener('click', () => closeSidebar());
 document.getElementById('btnSair').addEventListener('click', () => sair());
-document.getElementById('btnPainelTentar').addEventListener('click', () => carregarSessao());
+document.getElementById('btnPainelTentar').addEventListener('click', () => {
+  reconsultaPorSuspensao = false;
+  carregarSessao();
+});
 document.getElementById('btnResumoTentar').addEventListener('click', () => carregarResumo());
 document.getElementById('btnTentarCaixas').addEventListener('click', () => carregarCaixas());
 document.getElementById('faturasTentar').addEventListener('click', () => carregarFaturas());
@@ -1435,6 +1612,7 @@ document.getElementById('cancelamento-form').addEventListener('submit', e => {
 });
 document.getElementById('cancelamento-voltar').addEventListener('click', () => voltarCancelamento());
 document.getElementById('cancelamento-confirmar').addEventListener('click', () => confirmarCancelamento());
+document.getElementById('btnSuspensaoTentar').addEventListener('click', () => carregarSuspensao());
 
 if (origem) {
   carregarSessao();
@@ -1450,6 +1628,7 @@ if (origem) {
     if (!e.persisted) return;
     saindo = false;
     document.getElementById('btnSair').disabled = false;
+    reconsultaPorSuspensao = false;
     carregarSessao();
   });
 }

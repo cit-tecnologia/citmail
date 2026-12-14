@@ -67,6 +67,7 @@ Data: 2026-09-25
 | 0015 | [0015-webhook-do-asaas.md](0015-webhook-do-asaas.md) | Webhook do Asaas | proposto | 2026-11-23 |
 | 0016 | [0016-status-do-pedido-por-token.md](0016-status-do-pedido-por-token.md) | Status do pedido por token | proposto | 2026-11-24 |
 | 0017 | [0017-log-de-chamadas-da-skymail.md](0017-log-de-chamadas-da-skymail.md) | Log de chamadas da Skymail e repetição segura no adaptador | proposto | 2026-12-10 |
+| 0018 | [0018-acesso-restrito-de-conta-suspensa.md](0018-acesso-restrito-de-conta-suspensa.md) | Acesso restrito de conta suspensa por inadimplência | proposto | 2026-12-13 |
 
 Hoje nenhum ADR está `aceito`: todos têm alguma parte proposta. Passam a `aceito` quando o responsável confirmar o que falta.
 

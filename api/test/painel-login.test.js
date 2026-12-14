@@ -109,7 +109,7 @@ test('CA1: login válido → 204 com cookie __Host- de sessão e CORS com creden
   const id = COOKIE.exec(setCookie)[1];
   const sessao = await teste.app.inject({ method: 'GET', url: '/api/painel/sessao', cookies: { '__Host-citmail_sessao': id } });
   assert.equal(sessao.statusCode, 200);
-  assert.deepEqual(sessao.json(), { email: EMAIL });
+  assert.deepEqual(sessao.json(), { email: EMAIL, modo: 'completo' });
   assert.equal(sessao.headers['cache-control'], 'no-store');
 });
 

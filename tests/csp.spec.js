@@ -2,7 +2,7 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { test, expect } from './fixtures.js';
 import { test as testSemErros } from '@playwright/test';
-import { DNS_PADRAO, BASE_API, EMAIL, SENHA, mockarPainel, descartarPainel } from './painel-mock.js';
+import { DNS_PADRAO, BASE_API, EMAIL, SENHA, mockarPainel, descartarPainel, chamadas } from './painel-mock.js';
 
 // CIT-49: landing e checkout sem handler nem script inline, com CSP por meta (ADR 0013).
 // Ver .omc/plans/CIT-49.md ("Testes por critério") para o desenho de cada verificação.
@@ -431,6 +431,26 @@ test.describe('CSP — login e painel', { tag: ['@CIT-158', '@CIT-70'] }, () => 
 
     await sair(page, testInfo);
     expect(await violacoesCsp(page), 'violações de CSP no login depois de sair').toEqual([]);
+    descartarPainel(erros);
+  });
+
+  test('CIT-355 painel em modo restrito: zero violação de CSP na carga da suspensão e no "Tentar novamente"', { tag: '@CIT-355' }, async ({ page, erros }) => {
+    await registrarViolacoesCsp(page);
+    const estado = await mockarPainel(page, {
+      sessao: 200,
+      modo: 'restrito',
+      corpoSuspensao: {
+        faturas: [{ tipo: 'contas', vencimento: '2026-12-05', situacao: 'aberta', valor_centavos: 4990, pagar_url: 'https://sandbox.asaas.com/i/abc123' }],
+        indisponivel: true,
+      },
+    });
+    await page.goto('painel.html', { waitUntil: 'networkidle' });
+    await expect(page.locator('#sec-suspensao')).toHaveClass(/active/);
+    await expect(page.locator('#suspensaoFaturas a.suspensao-pagar')).toHaveCount(1);
+    await page.locator('#btnSuspensaoTentar').click();
+    await expect.poll(() => chamadas(estado, 'suspensao')).toBe(2);
+    await expect(page.locator('#suspensaoFaturas a.suspensao-pagar')).toHaveCount(1);
+    expect(await violacoesCsp(page), 'violações de CSP no modo restrito').toEqual([]);
     descartarPainel(erros);
   });
 

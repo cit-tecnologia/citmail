@@ -47,7 +47,11 @@ export const LIMITES = {
   // minuto) cobre a recarga da tela e um acompanhamento periódico do front sem deixar a rota ilimitada.
   dns: { conta: 120 },
   // CIT-81: leituras da lista de caixas (`GET /api/painel/caixas`) por conta da sessão. Só banco, como o DNS.
-  caixas: { conta: 120 }
+  caixas: { conta: 120 },
+  // #355: cargas das faturas da conta suspensa (`GET /api/painel/suspensao`) por conta da sessão. Cada carga faz
+  // até 10 chamadas ao Asaas (um `GET /payments/{id}` por pendência, sem cache): no máximo 100 chamadas por
+  // janela por conta (ADR 0013, item 4; ADR 0018).
+  suspensao: { conta: 10 }
 }
 
 // Janela da regra: a dela (`janelaMs`), a da rota em `LIMITES` ou a padrão.

@@ -301,12 +301,14 @@ test.describe('CIT-73 painel: resumo do dashboard', { tag: '@CIT-73' }, () => {
       });
     }
 
-    test('CA2 suspensa mostra o alerta de erro com o mailto do comercial', async ({ page, erros }) => {
+    // CIT-355 (D7): a API não devolve resumo de conta suspensa; o alerta fica como defesa, só com a nota, sem link.
+    test('CA2 suspensa mostra o alerta de erro com a nota de recarregar, sem link', { tag: '@CIT-355' }, async ({ page, erros }) => {
       await abrir(page, { corpoResumo: resumo({ estado: 'suspensa' }) });
       await expect(page.locator('#alertaEstado')).toHaveClass(/alert-error/);
       await expect(page.locator('#alertaEstadoTexto')).toHaveText('Sua conta está suspensa.');
-      await expect(page.locator('#alertaEstadoAcao')).toHaveText('Falar com o comercial');
-      await expect(page.locator('#alertaEstadoAcao')).toHaveAttribute('href', 'mailto:comercial@citmail.com.br');
+      await expect(page.locator('span#alertaEstadoAcao')).toHaveText('Recarregue a página para ver as faturas.');
+      await expect(page.locator('#alertaEstado a')).toHaveCount(0);
+      await expect(page.locator('#alertaEstado a[href^="mailto:"]')).toHaveCount(0);
       descartarPainel(erros);
     });
 
@@ -327,7 +329,7 @@ test.describe('CIT-73 painel: resumo do dashboard', { tag: '@CIT-73' }, () => {
       const estado = await abrir(page, { resumo: 503, corpoResumo: resumo({ estado: 'suspensa' }) });
       estado.resumo = 200;
       await page.locator('#btnResumoTentar').click();
-      await expect(page.locator('#alertaEstadoAcao')).toHaveText('Falar com o comercial');
+      await expect(page.locator('#alertaEstadoAcao')).toHaveText('Recarregue a página para ver as faturas.');
       estado.corpoResumo = resumo({ estado: 'em_ativacao' });
       await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })));
       await expect(page.locator('#alertaEstadoTexto')).toHaveText(ALERTA_ATIVACAO);
@@ -339,7 +341,7 @@ test.describe('CIT-73 painel: resumo do dashboard', { tag: '@CIT-73' }, () => {
   });
 
   test.describe('CA3 — menu do painel', () => {
-    test('CA3 o menu tem seis itens (dashboard, e-mails, DNS, financeiro, dados e cancelamento) e seis seções, sem [data-ir-para], "Em breve" nem .empty-state', async ({ page, erros }) => {
+    test('CA3 o menu tem seis itens (dashboard, e-mails, DNS, financeiro, dados e cancelamento) e sete seções (com a de conta suspensa), sem [data-ir-para], "Em breve" nem .empty-state', async ({ page, erros }) => {
       await abrir(page);
       await expect(page.locator('.nav-item')).toHaveCount(6);
       await expect(page.locator('.nav-item[data-section="dashboard"]')).toHaveCount(1);
@@ -348,7 +350,9 @@ test.describe('CIT-73 painel: resumo do dashboard', { tag: '@CIT-73' }, () => {
       await expect(page.locator('.nav-item[data-section="dados"]')).toHaveCount(1);
       await expect(page.locator('.nav-item[data-section="cancelamento"]')).toHaveCount(1);
       await expect(page.locator('.nav-item[data-section="dns"]')).toHaveCount(1);
-      await expect(page.locator('.section')).toHaveCount(6);
+      // CIT-355: a 7ª seção (#sec-suspensao) é só do modo restrito, sem item no menu.
+      await expect(page.locator('.section')).toHaveCount(7);
+      await expect(page.locator('.nav-item[data-section="suspensao"]')).toHaveCount(0);
       await expect(page.locator('#sec-emails')).toHaveCount(1);
       await expect(page.locator('[data-ir-para]')).toHaveCount(0);
       await expect(page.locator('.nav-section-label')).toHaveCount(1);
@@ -411,10 +415,10 @@ test.describe('CIT-73 painel: resumo do dashboard', { tag: '@CIT-73' }, () => {
   });
 
   test.describe('CA6 — regressão', () => {
-    test('CA6 painel.html referencia painel.js?v=15 e painel.css?v=9', () => {
+    test('CA6 painel.html referencia painel.js?v=16 e painel.css?v=10', () => {
       const html = ler('painel.html');
-      expect(html).toContain('assets/painel.js?v=15"');
-      expect(html).toContain('assets/painel.css?v=9"');
+      expect(html).toContain('assets/painel.js?v=16"');
+      expect(html).toContain('assets/painel.css?v=10"');
     });
 
     test('CA6 ROTULOS_PAINEL de assets/painel.js é igual aos rótulos de api/src/pedidos/estados.js', () => {
