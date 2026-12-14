@@ -782,7 +782,11 @@ test('CIT-79 CA4: a suspensão grava um conta_suspensa com chave e payload exato
   assert.equal(eventos[0].agregado_tipo, 'conta_titular');
   assert.equal(eventos[0].agregado_id, contaId);
   assert.equal(eventos[0].chave_idempotencia, `conta_suspensa-${contaId}-${T}`);
-  assert.deepEqual(eventos[0].payload, { contaId, cobrancaAsaasId: 'pay_venc_0001', motivo: 'inadimplencia' });
+  // CIT-80: `suspensaEm` ISO igual ao `suspensa_em` gravado.
+  const { suspensa_em: suspensaEm } = await contaDoBanco(contaId);
+  assert.deepEqual(eventos[0].payload, {
+    contaId, cobrancaAsaasId: 'pay_venc_0001', motivo: 'inadimplencia', suspensaEm: suspensaEm.toISOString(),
+  });
 });
 
 test('CIT-79 CA4: a suspensão grava uma auditoria conta_suspensa do sistema com detalhes exatos', TAG, async () => {
@@ -896,13 +900,15 @@ for (const [rotulo, senha, estadoFinal] of [['com senha', true, 'ativa'], ['sem 
 
 test('CIT-79 CA5: a reativação grava um conta_reativada com chave e payload exatos e uma auditoria do sistema', TAG, async () => {
   const { contaId } = await cenarioSuspensa();
+  // CIT-80: `suspensaEm` ISO igual ao `suspensa_em` gravado antes da reativação (que o zera).
+  const { suspensa_em: suspensaEm } = await contaDoBanco(contaId);
 
   await executar(contaId, { asaas: criarAsaasFalso({ [COBRANCA]: [recebida()] }) });
 
   const eventos = await eventosDe('conta_reativada');
   assert.equal(eventos.length, 1);
   assert.equal(eventos[0].chave_idempotencia, `conta_reativada-${contaId}-${T - DIA}`);
-  assert.deepEqual(eventos[0].payload, { contaId, cobrancaAsaasId: 'pay_venc_0001' });
+  assert.deepEqual(eventos[0].payload, { contaId, cobrancaAsaasId: 'pay_venc_0001', suspensaEm: suspensaEm.toISOString() });
   const auditorias = await auditoriasDe('conta_reativada');
   assert.equal(auditorias.length, 1);
   assert.equal(auditorias[0].autor_tipo, 'sistema');

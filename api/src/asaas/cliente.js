@@ -243,9 +243,11 @@ export function criarClienteAsaas({ baseUrl, apiKey, timeoutMs, fetch = globalTh
     },
 
     // GET /payments/{id} (conferência do webhook, ADR 0015; CIT-64) → `{ id, subscription,
-    // status, value, dueDate, externalReference }` validados (`value` em reais; campo
+    // status, value, dueDate, externalReference, invoiceUrl }` validados (`value` em reais; campo
     // opcional ausente → null). 404 → `ErroAsaas('nao_encontrado', 404)`; `id` diferente do
-    // pedido → `resposta_invalida`.
+    // pedido → `resposta_invalida`. `invoiceUrl` (CIT-80): texto com até 2048 caracteres como
+    // veio, senão null, sem lançar (o webhook, o job da inadimplência e a expiração não o usam);
+    // quem o expõe passa por `urlFaturaDoAmbiente` (`pedidos/fatura.js`).
     async buscarPagamento(pagamentoId, { signal } = {}) {
       let corpo
       try {
@@ -268,7 +270,8 @@ export function criarClienteAsaas({ baseUrl, apiKey, timeoutMs, fetch = globalTh
         status,
         value,
         dueDate: dueDate ?? null,
-        externalReference: externalReference ?? null
+        externalReference: externalReference ?? null,
+        invoiceUrl: typeof corpo.invoiceUrl === 'string' && corpo.invoiceUrl.length <= 2048 ? corpo.invoiceUrl : null
       }
     },
 

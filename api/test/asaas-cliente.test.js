@@ -276,7 +276,8 @@ const PAGAMENTO = {
 test('CA9: buscarPagamento consulta GET /payments/{id} e devolve id, subscription, status, value em reais, dueDate e externalReference', async () => {
   stub.semearPagamento(PAGAMENTO);
   const pagamento = await adaptador().buscarPagamento('pay_1');
-  assert.deepEqual(pagamento, PAGAMENTO);
+  // CIT-80: `invoiceUrl` ausente → null.
+  assert.deepEqual(pagamento, { ...PAGAMENTO, invoiceUrl: null });
   assert.equal(Math.round(pagamento.value * 100), 4990);
   assert.deepEqual(stub.rotulos(), ['GET /payments/{id}']);
   assert.equal(stub.chamadas[0].caminho, '/payments/pay_1');
@@ -286,7 +287,7 @@ test('CA9: buscarPagamento consulta GET /payments/{id} e devolve id, subscriptio
 test('CA9: buscarPagamento devolve null nos campos opcionais ausentes (subscription, dueDate, externalReference)', async () => {
   stub.semearPagamento({ id: 'pay_1', status: 'PENDING', value: 10 });
   assert.deepEqual(await adaptador().buscarPagamento('pay_1'), {
-    id: 'pay_1', subscription: null, status: 'PENDING', value: 10, dueDate: null, externalReference: null
+    id: 'pay_1', subscription: null, status: 'PENDING', value: 10, dueDate: null, externalReference: null, invoiceUrl: null
   });
 });
 

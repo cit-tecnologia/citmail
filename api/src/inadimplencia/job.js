@@ -300,7 +300,8 @@ export function criarHandlerInadimplencia({
         agregado: { tipo: 'conta_titular', id: contaId },
         // Instante da suspensão na chave: cada ciclo suspende → reativa → suspende gera eventos novos.
         chaveIdempotencia: `conta_suspensa-${contaId}-${agora}`,
-        payload: { contaId, cobrancaAsaasId: cobranca.cobranca_asaas_id, motivo: 'inadimplencia' },
+        // `suspensaEm` (CIT-80): o `suspensa_em` gravado, chave por fato dos e-mails `conta_suspensa`/`conta_reativada`.
+        payload: { contaId, cobrancaAsaasId: cobranca.cobranca_asaas_id, motivo: 'inadimplencia', suspensaEm: instante },
         requestId: contexto.correlacaoId
       })
       await registrarAuditoria(cliente, {
@@ -339,7 +340,7 @@ export function criarHandlerInadimplencia({
           nome: 'conta_reativada',
           agregado: { tipo: 'conta_titular', id: contaId },
           chaveIdempotencia: `conta_reativada-${contaId}-${suspensaEm.getTime()}`,
-          payload: { contaId, cobrancaAsaasId: cobrancaSuspensao ?? null },
+          payload: { contaId, cobrancaAsaasId: cobrancaSuspensao ?? null, suspensaEm: suspensaEm.toISOString() },
           requestId: contexto.correlacaoId
         })
         await registrarAuditoria(cliente, {
