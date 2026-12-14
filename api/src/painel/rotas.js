@@ -10,6 +10,7 @@ import { buscarContaParaLogin, buscarContaPorId } from '../contas/repositorio.js
 import {
   CANCELAMENTO_TIMEOUT_MS, gerarSufixoProtocolo, lerCancelamento, MOTIVOS_CANCELAMENTO, solicitarCancelamento
 } from './cancelamento.js'
+import { lerCaixasDoPainel, TETO_CAIXAS } from './caixas.js'
 import { alterarDados, DADOS_TIMEOUT_MS, lerDados } from './dados.js'
 import { ESTADOS_DNS, lerDnsDoPainel, solicitarVerificacaoDns } from './dns.js'
 import { DESCRICOES_FATURA, ESTADOS_FATURA, montarFaturas } from './faturas.js'
@@ -188,6 +189,22 @@ const respostaDns = objetoFechado({
   aviso48h: { type: 'boolean' }
 }, ['estado', 'dominio', 'dkim', 'registros', 'verificadoEm', 'ultimaVerificacaoEm', 'aviso48h'])
 const respostaVerificarDns = objetoFechado({ enfileirado: { type: 'boolean', const: true } })
+
+// Caixas do painel (CIT-81): lista derivada do banco local (`fonte` só `local` até a sincronização com a Skymail).
+const respostaCaixas = objetoFechado({
+  fonte: { type: 'string', enum: ['local'] },
+  atualizadoEm: { type: 'string' },
+  caixas: {
+    type: 'array',
+    maxItems: TETO_CAIXAS,
+    items: objetoFechado({
+      endereco: { type: 'string' },
+      tamanho: { type: 'string', enum: ['5gb', '25gb', '50gb'] },
+      estado: { type: 'string', enum: ['ativa', 'suspensa'] },
+      criadaEm: DATA_HORA
+    })
+  }
+})
 
 // Sessão amarrada à senha (CIT-71): epoch ms de `senha_definida_em`, ou null.
 function epochDaSenha(conta) {
@@ -547,6 +564,30 @@ export default async function rotasPainel(app, {
       gerarSufixo
     })
     return reply.code(status).send(corpo)
+  })
+
+  // CIT-81: caixas da conta. Sem query (400); sessão → limite por conta (`LIMITES.caixas`; 429 sem banco) → banco;
+  // banco fora → 503 `caixas_indisponiveis`. Linha descartada → warn `caixa_descartada` com o `pedidoId`. Log só com o
+  // código do erro ou o `pedidoId`, nunca o endereço.
+  app.get('/painel/caixas', {
+    preHandler: exigirSessao,
+    schema: {
+      querystring: { type: 'object', additionalProperties: false, properties: {} },
+      response: { 200: respostaCaixas, 401: respostaErro, 429: resposta429, 503: respostaErro }
+    }
+  }, async (request, reply) => {
+    const { conta } = request.sessaoPainel
+    if (!(await consumirPorConta({ limitador, request, reply, rota: 'caixas', contaId: conta.id }))) return reply
+    try {
+      const { corpo, descartes } = await lerCaixasDoPainel({ banco: app.banco, conta, agora: agora() })
+      for (const { pedidoId, motivo } of descartes) {
+        request.log.warn({ motivo: 'caixa_descartada', pedidoId, causa: motivo }, 'caixa descartada na lista do painel')
+      }
+      return corpo
+    } catch (erro) {
+      request.log.error({ codigo: erro.code ?? erro.name }, 'falha ao ler as caixas do painel')
+      return reply.code(503).send({ erro: 'caixas_indisponiveis' })
+    }
   })
 
   // CIT-74: DNS do domínio, só com `CITMAIL_DNS_VERIFICACAO_HABILITADO` (desligada, 404). Sem query (400);

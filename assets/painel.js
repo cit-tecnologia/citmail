@@ -35,6 +35,7 @@ if (!origem) location.replace('login.html');
 /* ── NAVIGATION ── */
 const SECTION_TITLES = {
   dashboard: 'Dashboard',
+  emails: 'E-mails',
   financeiro: 'Financeiro',
   dados: 'Dados cadastrais',
   cancelamento: 'Cancelamento',
@@ -48,6 +49,7 @@ function navigate(id) {
   const navItem = document.querySelector(`.nav-item[data-section="${id}"]`);
   if (navItem) navItem.classList.add('active');
   document.getElementById('topbarTitle').textContent = SECTION_TITLES[id] || id;
+  if (id === 'emails' && !caixasCarregadas) carregarCaixas();
   if (id === 'financeiro' && !faturasCarregadas) carregarFaturas();
   if (id === 'dados') abrirDados();
   if (id === 'cancelamento') abrirCancelamento();
@@ -97,7 +99,7 @@ function preencherUsuario(email) {
   document.getElementById('topbarAvatar').textContent = inicial;
 }
 
-// Esconde o painel e apaga o e-mail, o resumo e as faturas: estado de antes de GET /sessao responder 200. As gerações
+// Esconde o painel e apaga o e-mail, o resumo, as caixas e as faturas: estado de antes de GET /sessao responder 200. As gerações
 // sobem para a resposta de uma consulta ainda pendente ser descartada (corrida e bfcache).
 function ocultarPainel() {
   document.body.classList.add('sessao-pendente');
@@ -107,6 +109,12 @@ function ocultarPainel() {
   document.getElementById('btnResumoTentar').disabled = false;
   limparResumo();
   document.getElementById('resumoErro').hidden = true;
+  geracaoCaixas++;
+  consultandoCaixas = false;
+  caixasCarregadas = false;
+  document.getElementById('btnTentarCaixas').disabled = false;
+  limparCaixas();
+  document.getElementById('emailsErro').hidden = true;
   geracaoFaturas++;
   consultandoFaturas = false;
   faturasCarregadas = false;
@@ -166,6 +174,8 @@ async function carregarSessao() {
     preencherUsuario(dados.email);
     document.body.classList.remove('sessao-pendente');
     carregarResumo();
+    // bfcache: a seção E-mails ou Financeiro aberta na volta recarrega a lista apagada no pagehide.
+    if (document.getElementById('sec-emails').classList.contains('active') && !caixasCarregadas) carregarCaixas();
     // bfcache: a seção Financeiro aberta na volta recarrega as faturas apagadas no pagehide.
     if (document.getElementById('sec-financeiro').classList.contains('active') && !faturasCarregadas) carregarFaturas();
     if (document.getElementById('sec-dados').classList.contains('active')) abrirDados();
@@ -380,6 +390,113 @@ async function carregarResumo() {
   }
   document.getElementById('resumoErroMsg').textContent = status === 429 ? mensagemLimite(dados?.esperaSegundos) : MSG_RESUMO_FALHA;
   document.getElementById('resumoErro').hidden = false;
+}
+
+/* ── CAIXAS DE E-MAIL (CIT-81) ── */
+const MSG_CAIXAS_FALHA = 'Não foi possível carregar as caixas agora.';
+const ROTULOS_TAMANHO_CAIXA = Object.freeze({ '5gb': '5 GB', '25gb': '25 GB', '50gb': '50 GB' });
+const ROTULOS_ESTADO_CAIXA = Object.freeze({ ativa: 'Ativa', suspensa: 'Suspensa' });
+const formatoDataCaixa = new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit', year: 'numeric' });
+
+let geracaoCaixas = 0;
+let consultandoCaixas = false;
+let caixasCarregadas = false;   // uma carga por exibição do painel; "Tentar novamente" recarrega
+
+// Apaga a lista e os estados: a cópia do bfcache e a próxima sessão não guardam endereços.
+function limparCaixas() {
+  document.getElementById('emailsLista').textContent = '';
+  ['emailsLista', 'emailsCabecalho', 'emailsCarregando', 'emailsVazio'].forEach(id => {
+    document.getElementById(id).hidden = true;
+  });
+}
+
+// Data e hora ISO → DD/MM/AAAA no fuso de Brasília; null ou fora do formato → "—".
+function formatarDataCaixa(iso) {
+  if (typeof iso !== 'string') return '—';
+  const instante = new Date(iso);
+  return Number.isNaN(instante.getTime()) ? '—' : formatoDataCaixa.format(instante);
+}
+
+function campoCaixa(rotulo, campo, texto) {
+  const div = document.createElement('div');
+  div.className = 'caixa-campo';
+  const r = document.createElement('span');
+  r.className = 'caixa-rotulo';
+  r.textContent = rotulo;
+  const v = document.createElement('span');
+  v.className = 'caixa-valor';
+  v.dataset.campo = campo;
+  v.textContent = texto;
+  div.append(r, v);
+  return div;
+}
+
+// Item sem endereço → null (ignorado). Tamanho ou estado fora do enum → "—" no campo, sem cor de estado (não some em
+// silêncio). Tudo por textContent.
+function criarItemCaixa(c) {
+  if (!c || typeof c !== 'object' || typeof c.endereco !== 'string' || c.endereco === '') return null;
+  const tamanhoConhecido = Object.prototype.hasOwnProperty.call(ROTULOS_TAMANHO_CAIXA, c.tamanho);
+  const estadoConhecido = Object.prototype.hasOwnProperty.call(ROTULOS_ESTADO_CAIXA, c.estado);
+  const li = document.createElement('li');
+  li.className = 'caixa-item';
+  li.dataset.caixa = '';
+  const estado = campoCaixa('Estado', 'estado', estadoConhecido ? ROTULOS_ESTADO_CAIXA[c.estado] : '—');
+  if (estadoConhecido) {
+    const valorEstado = estado.querySelector('[data-campo="estado"]');
+    valorEstado.classList.add('caixa-estado');
+    if (c.estado === 'suspensa') valorEstado.classList.add('is-suspensa');
+    valorEstado.dataset.estado = c.estado;
+  }
+  li.append(
+    campoCaixa('Endereço', 'endereco', c.endereco),
+    campoCaixa('Tamanho', 'tamanho', tamanhoConhecido ? ROTULOS_TAMANHO_CAIXA[c.tamanho] : '—'),
+    estado,
+    campoCaixa('Criada em', 'criadaEm', formatarDataCaixa(c.criadaEm)),
+  );
+  return li;
+}
+
+function pintarCaixas(caixas) {
+  const lista = document.getElementById('emailsLista');
+  caixas.forEach(c => {
+    const li = criarItemCaixa(c);
+    if (li) lista.appendChild(li);
+  });
+  const vazia = lista.children.length === 0;
+  document.getElementById('emailsVazio').hidden = !vazia;
+  lista.hidden = vazia;
+  document.getElementById('emailsCabecalho').hidden = vazia;
+}
+
+// GET /api/painel/caixas, na 1ª abertura da aba E-mails e em "Tentar novamente": 200 pinta a lista (ou o vazio); 401
+// volta ao login; demais respostas, rede e corpo fora do formato, #emailsErro. Resposta de geração antiga é descartada.
+async function carregarCaixas() {
+  if (consultandoCaixas) return;
+  consultandoCaixas = true;
+  caixasCarregadas = true;
+  const geracao = ++geracaoCaixas;
+  const btn = document.getElementById('btnTentarCaixas');
+  const erro = document.getElementById('emailsErro');
+  btn.disabled = true;
+  erro.hidden = true;
+  limparCaixas();
+  document.getElementById('emailsCarregando').hidden = false;
+  const { status, dados } = await chamarApi('/api/painel/caixas', { method: 'GET' });
+  if (geracao !== geracaoCaixas) return;
+  consultandoCaixas = false;
+  btn.disabled = false;
+  document.getElementById('emailsCarregando').hidden = true;
+  if (status === 200 && dados && typeof dados === 'object' && Array.isArray(dados.caixas)) {
+    pintarCaixas(dados.caixas);
+    return;
+  }
+  if (status === 401) {
+    ocultarPainel();
+    location.replace('login.html');
+    return;
+  }
+  document.getElementById('emailsErroMsg').textContent = status === 429 ? mensagemLimite(dados?.esperaSegundos) : MSG_CAIXAS_FALHA;
+  erro.hidden = false;
 }
 
 /* ── FATURAS (CIT-86) ── */
@@ -959,6 +1076,7 @@ document.getElementById('sidebarBackdrop').addEventListener('click', () => close
 document.getElementById('btnSair').addEventListener('click', () => sair());
 document.getElementById('btnPainelTentar').addEventListener('click', () => carregarSessao());
 document.getElementById('btnResumoTentar').addEventListener('click', () => carregarResumo());
+document.getElementById('btnTentarCaixas').addEventListener('click', () => carregarCaixas());
 document.getElementById('faturasTentar').addEventListener('click', () => carregarFaturas());
 document.getElementById('dadosTentar').addEventListener('click', () => carregarDados());
 document.getElementById('dadosTelefone').addEventListener('input', e => { e.target.value = maskPhone(e.target.value); });

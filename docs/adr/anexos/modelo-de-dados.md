@@ -162,6 +162,7 @@ Caixa de e-mail criada na Skymail.
   - `sincronizada_em` (última lista conhecida, E5-H4): provisório (#48).
 - **Relações:** pertence a 1 conta do titular; vem de 0 ou 1 pedido.
 - **Regras:** senha nunca gravada (E4-H2, E5-H7). Mínimo de 2 caixas de 5 GB se o tipo existir; última caixa não é excluída (E5-H6).
+- **Implementado em parte (CIT-81):** ainda sem tabela. `GET /api/painel/caixas` deriva a lista do banco local: uma caixa (`contato@<domínio principal>`) por pedido `ativo` do cliente; `tamanho` da auditoria `caixa_criada` (`detalhes.plano`, a cota gravada na Skymail), com o plano do pedido como fallback sem auditoria; `estado` da conta do titular (`ativa` ou `suspensa`); data de criação = `ocorrido_em` da auditoria. A resposta traz `fonte: 'local'` e `atualizadoEm` (instante da leitura, não `sincronizada_em`). A tabela e a sincronização com a Skymail ficam para história futura, com a criação de caixa (#84); o estado por caixa (por exemplo, `inadimplencia_conta.caixa_alvo`) também fica para a #84.
 
 ## Entidade: evento
 

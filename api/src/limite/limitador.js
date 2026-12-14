@@ -45,7 +45,9 @@ export const LIMITES = {
   pedido: { ip: 10, ip48: 30, global: 300 },
   // CIT-74: leituras do DNS do domínio (`GET /api/painel/dns`) por conta da sessão. Só banco: o teto (8 por
   // minuto) cobre a recarga da tela e um acompanhamento periódico do front sem deixar a rota ilimitada.
-  dns: { conta: 120 }
+  dns: { conta: 120 },
+  // CIT-81: leituras da lista de caixas (`GET /api/painel/caixas`) por conta da sessão. Só banco, como o DNS.
+  caixas: { conta: 120 }
 }
 
 // Janela da regra: a dela (`janelaMs`), a da rota em `LIMITES` ou a padrão.
