@@ -1,13 +1,21 @@
 #!/bin/bash
 # Restauração de um backup da homologação (CIT-95; roteiro em docs/homologacao-api.md).
 # Instalado em /usr/local/lib/citmail-homolog/restaurar (dono root, chmod 755) e rodado pelo
-# responsável como postgres. Restaura num banco já criado e vazio; nunca sobrescreve tabelas.
+# responsável como o usuário do sistema dono dos dumps (postgres), mas CONECTANDO ao PostgreSQL como o
+# login de migração (<login-migracao>, dono do banco de destino, criado com createdb -O), nunca como
+# superusuário: um CHECK com função do dono do schema executa durante o COPY. O login vem de PGUSER; a
+# senha, de PGPASSFILE (arquivo 600) ou do ambiente: nunca da linha de comando. pg_restore --no-owner
+# (objetos ficam do login) e sem --no-acl (os GRANT ao <banco>_aplicacao voltam).
+# Restaura num banco já criado e vazio; nunca sobrescreve tabelas.
 # O arquivo entra só por stdin (pg_restore < arquivo). Overrides CITMAIL_BACKUP_PG_BIN e
 # CITMAIL_BACKUP_URL (URL do servidor terminada no nome de um banco, que é trocado pelo destino)
 # só para os testes, ignorados quando SUDO_USER está definido.
-# Códigos: 2 uso ou argumento inválido, 5 destino com tabelas.
+# Códigos: 2 uso, argumento ou PGUSER inválido (inclui banco postgres, template0 e template1), 5 destino com
+# tabelas, 6 PGUSER é superusuário.
+# Com CITMAIL_BACKUP_URL, a URL não leva usuário nem senha.
 set -euo pipefail
 umask 077
+export LC_ALL=C
 
 pg_bin=/usr/bin
 url=
@@ -23,17 +31,34 @@ if [ "$#" -ne 2 ] || [[ ! "${1##*/}" =~ ^citmail-[a-z0-9_]+-[0-9]{4}-[0-9]{2}-[0
 fi
 arquivo="$1"
 banco="$2"
+case "$banco" in
+  postgres|template0|template1)
+    echo 'banco de destino não pode ser postgres, template0 ou template1' >&2
+    exit 2
+    ;;
+esac
+usuario="${PGUSER:-}"
+if [ -z "$usuario" ] || [[ "$usuario" == *[\<\>]* ]] || [[ ! "$usuario" =~ ^[A-Za-z0-9_.-]{1,63}$ ]]; then
+  echo 'PGUSER precisa ser o login de migração (dono do banco de destino)' >&2
+  exit 2
+fi
 
 dbname="$banco"
 if [ -n "$url" ]; then
   dbname="${url%/*}/$banco"
 fi
 
-tabelas="$("$pg_bin/psql" --dbname="$dbname" -Atc "select count(*) from information_schema.tables where table_schema not in ('pg_catalog','information_schema')")"
+super="$("$pg_bin/psql" -U "$usuario" --dbname="$dbname" -Atc "select rolsuper from pg_roles where rolname = current_user")"
+if [ "$super" != f ]; then
+  echo 'a restauração não roda como superusuário: usar o login de migração' >&2
+  exit 6
+fi
+
+tabelas="$("$pg_bin/psql" -U "$usuario" --dbname="$dbname" -Atc "select count(*) from information_schema.tables where table_schema not in ('pg_catalog','information_schema')")"
 if [ "$tabelas" != 0 ]; then
   echo 'banco de destino já tem tabelas' >&2
   exit 5
 fi
 
-"$pg_bin/pg_restore" --exit-on-error --single-transaction --dbname="$dbname" < "$arquivo"
+"$pg_bin/pg_restore" -U "$usuario" --no-owner --exit-on-error --single-transaction --dbname="$dbname" < "$arquivo"
 echo "restaurado: banco=$banco"

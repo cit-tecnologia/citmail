@@ -1,11 +1,21 @@
 # Alerta de falha do backup (CIT-95; ADR 0011), acionado por OnFailure= da unidade de backup.
 # Roda como citmail-homolog, o único com o token do Telegram (app.env); o usuário do dump não o lê,
 # e este não lê os backups. Trocar <diretorio-de-backup> pelo mesmo valor da unidade de backup.
+# O hífen em InaccessiblePaths= é obrigatório: sem ele, volume de backup não montado faz o alerta morrer
+# com 226/NAMESPACE justamente quando mais precisa sair. Espera a rede e tenta de novo (até 5 vezes em
+# 10 min, a cada 30 s) se o Telegram ou a rede falhar.
 [Unit]
 Description=CITMail alerta de falha do backup (homologação)
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=10min
+StartLimitBurst=5
 
 [Service]
 Type=oneshot
+Restart=on-failure
+RestartSec=30
+TimeoutStartSec=2min
 User=citmail-homolog
 Group=citmail-homolog
 WorkingDirectory=/srv/citmail-homolog/current
@@ -15,5 +25,5 @@ NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true
 PrivateTmp=true
-InaccessiblePaths=<diretorio-de-backup> -/etc/citmail-homolog/migracao.env
+InaccessiblePaths=-<diretorio-de-backup> -/etc/citmail-homolog/migracao.env
 LogNamespace=citmail-homolog

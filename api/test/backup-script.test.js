@@ -7,7 +7,7 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import {
-  chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync,
+  chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -25,23 +25,47 @@ after(() => {
   for (const dir of temporarios) rmSync(dir, { recursive: true, force: true });
 });
 
+const DATE_REAL = existsSync('/usr/bin/date') ? '/usr/bin/date' : '/bin/date';
+
 const STUBS = {
+  // Dump falso: índice com a tabela de migrações, dados e marca de fim. STUB_DUMP_CORTADO corta antes da marca
+  // (passa no --list, mas não na leitura inteira); STUB_DUMP_SEM_MIGRACOES simula banco vazio.
   pg_dump: `#!/bin/bash
 echo "pg_dump $*" >> "$STUB_CHAMADAS"
-echo "DUMP-FICTICIO"
+echo "PGDMP"
+if [ -z "\${STUB_DUMP_SEM_MIGRACOES:-}" ]; then echo "TABLE DATA public pgmigrations"; fi
+echo "TABLE DATA public cliente"
+if [ -z "\${STUB_DUMP_CORTADO:-}" ]; then echo "FIM-DUMP"; fi
 if [ -n "\${STUB_DUMP_FALHA:-}" ]; then echo "erro-ficticio" >&2; exit 1; fi
 exit 0
 `,
   pg_restore: `#!/bin/bash
 echo "pg_restore $*" >> "$STUB_CHAMADAS"
-cat > /dev/null
-if [ -n "\${STUB_LIST_FALHA:-}" ]; then echo "erro-ficticio" >&2; exit 1; fi
+conteudo="$(cat)"
+if [ "$1" = "--list" ]; then
+  if [ -n "\${STUB_LIST_FALHA:-}" ]; then echo "erro-ficticio" >&2; exit 1; fi
+  grep 'TABLE DATA' <<< "$conteudo" || true
+  exit 0
+fi
+if ! grep -q 'FIM-DUMP' <<< "$conteudo"; then echo "dump truncado" >&2; exit 1; fi
 exit 0
 `,
   psql: `#!/bin/bash
 echo "psql $*" >> "$STUB_CHAMADAS"
 echo "\${STUB_DATA_DIR:-/proc}"
 exit 0
+`,
+  // Relógio adiantado em STUB_DATE_MAIS_DIAS dias (nome do arquivo e corte da retenção).
+  date: `#!/bin/bash
+real=${DATE_REAL}
+if [ -z "\${STUB_DATE_MAIS_DIAS:-}" ]; then exec $real "$@"; fi
+base="$($real -u -d "+$STUB_DATE_MAIS_DIAS days" +%Y-%m-%dT%H:%M:%SZ)"
+args=(); achou=
+while [ "$#" -gt 0 ]; do
+  if [ "$1" = "-d" ]; then achou=1; args+=(-d "$base $2"); shift 2; else args+=("$1"); shift; fi
+done
+if [ -z "$achou" ]; then args=(-d "$base" "\${args[@]}"); fi
+exec $real "\${args[@]}"
 `,
 };
 
@@ -95,6 +119,8 @@ function semear(dir, nome) {
 }
 
 const nomeAntigo = (dias, banco = BANCO) => `citmail-${banco}-${dataNome(dias)}T020000Z.dump`;
+// Dumps recentes (1 a 8 dias, fora `fora`) que ocupam os 7 lugares protegidos da retenção.
+const RECENTES = [1, 2, 3, 4, 6, 7, 8, 9];
 
 test('CIT-95 CA1: caminho feliz grava um único dump com data UTC no nome e sai com 0', () => {
   const c = criarCenario();
@@ -104,7 +130,7 @@ test('CIT-95 CA1: caminho feliz grava um único dump com data UTC no nome e sai 
   assert.equal(nomes.length, 1, nomes.join(','));
   assert.match(nomes[0], NOME_DUMP);
   assert.ok(nomes[0].startsWith(`citmail-${BANCO}-${dataNome(0)}T`), nomes[0]);
-  assert.equal(readFileSync(join(c.dir, nomes[0]), 'utf8').trim(), 'DUMP-FICTICIO');
+  assert.match(readFileSync(join(c.dir, nomes[0]), 'utf8'), /FIM-DUMP/);
 });
 
 test('CIT-95 CA1: a saída registra o nome do arquivo e não a URL de conexão', () => {
@@ -158,7 +184,7 @@ test('CIT-95 CA2: no mesmo dispositivo nenhum backup antigo é apagado', () => {
 test('CIT-95 CA3: apaga só os dumps do banco com data anterior a 30 dias e mantém os demais', () => {
   const c = criarCenario();
   const removidos = [31, 32, 40].map((d) => nomeAntigo(d));
-  const mantidos = [1, 2, 15, 29].map((d) => nomeAntigo(d));
+  const mantidos = [...RECENTES, 15, 29].map((d) => nomeAntigo(d));
   const estranhos = ['outro-arquivo.txt', nomeAntigo(60, 'outrobanco'), nomeAntigo(60, `${BANCO}_2`)];
   for (const nome of [...removidos, ...mantidos, ...estranhos]) semear(c.dir, nome);
   const r = rodar(c);
@@ -173,6 +199,7 @@ test('CIT-95 CA3: a retenção usa a data do nome e não o mtime', () => {
   const c = criarCenario();
   const recenteNoNome = nomeAntigo(5);
   const antigoNoNome = nomeAntigo(45);
+  for (const d of RECENTES) semear(c.dir, nomeAntigo(d));
   semear(c.dir, recenteNoNome);
   semear(c.dir, antigoNoNome);
   const velha = new Date(Date.now() - 90 * DIA_MS);
@@ -249,4 +276,99 @@ test('CIT-95 CA5: o nome do banco vem só da variável (outro banco, outro nome 
   const c = criarCenario();
   assert.equal(rodar(c, { CITMAIL_BACKUP_BANCO: 'outro_banco_9' }).codigo, 0);
   assert.ok(dumps(c.dir)[0].startsWith('citmail-outro_banco_9-'));
+});
+
+test('CIT-95 CA1: dump cortado ao meio (passa no --list, falha na leitura inteira) sai com código diferente de 0 e não deixa arquivo', () => {
+  const c = criarCenario();
+  const velho = nomeAntigo(40);
+  semear(c.dir, velho);
+  const r = rodar(c, { STUB_DUMP_CORTADO: '1' });
+  assert.notEqual(r.codigo, 0, r.saida);
+  assert.deepEqual(listar(c.dir), [velho]);
+  const chamadas = readFileSync(c.chamadas, 'utf8').split('\n').filter(Boolean);
+  assert.ok(chamadas.some((l) => l.startsWith('pg_restore') && !l.includes('--list')), 'sem a leitura inteira do dump');
+});
+
+test('CIT-95 CA1: banco vazio (dump sem pgmigrations) sai com 6, não deixa arquivo e não apaga nada', () => {
+  const c = criarCenario();
+  const semeados = [31, 40].map((d) => nomeAntigo(d));
+  for (const nome of semeados) semear(c.dir, nome);
+  const r = rodar(c, { STUB_DUMP_SEM_MIGRACOES: '1' });
+  assert.equal(r.codigo, 6, r.saida);
+  assert.deepEqual(listar(c.dir), [...semeados].sort());
+});
+
+test('CIT-95 CA3: com poucos dumps, todos ficam mesmo muito antigos (os 7 mais recentes são protegidos)', () => {
+  const c = criarCenario();
+  const antigos = [40, 60, 90, 120].map((d) => nomeAntigo(d));
+  for (const nome of antigos) semear(c.dir, nome);
+  const r = rodar(c);
+  assert.equal(r.codigo, 0, r.saida);
+  for (const nome of antigos) assert.ok(existsSync(join(c.dir, nome)), `deveria manter ${nome}`);
+  assert.equal(dumps(c.dir).length, antigos.length + 1);
+});
+
+test('CIT-95 CA3: com o relógio adiantado, o diretório não é esvaziado: os 7 mais recentes ficam', () => {
+  const c = criarCenario();
+  const semeados = [1, 2, 3, 4, 5, 6, 7, 8, 9].map((d) => nomeAntigo(d));
+  for (const nome of semeados) semear(c.dir, nome);
+  const r = rodar(c, { STUB_DATE_MAIS_DIAS: '200' });
+  assert.equal(r.codigo, 0, r.saida);
+  const depois = dumps(c.dir);
+  assert.equal(depois.length, 7, depois.join(','));
+  // o novo (200 dias à frente) e os 6 semeados mais novos ficam; os 3 mais velhos saem
+  for (const nome of semeados.slice(0, 6)) assert.ok(depois.includes(nome), `deveria manter ${nome}`);
+  for (const nome of semeados.slice(6)) assert.ok(!depois.includes(nome), `deveria apagar ${nome}`);
+});
+
+test('CIT-95 CA1: apaga no início os .parcial deste banco e deixa .dump e .parcial de outro banco', () => {
+  const c = criarCenario();
+  const parcialDoBanco = `${nomeAntigo(3)}.parcial`;
+  const parcialAlheio = `${nomeAntigo(3, 'outrobanco')}.parcial`;
+  const dump = nomeAntigo(2);
+  for (const nome of [parcialDoBanco, parcialAlheio, dump]) semear(c.dir, nome);
+  const r = rodar(c);
+  assert.equal(r.codigo, 0, r.saida);
+  const depois = listar(c.dir);
+  assert.ok(!depois.includes(parcialDoBanco));
+  assert.ok(depois.includes(parcialAlheio));
+  assert.ok(depois.includes(dump));
+});
+
+test('CIT-95 CA1: o .parcial antigo sai mesmo quando o dump novo falha, e nenhum .dump é apagado', () => {
+  const c = criarCenario();
+  const parcialDoBanco = `${nomeAntigo(3)}.parcial`;
+  const dump = nomeAntigo(40);
+  for (const nome of [parcialDoBanco, dump]) semear(c.dir, nome);
+  const r = rodar(c, { STUB_DUMP_FALHA: '1' });
+  assert.notEqual(r.codigo, 0);
+  assert.deepEqual(listar(c.dir), [dump]);
+});
+
+test('CIT-95 CA4: diretório de backup que é link simbólico sai com 4 e não cria nada no destino do link', () => {
+  const c = criarCenario();
+  const alvo = join(c.raiz, 'alvo');
+  mkdirSync(alvo, { mode: 0o700 });
+  chmodSync(alvo, 0o700);
+  const link = join(c.raiz, 'link-backups');
+  symlinkSync(alvo, link);
+  const r = rodar(c, { CITMAIL_BACKUP_DIR: link });
+  assert.equal(r.codigo, 4, r.saida);
+  assert.deepEqual(listar(alvo), []);
+});
+
+test('CIT-95 CA2: sem o override, usa o SHOW data_directory do psql e passa quando o disco é outro', () => {
+  const c = criarCenario();
+  const r = rodar(c, { CITMAIL_BACKUP_DATA_DIR: undefined, STUB_DATA_DIR: OUTRO_DISPOSITIVO });
+  assert.equal(r.codigo, 0, r.saida);
+  const chamadas = readFileSync(c.chamadas, 'utf8');
+  assert.match(chamadas, /psql .*SHOW data_directory/);
+  assert.equal(dumps(c.dir).length, 1);
+});
+
+test('CIT-95 CA2: sem o override, o data_directory do psql no mesmo dispositivo sai com 3 e não cria nada', () => {
+  const c = criarCenario();
+  const r = rodar(c, { CITMAIL_BACKUP_DATA_DIR: undefined, STUB_DATA_DIR: c.dir });
+  assert.equal(r.codigo, 3, r.saida);
+  assert.deepEqual(listar(c.dir), []);
 });
