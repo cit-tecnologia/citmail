@@ -1594,6 +1594,22 @@ document.querySelectorAll('button[data-addon]').forEach(el => {
   document.getElementById(id).addEventListener('input', e => e.currentTarget.removeAttribute('aria-invalid'));
 });
 
+// ?dominio= e ?dominioTipo= da URL: entrada não confiável, valida pelas mesmas regras do passo 2 e só vira valor de campo.
+function lerDominioDaUrl(params) {
+  const bruto = params.get('dominio');
+  const tipo = params.get('dominioTipo');
+  if (!bruto || bruto.length > 253) return null;
+  if (tipo === 'novo') {
+    const nome = normalizarDominioNovo(bruto);
+    return dominioNovoValido(nome) ? { escolha: 'new-br', campo: 'fDomNew', nome } : null;
+  }
+  if (tipo === 'existente') {
+    const nome = normalizarDominioExistente(bruto);
+    return dominioExistenteValido(nome) ? { escolha: 'existing', campo: 'fDomExist', nome } : null;
+  }
+  return null;
+}
+
 /* ================================================================
    INIT — read qty5, qty25, qty50, cycle, cupom from URL params
 ================================================================ */
@@ -1620,6 +1636,7 @@ document.querySelectorAll('button[data-addon]').forEach(el => {
   }
 
   iniciarCupom(params.get('cupom'));
+  const dominioUrl = lerDominioDaUrl(params);
   preencherTextosAddons();
   document.getElementById('doptBrPreco').textContent = `R$ ${fmtCentavos(PRECOS.dominio)}`;
   abrirSecoesIniciais();
@@ -1627,6 +1644,12 @@ document.querySelectorAll('button[data-addon]').forEach(el => {
   renderContas();
   refreshAddons();
   updateStepBar(1);
+  // ?dominio= da landing (CIT-91): preenche só o campo (consulta continua no "Continuar") e abre no passo 2 se há contas.
+  if (dominioUrl) {
+    selectDomainOpt(dominioUrl.escolha);
+    document.getElementById(dominioUrl.campo).value = dominioUrl.nome;
+    if (totalAccounts() > 0) goStep(2);
+  }
   // Modo local (homologação, 127.0.0.1): contratação online em breve, sem envio do pedido.
   const modoLocal = !origemApi();
   ['avisoEmBreve', 'avisoEmBreveCadastro', 'revisaoEmBreve'].forEach(id => { document.getElementById(id).hidden = !modoLocal; });
