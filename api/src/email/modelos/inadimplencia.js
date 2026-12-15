@@ -1,7 +1,7 @@
-import { ErroAsaas } from '../../asaas/cliente.js'
-import { STATUS_PAGO, STATUS_REMOVIDO, STATUS_VENCIDO } from '../../inadimplencia/vocabulario.js'
+import { STATUS_VENCIDO } from '../../inadimplencia/vocabulario.js'
 import { urlFaturaDoAmbiente } from '../../pedidos/fatura.js'
 import { destinatarioValido, html, texto } from '../html.js'
+import { formatarData, formatarReais, lerCobranca } from './cobranca.js'
 
 // E-mails da inadimplência (E7-H6; CIT-80; ADR 0010): `conta_suspensa`, do consumidor
 // `email_conta_suspensa` (`conta_suspensa`), e `conta_reativada`, do consumidor
@@ -15,21 +15,9 @@ import { destinatarioValido, html, texto } from '../html.js'
 // Texto sem "painel" e sem senha até a #355; mudou o texto, sobe a `versao`.
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const COBRANCA = /^[A-Za-z0-9_]{1,64}$/
-const DATA = /^(\d{4})-(\d{2})-(\d{2})$/
 
 export const ASSUNTO_CONTA_SUSPENSA = 'Seu e-mail CITMail foi suspenso'
 export const ASSUNTO_CONTA_REATIVADA = 'Seu e-mail CITMail foi reativado'
-
-const BRL = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' })
-
-// Espaço comum no lugar do não separável do `Intl` ("R$ 59,90"), como em `compra-confirmada.js`.
-const formatarReais = (valor) => BRL.format(valor).replace(/\u00a0/g, ' ')
-
-// `AAAA-MM-DD` → `DD/MM/AAAA` pelo texto, sem `Date` (sem deslocamento de fuso).
-function formatarData(valor) {
-  const partes = typeof valor === 'string' ? DATA.exec(valor) : null
-  return partes ? `${partes[3]}/${partes[2]}/${partes[1]}` : null
-}
 
 const fraseSuspensa = (v) => {
   if (!v.vencimento) return 'Seu e-mail CITMail foi suspenso por pagamento em atraso.'
@@ -55,24 +43,12 @@ const SQL_SUSPENSA = `SELECT c.estado, c.suspensa_em,
 const suspensaNoFato = (linha, suspensaEm) =>
   linha.estado === 'suspensa' && linha.suspensa_em instanceof Date && linha.suspensa_em.getTime() === suspensaEm
 
-// GET da cobrança no envio: `{ semEnvio }`, `{ pagamento }` (status `OVERDUE`), `{ statusOutro: true }`
-// ou `{ falhou: true }` (sem cliente Asaas, ou `ErroAsaas` na última tentativa). `ErroAsaas` que não
-// seja 404 relança fora da última tentativa; erro de outro tipo (bug, parsing) relança sempre.
-async function lerCobranca(cobrancaAsaasId, contexto) {
-  if (!contexto.asaas) return { falhou: true }
-  let pagamento
-  try {
-    pagamento = await contexto.asaas.buscarPagamento(cobrancaAsaasId)
-  } catch (err) {
-    if (!(err instanceof ErroAsaas)) throw err
-    if (err.status === 404) return { semEnvio: 'COBRANCA_REMOVIDA' }
-    if (!contexto.ultimaTentativa) throw err
-    return { falhou: true }
-  }
-  if (STATUS_PAGO.includes(pagamento.status)) return { semEnvio: 'COBRANCA_PAGA' }
-  if (pagamento.status === STATUS_REMOVIDO) return { semEnvio: 'COBRANCA_REMOVIDA' }
-  if (pagamento.status === STATUS_VENCIDO) return { pagamento }
-  return { statusOutro: true }
+// `lerCobranca` (cobranca.js) com o filtro da suspensão: só `OVERDUE` segue (`{ pagamento }`); outro status vira
+// `{ statusOutro: true }`.
+async function lerCobrancaVencida(cobrancaAsaasId, contexto) {
+  const leitura = await lerCobranca(cobrancaAsaasId, contexto)
+  if (!leitura.pagamento) return leitura
+  return leitura.pagamento.status === STATUS_VENCIDO ? leitura : { statusOutro: true }
 }
 
 // Domínio do destinatário igual a um domínio de pedido da conta (D2): a caixa pode estar suspensa.
@@ -94,7 +70,7 @@ export const contaSuspensa = {
     if (linha.estado === 'cancelada') return { semEnvio: 'CONTA_CANCELADA' }
     if (!suspensaNoFato(linha, suspensaEm)) return { semEnvio: 'CONTA_NAO_SUSPENSA' }
 
-    const leitura = await lerCobranca(cobrancaAsaasId, contexto)
+    const leitura = await lerCobrancaVencida(cobrancaAsaasId, contexto)
     if (leitura.semEnvio) return { semEnvio: leitura.semEnvio }
     // Releitura depois do GET: a conta pode ter sido reativada (ou suspensa de novo) durante a chamada.
     // O destinatário também vem da releitura (o e-mail do titular pode ter mudado durante o GET).
