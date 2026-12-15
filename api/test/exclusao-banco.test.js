@@ -197,7 +197,7 @@ const definicaoAcoes = async (pool) => (await pool.query(
 )).rows[0].d;
 
 async function downRecusado(url) {
-  await assert.rejects(aplicarMigracoes(url, 'down', 1), (erro) => {
+  await assert.rejects(aplicarMigracoes(url, 'down', 2), (erro) => {
     assert.match(erro.message, /solicitações de exclusão com registros: down recusado/);
     assert.equal(erro.code, 'P0001');
     return true;
@@ -232,7 +232,7 @@ test('CIT-101 CA7: o down é recusado (P0001) com auditoria exclusao_recusada', 
 
 test('CIT-101 CA7: up/down/up: o down limpo remove tabela e função e restaura as 17 ações; o up recria', TAG, async () => {
   await comBancoMigrado(async (url, pool) => {
-    await aplicarMigracoes(url, 'down', 1);
+    await aplicarMigracoes(url, 'down', 2);
     assert.equal(await temTabela(pool), false);
     assert.equal(await temFuncao(pool), false);
     const acoes = await definicaoAcoes(pool);

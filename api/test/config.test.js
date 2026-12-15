@@ -1292,3 +1292,70 @@ test('CA10: criarAdaptadorSkymail com a flag ligada e sem pool lança erro na mo
   const config = carregarConfigWorker({ ...AMBIENTE_WORKER_DEV, ...SKYMAIL_COMPLETO, CITMAIL_SERVICO_EMAIL_BASE_URL: 'http://127.0.0.1:4321' });
   assert.throws(() => criarAdaptadorSkymail(config, {}), /pool/);
 });
+
+// CIT-102 (CA5): a varredura de faturas novas, atrás de CITMAIL_AVISO_FATURA_HABILITADO (padrão false, também em
+// produção). Ligada, exige o e-mail (CITMAIL_SERVICO_EMAIL_HABILITADO) e ASAAS_API_KEY; não exige o webhook.
+const TAG_102 = { tag: '@CIT-102' };
+const AMBIENTE_AVISO_FATURA = {
+  ...AMBIENTE_WORKER_DEV,
+  ...SKYMAIL_COMPLETO,
+  FILA_BACKOFF_MS: '30000',
+  ASAAS_API_KEY: 'CHAVE-FICTICIA-ASAAS',
+  ASAAS_BASE_URL: 'https://sandbox.asaas.com/api/v3',
+  CITMAIL_AVISO_FATURA_HABILITADO: 'true',
+};
+
+for (const [rotulo, base] of [['produção', AMBIENTE_WORKER_PRODUCAO], ['desenvolvimento', AMBIENTE_WORKER_DEV]]) {
+  test(`CIT-102 CA5: sem CITMAIL_AVISO_FATURA_HABILITADO a flag é false em ${rotulo}`, TAG_102, () => {
+    assert.equal(carregarConfigWorker(base).avisoFaturaHabilitado, false);
+  });
+}
+
+test('CIT-102 CA5: com a flag desligada nenhuma outra variável é exigida, mesmo sem e-mail nem ASAAS_API_KEY', TAG_102, () => {
+  const config = carregarConfigWorker({ ...AMBIENTE_WORKER_DEV, CITMAIL_AVISO_FATURA_HABILITADO: 'false' });
+  assert.equal(config.avisoFaturaHabilitado, false);
+});
+
+test('CIT-102 CA5: a flag ligada com o conjunto completo é aceita', TAG_102, () => {
+  assert.equal(carregarConfigWorker(AMBIENTE_AVISO_FATURA).avisoFaturaHabilitado, true);
+});
+
+test('CIT-102 CA5: a flag ligada sem CITMAIL_SERVICO_EMAIL_HABILITADO lança erro citando as duas variáveis', TAG_102, () => {
+  const { CITMAIL_SERVICO_EMAIL_HABILITADO: _descartado, ...semEmail } = AMBIENTE_AVISO_FATURA;
+  assert.throws(
+    () => carregarConfigWorker(semEmail),
+    (erro) => {
+      assert.match(erro.message, /CITMAIL_AVISO_FATURA_HABILITADO/);
+      assert.match(erro.message, /CITMAIL_SERVICO_EMAIL_HABILITADO/);
+      return true;
+    },
+  );
+});
+
+test('CIT-102 CA5: a flag ligada sem ASAAS_API_KEY lança erro citando a variável, sem outros valores', TAG_102, () => {
+  const { ASAAS_API_KEY: _descartado, ...semChave } = AMBIENTE_AVISO_FATURA;
+  assert.throws(
+    () => carregarConfigWorker(semChave),
+    (erro) => {
+      assert.match(erro.message, /CITMAIL_AVISO_FATURA_HABILITADO/);
+      assert.match(erro.message, /ASAAS_API_KEY/);
+      assert.ok(!erro.message.includes('SENHA-FICTICIA'));
+      return true;
+    },
+  );
+});
+
+test('CIT-102 CA5: a flag ligada sem WEBHOOK_ASAAS_HABILITADO é aceita (a varredura não depende do webhook)', TAG_102, () => {
+  const config = carregarConfigWorker({ ...AMBIENTE_AVISO_FATURA, WEBHOOK_ASAAS_HABILITADO: 'false' });
+  assert.equal(config.avisoFaturaHabilitado, true);
+  assert.equal(config.webhookAsaasHabilitado, false);
+});
+
+for (const valor of ['sim', 'TRUE', '1']) {
+  test(`CIT-102 CA5: CITMAIL_AVISO_FATURA_HABILITADO com ${JSON.stringify(valor)} lança erro citando a variável`, TAG_102, () => {
+    assert.throws(
+      () => carregarConfigWorker({ ...AMBIENTE_AVISO_FATURA, CITMAIL_AVISO_FATURA_HABILITADO: valor }),
+      (erro) => { assert.match(erro.message, /CITMAIL_AVISO_FATURA_HABILITADO/); return true; },
+    );
+  });
+}
