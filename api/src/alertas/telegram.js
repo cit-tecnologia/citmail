@@ -109,6 +109,8 @@ const codigoInadimplenciaSeguro = (codigo) => CODIGOS_INADIMPLENCIA.has(codigo) 
 // solicitado pelo titular; `encerraEm` `pendente` quando registrado sem data, CIT-289) e `{ tipo: 'assinatura', codigo, alteracaoId, assinaturaId }` (alteração
 // da quantidade de contas pendente ou falha, CIT-83), com os ids validados.
 export function montarTextoAlerta(dados = {}) {
+  // `{ tipo: 'backup' }` (CIT-95): falha da unidade de backup do banco, sem campos.
+  if (dados.tipo === 'backup') return 'Backup do banco falhou: unidade=citmail-homolog-backup.service'
   // `{ tipo: 'dns', pedidoId, codigo }` (CIT-333): DNS do domínio parado em `falha` ou zona divergente.
   if (dados.tipo === 'dns') {
     return `DNS do domínio: pedido=${pedidoSeguro(dados.pedidoId)} codigo=${codigoDnsSeguro(dados.codigo)}`
@@ -190,6 +192,7 @@ export function montarTextoAlerta(dados = {}) {
 
 // Campos do log sem Telegram, com os mesmos ids validados do texto.
 function camposDoLog(dados) {
+  if (dados.tipo === 'backup') return { tipo: 'backup' }
   if (dados.tipo === 'dns') {
     return { tipo: 'dns', codigo: codigoDnsSeguro(dados.codigo), pedido: pedidoSeguro(dados.pedidoId) }
   }

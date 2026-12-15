@@ -99,6 +99,35 @@ A VPS real pode divergir deste roteiro (servidor web, caminho do `node`, nome da
 - [ ] Proxy sobrescreve o IP: `curl -s -o /dev/null -w '%{http_code}' -H 'X-Forwarded-For: 203.0.113.9' https://apihomol.citmail.com.br/api/x-forwarded-for-teste` = `404`, e a linha `request completed` dessa rota em `journalctl --namespace=citmail-homolog` tem `remoteAddress` = IP real de quem chamou, não `203.0.113.9` (o health não serve para isso: não aparece no log de acesso).
 - [ ] 1ª execução por "Run workflow" verde (jobs `publicar-api` e `smoke` do site na mesma execução).
 - [ ] Telegram próprio da homologação.
+- [ ] Backup (CIT-95): `lsblk` e `df` mostram um segundo disco ou volume para `<diretorio-de-backup>`, diferente do disco do `data_directory`; sem ele, o timer fica desligado e o item vira pendência (wiki `pendencias-validacao-2`).
+- [ ] Backup: diretório `<diretorio-de-backup>` com `stat -c '%a %U'` = `700 postgres`; `backup.sh` e `restaurar.sh` em `/usr/local/lib/citmail-homolog/` (`backup` e `restaurar`, dono root, `755`); as 3 unidades de backup com os placeholders preenchidos; `systemd-analyze verify` sem erro; `systemctl enable --now citmail-homolog-backup.timer`.
+- [ ] Backup: `systemctl start citmail-homolog-backup.service` gera um arquivo `600` em `<diretorio-de-backup>`.
+- [ ] Backup, alerta forçado: `chmod 755` no diretório, nova execução manual falha com código 4 e o alerta chega ao Telegram da homologação; depois `chmod 700` de volta.
+- [ ] Backup, ensaio de restauração num banco descartável, com as contagens de tabelas anotadas na história.
+
+## Backup e restauração
+
+Backup diário do banco da homologação (CIT-95; ADR 0006), no recorte do MVP: o dump fica num disco diferente do disco do banco, com acesso restrito. Cópia fora da VPS e criptografia com `age` seguem pendentes (issue que bloqueia a #93).
+
+- **Arquivos.** `api/deploy/homologacao/backup.sh` e `restaurar.sh`, instalados em `/usr/local/lib/citmail-homolog/` como `backup` e `restaurar` (dono root, `755`), e as unidades `citmail-homolog-backup.service`, `citmail-homolog-backup.timer` e `citmail-homolog-backup-alerta.service` em `/etc/systemd/system/`. Preencher `<banco>` e `<diretorio-de-backup>` (o mesmo valor em `Environment=`, `ReadWritePaths=` e `InaccessiblePaths=`). O timer roda às 03:30 de São Paulo, com até 15 min de atraso aleatório.
+- **Onde ficam.** `<diretorio-de-backup>/citmail-<banco>-AAAA-MM-DDTHHMMSSZ.dump` (UTC, modo `600`, diretório `700 postgres`). O mais recente é o de maior nome: `ls <diretorio-de-backup> | sort | tail -n 1`. Retenção de 30 dias pela data do nome, só depois de um dump bem-sucedido.
+- **Falha.** A unidade `OnFailure=` roda `src/cli/alerta-backup.js` como `citmail-homolog` e manda ao Telegram `Backup do banco falhou: unidade=citmail-homolog-backup.service`, sem dado pessoal. Códigos do `backup.sh`: 2 configuração, 3 backup no mesmo disco do banco, 4 diretório sem modo `700` ou de outro dono.
+- **Cluster novo.** Antes de restaurar, recriar os papéis do item 6 do roteiro (`<login-migracao>`, `<banco>_aplicacao`, `<login-app>` e o `GRANT`), porque o dump referencia `<banco>_aplicacao` e `<banco>_retencao`.
+- **Restauração real, com o mesmo nome de banco.** Como `postgres`:
+  1. Parar a API e o worker: `sudo systemctl stop citmail-homolog-api.service citmail-homolog-worker.service`.
+  2. Renomear o banco atual: `ALTER DATABASE <banco> RENAME TO <banco>_quebrado_<AAAAMMDD>;` (sem conexões abertas).
+  3. `createdb -O <login-migracao> <banco>`.
+  4. `/usr/local/lib/citmail-homolog/restaurar <diretorio-de-backup>/<arquivo> <banco>`. Recusa destino que já tenha tabelas (código 5).
+  5. Conferir as contagens com a consulta do ensaio abaixo, comparando com o banco renomeado, e religar: `sudo systemctl start citmail-homolog-api.service citmail-homolog-worker.service`.
+- **Ensaio em banco descartável.** `createdb ensaio_restauracao`, `restaurar <arquivo> ensaio_restauracao` e conferir as contagens. Consulta de conferência, rodada em cada banco:
+  ```sql
+  SELECT table_name, (xpath('/row/c/text()', query_to_xml(format('SELECT count(*) AS c FROM %I', table_name), false, true, '')))[1]::text AS linhas
+  FROM information_schema.tables
+  WHERE table_type = 'BASE TABLE' AND table_schema NOT IN ('pg_catalog', 'information_schema')
+  ORDER BY table_name;
+  ```
+  Depois, `dropdb ensaio_restauracao`. Repetir o ensaio mensalmente.
+- **Tempo de recuperação.** A duração de uma restauração com dados de teste aparece no log da spec `CIT-95 CA7` (`api/test/backup-restauracao.test.js`, que roda no CI a cada PR). O RTO de referência é de 4 h; não há medição formal.
 
 ## Runbook
 
