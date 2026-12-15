@@ -1,6 +1,6 @@
 // Pedido de exclusão dos dados pessoais pelo painel (CIT-101, ADR 0008): leitura do pedido vivo
-// e abertura de um novo. Só registra o pedido: a equipe analisa (CLI `exclusao`) e a rotina de
-// anonimização é de outra história. Sem Asaas nem trava Redis: a transação curta confere os
+// e abertura de um novo. Só registra o pedido: a equipe decide (CLI `exclusao`) e a varredura de
+// `anonimizacao-exclusao.js` executa. Sem Asaas nem trava Redis: a transação curta confere os
 // bloqueios (D4), grava a solicitação (`cliente_id` lido de `conta_titular`, nunca da sessão), o
 // evento `exclusao_dados_solicitada` (só ids e protocolo) e a auditoria `exclusao_solicitada`. O
 // índice parcial `solicitacao_exclusao_viva_idx` segura a corrida. O log leva só códigos.
@@ -15,19 +15,31 @@ const LOCK_TIMEOUT_MS = 1000
 const ESTADOS = [...ESTADOS_PAGOS]
 const ESTADOS_EM_ABERTO = ['criando', 'aguardando_pagamento']
 
+// Fim do prazo da anonimização (D3): 30 dias depois do mais recente entre a decisão da equipe e a
+// efetivação do cancelamento. `s` é a `solicitacao_exclusao`; mesma regra de `anonimizar_cliente`, que decide.
+export const SQL_PRAZO = `(GREATEST(s.decidido_em, (SELECT max(sc.efetivada_em) FROM solicitacao_cancelamento sc
+                                                     WHERE sc.cliente_id = s.cliente_id)) + interval '30 days')`
+
 // Pedido vivo da conta (`estado <> 'recusada'`, o mesmo filtro do índice), no formato do GET.
-// `solicitado_em` em ISO (UTC).
+// `solicitado_em` e `prazo` (só com `aprovada`) em ISO (UTC).
 async function lerAberta(executor, contaId) {
   const { rows: [linha] } = await executor.query(
     `SELECT s.protocolo, s.estado,
-            to_char(s.solicitado_em AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS solicitado_em
+            to_char(s.solicitado_em AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS solicitado_em,
+            to_char(${SQL_PRAZO} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS prazo
        FROM solicitacao_exclusao s
        JOIN conta_titular c ON c.id = s.conta_titular_id AND c.cliente_id = s.cliente_id
       WHERE s.conta_titular_id = $1 AND s.estado <> 'recusada'`,
     [contaId]
   )
   if (!linha) return null
-  return { aberta: true, protocolo: linha.protocolo, solicitado_em: linha.solicitado_em, estado: linha.estado }
+  return {
+    aberta: true,
+    protocolo: linha.protocolo,
+    solicitado_em: linha.solicitado_em,
+    estado: linha.estado,
+    ...(linha.estado === 'aprovada' ? { prazo: linha.prazo } : {})
+  }
 }
 
 // Bloqueios da D4, pelo cliente de `conta_titular` (assinatura e pedido do mesmo cliente): assinatura

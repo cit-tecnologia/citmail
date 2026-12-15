@@ -1,0 +1,336 @@
+// CIT-382 CA3, CA4 e CA5: função `anonimizar_cliente` e varredura `anonimizarExclusoes`, com banco migrado, papel da
+// aplicação no código sob teste e sessões no Redis de teste. O prazo é vencido semeando `decidido_em` e `efetivada_em`
+// recuados como dono do banco (a função só usa `now()`). Dados fictícios.
+import { after, before, beforeEach, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { construirApp } from '../src/app.js';
+import { anonimizarExclusoes, iniciarAnonimizacaoExclusoes } from '../src/painel/anonimizacao-exclusao.js';
+import {
+  criarCapturaDeLog, criarConfigTeste, criarSessoesTeste, semearContaPainel, semearPedidoPainel, semearSolicitacao,
+} from './auxiliares.js';
+import { criarLogCapturado } from './dominio-fixtures.js';
+import { criarBancoWebhook } from './webhook-fixtures.js';
+
+const TAG = { tag: '@CIT-382' };
+const ORIGEM = 'http://localhost:4200';
+const SENHA = 'Senha-de-teste-123';
+const EMAIL = 'titular@exemplo.com.br';
+const OUTRO_EMAIL = 'vizinho@exemplo.com.br';
+const COMENTARIO = 'Comentario ficticio do titular';
+const PROTOCOLO = 'EXC-20261214-0A1B2C3D';
+const PROTOCOLO_2 = 'EXC-20261214-7K3M9QX2';
+const NOME_COOKIE = '__Host-citmail_sessao';
+const TABELAS = ['solicitacao_exclusao', 'solicitacao_cancelamento', 'solicitacao_senha', 'email_envio', 'assinatura', 'pedido', 'conta_titular', 'cliente'];
+
+let banco;
+let ctx;
+let app;
+let log;
+let alertas;
+let auditoriaAntes;
+
+before(async () => {
+  banco = await criarBancoWebhook();
+  ctx = criarSessoesTeste();
+  await ctx.pronta();
+  app = construirApp(criarConfigTeste({ corsOrigens: [ORIGEM], painelOrigens: [ORIGEM] }), {
+    pool: banco.app,
+    logStream: criarCapturaDeLog().stream,
+    painel: { sessoes: ctx.sessoes, limitador: ctx.limitador, trava: ctx.trava },
+  });
+});
+
+after(async () => {
+  await app?.close();
+  await ctx?.fechar();
+  await banco?.fechar();
+});
+
+beforeEach(async () => {
+  await banco.admin.query(`TRUNCATE ${TABELAS.join(', ')}, pedido_dominio CASCADE`);
+  await ctx.limparLimites();
+  auditoriaAntes = (await banco.admin.query('SELECT COALESCE(max(id), 0) AS id FROM auditoria')).rows[0].id;
+  log = criarLogCapturado();
+  alertas = [];
+});
+
+const filas = { alertas: { async add(nome, dados, opcoes) { alertas.push({ nome, dados, opcoes }); } } };
+const ciclo = (extras = {}) => anonimizarExclusoes({ pool: banco.app, sessoes: ctx.sessoes, filas, log, ...extras });
+const chamar = async (id) => (await banco.app.query('SELECT public.anonimizar_cliente($1) AS r', [id])).rows[0].r;
+
+async function semearEnvio(refs, mascara = 'ti***@exemplo.com.br') {
+  const { rows } = await banco.admin.query(
+    `INSERT INTO email_envio (chave_idempotencia, modelo, versao_modelo, refs, destinatario_mascarado, estado, enviado_em)
+     VALUES (gen_random_uuid()::text, 'modelo_ficticio', 1, $1::jsonb, $2, 'enviado', now()) RETURNING id`,
+    [JSON.stringify(refs), mascara],
+  );
+  return rows[0].id;
+}
+
+// Titular que cancelou (motivo `outro`, com comentário) e pediu a exclusão. `decidido` e `efetivado`: idade (interval).
+async function semearTitular({
+  email = EMAIL, protocolo = PROTOCOLO, estado = 'aprovada', decidido = '30 days', efetivado = '45 days',
+} = {}) {
+  const { contaId, clienteId } = await semearContaPainel(banco.admin, { email, senha: SENHA });
+  const { pedidoId } = await semearPedidoPainel(banco.admin, {
+    clienteId, estado: 'cancelado', assinaturas: [{ tipo: 'contas', asaasId: `sub_${protocolo.slice(-8)}`, estado: 'cancelada' }],
+  });
+  await banco.admin.query('UPDATE pedido SET contato_email = $2 WHERE id = $1', [pedidoId, email]);
+  const { rows: [cancelamento] } = await banco.admin.query(
+    `INSERT INTO solicitacao_cancelamento (conta_titular_id, cliente_id, protocolo, motivo, comentario, encerra_em, estado, efetivada_em)
+     VALUES ($1, $2, $3, 'outro', $4, current_date - 45, 'efetivada', now() - $5::interval) RETURNING id`,
+    [contaId, clienteId, protocolo.replace('EXC', 'CAN'), COMENTARIO, efetivado],
+  );
+  const { rows: [{ id }] } = await banco.admin.query(
+    `INSERT INTO solicitacao_exclusao (conta_titular_id, cliente_id, protocolo, estado, decidido_em, decidido_por)
+     VALUES ($1, $2, $3, $4, now() - $5::interval, 'operador') RETURNING id`,
+    [contaId, clienteId, protocolo, estado, decidido],
+  );
+  const senhaId = await semearSolicitacao(banco.admin, { contaId, usada: true });
+  for (const refs of [{ contaId }, { pedidoId }, { solicitacaoId: senhaId }, { solicitacaoId: cancelamento.id }, { solicitacaoId: id }]) {
+    await semearEnvio(refs);
+  }
+  return { contaId, clienteId, pedidoId, cancelamentoId: cancelamento.id, id, protocolo };
+}
+
+// Todas as linhas das tabelas, em texto, para provar que nada mudou.
+async function retrato() {
+  const partes = {};
+  for (const tabela of TABELAS) {
+    partes[tabela] = (await banco.admin.query(`SELECT t::text AS linha FROM ${tabela} t ORDER BY id`)).rows.map((r) => r.linha);
+  }
+  return partes;
+}
+
+const uma = async (tabela, id) => (await banco.admin.query(`SELECT * FROM ${tabela} WHERE id = $1`, [id])).rows[0];
+const auditorias = async () => (await banco.admin.query(
+  `SELECT acao, autor_tipo, autor_id, alvo_tipo, alvo_id, resultado, detalhes FROM auditoria
+    WHERE acao = 'dados_excluidos' AND id > $1`, [auditoriaAntes],
+)).rows;
+
+const entrar = (email) => app.inject({
+  method: 'POST', url: '/api/painel/login', headers: { origin: ORIGEM }, payload: { email, senha: SENHA },
+});
+const cookieDe = (resposta) => /^__Host-citmail_sessao=([^;]+);/.exec(resposta.headers['set-cookie'])[1];
+async function sessoesVivas() {
+  return (await ctx.redis.keys(`${ctx.prefixo}:sessao:*`)).length;
+}
+
+// ---- CA3 ----------------------------------------------------------------------------------
+
+test('CIT-382 CA3: no D+30 troca todas as colunas do titular, mantém as retidas e grava 1 auditoria; o 2º ciclo não altera nada', TAG, async () => {
+  const t = await semearTitular();
+  const antes = {
+    cliente: await uma('cliente', t.clienteId), pedido: await uma('pedido', t.pedidoId), conta: await uma('conta_titular', t.contaId),
+    cancelamento: await uma('solicitacao_cancelamento', t.cancelamentoId), exclusao: await uma('solicitacao_exclusao', t.id),
+  };
+  const assinaturas = (await retrato()).assinatura;
+  assert.deepEqual(await ciclo(), { executadas: 1, bloqueadas: 0, falhas: 0, alertadas: 0 });
+
+  const anonimo = `anon-${t.clienteId}@anonimizado.invalid`;
+  const semDatas = ({ atualizado_em: _, ...resto }) => resto;
+  const cliente = await uma('cliente', t.clienteId);
+  assert.ok(cliente.anonimizado_em instanceof Date);
+  assert.deepEqual(semDatas(cliente), semDatas({
+    ...antes.cliente, email: anonimo, telefone: '00000000000', anonimizado_em: cliente.anonimizado_em,
+  }));
+  assert.deepEqual(semDatas(await uma('pedido', t.pedidoId)), semDatas({
+    ...antes.pedido, contato_nome: 'Titular anonimizado', contato_email: anonimo, contato_telefone: '00000000000', ip_aceite: '0.0.0.0',
+  }));
+  assert.deepEqual(semDatas(await uma('conta_titular', t.contaId)), semDatas({
+    ...antes.conta, email: anonimo, senha_hash: null, senha_definida_em: null,
+  }));
+  const cancelamento = await uma('solicitacao_cancelamento', t.cancelamentoId);
+  assert.deepEqual(cancelamento, { ...antes.cancelamento, comentario: null, anonimizada_em: cliente.anonimizado_em });
+  assert.deepEqual(await uma('solicitacao_exclusao', t.id), { ...antes.exclusao, estado: 'executada' });
+  assert.deepEqual((await retrato()).assinatura, assinaturas);
+  const { rows: envios } = await banco.admin.query('SELECT DISTINCT destinatario_mascarado AS m, count(*)::int AS n FROM email_envio GROUP BY 1');
+  assert.deepEqual(envios, [{ m: 'anonimizado', n: 5 }]);
+
+  assert.deepEqual(await auditorias(), [{
+    acao: 'dados_excluidos', autor_tipo: 'sistema', autor_id: null, alvo_tipo: 'cliente', alvo_id: t.clienteId,
+    resultado: 'sucesso', detalhes: { protocolo: PROTOCOLO },
+  }]);
+
+  const depois = await retrato();
+  const tudo = JSON.stringify(depois) + log.texto();
+  for (const dado of [EMAIL, '11999990000', COMENTARIO, '127.0.0.1']) assert.ok(!tudo.includes(dado), dado);
+  assert.deepEqual(await ciclo(), { executadas: 0, bloqueadas: 0, falhas: 0, alertadas: 0 });
+  assert.equal(await chamar(t.id), 'fora_do_estado');
+  assert.deepEqual(await retrato(), depois);
+  assert.equal((await auditorias()).length, 1);
+});
+
+test('CIT-382 CA3: os dados de outro titular, aprovado há menos tempo, não mudam', TAG, async () => {
+  const vizinho = await semearTitular({ email: OUTRO_EMAIL, protocolo: PROTOCOLO_2, decidido: '1 day' });
+  const antes = await retrato();
+  const t = await semearTitular();
+  assert.equal((await ciclo()).executadas, 1);
+  assert.equal((await uma('solicitacao_exclusao', t.id)).estado, 'executada');
+  assert.equal((await uma('solicitacao_exclusao', vizinho.id)).estado, 'aprovada');
+  const depois = await retrato();
+  for (const tabela of TABELAS) {
+    for (const linha of antes[tabela]) assert.ok(depois[tabela].includes(linha), `${tabela}: linha do vizinho mudou`);
+  }
+});
+
+for (const [rotulo, decidido, efetivado] of [
+  ['decisão há 29 dias e 23 horas', '29 days 23 hours', '60 days'],
+  ['decisão há 60 dias e cancelamento efetivado há 29 dias', '60 days', '29 days'],
+]) {
+  test(`CIT-382 CA3: ${rotulo} → nada muda, nem pela varredura nem chamando a função direto`, TAG, async () => {
+    const t = await semearTitular({ decidido, efetivado });
+    const antes = await retrato();
+    assert.deepEqual(await ciclo(), { executadas: 0, bloqueadas: 0, falhas: 0, alertadas: 0 });
+    assert.equal(await chamar(t.id), 'fora_do_prazo');
+    assert.deepEqual(await retrato(), antes);
+    assert.equal((await auditorias()).length, 0);
+  });
+}
+
+test('CIT-382 CA3: sem cancelamento, o marco é a decisão', TAG, async () => {
+  const t = await semearTitular();
+  await banco.admin.query('DELETE FROM solicitacao_cancelamento');
+  assert.equal(await chamar(t.id), 'executada');
+});
+
+test('CIT-382 CA3: solicitação aberta, recusada ou inexistente → fora_do_estado, nada muda', TAG, async () => {
+  const t = await semearTitular({ estado: 'recusada' });
+  const { rows: [aberta] } = await banco.admin.query(
+    `INSERT INTO solicitacao_exclusao (conta_titular_id, cliente_id, protocolo, solicitado_em)
+     VALUES ($1, $2, $3, now() - interval '90 days') RETURNING id`, [t.contaId, t.clienteId, PROTOCOLO_2],
+  );
+  const antes = await retrato();
+  for (const id of [t.id, aberta.id, '00000000-0000-4000-8000-000000000000']) assert.equal(await chamar(id), 'fora_do_estado');
+  assert.equal((await ciclo()).executadas, 0);
+  assert.deepEqual(await retrato(), antes);
+});
+
+for (const estado of [
+  'aguardando_pagamento', 'aguardando_pagamento_do_dominio', 'aguardando_registro_de_dominio', 'pago', 'ativo', 'falha_no_provisionamento',
+]) {
+  test(`CIT-382 CA3: assinatura viva de pedido ${estado} → bloqueada, segue aprovada e sem mudança nos dados`, TAG, async () => {
+    const t = await semearTitular();
+    await semearPedidoPainel(banco.admin, { clienteId: t.clienteId, estado, assinaturas: [{ tipo: 'contas', asaasId: 'sub_viva' }] });
+    const antes = await retrato();
+    assert.equal(await chamar(t.id), 'bloqueada');
+    assert.deepEqual(await retrato(), antes);
+  });
+}
+
+test('CIT-382 CA3: bloqueada alerta a equipe uma vez a cada 24 h, só com protocolo e código; recusar encerra', TAG, async () => {
+  const t = await semearTitular();
+  await semearPedidoPainel(banco.admin, { clienteId: t.clienteId, estado: 'ativo', assinaturas: [{ tipo: 'contas', asaasId: 'sub_viva' }] });
+  assert.deepEqual(await ciclo(), { executadas: 0, bloqueadas: 1, falhas: 0, alertadas: 1 });
+  assert.deepEqual(alertas[0].dados, { tipo: 'exclusao_execucao', codigo: 'bloqueada', solicitacaoId: t.id, protocolo: PROTOCOLO });
+  assert.equal((await ciclo()).alertadas, 0);
+  await banco.admin.query("UPDATE solicitacao_exclusao SET execucao_alertada_em = now() - interval '25 hours'");
+  assert.equal((await ciclo()).alertadas, 1);
+  assert.equal(alertas.length, 2);
+  assert.notEqual(alertas[0].opcoes.jobId, alertas[1].opcoes.jobId);
+  const linha = await uma('solicitacao_exclusao', t.id);
+  assert.equal(linha.estado, 'aprovada');
+  assert.equal(linha.execucao_falha_em, null);
+});
+
+test('CIT-382 CA3: checkout em curso com o mesmo cliente: a função espera, vê o pedido criando e não anonimiza', TAG, async () => {
+  const t = await semearTitular();
+  const conexao = await banco.admin.connect();
+  try {
+    await conexao.query('BEGIN');
+    await conexao.query('SELECT id FROM cliente WHERE id = $1 FOR KEY SHARE', [t.clienteId]);
+    await semearPedidoPainel(conexao, { clienteId: t.clienteId, estado: 'criando' });
+    let terminou = false;
+    const chamada = chamar(t.id).finally(() => { terminou = true; });
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    assert.equal(terminou, false, 'a função espera a trava do cliente');
+    await conexao.query('COMMIT');
+    assert.equal(await chamada, 'bloqueada');
+  } finally {
+    conexao.release();
+  }
+  assert.equal((await uma('cliente', t.clienteId)).anonimizado_em, null);
+});
+
+// ---- CA4 ----------------------------------------------------------------------------------
+
+test('CIT-382 CA4: depois da execução a conta fica sem sessão no Redis, a de outra conta continua e o login antigo é 401 genérico', TAG, async () => {
+  await semearTitular();
+  await semearContaPainel(banco.admin, { email: OUTRO_EMAIL, senha: SENHA });
+  assert.equal((await entrar(EMAIL)).statusCode, 204);
+  assert.equal((await entrar(EMAIL)).statusCode, 204);
+  const cookieVizinho = cookieDe(await entrar(OUTRO_EMAIL));
+  assert.equal(await sessoesVivas(), 3);
+  assert.equal((await ciclo()).executadas, 1);
+  assert.equal(await sessoesVivas(), 1);
+  const vizinho = await app.inject({ method: 'GET', url: '/api/painel/sessao', cookies: { [NOME_COOKIE]: cookieVizinho } });
+  assert.equal(vizinho.statusCode, 200);
+
+  const antigo = await entrar(EMAIL);
+  const inexistente = await entrar('ninguem@exemplo.com.br');
+  assert.equal(antigo.statusCode, 401);
+  assert.deepEqual(antigo.json(), inexistente.json());
+});
+
+test('CIT-382 CA4: Redis com erro ao encerrar as sessões → dados anonimizados mesmo assim e a sessão que sobrou é recusada (401)', TAG, async () => {
+  await semearTitular();
+  const cookie = cookieDe(await entrar(EMAIL));
+  const sessoes = { encerrarTodas: async () => { throw Object.assign(new Error('host:porta'), { name: 'ErroRedis' }); } };
+  assert.equal((await ciclo({ sessoes })).executadas, 1);
+  assert.match(log.texto(), /sessões da conta anonimizada não encerradas/);
+  assert.ok(!log.texto().includes('host:porta'));
+  const resposta = await app.inject({ method: 'GET', url: '/api/painel/sessao', cookies: { [NOME_COOKIE]: cookie } });
+  assert.equal(resposta.statusCode, 401);
+});
+
+// ---- CA5 ----------------------------------------------------------------------------------
+
+test('CIT-382 CA5: erro na função desfaz tudo, grava execucao_falha_em e alerta 1 vez a cada 24 h; o ciclo seguinte conclui', TAG, async (t) => {
+  const titular = await semearTitular();
+  await banco.admin.query(`CREATE FUNCTION falha_injetada() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN RAISE EXCEPTION 'falha com %', OLD.email USING ERRCODE = 'XX000'; END $$`);
+  await banco.admin.query('CREATE TRIGGER falha_injetada BEFORE UPDATE ON cliente FOR EACH ROW EXECUTE FUNCTION falha_injetada()');
+  const limpar = () => banco.admin.query('DROP FUNCTION IF EXISTS falha_injetada() CASCADE');
+  t.after(limpar);
+  const { solicitacao_exclusao: _, ...antes } = await retrato();
+
+  assert.deepEqual(await ciclo(), { executadas: 0, bloqueadas: 0, falhas: 1, alertadas: 1 });
+  const linha = await uma('solicitacao_exclusao', titular.id);
+  assert.equal(linha.estado, 'aprovada');
+  assert.ok(linha.execucao_falha_em instanceof Date);
+  const { solicitacao_exclusao: __, ...depois } = await retrato();
+  assert.deepEqual(depois, antes, 'a transação desfez as demais tabelas');
+  assert.equal((await auditorias()).length, 0);
+  assert.deepEqual(alertas.map((a) => a.dados), [
+    { tipo: 'exclusao_execucao', codigo: 'falha', solicitacaoId: titular.id, protocolo: PROTOCOLO },
+  ]);
+  assert.match(log.texto(), /XX000/);
+  assert.ok(!log.texto().includes(EMAIL), 'a mensagem do banco não vai ao log');
+  assert.deepEqual(await ciclo(), { executadas: 0, bloqueadas: 0, falhas: 1, alertadas: 0 });
+
+  await limpar();
+  assert.equal((await ciclo()).executadas, 1);
+  assert.equal((await uma('solicitacao_exclusao', titular.id)).estado, 'executada');
+});
+
+test('CIT-382 CA5: fila fora → sem marca do alerta e o ciclo seguinte reenvia; uma falha não impede a solicitação seguinte', TAG, async () => {
+  const bloqueado = await semearTitular({ decidido: '50 days' });
+  await semearPedidoPainel(banco.admin, { clienteId: bloqueado.clienteId, estado: 'ativo', assinaturas: [{ tipo: 'contas', asaasId: 'sub_viva' }] });
+  await semearTitular({ email: OUTRO_EMAIL, protocolo: PROTOCOLO_2 });
+  const filasFora = { alertas: { add: async () => { throw new Error('redis fora'); } } };
+  assert.deepEqual(await ciclo({ filas: filasFora }), { executadas: 1, bloqueadas: 1, falhas: 0, alertadas: 0 });
+  assert.equal((await uma('solicitacao_exclusao', bloqueado.id)).execucao_alertada_em, null);
+  assert.equal((await ciclo()).alertadas, 1);
+});
+
+test('CIT-382 CA5: banco fora → o ciclo não lança; o laço roda ao iniciar e para no close()', TAG, async () => {
+  const fora = { query: async () => { throw Object.assign(new Error('fora'), { code: 'ECONNREFUSED' }); } };
+  assert.deepEqual(await ciclo({ pool: fora }), { executadas: 0, bloqueadas: 0, falhas: 0, alertadas: 0 });
+  await semearTitular();
+  let laco;
+  const resultado = await new Promise((resolve) => {
+    laco = iniciarAnonimizacaoExclusoes({ pool: banco.app, sessoes: ctx.sessoes, filas, log, aoCiclo: resolve });
+  });
+  await laco.close();
+  assert.equal(resultado.executadas, 1);
+});

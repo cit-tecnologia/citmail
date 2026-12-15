@@ -173,14 +173,16 @@ const camposAbertaExclusao = {
   aberta: { type: 'boolean', const: true },
   protocolo: { type: 'string' },
   solicitado_em: { type: 'string' },
-  // CIT-382 precisa ampliar o enum quando entrar o estado `aprovada`.
-  estado: { type: 'string', enum: ['aberta'] }
+  estado: { type: 'string', enum: ['aberta', 'aprovada'] },
+  // CIT-382: fim do prazo da anonimização (ISO), só com `aprovada`.
+  prazo: { type: 'string' }
 }
+const obrigatoriosAbertaExclusao = ['aberta', 'protocolo', 'solicitado_em', 'estado']
 // GET: o pedido vivo ou `{ aberta: false, servico_ativo, pedido_em_aberto }`. 409
 // `exclusao_ja_solicitada` leva o corpo do pedido vivo; `servico_ativo` e `pedido_em_aberto`, só `erro`.
 const respostaExclusao = {
   oneOf: [
-    objetoFechado(camposAbertaExclusao),
+    objetoFechado(camposAbertaExclusao, obrigatoriosAbertaExclusao),
     objetoFechado({
       aberta: { type: 'boolean', const: false },
       servico_ativo: { type: 'boolean' },
@@ -190,7 +192,10 @@ const respostaExclusao = {
 }
 const resposta409Exclusao = {
   oneOf: [
-    objetoFechado({ erro: { type: 'string', const: 'exclusao_ja_solicitada' }, ...camposAbertaExclusao }),
+    objetoFechado(
+      { erro: { type: 'string', const: 'exclusao_ja_solicitada' }, ...camposAbertaExclusao },
+      ['erro', ...obrigatoriosAbertaExclusao]
+    ),
     objetoFechado({ erro: { type: 'string', enum: ['servico_ativo', 'pedido_em_aberto'] } })
   ]
 }

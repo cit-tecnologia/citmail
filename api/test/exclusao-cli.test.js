@@ -1,4 +1,4 @@
-// CIT-101 CA5: CLI `npm run exclusao` (listar, mostrar, recusar) pelo núcleo `executarExclusao`, com banco migrado
+// CIT-101 CA5 e CIT-382 CA1: CLI `npm run exclusao` (listar, mostrar, aprovar, recusar) pelo núcleo `executarExclusao`, com banco migrado
 // e papel da aplicação, relógio, saídas, log e auditoria injetados. Só dados fictícios; a auditoria é só de
 // inclusão, então as conferências filtram pelos ids semeados em cada teste.
 import { test, before, after, beforeEach } from 'node:test';
@@ -10,6 +10,7 @@ import { semearContaPainel, semearPedidoPainel } from './auxiliares.js';
 import { criarBancoWebhook } from './webhook-fixtures.js';
 
 const TAG = { tag: '@CIT-101' };
+const TAG_382 = { tag: '@CIT-382' };
 const AGORA = '2026-12-14T15:00:00Z';
 const OPERADOR = 'equipe_teste';
 const USUARIO = 'operador_teste';
@@ -284,17 +285,86 @@ test('CIT-101 CA5: recusar com operador ausente ou com @, sem --motivo ou com mo
   assert.equal((await auditoriaDe([contaId], 'exclusao_recusada')).length, 0);
 });
 
-// ---- uso ----------------------------------------------------------------------------------
+// ---- aprovar (CIT-382) ---------------------------------------------------------------------
 
-test('CIT-101 CA5: não existe aprovar: o subcomando devolve 1 com o uso e não muda o pedido', TAG, async () => {
+const aprovar = (extras) => rodar(['aprovar', PROTOCOLO, '--operador', OPERADOR], extras);
+
+test('CIT-382 CA1: aprovar → saída 0, aberta vira aprovada com decidido_em e decidido_por, 1 auditoria exata', TAG_382, async () => {
   const { contaId } = await semear();
-  const { codigo, saida, erro } = await rodar(['aprovar', PROTOCOLO, '--operador', OPERADOR]);
-  assert.equal(codigo, 1);
-  assert.equal(saida, '');
-  assert.match(erro, /uso/i);
-  assert.equal((await linhaDe(PROTOCOLO)).estado, 'aberta');
-  assert.equal((await auditoriaDe([contaId], 'exclusao_recusada')).length, 0);
+  const { codigo, erro } = await aprovar();
+  assert.equal(codigo, 0, erro);
+  const linha = await linhaDe(PROTOCOLO);
+  assert.equal(linha.estado, 'aprovada');
+  assert.ok(linha.decidido_em instanceof Date);
+  assert.equal(linha.decidido_por, OPERADOR);
+  const linhas = await auditoriaDe([contaId], 'exclusao_aprovada');
+  assert.equal(linhas.length, 1);
+  const { texto, ...resto } = linhas[0];
+  assert.deepEqual(resto, {
+    acao: 'exclusao_aprovada', autor_tipo: 'equipe', autor_id: OPERADOR, alvo_tipo: 'conta', alvo_id: contaId,
+    ip: '127.0.0.1', resultado: 'sucesso', detalhes: { protocolo: PROTOCOLO, usuarioSistema: USUARIO },
+  });
+  semDadoPessoal(texto + erro + log.texto(), 'auditoria, stderr e log');
 });
+
+for (const [rotulo, estado] of [['serviço ativo', 'ativo'], ['pedido em aberto', 'aguardando_pagamento']]) {
+  test(`CIT-382 CA1: aprovar com ${rotulo} → saída 2, nada alterado`, TAG_382, async () => {
+    const { contaId, clienteId } = await semear();
+    await semearPedidoPainel(banco.admin, { clienteId, estado, assinaturas: [{ tipo: 'contas', asaasId: 'sub_stub_bloqueio' }] });
+    const antes = await linhaDe(PROTOCOLO);
+    const { codigo, erro } = await aprovar();
+    assert.equal(codigo, 2);
+    assert.match(erro, new RegExp(rotulo));
+    assert.deepEqual(await linhaDe(PROTOCOLO), antes);
+    assert.equal((await auditoriaDe([contaId], 'exclusao_aprovada')).length, 0);
+  });
+}
+
+test('CIT-382 CA1: aprovar protocolo inexistente, já aprovado, recusado ou sem operador válido → saída 1, nada gravado', TAG_382, async () => {
+  const { contaId } = await semear();
+  for (const args of [
+    ['aprovar', 'EXC-20261214-ZZZZZZZZ', '--operador', OPERADOR], ['aprovar', PROTOCOLO],
+    ['aprovar', PROTOCOLO, '--operador', 'a@b'], ['aprovar', PROTOCOLO, '--motivo', 'recusa', '--operador', OPERADOR],
+  ]) {
+    assert.equal((await rodar(args)).codigo, 1, args.join(' '));
+  }
+  assert.equal((await linhaDe(PROTOCOLO)).estado, 'aberta');
+  assert.equal((await aprovar()).codigo, 0);
+  const antes = await linhaDe(PROTOCOLO);
+  assert.equal((await rodar(['aprovar', PROTOCOLO, '--operador', 'outra_pessoa'])).codigo, 1, 'já aprovado');
+  assert.deepEqual(await linhaDe(PROTOCOLO), antes);
+  await semear({ email: EMAIL_2, protocolo: PROTOCOLO_2, estado: 'recusada' });
+  assert.equal((await rodar(['aprovar', PROTOCOLO_2, '--operador', OPERADOR])).codigo, 1, 'recusado');
+  assert.equal((await auditoriaDe([contaId], 'exclusao_aprovada')).length, 1);
+});
+
+test('CIT-382 CA1: auditoria que lança → saída 1, a aprovação é desfeita e só o code sai no stderr', TAG_382, async () => {
+  await semear();
+  const { codigo, erro } = await aprovar({
+    auditoria: async () => { throw Object.assign(new Error(`${NOME} ${EMAIL}`), { code: 'XX000' }); },
+  });
+  assert.equal(codigo, 1);
+  assert.match(erro, /XX000/);
+  semDadoPessoal(erro, 'stderr');
+  assert.equal((await linhaDe(PROTOCOLO)).estado, 'aberta');
+});
+
+test('CIT-382 CA1: recusar desfaz a aprovação (saída 0, 1 auditoria exclusao_recusada); executada não é desfeita (saída 2)', TAG_382, async () => {
+  const { contaId } = await semear();
+  await aprovar();
+  const recusar = (protocolo) => rodar(['recusar', protocolo, '--motivo', 'desistencia', '--operador', 'outra_pessoa']);
+  assert.equal((await recusar(PROTOCOLO)).codigo, 0);
+  const linha = await linhaDe(PROTOCOLO);
+  assert.equal(linha.estado, 'recusada');
+  assert.equal(linha.decidido_por, 'outra_pessoa');
+  assert.equal((await auditoriaDe([contaId], 'exclusao_recusada')).length, 1);
+
+  await semear({ email: EMAIL_2, protocolo: PROTOCOLO_2, estado: 'executada' });
+  assert.equal((await recusar(PROTOCOLO_2)).codigo, 2);
+  assert.equal((await linhaDe(PROTOCOLO_2)).estado, 'executada');
+});
+
+// ---- uso ----------------------------------------------------------------------------------
 
 test('CIT-101 CA5: sem subcomando ou com subcomando desconhecido → saída 1 com o uso', TAG, async () => {
   for (const args of [[], ['qualquer']]) {

@@ -1916,3 +1916,19 @@ for (const [rotulo, addons, campo] of [
     await semEfeitos(corpo.cliente.documento);
   });
 }
+
+test('CIT-382 CA4: documento de cliente anonimizado → 409 cadastro_anonimizado, sem pedido criado nem chamada ao Asaas', { tag: '@CIT-382' }, async () => {
+  const primeiro = montarCorpo();
+  assert.equal((await enviar(primeiro)).status, 201);
+  await ambiente.pool.query('UPDATE cliente SET anonimizado_em = now() WHERE documento = $1', [primeiro.cliente.documento]);
+  const [antes] = await linhas('SELECT c::text AS texto FROM cliente c WHERE documento = $1', [primeiro.cliente.documento]);
+  stub.limpar();
+
+  const corpo = montarCorpo({ cliente: { documento: primeiro.cliente.documento } });
+  const resposta = await enviar(corpo);
+  assert.equal(resposta.status, 409);
+  assert.deepEqual(resposta.corpo, { erro: 'cadastro_anonimizado' });
+  assert.equal(await contar('SELECT count(*)::int AS n FROM pedido WHERE chave_idempotencia = $1', [corpo.chave_idempotencia]), 0);
+  assert.deepEqual(await linhas('SELECT c::text AS texto FROM cliente c WHERE documento = $1', [primeiro.cliente.documento]), [antes]);
+  assert.equal(stub.chamadas.length, 0);
+});

@@ -537,3 +537,30 @@ test('CIT-101 CA11: o log da rota (sucesso, 409 e 503) não leva e-mail, nome ne
   const log = [...teste.captura.linhas().slice(desde), ...captura.linhas()].map((l) => JSON.stringify(l)).join('\n');
   for (const proibido of [EMAIL_A, documentoA, 'Titular Ficticio', '11999990000']) assert.ok(!log.includes(proibido), proibido);
 });
+
+// ---------------------------------------------------------------------------
+// CIT-382 CA6: pedido aprovado no GET e no 409
+// ---------------------------------------------------------------------------
+
+test('CIT-382 CA6: aprovada → GET com estado aprovada e prazo = decisão ou efetivação do cancelamento (a mais recente) + 30 dias; POST 409 com o mesmo corpo', { tag: '@CIT-382' }, async () => {
+  await teste.pool.query(
+    `INSERT INTO solicitacao_exclusao (conta_titular_id, cliente_id, protocolo, solicitado_em, estado, decidido_em, decidido_por)
+     VALUES ($1, $2, 'EXC-20261201-EEEEEEEE', '2026-12-01T12:00:00Z', 'aprovada', '2026-12-05T12:00:00Z', 'operador')`,
+    [contaA.contaId, contaA.clienteId],
+  );
+  const corpo = {
+    aberta: true, protocolo: 'EXC-20261201-EEEEEEEE', solicitado_em: '2026-12-01T12:00:00.000Z', estado: 'aprovada',
+    prazo: '2027-01-04T12:00:00.000Z',
+  };
+  const leitura = await ler(cookieA);
+  assert.equal(leitura.statusCode, 200, leitura.body);
+  assert.deepStrictEqual(leitura.json(), corpo);
+  await erro(await pedir(cookieA), 409, { erro: 'exclusao_ja_solicitada', ...corpo });
+
+  await teste.pool.query(
+    `INSERT INTO solicitacao_cancelamento (conta_titular_id, cliente_id, protocolo, motivo, encerra_em, estado, efetivada_em)
+     VALUES ($1, $2, 'CAN-20261201-EEEEEEEE', 'preco', '2026-12-10', 'efetivada', '2026-12-11T12:00:00Z')`,
+    [contaA.contaId, contaA.clienteId],
+  );
+  assert.equal((await ler(cookieA)).json().prazo, '2027-01-10T12:00:00.000Z');
+});

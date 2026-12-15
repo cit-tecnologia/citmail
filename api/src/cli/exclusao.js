@@ -1,8 +1,9 @@
-// Consulta e recusa de pedidos de exclusão de dados (LGPD; CIT-101), no servidor:
+// Consulta, aprovação e recusa de pedidos de exclusão de dados (LGPD; CIT-101, CIT-382), no servidor:
 // `npm run exclusao -- <subcomando>`. Sem endpoint: não há autenticação de equipe. Usa o
 // mesmo `DATABASE_URL` da aplicação (papel `<banco>_aplicacao`), sem CORS, Redis nem
 // Telegram. Saída 0 ok, 1 uso, entrada inválida, protocolo inexistente ou falha; 2 estado
-// que não permite (pedido já recusado). Não há `aprovar` (fica para a história da rotina, CIT-382).
+// que não permite (recusar pedido já recusado ou executado; aprovar com serviço ativo ou pedido em
+// aberto). `aprovar` só marca: a varredura do worker anonimiza 30 dias depois, e até lá `recusar` desfaz.
 // Dados do titular só no stdout do `mostrar`, depois da auditoria; nunca em log nem no
 // stderr, que recebe só mensagens fixas e o `code` do erro (nunca `message`/`detail`).
 import { pathToFileURL } from 'node:url'
@@ -25,12 +26,14 @@ const DIA_MS = 86_400_000
 
 const USO = 'uso: npm run exclusao -- listar\n' +
   '       npm run exclusao -- mostrar <protocolo> --operador <apelido>\n' +
+  '       npm run exclusao -- aprovar <protocolo> --operador <apelido>\n' +
   '       npm run exclusao -- recusar <protocolo> --motivo recusa|desistencia --operador <apelido>\n'
 
 // Opções aceitas por subcomando (todas com valor).
 const OPCOES = {
   listar: [],
   mostrar: ['--operador'],
+  aprovar: ['--operador'],
   recusar: ['--motivo', '--operador']
 }
 
@@ -151,7 +154,52 @@ async function mostrar({ pool, protocolo, operador, usuarioSistema, auditoria, s
   return 0
 }
 
-// Compare-and-set `aberta → recusada` e auditoria na mesma transação.
+// `aberta → aprovada`, com os bloqueios (D4) reconferidos e a auditoria na mesma transação. A trava da
+// linha serializa aprovações e recusas concorrentes.
+async function aprovar({ pool, protocolo, operador, usuarioSistema, auditoria, erro, log }) {
+  let cliente
+  try {
+    cliente = await pool.connect()
+    await cliente.query('BEGIN')
+    const { rows: [solicitacao] } = await cliente.query(
+      'SELECT id, estado, conta_titular_id FROM solicitacao_exclusao WHERE protocolo = $1 FOR UPDATE', [protocolo]
+    )
+    if (solicitacao?.estado !== 'aberta') {
+      await cliente.query('ROLLBACK')
+      erro.write(solicitacao ? 'pedido já decidido: nada gravado\n' : 'protocolo inexistente\n')
+      return 1
+    }
+    const bloqueios = await lerBloqueios(cliente, solicitacao.conta_titular_id)
+    if (bloqueios.servico_ativo || bloqueios.pedido_em_aberto) {
+      await cliente.query('ROLLBACK')
+      erro.write(`${bloqueios.servico_ativo ? 'serviço ativo' : 'pedido em aberto'}: nada gravado\n`)
+      return 2
+    }
+    await cliente.query(
+      "UPDATE solicitacao_exclusao SET estado = 'aprovada', decidido_em = now(), decidido_por = $2 WHERE id = $1",
+      [solicitacao.id, operador]
+    )
+    await auditoria(cliente, {
+      autor: autorEquipe(operador),
+      acao: 'exclusao_aprovada',
+      alvo: { tipo: 'conta', id: solicitacao.conta_titular_id },
+      resultado: 'sucesso',
+      ip: IP_CLI,
+      detalhes: { protocolo, usuarioSistema }
+    })
+    await cliente.query('COMMIT')
+  } catch (err) {
+    await cliente?.query('ROLLBACK').catch(() => {})
+    erro.write(`falha: nada gravado (${err?.code ?? err?.name})\n`)
+    return 1
+  } finally {
+    cliente?.release()
+  }
+  log.info({ protocolo }, 'pedido de exclusão aprovado')
+  return 0
+}
+
+// Compare-and-set `aberta` ou `aprovada` (desfaz a aprovação) `→ recusada` e auditoria na mesma transação.
 async function recusar({ pool, protocolo, motivo, operador, usuarioSistema, auditoria, erro, log }) {
   let cliente
   try {
@@ -159,7 +207,7 @@ async function recusar({ pool, protocolo, motivo, operador, usuarioSistema, audi
     await cliente.query('BEGIN')
     const { rows } = await cliente.query(
       `UPDATE solicitacao_exclusao SET estado = 'recusada', decidido_em = now(), decidido_por = $2
-        WHERE protocolo = $1 AND estado = 'aberta' RETURNING conta_titular_id`,
+        WHERE protocolo = $1 AND estado IN ('aberta', 'aprovada') RETURNING conta_titular_id`,
       [protocolo, operador]
     )
     if (rows.length === 0) {
@@ -229,6 +277,9 @@ export async function executarExclusao({
 
   if (subcomando === 'mostrar') {
     return mostrar({ pool, protocolo, operador, usuarioSistema: usuario, auditoria, saida, erro, agora, log })
+  }
+  if (subcomando === 'aprovar') {
+    return aprovar({ pool, protocolo, operador, usuarioSistema: usuario, auditoria, erro, log })
   }
 
   const motivo = opcoes['--motivo']

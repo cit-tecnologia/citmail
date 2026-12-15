@@ -135,6 +135,25 @@ systemctl is-active citmail-homolog-worker.service
 - `npm run migrar:reverter` (`node-pg-migrate down`) só manual e só com decisão explícita, com o login de migração: `cd /srv/citmail-homolog/current && sudo -u citmail-homolog /usr/bin/node --env-file=/etc/citmail-homolog/migracao.env node_modules/node-pg-migrate/bin/node-pg-migrate.js down -m migrations` (fora do sudoers do deploy: exige um administrador).
 - Depois do rollback, a próxima implantação da `develop` com o código corrigido segue normal.
 
+### Restaurar backup e pedidos de exclusão [roteiro]
+
+Restaurar um dump (cópia do banco) anterior a uma anonimização traz de volta os dados pessoais de quem já teve a exclusão executada (CIT-382, ADR 0013). Depois de restaurar e **antes de religar a API e o worker**, rodar de novo a anonimização. Manual, com `<login-migracao>` no `psql`; a lista tem só ids e protocolos, mas não vai para PR, Taiga nem issue.
+
+1. **Listar, no banco atual, antes de restaurar por cima dele**, o que foi executado depois da data do dump, e guardar a saída na VPS (arquivo `600`):
+   ```sql
+   SELECT s.protocolo, s.conta_titular_id, s.cliente_id, s.solicitado_em, s.decidido_em, s.decidido_por, c.anonimizado_em
+     FROM solicitacao_exclusao s JOIN cliente c ON c.id = s.cliente_id
+    WHERE s.estado = 'executada' AND c.anonimizado_em >= '<data-do-dump>' ORDER BY c.anonimizado_em;
+   ```
+   Banco atual perdido: os protocolos estão no journald do worker (`dados do titular anonimizados`), com retenção de até 30 dias.
+2. **Restaurar** o dump e aplicar as migrações pendentes.
+3. **Repor a solicitação** de cada linha da lista, conforme o que o dump trouxe:
+   - `aprovada`: nada a fazer;
+   - `aberta`: `UPDATE solicitacao_exclusao SET estado = 'aprovada', decidido_em = '<decidido_em>', decidido_por = '<decidido_por>' WHERE protocolo = '<protocolo>';` (o trigger só aceita a data passada para o dono da função, que é `<login-migracao>`);
+   - ausente: `INSERT INTO solicitacao_exclusao (conta_titular_id, cliente_id, protocolo, solicitado_em, estado, decidido_em, decidido_por) VALUES (...)`, com os valores da lista e `estado = 'aprovada'`.
+4. **Executar:** `SELECT protocolo, public.anonimizar_cliente(id) FROM solicitacao_exclusao WHERE protocolo IN (...);`. Todas devem devolver `executada`. `bloqueada` ou `fora_do_prazo` (o cancelamento ou o pedido voltou a um estado anterior no dump): não religar antes de resolver com o responsável.
+5. **Conferir:** a consulta do item 1 devolve os mesmos protocolos. Encerrar as sessões se o Redis não foi recriado: a API já recusa a sessão de conta sem data de senha.
+
 ### Primeiro deploy
 
 Na 1ª implantação não há `current` nem release anterior: **não há rollback**. Por isso ela é feita por "Run workflow", acompanhada (item 17 do roteiro). Se falhar, os serviços ficam parados ou em falha até a correção; a homologação não tem usuário real.

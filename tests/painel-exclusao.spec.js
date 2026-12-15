@@ -565,3 +565,38 @@ test.describe('CIT-101 painel: Configurações > Excluir meus dados pessoais', {
     }
   });
 });
+
+// CIT-382 CA6: pedido aprovado pela equipe, com o prazo da anonimização.
+test.describe('Pedido de exclusão aprovado', { tag: '@CIT-382' }, () => {
+  test.skip(CONTRA_SITE_PUBLICADO, 'modo API só existe em http://localhost:4200 (Vite local)');
+  test.use({ baseURL: BASE_API });
+  const APROVADO = { ...ABERTO, estado: 'aprovada', prazo: '2027-01-15T01:30:00.000Z' }; // 14/01/2027 22:30 em São Paulo
+  const MSG_APROVADO = 'Aprovado. Seus dados pessoais serão anonimizados até 14/01/2027.';
+
+  for (const largura of [320, 375, 1280]) {
+    test(`CA6 a ${largura} px mostra "Aprovado" com a data limite de São Paulo, sem rolagem lateral`, async ({ page, erros }) => {
+      await page.setViewportSize({ width: largura, height: 740 });
+      await abrirConfiguracoes(page, { corpoGet: APROVADO });
+      await expect(page.locator('#exclusao-status')).toHaveText(MSG_APROVADO);
+      await expect(page.locator('#exclusao-situacao')).toHaveText('Aprovado');
+      await expect(page.locator('#exclusao-protocolo')).toHaveText(PROTOCOLO);
+      await expect(page.locator('#exclusao-solicitar')).toBeHidden();
+      expect(await semRolagem(page), 'sem rolagem horizontal na página').toBe(true);
+      expect(await page.locator('#exclusao').evaluate(el => el.scrollWidth <= el.clientWidth), 'sem rolagem em #exclusao').toBe(true);
+      descartar(erros);
+    });
+  }
+
+  test('CA6 aprovação desfeita ou pedido novo volta ao texto "Recebido" e à situação "Em análise"', async ({ page, erros }) => {
+    const estado = await abrirConfiguracoes(page, { corpoGet: APROVADO });
+    await expect(page.locator('#exclusao-status')).toHaveText(MSG_APROVADO);
+    estado.corpoGet = ABERTO;
+    await abrirMenuSeMobile(page);
+    await page.locator('.nav-item[data-section="dashboard"]').click();
+    await abrirMenuSeMobile(page);
+    await page.locator('.nav-item[data-section="configuracoes"]').click();
+    await expect(page.locator('#exclusao-status')).toHaveText('Recebido. Nossa equipe analisa o pedido e responde pelo e-mail da sua conta.');
+    await expect(page.locator('#exclusao-situacao')).toHaveText('Em análise');
+    descartar(erros);
+  });
+});
