@@ -248,3 +248,92 @@ jobs:
           name: smoke-homologacao
           path: test-results/
           retention-days: 1
+
+  # CIT-98: varredura passiva (baseline) do OWASP ZAP contra a homologação. Não desfaz a publicação.
+  # O verde ou vermelho vem do JSON (scripts/zap/resumo.mjs: falha com alerta High ou sem site analisado), não do código de saída do ZAP.
+  # A homologação inteira está atrás do Cloudflare Access: o service token (secrets CF_ACCESS_CLIENT_ID e CF_ACCESS_CLIENT_SECRET do
+  # environment homologacao) vai só nos steps que o usam, e o ZAP o envia só para o host da homologação (add-on replacer).
+  # Repositório público: sem artefato, só o resumo (id, nome, risco, contagem) no step summary.
+  zap:
+    needs: smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment:
+      name: homologacao
+      url: ${{ env.HOMOLOGACAO_URL }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Conferir que o ZAP verá o nosso site e não a página do Access
+        env:
+          CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+        run: |
+          if [ -z "$CF_ACCESS_CLIENT_ID" ] || [ -z "$CF_ACCESS_CLIENT_SECRET" ]; then
+            echo "::error::secrets CF_ACCESS_CLIENT_ID e CF_ACCESS_CLIENT_SECRET ausentes ou vazios no environment homologacao"
+            exit 1
+          fi
+          umask 077
+          trap 'rm -f "$RUNNER_TEMP/cf-access.hdr"' EXIT
+          printf 'CF-Access-Client-Id: %s\nCF-Access-Client-Secret: %s\n' "$CF_ACCESS_CLIENT_ID" "$CF_ACCESS_CLIENT_SECRET" > "$RUNNER_TEMP/cf-access.hdr"
+          codigo=$(curl -sS --retry 3 --retry-all-errors -H "@$RUNNER_TEMP/cf-access.hdr" -H 'Cache-Control: no-cache' -o "$RUNNER_TEMP/index-publicado.html" -w '%{http_code}' "${HOMOLOGACAO_URL}index.html") || {
+            echo "::error::falha de rede ao buscar a página inicial da homologação; o ZAP não vai varrer"
+            exit 1
+          }
+          if [ "$codigo" != 200 ]; then
+            echo "::error::a homologação respondeu $codigo à página inicial (403 indica Cloudflare Access sem token válido); o ZAP não vai varrer"
+            exit 1
+          fi
+          if [ "$(sha256sum index.html | cut -d' ' -f1)" != "$(sha256sum "$RUNNER_TEMP/index-publicado.html" | cut -d' ' -f1)" ]; then
+            echo "::error::a página inicial publicada não é a do commit (página do Access ou publicação diferente); o ZAP não vai varrer"
+            exit 1
+          fi
+
+      - name: Baseline passivo do ZAP
+        env:
+          CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+        run: |
+          host="${HOMOLOGACAO_URL#https://}"
+          host="${host%%/*}"
+          regex_url="^https://${host//./[.]}/.*"
+          opcoes="-silent -config replacer.full_list(0).description=cf-access-id -config replacer.full_list(0).enabled=true -config replacer.full_list(0).matchtype=REQ_HEADER -config replacer.full_list(0).matchstr=CF-Access-Client-Id -config replacer.full_list(0).regex=false -config replacer.full_list(0).url=$regex_url -config replacer.full_list(0).replacement=$CF_ACCESS_CLIENT_ID"
+          opcoes="$opcoes -config replacer.full_list(1).description=cf-access-secret -config replacer.full_list(1).enabled=true -config replacer.full_list(1).matchtype=REQ_HEADER -config replacer.full_list(1).matchstr=CF-Access-Client-Secret -config replacer.full_list(1).regex=false -config replacer.full_list(1).url=$regex_url -config replacer.full_list(1).replacement=$CF_ACCESS_CLIENT_SECRET"
+          mkdir zap-wrk
+          cp scripts/zap/regras.tsv zap-wrk/
+          chmod 777 zap-wrk
+          rc=0
+          docker run --rm --cap-drop ALL --security-opt no-new-privileges -v "$PWD/zap-wrk:/zap/wrk:rw" ghcr.io/zaproxy/zaproxy@sha256:d0fa70b1d435b883ed66ab97f8b50a5406dc75e9fbaeef80a8884293c8f9437c zap-baseline.py -t "$HOMOLOGACAO_URL" -m 2 -c regras.tsv -J zap.json -z "$opcoes" > "$RUNNER_TEMP/zap.log" 2>&1 || rc=$?
+          # a saída bruta do ZAP (URLs, cabeçalhos) não vai ao log: só o código de saída e linhas de uma lista fixa
+          echo "ZAP: código de saída $rc (0 limpo, 1 e 2 com alertas, 3 ou mais erro de execução)"
+          grep -E '^(FAIL-NEW|WARN-NEW): [0-9]+[[:space:]]+(FAIL-INPROG|WARN-INPROG): [0-9]+' "$RUNNER_TEMP/zap.log" || true
+          if [ "$rc" -ge 3 ]; then
+            echo "::error::o ZAP terminou com erro de execução (código $rc); opções recusadas, imagem ou rede"
+            exit 1
+          fi
+          # falso verde: com o token recusado, o ZAP analisaria a página 403 do Access no mesmo host (o 404 de robots.txt e sitemap.xml, que o ZAP sempre sonda, é normal)
+          if grep -E '^[[:space:]]+https?://[^ ]+ \([0-9]{3}' "$RUNNER_TEMP/zap.log" | grep -vE '/(robots[.]txt|sitemap[.]xml) \(404 ' | grep -qvE ' \(200 '; then
+            echo "::error::o ZAP recebeu resposta diferente de 200 em alguma URL do site; token recusado ou página fora do ar"
+            exit 1
+          fi
+          if ! grep -qE "^[[:space:]]+https://${host//./[.]}/[^ ]* \(200 " "$RUNNER_TEMP/zap.log"; then
+            echo "::error::o ZAP não registrou nenhuma página do site com 200; varredura vazia ou bloqueada"
+            exit 1
+          fi
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+
+      - name: Classificar o resultado
+        run: |
+          host="${HOMOLOGACAO_URL#https://}"
+          node scripts/zap/resumo.mjs zap-wrk/zap.json "${host%%/*}"
+
+      - name: Apagar o relatório bruto
+        if: always()
+        run: rm -rf zap-wrk "$RUNNER_TEMP/zap.log" "$RUNNER_TEMP/index-publicado.html"

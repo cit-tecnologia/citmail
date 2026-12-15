@@ -123,6 +123,8 @@ const codigoDisponibilidadeSeguro = (codigo) => typeof codigo === 'string' && CO
 // solicitado pelo titular; `encerraEm` `pendente` quando registrado sem data, CIT-289) e `{ tipo: 'assinatura', codigo, alteracaoId, assinaturaId }` (alteração
 // da quantidade de contas pendente ou falha, CIT-83), com os ids validados.
 export function montarTextoAlerta(dados = {}) {
+  // `{ tipo: 'backup' }` (CIT-95): falha da unidade de backup do banco, sem campos.
+  if (dados.tipo === 'backup') return 'Backup do banco falhou: unidade=citmail-homolog-backup.service'
   // `{ tipo: 'disponibilidade', alvo, ambiente, estado, codigo, minutos, simulado }` (CIT-96): queda ou normalização.
   if (dados.tipo === 'disponibilidade') {
     return `Disponibilidade: alvo=${alvoDisponibilidadeSeguro(dados.alvo)} ` +
@@ -216,6 +218,7 @@ export function montarTextoAlerta(dados = {}) {
 
 // Campos do log sem Telegram, com os mesmos ids validados do texto.
 function camposDoLog(dados) {
+  if (dados.tipo === 'backup') return { tipo: 'backup' }
   if (dados.tipo === 'disponibilidade') {
     return {
       tipo: 'disponibilidade',

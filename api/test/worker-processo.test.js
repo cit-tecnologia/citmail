@@ -504,3 +504,14 @@ test('CIT-102 CA5: sem CITMAIL_AVISO_FATURA_HABILITADO o worker não inicia a va
   assert.ok(saida.includes('"worker iniciado"'), 'o worker subiu até o fim da configuração');
   assert.doesNotMatch(saida, /varredura de faturas/);
 });
+
+test('CIT-102 CA5: com CITMAIL_AVISO_FATURA_HABILITADO o worker inicia a varredura, faz o ciclo e encerra no SIGTERM', { timeout: 25000, tag: '@CIT-102' }, async (t) => {
+  const saida = await subirWorkerComExpiracao(t, {
+    CITMAIL_AVISO_FATURA_HABILITADO: 'true',
+    ASAAS_API_KEY: 'CHAVE-FICTICIA-ASAAS',
+    ASAAS_BASE_URL: 'https://sandbox.asaas.com/api/v3',
+  });
+  assert.match(saida, /varredura de faturas iniciada/);
+  assert.match(saida, /varredura de faturas concluída/);
+  assert.doesNotMatch(saida, /CHAVE-FICTICIA-ASAAS/);
+});

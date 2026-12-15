@@ -103,6 +103,7 @@ if (config.webhookAsaasHabilitado) {
 // até haver credencial, #57), o job grava `nao_enviado`; em produção, a partida avisa.
 const transporteEmail = criarTransporte(config)
 if (config.nodeEnv === 'production' && !transporteEmail.ligado) log.warn('e-mail desligado em produção')
+if (config.nodeEnv === 'production' && config.painelHabilitado) log.warn('painel liberado em produção pelo responsável')
 const handlersEmail = {
   [JOB_EMAIL]: criarHandlerEmail({
     pool,
