@@ -341,17 +341,18 @@ test.describe('CIT-73 painel: resumo do dashboard', { tag: '@CIT-73' }, () => {
   });
 
   test.describe('CA3 — menu do painel', () => {
-    test('CA3 o menu tem seis itens (dashboard, e-mails, DNS, financeiro, dados e cancelamento) e sete seções (com a de conta suspensa), sem [data-ir-para], "Em breve" nem .empty-state', async ({ page, erros }) => {
+    test('CA3 o menu tem sete itens (dashboard, e-mails, DNS, financeiro, dados, cancelamento e configurações) e oito seções (com a de conta suspensa), sem [data-ir-para], "Em breve" nem .empty-state', async ({ page, erros }) => {
       await abrir(page);
-      await expect(page.locator('.nav-item')).toHaveCount(6);
+      await expect(page.locator('.nav-item')).toHaveCount(7);
       await expect(page.locator('.nav-item[data-section="dashboard"]')).toHaveCount(1);
       await expect(page.locator('.nav-item[data-section="emails"]')).toHaveCount(1);
       await expect(page.locator('.nav-item[data-section="financeiro"]')).toHaveCount(1);
       await expect(page.locator('.nav-item[data-section="dados"]')).toHaveCount(1);
       await expect(page.locator('.nav-item[data-section="cancelamento"]')).toHaveCount(1);
       await expect(page.locator('.nav-item[data-section="dns"]')).toHaveCount(1);
-      // CIT-355: a 7ª seção (#sec-suspensao) é só do modo restrito, sem item no menu.
-      await expect(page.locator('.section')).toHaveCount(7);
+      await expect(page.locator('.nav-item[data-section="configuracoes"]')).toHaveCount(1); // CIT-101
+      // CIT-355: a 8ª seção (#sec-suspensao) é só do modo restrito, sem item no menu.
+      await expect(page.locator('.section')).toHaveCount(8);
       await expect(page.locator('.nav-item[data-section="suspensao"]')).toHaveCount(0);
       await expect(page.locator('#sec-emails')).toHaveCount(1);
       await expect(page.locator('[data-ir-para]')).toHaveCount(0);
@@ -371,7 +372,7 @@ test.describe('CIT-73 painel: resumo do dashboard', { tag: '@CIT-73' }, () => {
 
     test('CA3 as fontes do painel não citam as seções ainda retiradas nem .empty-state', () => {
       const js = ler('assets/painel.js');
-      for (const secao of ['marketplace', 'configuracoes']) expect(js, `assets/painel.js cita ${secao}`).not.toContain(secao);
+      for (const secao of ['marketplace']) expect(js, `assets/painel.js cita ${secao}`).not.toContain(secao);
       expect(ler('assets/painel.css'), 'assets/painel.css cita .empty-state').not.toContain('.empty-state');
       expect(ler('painel.html'), 'painel.html cita data-ir-para').not.toContain('data-ir-para');
     });
