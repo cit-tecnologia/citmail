@@ -30,6 +30,11 @@ Lista em `scripts/zap/regras.tsv` (formato `-c` do ZAP). Nenhuma regra High é i
 
 ## Limitações
 
+- O ZAP roda com `-silent` (não baixa add-ons a cada execução): as regras em beta, que só chegam por download, não rodam.
+- O job barra o falso verde: falha se o ZAP acusar URL do site com status diferente de 200 ou não registrar nenhuma página do site com 200. O log bruto do ZAP fica em arquivo do runner; o log do job mostra só o código de saída e a linha de contagem.
+- `regras.tsv` com `IGNORE` não tira o alerta do JSON; o `resumo.mjs` lê o TSV e marca a regra como "aceito" (nunca High).
+- O environment `homologacao` é compartilhado com a publicação; um environment separado só para a varredura fica como melhoria futura.
+- Atrás da Cloudflare, o cabeçalho `Server` será `cloudflare` (conferência manual).
 - No 404 e no 502 gerados pelo Caddy, o cabeçalho `Server: Caddy` continua (`header -Server` só vale nas respostas normais); aceito.
 - Atrás do `reverse_proxy`, o Referrer-Policy sai duplicado com o mesmo valor (a API também o envia na consulta de pedido); aceito, a API não muda.
 - Sem API scan, sem active scan, sem scan autenticado do painel e sem scan da produção (roteiro do go-live, CIT-99). HSTS provisório de 1 dia.

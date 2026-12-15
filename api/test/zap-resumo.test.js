@@ -96,3 +96,41 @@ test('CIT-98 CA1: com o host esperado, só vale site desse host (página do Acce
   assert.equal(r.status, 2);
   assert.match(r.stderr + r.stdout, /sem nenhum site analisado/);
 });
+
+function comAlertas(alertas, site = {}) {
+  const pasta = mkdtempSync(join(tmpdir(), 'zap-'));
+  const arquivo = join(pasta, 'zap.json');
+  writeFileSync(arquivo, JSON.stringify({ site: [{ '@name': 'https://exemplo.invalid', '@host': 'exemplo.invalid', ...site, alerts: alertas }] }));
+  return { arquivo, pasta };
+}
+
+test('CIT-98 CA1: mesma regra com risco diferente não esconde o High (agrupa por id, risco e nome)', () => {
+  const { arquivo, pasta } = comAlertas([
+    { pluginid: '10055', alert: 'CSP', riskcode: '2', count: '1' },
+    { pluginid: '10055', alert: 'CSP', riskcode: '3', count: '1' },
+  ]);
+  const r = rodar(arquivo);
+  rmSync(pasta, { recursive: true });
+  assert.equal(r.status, 1);
+  assert.match(r.resumo, /\| 10055 \| CSP \| High \| 1 \|/);
+  assert.match(r.resumo, /\| 10055 \| CSP \| Medium \| 1 \|/);
+});
+
+test('CIT-98 CA1: o host esperado é comparado por hostname, não por prefixo', () => {
+  const { arquivo, pasta } = comAlertas([{ pluginid: '1', alert: 'x', riskcode: '1', count: '1' }], { '@host': 'outro.test', '@name': 'https://exemplo.invalid.atacante.test' });
+  assert.equal(rodar(arquivo, 'exemplo.invalid').status, 2);
+  rmSync(pasta, { recursive: true });
+});
+
+test('CIT-98 CA2: regra IGNORE de regras.tsv aparece como aceita e não gera ::warning::; High nunca é aceito', () => {
+  const { arquivo, pasta } = comAlertas([
+    { pluginid: '10049', alert: 'Storable', riskcode: '2', count: '1' },
+    { pluginid: '10096', alert: 'Timestamp', riskcode: '3', count: '1' },
+  ]);
+  const r = rodar(arquivo);
+  rmSync(pasta, { recursive: true });
+  assert.match(r.resumo, /\| 10049 \| Storable \| Medium \| 1 \| aceito \|/);
+  assert.doesNotMatch(r.stdout, /::warning::/);
+  assert.match(r.resumo, /\| 10096 \| Timestamp \| High \| 1 \| +\|/);
+  assert.equal(r.status, 1);
+});

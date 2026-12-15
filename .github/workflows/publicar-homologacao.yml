@@ -253,9 +253,12 @@ jobs:
             exit 1
           fi
           umask 077
+          trap 'rm -f "$RUNNER_TEMP/cf-access.hdr"' EXIT
           printf 'CF-Access-Client-Id: %s\nCF-Access-Client-Secret: %s\n' "$CF_ACCESS_CLIENT_ID" "$CF_ACCESS_CLIENT_SECRET" > "$RUNNER_TEMP/cf-access.hdr"
-          codigo=$(curl -sS --retry 3 --retry-all-errors -H "@$RUNNER_TEMP/cf-access.hdr" -H 'Cache-Control: no-cache' -o "$RUNNER_TEMP/index-publicado.html" -w '%{http_code}' "${HOMOLOGACAO_URL}index.html")
-          rm -f "$RUNNER_TEMP/cf-access.hdr"
+          codigo=$(curl -sS --retry 3 --retry-all-errors -H "@$RUNNER_TEMP/cf-access.hdr" -H 'Cache-Control: no-cache' -o "$RUNNER_TEMP/index-publicado.html" -w '%{http_code}' "${HOMOLOGACAO_URL}index.html") || {
+            echo "::error::falha de rede ao buscar a página inicial da homologação; o ZAP não vai varrer"
+            exit 1
+          }
           if [ "$codigo" != 200 ]; then
             echo "::error::a homologação respondeu $codigo à página inicial (403 indica Cloudflare Access sem token válido); o ZAP não vai varrer"
             exit 1
@@ -272,13 +275,30 @@ jobs:
         run: |
           host="${HOMOLOGACAO_URL#https://}"
           host="${host%%/*}"
-          regex_url="^https://${host//./\\.}/.*"
-          opcoes="-config replacer.full_list(0).description=cf-access-id -config replacer.full_list(0).enabled=true -config replacer.full_list(0).matchtype=REQ_HEADER -config replacer.full_list(0).matchstr=CF-Access-Client-Id -config replacer.full_list(0).regex=false -config replacer.full_list(0).url=$regex_url -config replacer.full_list(0).replacement=$CF_ACCESS_CLIENT_ID"
+          regex_url="^https://${host//./[.]}/.*"
+          opcoes="-silent -config replacer.full_list(0).description=cf-access-id -config replacer.full_list(0).enabled=true -config replacer.full_list(0).matchtype=REQ_HEADER -config replacer.full_list(0).matchstr=CF-Access-Client-Id -config replacer.full_list(0).regex=false -config replacer.full_list(0).url=$regex_url -config replacer.full_list(0).replacement=$CF_ACCESS_CLIENT_ID"
           opcoes="$opcoes -config replacer.full_list(1).description=cf-access-secret -config replacer.full_list(1).enabled=true -config replacer.full_list(1).matchtype=REQ_HEADER -config replacer.full_list(1).matchstr=CF-Access-Client-Secret -config replacer.full_list(1).regex=false -config replacer.full_list(1).url=$regex_url -config replacer.full_list(1).replacement=$CF_ACCESS_CLIENT_SECRET"
           mkdir zap-wrk
           cp scripts/zap/regras.tsv zap-wrk/
           chmod 777 zap-wrk
-          docker run --rm -v "$PWD/zap-wrk:/zap/wrk:rw" ghcr.io/zaproxy/zaproxy@sha256:d0fa70b1d435b883ed66ab97f8b50a5406dc75e9fbaeef80a8884293c8f9437c zap-baseline.py -t "$HOMOLOGACAO_URL" -m 2 -c regras.tsv -J zap.json -z "$opcoes" > /dev/null 2>&1 || true
+          rc=0
+          docker run --rm --cap-drop ALL --security-opt no-new-privileges -v "$PWD/zap-wrk:/zap/wrk:rw" ghcr.io/zaproxy/zaproxy@sha256:d0fa70b1d435b883ed66ab97f8b50a5406dc75e9fbaeef80a8884293c8f9437c zap-baseline.py -t "$HOMOLOGACAO_URL" -m 2 -c regras.tsv -J zap.json -z "$opcoes" > "$RUNNER_TEMP/zap.log" 2>&1 || rc=$?
+          # a saída bruta do ZAP (URLs, cabeçalhos) não vai ao log: só o código de saída e linhas de uma lista fixa
+          echo "ZAP: código de saída $rc (0 limpo, 1 e 2 com alertas, 3 ou mais erro de execução)"
+          grep -E '^(FAIL-NEW|WARN-NEW): [0-9]+[[:space:]]+(FAIL-INPROG|WARN-INPROG): [0-9]+' "$RUNNER_TEMP/zap.log" || true
+          if [ "$rc" -ge 3 ]; then
+            echo "::error::o ZAP terminou com erro de execução (código $rc); opções recusadas, imagem ou rede"
+            exit 1
+          fi
+          # falso verde: com o token recusado, o ZAP analisaria a página 403 do Access no mesmo host (o 404 de robots.txt e sitemap.xml, que o ZAP sempre sonda, é normal)
+          if grep -E '^[[:space:]]+https?://[^ ]+ \([0-9]{3}' "$RUNNER_TEMP/zap.log" | grep -vE '/(robots[.]txt|sitemap[.]xml) \(404 ' | grep -qvE ' \(200 '; then
+            echo "::error::o ZAP recebeu resposta diferente de 200 em alguma URL do site; token recusado ou página fora do ar"
+            exit 1
+          fi
+          if ! grep -qE "^[[:space:]]+https://${host//./[.]}/[^ ]* \(200 " "$RUNNER_TEMP/zap.log"; then
+            echo "::error::o ZAP não registrou nenhuma página do site com 200; varredura vazia ou bloqueada"
+            exit 1
+          fi
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
@@ -291,4 +311,4 @@ jobs:
 
       - name: Apagar o relatório bruto
         if: always()
-        run: rm -rf zap-wrk
+        run: rm -rf zap-wrk "$RUNNER_TEMP/zap.log" "$RUNNER_TEMP/index-publicado.html"

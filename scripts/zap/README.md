@@ -18,5 +18,5 @@ Só contra um alvo seu, nunca contra a VPS sem o responsável. O container usa o
 ## Roteiro do responsável
 
 1. Conferir o 1º resultado do job `zap` na `develop` e registrá-lo no documento.
-2. Conferir os cabeçalhos: `curl -sI` na página inicial e em `/api/health` da homologação devem mostrar HSTS, nosniff, Referrer-Policy e nenhum `Server`; o `http://` redireciona.
+2. Conferir os cabeçalhos: `curl -sI` com o service token (`-H "CF-Access-Client-Id: …" -H "CF-Access-Client-Secret: …"`, valores do gerenciador de senhas, nunca colados em PR) na página inicial e em `/api/health` da homologação devem mostrar HSTS, nosniff e Referrer-Policy; atrás da Cloudflare o `Server` será `cloudflare`, não ausente. O `http://` redireciona.
 3. Abrir `bugfix` para cada High ou Medium e marcar o item na CIT-99.

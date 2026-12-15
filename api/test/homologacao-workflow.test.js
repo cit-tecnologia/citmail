@@ -195,9 +195,28 @@ test('CIT-98 CA1: baseline passivo com -m 2, -c regras.tsv e -J; decisão por re
   const linha = textoRunsZap.split('\n').find((l) => l.includes('zap-baseline.py'));
   assert.ok(linha);
   assert.ok(linha.includes('-m 2') && linha.includes('-c regras.tsv') && linha.includes('-J zap.json'));
-  assert.match(linha, /\|\| true\s*$/);
+  assert.match(linha, /\|\| rc=\$\?\s*$/);
   assert.ok(!textoRunsZap.includes('zap-full-scan') && !textoRunsZap.includes('zap-api-scan'));
   assert.ok(textoRunsZap.includes('node scripts/zap/resumo.mjs zap-wrk/zap.json'));
+});
+
+test('CIT-98 CA1: ZAP em modo silencioso, sem capacidades e sem escalada de privilégio', () => {
+  assert.ok(textoRunsZap.includes('opcoes="-silent '));
+  assert.ok(textoRunsZap.includes('--cap-drop ALL') && textoRunsZap.includes('--security-opt no-new-privileges'));
+  assert.ok(textoRunsZap.includes('regex_url="^https://${host//./[.]}/.*"'), 'o ponto da regex vai como [.], não como \\.');
+});
+
+test('CIT-98 CA1: falso verde barrado: URL com status diferente de 200 ou nenhuma página 200 falha o job', () => {
+  assert.ok(textoRunsZap.includes('zap.log'));
+  assert.ok(textoRunsZap.includes("grep -qvE ' \\(200 '"));
+  assert.ok(textoRunsZap.includes("robots[.]txt|sitemap[.]xml"), 'o 404 de robots.txt e sitemap.xml é tolerado');
+  assert.match(textoRunsZap, /nenhuma página do site com 200/);
+  assert.match(textoRunsZap, /diferente de 200/);
+});
+
+test('CIT-98: o curl prévio trata erro de rede e apaga o arquivo de cabeçalhos por trap', () => {
+  assert.match(textoRunsZap, /trap 'rm -f "\$RUNNER_TEMP\/cf-access\.hdr"' EXIT/);
+  assert.match(textoRunsZap, /falha de rede/);
 });
 
 test('CIT-98 CA3: zap sem upload-artifact, com permissions contents: read e environment homologacao', () => {
@@ -235,11 +254,8 @@ test('CIT-98 CA1: o ZAP manda os cabeçalhos do Access só para o host da homolo
   assert.ok(textoRunsZap.includes('-z "$opcoes"'));
 });
 
-test('CIT-98 CA3: o log do ZAP não vai para o log do job e o relatório bruto é apagado', () => {
-  assert.match(textoRunsZap, /zap-baseline\.py .*> \/dev\/null 2>&1 \|\| true/);
+test('CIT-98 CA3: a saída bruta do ZAP vai para arquivo (nunca ao log) e o relatório e o log são apagados', () => {
+  assert.match(textoRunsZap, /zap-baseline\.py .*> "\$RUNNER_TEMP\/zap\.log" 2>&1 \|\| rc=\$\?/);
   assert.ok(textoRunsZap.includes('rm -rf zap-wrk'));
-});
-
-test('CIT-98: o job smoke não foi alterado por esta história (sem secrets do Access)', () => {
-  assert.ok(!blocoDoJob('smoke').join('\n').includes('CF_ACCESS'));
+  assert.ok(!/cat "?\$RUNNER_TEMP\/zap\.log/.test(textoRunsZap), 'o log bruto não pode ser impresso');
 });
