@@ -3,8 +3,21 @@
 # X-Forwarded-For é sobrescrito com o IP da conexão: o valor enviado pelo cliente é descartado,
 # e a API (trustProxy só no loopback) registra o IP real. Sem diretiva de log de acesso:
 # o log técnico é o da API, no journald (namespace citmail-homolog).
+# CSP por cabeçalho (CIT-94): os snippets ficam em api/deploy/comum/cabecalhos.caddy, copiado para /etc/caddy/
+# e importado uma única vez, no topo do Caddyfile global (não por ambiente; a linha abaixo é referência).
+# import cabecalhos.caddy
+
 apihomol.citmail.com.br {
+	import csp_api
 	reverse_proxy 127.0.0.1:3100 {
 		header_up X-Forwarded-For {remote_host}
 	}
 }
+
+# Referência (comentada): o bloco de novo.citmail.com.br já existe na VPS e não está neste repositório.
+# Roteiro, item 0: `grep -n novo /etc/caddy/Caddyfile`; incluir no bloco real a linha de import abaixo e,
+# num PR seguinte, versionar o bloco real (descomentado) aqui.
+# novo.citmail.com.br {
+# 	import csp_site https://apihomol.citmail.com.br
+# 	# ... demais diretivas do bloco real (root, file_server, .well-known/ etc.)
+# }
