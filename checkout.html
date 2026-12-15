@@ -11,7 +11,7 @@
   <link rel="stylesheet" href="assets/fonts.css" />
   <link rel="stylesheet" href="assets/tokens.css" />
 
-  <link rel="stylesheet" href="assets/checkout.css?v=8" />
+  <link rel="stylesheet" href="assets/checkout.css?v=9" />
 </head>
 
 <body>
@@ -592,6 +592,27 @@
 
         <div class="sum-economia" id="sumEconomia" hidden></div>
 
+        <!-- Cupom de desconto (CIT-100): só na 1ª fatura; o valor vem sempre da API -->
+        <div class="cupom">
+          <div class="sum-line cupom-linha" id="sumCupom" hidden><span></span><span></span></div>
+          <div class="sum-line cupom-linha" id="sumPrimeiraFatura" hidden><span>1ª fatura das contas</span><span></span></div>
+          <div class="sum-line cupom-linha" id="sumFaturaDominio" hidden><span>Fatura do domínio (à parte)</span><span></span></div>
+          <button class="cupom-abrir" id="btnCupomAbrir" type="button" aria-expanded="false" aria-controls="cupomPainel">
+            Tenho um cupom <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#chevron-up"></use></svg>
+          </button>
+          <div class="field" id="cupomPainel" hidden>
+            <label class="sr-only" for="fCupom">Cupom de desconto</label>
+            <div class="cupom-campo">
+              <input type="text" id="fCupom" maxlength="32" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-describedby="cupomMsg" />
+              <button class="btn btn-outline cupom-btn" id="btnCupom" type="button">
+                <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#tag"></use></svg> Aplicar
+              </button>
+            </div>
+            <p class="cupom-msg" id="cupomMsg" role="status"></p>
+            <button class="btn btn-outline cupom-btn" id="btnCupomRemover" type="button" hidden>Remover cupom</button>
+          </div>
+        </div>
+
         <div class="orcamento-estado" id="orcamentoEstado" hidden>
           <p class="orcamento-status" id="orcamentoStatus" role="status"></p>
           <div class="alert-box alert-err orcamento-alerta" id="orcamentoAlerta" role="alert" hidden>
@@ -625,7 +646,7 @@
   </div><!-- /checkout-wrapper -->
 
   <script src="assets/precos.js?v=27"></script>
-  <script src="assets/checkout.js?v=13"></script>
+  <script src="assets/checkout.js?v=14"></script>
 
 </body>
 </html>

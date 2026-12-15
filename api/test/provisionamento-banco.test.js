@@ -151,7 +151,7 @@ test('CIT-68: o down com reserva gravada é recusado (P0001) e a tabela continua
   await comBancoMigrado(async (url, pool) => {
     const { pedidoId } = await semearPedido(pool, { estado: 'pago', assinaturas: {} });
     await reservar(pool, pedidoId);
-    await assert.rejects(aplicarMigracoes(url, 'down', 6), (erro) => {
+    await assert.rejects(aplicarMigracoes(url, 'down', 10), (erro) => {
       assert.match(erro.message, /provisionamento: down recusado/);
       assert.equal(erro.code, 'P0001');
       return true;
@@ -165,7 +165,7 @@ test('CIT-68: o down com coluna nova de pedido preenchida é recusado (P0001)', 
   await comBancoMigrado(async (url, pool) => {
     const { pedidoId } = await semearPedido(pool, { estado: 'pago', assinaturas: {} });
     await pool.query('UPDATE pedido SET provisionamento_tentado_em = now() WHERE id = $1', [pedidoId]);
-    await assert.rejects(aplicarMigracoes(url, 'down', 6), (erro) => erro.code === 'P0001');
+    await assert.rejects(aplicarMigracoes(url, 'down', 10), (erro) => erro.code === 'P0001');
     assert.notEqual(await tabelaReserva(pool), null);
   });
 });
@@ -173,7 +173,7 @@ test('CIT-68: o down com coluna nova de pedido preenchida é recusado (P0001)', 
 test('CIT-68: o down com as tabelas limpas remove a reserva e as colunas, e o up seguinte as recria', TAG, async () => {
   await comBancoMigrado(async (url, pool) => {
     await semearPedido(pool, { estado: 'pago', assinaturas: {} });
-    await aplicarMigracoes(url, 'down', 6);
+    await aplicarMigracoes(url, 'down', 10);
     assert.equal(await tabelaReserva(pool), null);
     const colunas = async () => (await pool.query(
       "SELECT count(*)::int AS n FROM information_schema.columns WHERE table_name = 'pedido' AND column_name LIKE 'provisionamento_%'"

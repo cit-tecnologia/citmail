@@ -4,7 +4,7 @@
 import { Job, UnrecoverableError, Worker } from 'bullmq'
 import { executarJob } from '../jobs/executar.js'
 import { jobExemplo } from '../jobs/exemplo.js'
-import { pedidoSeguro } from '../alertas/telegram.js'
+import { chaveAddonSegura, pedidoSeguro } from '../alertas/telegram.js'
 
 // Handlers fora de produção. Em produção (`nodeEnv === 'production'`) o job de
 // exemplo não é registrado: enfileirado lá, vai a `failed` como job desconhecido.
@@ -115,7 +115,8 @@ export function criarWorkers({
             : job.data?.tipo === 'dominio'
               ? { tarefaId: pedidoSeguro(job.data?.tarefaId), pedidoId: pedidoSeguro(job.data?.pedidoId) }
               : job.data?.tipo === 'cancelamento' || job.data?.tipo === 'cancelamento_sem_data' ||
-                  job.data?.tipo === 'cancelamento_efetivacao' || job.data?.tipo === 'exclusao'
+                  job.data?.tipo === 'cancelamento_efetivacao' || job.data?.tipo === 'exclusao' ||
+                  job.data?.tipo === 'exclusao_execucao' || job.data?.tipo === 'exclusao_aprovada'
                 ? { solicitacaoId: pedidoSeguro(job.data?.solicitacaoId) }
                 : job.data?.tipo === 'cancelamento_pendencia_financeira'
                   ? { assinaturaId: pedidoSeguro(job.data?.assinaturaId) }
@@ -125,7 +126,9 @@ export function criarWorkers({
                       ? { pedidoId: pedidoSeguro(job.data?.pedidoId) }
                       : job.data?.tipo === 'caixa_operacao'
                         ? { operacaoId: pedidoSeguro(job.data?.operacaoId) }
-                        : { jobId: job.data?.jobId }
+                        : job.data?.tipo === 'addon'
+                          ? { pedidoId: pedidoSeguro(job.data?.pedidoId), chave: chaveAddonSegura(job.data?.chave) }
+                          : { jobId: job.data?.jobId }
         log.error(ids, 'alerta falhou')
       }
     } catch (err) {

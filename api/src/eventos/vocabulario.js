@@ -6,10 +6,11 @@
 // primeiro desfecho do DNS do domínio principal; consumidor `email_dns_instrucoes` (CIT-75). `dominio_verificado`
 // (CIT-74): produzido pelo job `verificar_dns` no primeiro "verificado" do domínio principal; consumidor
 // `email_dominio_verificado` (CIT-75). `exclusao_dados_solicitada` (CIT-101): pedido de exclusão de dados do titular;
-// consumidores `alerta_exclusao` e `email_exclusao_solicitada`.
+// consumidores `alerta_exclusao` e `email_exclusao_solicitada`. `exclusao_dados_aprovada` (CIT-382): gravado pelo
+// trigger de `solicitacao_exclusao` em toda aprovação; consumidor `alerta_exclusao_aprovada`.
 export const NOMES_EVENTOS = Object.freeze([
   'pedido_pago', 'dominio_pago', 'dominio_registrado', 'conta_titular_criada', 'cobranca_vencida', 'cobranca_paga',
   'definicao_senha_solicitada', 'conta_ativada', 'dominio_verificado', 'conta_suspensa', 'conta_reativada',
   'cancelamento_solicitado', 'assinatura_cancelada', 'cancelamento_data_calculada', 'dns_processado',
-  'exclusao_dados_solicitada'
+  'exclusao_dados_solicitada', 'exclusao_dados_aprovada'
 ])

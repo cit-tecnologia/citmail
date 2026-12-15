@@ -5,7 +5,7 @@
 -- estados e a ação `excluir` da CIT-85 já estão nos CHECKs. Vocabulários: `src/caixas/vocabulario.js` (mudou
 -- aqui, muda lá, numa nova migração).
 
--- `endereco` é dado pessoal (a anonimização da CIT-382 precisa incluí-lo). `encerrada_em`: `excluida` ou `falhou`.
+-- `endereco` é dado pessoal (trocado por `anonimizar_cliente`, abaixo). `encerrada_em`: `excluida` ou `falhou`.
 CREATE TABLE caixa_adicional (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   cliente_id uuid NOT NULL REFERENCES cliente (id),
@@ -101,6 +101,116 @@ BEGIN
 END
 $$;
 
+-- `anonimizar_cliente` (CIT-382) passa a trocar `caixa_adicional.endereco` e a devolver `bloqueada` com operação de caixa
+-- aberta; o resto é o da migração `exclusao-aprovacao`. O `CREATE OR REPLACE` mantém o dono e os grants.
+CREATE OR REPLACE FUNCTION public.anonimizar_cliente(solicitacao uuid) RETURNS text
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+DECLARE
+  alvo public.solicitacao_exclusao%ROWTYPE;
+  marco timestamptz;
+  email_anonimo text;
+BEGIN
+  SELECT * INTO alvo FROM public.solicitacao_exclusao s WHERE s.id = solicitacao FOR UPDATE;
+  IF NOT FOUND OR alvo.estado <> 'aprovada' THEN
+    RETURN 'fora_do_estado';
+  END IF;
+
+  -- O checkout lê o cliente com FOR KEY SHARE: um pedido em curso confirma antes (e bloqueia abaixo)
+  -- ou espera e encontra o cliente já anonimizado.
+  PERFORM 1 FROM public.cliente c WHERE c.id = alvo.cliente_id FOR UPDATE;
+
+  IF NOT EXISTS (SELECT 1 FROM public.conta_titular ct
+                  WHERE ct.id = alvo.conta_titular_id AND ct.cliente_id = alvo.cliente_id) THEN
+    RAISE EXCEPTION 'solicitação de exclusão com conta e cliente de titulares diferentes' USING ERRCODE = 'P0001';
+  END IF;
+
+  -- Pagamento em curso (o webhook trava o pedido): espera o fim dele, e os bloqueios abaixo leem o estado novo.
+  PERFORM 1 FROM public.pedido p WHERE p.cliente_id = alvo.cliente_id ORDER BY p.id FOR UPDATE;
+
+  -- Marco (D3): o mais recente entre a efetivação do cancelamento e a decisão da equipe.
+  SELECT GREATEST(alvo.decidido_em, max(sc.efetivada_em)) INTO marco
+    FROM public.solicitacao_cancelamento sc WHERE sc.cliente_id = alvo.cliente_id;
+  IF marco IS NULL OR now() < marco + interval '30 days' THEN
+    RETURN 'fora_do_prazo';
+  END IF;
+
+  -- Bloqueios (D4), por exclusão: estado novo de pedido bloqueia até ser listado aqui. Pedido não pago
+  -- criado depois da aprovação não bloqueia (um terceiro com o documento adiaria a execução sem fim); a
+  -- expiração cancela a cobrança dele. O `criando` recente está em curso no Asaas com o contato em uso.
+  IF EXISTS (SELECT 1 FROM public.assinatura a JOIN public.pedido p ON p.id = a.pedido_id
+              WHERE a.cliente_id = alvo.cliente_id AND a.estado <> 'cancelada'
+                AND p.estado NOT IN ('cancelado', 'expirado', 'falhou_na_criacao')
+                AND NOT (p.estado IN ('criando', 'aguardando_pagamento') AND p.criado_em > alvo.decidido_em))
+     OR EXISTS (SELECT 1 FROM public.pedido p
+                 WHERE p.cliente_id = alvo.cliente_id AND p.estado = 'criando'
+                   AND p.criando_desde > now() - interval '1 hour') THEN
+    RETURN 'bloqueada';
+  END IF;
+
+  -- Operação de caixa aberta: o worker ainda usa o endereço e a cobrança pode estar em curso.
+  IF EXISTS (SELECT 1 FROM public.caixa_operacao o
+              WHERE o.cliente_id = alvo.cliente_id AND o.estado NOT IN ('concluida', 'falhou')) THEN
+    RETURN 'bloqueada';
+  END IF;
+
+  -- Criação parada: pode haver cliente ou cobrança no Asaas que o banco não conhece. A equipe é avisada
+  -- antes e tem 24 h para conferir.
+  IF (alvo.pedido_parado_alertado_em IS NULL OR alvo.pedido_parado_alertado_em > now() - interval '24 hours')
+     AND EXISTS (SELECT 1 FROM public.pedido p WHERE p.cliente_id = alvo.cliente_id AND p.estado = 'criando') THEN
+    RETURN 'pedido_parado';
+  END IF;
+
+  email_anonimo := 'anon-' || alvo.cliente_id::text || '@anonimizado.invalid';
+
+  -- Também nos envios ainda sem máscara: a marca impede que um envio em curso a regrave.
+  UPDATE public.email_envio e SET destinatario_mascarado = 'anonimizado'
+   WHERE (e.refs->>'contaId' = alvo.conta_titular_id::text
+       OR e.refs->>'pedidoId' IN (SELECT p.id::text FROM public.pedido p WHERE p.cliente_id = alvo.cliente_id)
+       OR e.refs->>'solicitacaoId' IN (
+            SELECT ss.id::text FROM public.solicitacao_senha ss WHERE ss.conta_titular_id = alvo.conta_titular_id
+            UNION ALL
+            SELECT sc.id::text FROM public.solicitacao_cancelamento sc WHERE sc.cliente_id = alvo.cliente_id
+            UNION ALL
+            SELECT se.id::text FROM public.solicitacao_exclusao se WHERE se.cliente_id = alvo.cliente_id));
+
+  UPDATE public.solicitacao_cancelamento sc SET comentario = NULL, anonimizada_em = now()
+   WHERE sc.cliente_id = alvo.cliente_id;
+
+  UPDATE public.pedido p
+     SET contato_nome = 'Titular anonimizado', contato_email = email_anonimo, contato_telefone = '00000000000',
+         ip_aceite = '0.0.0.0', token_hash = NULL
+   WHERE p.cliente_id = alvo.cliente_id;
+
+  -- Um endereço por linha: o índice dos endereços vivos é único. `caixa_operacao` fechada não tem dado pessoal (`ip` nulo).
+  UPDATE public.caixa_adicional x SET endereco = 'anon-' || x.id::text || '@anonimizado.invalid'
+   WHERE x.cliente_id = alvo.cliente_id;
+
+  -- A fatura do Asaas mostra os dados do comprador a quem tem o endereço.
+  UPDATE public.assinatura a SET url_primeira_fatura = NULL
+   WHERE a.cliente_id = alvo.cliente_id AND a.url_primeira_fatura IS NOT NULL;
+
+  -- Sem `senha_definida_em`, a sessão que sobrar no Redis é recusada (a API compara a data da senha). A
+  -- conta antes dos links: mesma ordem de trava da definição de senha, que recusa a conta `cancelada`.
+  UPDATE public.conta_titular ct
+     SET email = email_anonimo, senha_hash = NULL, senha_definida_em = NULL, estado = 'cancelada'
+   WHERE ct.id = alvo.conta_titular_id;
+
+  UPDATE public.solicitacao_senha ss SET token_hash = NULL, usada_em = COALESCE(ss.usada_em, now())
+   WHERE ss.conta_titular_id = alvo.conta_titular_id;
+
+  UPDATE public.cliente c SET email = email_anonimo, telefone = '00000000000', anonimizado_em = now()
+   WHERE c.id = alvo.cliente_id;
+
+  UPDATE public.solicitacao_exclusao s SET estado = 'executada' WHERE s.id = alvo.id;
+
+  INSERT INTO public.auditoria (autor_tipo, acao, alvo_tipo, alvo_id, resultado, detalhes)
+  VALUES ('sistema', 'dados_excluidos', 'cliente', alvo.cliente_id::text, 'sucesso',
+          jsonb_build_object('protocolo', alvo.protocolo));
+
+  RETURN 'executada';
+END
+$$;
+
 -- Down Migration
 -- Guarda: com linha em qualquer das duas tabelas, o down é recusado (perderia caixas pagas e cobranças em aberto). O
 -- LOCK impede uma escrita entre a conferência e o DROP.
@@ -111,6 +221,105 @@ BEGIN
   IF EXISTS (SELECT 1 FROM caixa_adicional) OR EXISTS (SELECT 1 FROM caixa_operacao) THEN
     RAISE EXCEPTION 'caixas adicionais com registros: down recusado' USING ERRCODE = 'P0001';
   END IF;
+END
+$$;
+
+-- A versão da migração `exclusao-aprovacao` (CIT-382), sem as tabelas que saem abaixo.
+CREATE OR REPLACE FUNCTION public.anonimizar_cliente(solicitacao uuid) RETURNS text
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+DECLARE
+  alvo public.solicitacao_exclusao%ROWTYPE;
+  marco timestamptz;
+  email_anonimo text;
+BEGIN
+  SELECT * INTO alvo FROM public.solicitacao_exclusao s WHERE s.id = solicitacao FOR UPDATE;
+  IF NOT FOUND OR alvo.estado <> 'aprovada' THEN
+    RETURN 'fora_do_estado';
+  END IF;
+
+  -- O checkout lê o cliente com FOR KEY SHARE: um pedido em curso confirma antes (e bloqueia abaixo)
+  -- ou espera e encontra o cliente já anonimizado.
+  PERFORM 1 FROM public.cliente c WHERE c.id = alvo.cliente_id FOR UPDATE;
+
+  IF NOT EXISTS (SELECT 1 FROM public.conta_titular ct
+                  WHERE ct.id = alvo.conta_titular_id AND ct.cliente_id = alvo.cliente_id) THEN
+    RAISE EXCEPTION 'solicitação de exclusão com conta e cliente de titulares diferentes' USING ERRCODE = 'P0001';
+  END IF;
+
+  -- Pagamento em curso (o webhook trava o pedido): espera o fim dele, e os bloqueios abaixo leem o estado novo.
+  PERFORM 1 FROM public.pedido p WHERE p.cliente_id = alvo.cliente_id ORDER BY p.id FOR UPDATE;
+
+  -- Marco (D3): o mais recente entre a efetivação do cancelamento e a decisão da equipe.
+  SELECT GREATEST(alvo.decidido_em, max(sc.efetivada_em)) INTO marco
+    FROM public.solicitacao_cancelamento sc WHERE sc.cliente_id = alvo.cliente_id;
+  IF marco IS NULL OR now() < marco + interval '30 days' THEN
+    RETURN 'fora_do_prazo';
+  END IF;
+
+  -- Bloqueios (D4), por exclusão: estado novo de pedido bloqueia até ser listado aqui. Pedido não pago
+  -- criado depois da aprovação não bloqueia (um terceiro com o documento adiaria a execução sem fim); a
+  -- expiração cancela a cobrança dele. O `criando` recente está em curso no Asaas com o contato em uso.
+  IF EXISTS (SELECT 1 FROM public.assinatura a JOIN public.pedido p ON p.id = a.pedido_id
+              WHERE a.cliente_id = alvo.cliente_id AND a.estado <> 'cancelada'
+                AND p.estado NOT IN ('cancelado', 'expirado', 'falhou_na_criacao')
+                AND NOT (p.estado IN ('criando', 'aguardando_pagamento') AND p.criado_em > alvo.decidido_em))
+     OR EXISTS (SELECT 1 FROM public.pedido p
+                 WHERE p.cliente_id = alvo.cliente_id AND p.estado = 'criando'
+                   AND p.criando_desde > now() - interval '1 hour') THEN
+    RETURN 'bloqueada';
+  END IF;
+
+  -- Criação parada: pode haver cliente ou cobrança no Asaas que o banco não conhece. A equipe é avisada
+  -- antes e tem 24 h para conferir.
+  IF (alvo.pedido_parado_alertado_em IS NULL OR alvo.pedido_parado_alertado_em > now() - interval '24 hours')
+     AND EXISTS (SELECT 1 FROM public.pedido p WHERE p.cliente_id = alvo.cliente_id AND p.estado = 'criando') THEN
+    RETURN 'pedido_parado';
+  END IF;
+
+  email_anonimo := 'anon-' || alvo.cliente_id::text || '@anonimizado.invalid';
+
+  -- Também nos envios ainda sem máscara: a marca impede que um envio em curso a regrave.
+  UPDATE public.email_envio e SET destinatario_mascarado = 'anonimizado'
+   WHERE (e.refs->>'contaId' = alvo.conta_titular_id::text
+       OR e.refs->>'pedidoId' IN (SELECT p.id::text FROM public.pedido p WHERE p.cliente_id = alvo.cliente_id)
+       OR e.refs->>'solicitacaoId' IN (
+            SELECT ss.id::text FROM public.solicitacao_senha ss WHERE ss.conta_titular_id = alvo.conta_titular_id
+            UNION ALL
+            SELECT sc.id::text FROM public.solicitacao_cancelamento sc WHERE sc.cliente_id = alvo.cliente_id
+            UNION ALL
+            SELECT se.id::text FROM public.solicitacao_exclusao se WHERE se.cliente_id = alvo.cliente_id));
+
+  UPDATE public.solicitacao_cancelamento sc SET comentario = NULL, anonimizada_em = now()
+   WHERE sc.cliente_id = alvo.cliente_id;
+
+  UPDATE public.pedido p
+     SET contato_nome = 'Titular anonimizado', contato_email = email_anonimo, contato_telefone = '00000000000',
+         ip_aceite = '0.0.0.0', token_hash = NULL
+   WHERE p.cliente_id = alvo.cliente_id;
+
+  -- A fatura do Asaas mostra os dados do comprador a quem tem o endereço.
+  UPDATE public.assinatura a SET url_primeira_fatura = NULL
+   WHERE a.cliente_id = alvo.cliente_id AND a.url_primeira_fatura IS NOT NULL;
+
+  -- Sem `senha_definida_em`, a sessão que sobrar no Redis é recusada (a API compara a data da senha). A
+  -- conta antes dos links: mesma ordem de trava da definição de senha, que recusa a conta `cancelada`.
+  UPDATE public.conta_titular ct
+     SET email = email_anonimo, senha_hash = NULL, senha_definida_em = NULL, estado = 'cancelada'
+   WHERE ct.id = alvo.conta_titular_id;
+
+  UPDATE public.solicitacao_senha ss SET token_hash = NULL, usada_em = COALESCE(ss.usada_em, now())
+   WHERE ss.conta_titular_id = alvo.conta_titular_id;
+
+  UPDATE public.cliente c SET email = email_anonimo, telefone = '00000000000', anonimizado_em = now()
+   WHERE c.id = alvo.cliente_id;
+
+  UPDATE public.solicitacao_exclusao s SET estado = 'executada' WHERE s.id = alvo.id;
+
+  INSERT INTO public.auditoria (autor_tipo, acao, alvo_tipo, alvo_id, resultado, detalhes)
+  VALUES ('sistema', 'dados_excluidos', 'cliente', alvo.cliente_id::text, 'sucesso',
+          jsonb_build_object('protocolo', alvo.protocolo));
+
+  RETURN 'executada';
 END
 $$;
 

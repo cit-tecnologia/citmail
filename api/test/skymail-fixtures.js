@@ -73,16 +73,19 @@ export function criarPoolFalso({ falhar = false } = {}) {
   };
 }
 
+// Folga para o CI: com 200 ms, a primeira conexão de uma máquina carregada estourava o prazo (CIT-457).
+const TIMEOUT_TESTE_MS = 1000;
+
 export function criarAdaptadorDeTeste(stub, { pool = criarPoolFalso(), relogioFalso = criarRelogioFalso(), config = {}, extras = {} } = {}) {
   const base = carregarConfigWorker(ambienteSkymail(stub.baseUrl));
   const adaptador = criarAdaptadorSkymail(
-    { ...base, skymailTimeoutMs: 200, skymailIntervaloMs: 0, ...config },
+    { ...base, skymailTimeoutMs: TIMEOUT_TESTE_MS, skymailIntervaloMs: 0, ...config },
     { pool, relogio: relogioFalso.relogio, dormir: relogioFalso.dormir, ...extras },
   );
   return { adaptador, pool, relogioFalso };
 }
 
-export function criarTransporteDeTeste(stub, { relogioFalso = criarRelogioFalso(), baseUrl, intervaloMs = 0, registrar, timeoutMs = 200 } = {}) {
+export function criarTransporteDeTeste(stub, { relogioFalso = criarRelogioFalso(), baseUrl, intervaloMs = 0, registrar, timeoutMs = TIMEOUT_TESTE_MS } = {}) {
   const registros = [];
   const cliente = criarClienteSkymail({
     baseUrl: baseUrl ?? stub.baseUrl,

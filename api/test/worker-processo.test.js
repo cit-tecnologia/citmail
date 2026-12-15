@@ -125,7 +125,9 @@ test('Revisão: em produção, o worker não registra o handler "exemplo" (job v
 
   const atualizado = await aux.filas.jobs.getJob(job.id);
   assert.equal(atualizado.failedReason, 'job desconhecido');
+  const encerrado = new Promise((resolve) => { filho.on('exit', resolve); });
   filho.kill('SIGTERM');
+  await encerrado;
 });
 
 test('CA6: worker sem REDIS_URL (e sem DATABASE_URL) sai com código 1 citando REDIS_URL', { timeout: 10000 }, async (t) => {
@@ -259,7 +261,10 @@ test('CA13(a): em produção sem a flag, o worker não sobe o enfileirador nem r
 
   assert.equal((await aux.filas.jobs.getJob(job.id)).failedReason, 'job desconhecido');
   assert.ok(!obterSaida().includes('enfileirador do webhook iniciado'));
+  // Espera o worker sair: a limpeza do Redis (t.after) corria com ele ainda gravando o alerta do job que falhou.
+  const encerrado = new Promise((resolve) => { filho.on('exit', resolve); });
   filho.kill('SIGTERM');
+  await encerrado;
 });
 
 test('CA13(c): em produção com a flag ligada e sem ASAAS_API_KEY, o worker sai com código 1 citando a variável', { timeout: 10000 }, async (t) => {
@@ -496,4 +501,22 @@ test('CIT-291 CA8: sem EXPIRACAO_HABILITADA o worker não cria a varredura da ex
   const saida = await subirWorkerComExpiracao(t, {});
   assert.ok(saida.includes('"worker iniciado"'), 'o worker subiu até o fim da configuração');
   assert.doesNotMatch(saida, /expiração/);
+});
+
+// CIT-102 CA5: sem CITMAIL_AVISO_FATURA_HABILITADO o worker não inicia a varredura de faturas novas.
+test('CIT-102 CA5: sem CITMAIL_AVISO_FATURA_HABILITADO o worker não inicia a varredura de faturas', { timeout: 25000, tag: '@CIT-102' }, async (t) => {
+  const saida = await subirWorkerComExpiracao(t, {});
+  assert.ok(saida.includes('"worker iniciado"'), 'o worker subiu até o fim da configuração');
+  assert.doesNotMatch(saida, /varredura de faturas/);
+});
+
+test('CIT-102 CA5: com CITMAIL_AVISO_FATURA_HABILITADO o worker inicia a varredura, faz o ciclo e encerra no SIGTERM', { timeout: 25000, tag: '@CIT-102' }, async (t) => {
+  const saida = await subirWorkerComExpiracao(t, {
+    CITMAIL_AVISO_FATURA_HABILITADO: 'true',
+    ASAAS_API_KEY: 'CHAVE-FICTICIA-ASAAS',
+    ASAAS_BASE_URL: 'https://sandbox.asaas.com/api/v3',
+  });
+  assert.match(saida, /varredura de faturas iniciada/);
+  assert.match(saida, /varredura de faturas concluída/);
+  assert.doesNotMatch(saida, /CHAVE-FICTICIA-ASAAS/);
 });

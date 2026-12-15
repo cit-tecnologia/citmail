@@ -580,6 +580,17 @@ test.describe('checkout-pedido — CA8: total e termos divergentes', { tag: '@CI
     await expect(page.locator('#pedidoErroTexto')).toContainText('termos foram atualizados');
     descartarApi(erros);
   });
+
+  test('CA5 contratacao_nao_concluida é definitiva: só o contato comercial, sem aviso de pedido existente nem "Tentar novamente"', { tag: '@CIT-382' }, async ({ page, erros }) => {
+    await abrir(page, { pedido: route => json(route, 409, { erro: 'contratacao_nao_concluida', mensagem: 'texto do servidor' }) });
+    await chegarRevisao(page);
+    await pagar(page);
+    await conferirErro(page);
+    await expect(page.locator('#pedidoErroTexto')).toHaveText('Não foi possível concluir a contratação por aqui. Fale com comercial@citmail.com.br.');
+    await expect(page.locator('#pedidoAmbiguoAviso')).toHaveText('');
+    await expect(page.locator('#btnPedidoRetry')).toBeHidden();
+    descartarApi(erros);
+  });
 });
 
 /* ---------------- CA9: 400 de validação ---------------- */
@@ -921,10 +932,10 @@ test.describe('checkout-pedido — CA15: paridade das versões e dos recursos', 
     expect(ler('../termos.html')).toMatch(new RegExp(`id="termosVersao"[^>]*>Versão ${versao}\\b`));
   });
 
-  test('CA15 checkout.html referencia checkout.js?v=13, checkout.css?v=8 e precos.js?v=27', async () => {
+  test('CA15 checkout.html referencia checkout.js?v=14, checkout.css?v=9 e precos.js?v=27', async () => {
     const html = ler('../checkout.html');
-    expect(html).toContain('assets/checkout.js?v=13');
-    expect(html).toContain('assets/checkout.css?v=8');
+    expect(html).toContain('assets/checkout.js?v=14');
+    expect(html).toContain('assets/checkout.css?v=9');
     expect(html).toContain('assets/precos.js?v=27');
   });
 

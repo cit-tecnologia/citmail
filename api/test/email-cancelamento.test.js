@@ -342,7 +342,7 @@ test('CIT-89 CA4: consumidoresDoAmbiente registra email_cancelamento_solicitado 
     assert.deepStrictEqual(registro[CONSUMIDOR].eventos, ['cancelamento_solicitado']);
   }
   const desligada = consumidoresDoAmbiente({ painelHabilitado: false, filas });
-  assert.equal(desligada, consumidoresPadrao);
+  assert.deepStrictEqual(Object.keys(desligada), [...Object.keys(consumidoresPadrao), 'alerta_exclusao_aprovada']);
   assert.ok(!Object.hasOwn(desligada, CONSUMIDOR));
   assert.ok(!Object.hasOwn(consumidoresDoAmbiente({ painelHabilitado: false }), CONSUMIDOR));
   assert.ok(Object.hasOwn(modelosPadrao, 'cancelamento_solicitado'));

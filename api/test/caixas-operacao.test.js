@@ -278,6 +278,30 @@ test('CIT-84 CA3: com 2 x 5 GB pagas e 2 caixas, a 3ª cobra 3 contas e o PUT le
   assert.equal(puts()[0], recorrente(3));
 });
 
+test('CIT-84 e CIT-100: 1ª cobrança com cupom: a prévia e o PUT usam o valor cheio, e a cobrança do cupom fica como está', TAG, async () => {
+  const m = await semear({ pagas: 2, adicionais: 1 });
+  const { rows: [cupom] } = await banco.admin.query(
+    `INSERT INTO cupom (codigo, tipo, valor) VALUES ('TESTE-CAIXA', 'fixo', 500)
+     ON CONFLICT (codigo) DO UPDATE SET valor = 500 RETURNING id`,
+  );
+  await banco.admin.query('UPDATE pedido SET cupom_id = $2, primeira_fatura_contas_centavos = 1500 WHERE id = $1', [m.pedidoId, cupom.id]);
+  await banco.admin.query("UPDATE assinatura SET cobranca_com_cupom_id = 'pay_com_cupom' WHERE id = $1", [m.assinaturaId]);
+  const { previa } = await avaliarCriacao(banco.app, { clienteId: m.clienteId, tipo: '5gb' });
+  assert.equal(previa.valorAtualCentavos, recorrente(2));
+  assert.equal(previa.valorNovoCentavos, recorrente(3));
+  const op = await abrirOperacao(m);
+  await executar(op);
+  await confere(m, op, { operacao: 'concluida', caixa: 'ativa', pago: 3, nPosts: 1, naSkymail: true });
+  const [put] = asaas.chamadasDe(PUT);
+  assert.equal(Math.round(put.corpo.value * 100), recorrente(3));
+  assert.equal(put.corpo.updatePendingPayments, false);
+  const { rows: [depois] } = await banco.admin.query(
+    `SELECT a.valor_centavos, a.cobranca_com_cupom_id, p.primeira_fatura_contas_centavos
+       FROM assinatura a JOIN pedido p ON p.id = a.pedido_id WHERE a.id = $1`, [m.assinaturaId],
+  );
+  assert.deepEqual(depois, { valor_centavos: recorrente(3), cobranca_com_cupom_id: 'pay_com_cupom', primeira_fatura_contas_centavos: 1500 });
+});
+
 test('CIT-84 CA8: sucesso grava 1 auditoria caixa_criada do cliente, sem IP na operação, e nada sensível em log, fila e alerta', TAG, async () => {
   const m = await semear({ pagas: 2, adicionais: 1 });
   const op = await abrirOperacao(m, { local: 'segredo84' });

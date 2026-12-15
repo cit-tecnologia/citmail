@@ -205,3 +205,24 @@ test('CIT-84 dados: o down com as duas tabelas vazias as remove e o up seguinte 
     assert.deepEqual(await resto(), { a: 'caixa_adicional', o: 'caixa_operacao' });
   });
 });
+
+test('CIT-84 dados: a migração estende anonimizar_cliente e o down volta à versão da CIT-382, com dono, search_path e grants iguais', TAG, async () => {
+  await comBancoMigrado(async (url, pool) => {
+    const funcao = async () => (await pool.query(
+      `SELECT pg_get_functiondef(p.oid) AS texto, p.proowner, p.prosecdef, p.proconfig, p.proacl::text AS acl
+         FROM pg_proc p WHERE p.oid = 'public.anonimizar_cliente(uuid)'::regprocedure`,
+    )).rows[0];
+    const { texto: comCaixas, ...atributos } = await funcao();
+    assert.match(comCaixas, /UPDATE public\.caixa_adicional/);
+    await aplicarMigracoes(url, 'down', 1);
+    const { texto: semCaixas, ...atributosDoDown } = await funcao();
+    assert.doesNotMatch(semCaixas, /caixa_/);
+    assert.deepEqual(atributosDoDown, atributos);
+    // Desce cupom (CIT-100) e exclusao-aprovacao (CIT-382) e sobe só a última: a versão original da função.
+    await aplicarMigracoes(url, 'down', 2);
+    await aplicarMigracoes(url, 'up', 1);
+    const { texto: original, ...atributosOriginais } = await funcao();
+    assert.equal(semCaixas, original);
+    assert.deepEqual(atributosOriginais, atributos);
+  });
+});
