@@ -4,13 +4,13 @@ História CIT-404 (épico #40). O site estático é publicado em `https://citmai
 
 O site vai no **modo local**, como na homologação: `ORIGENS_API` (seis cópias) e as metas CSP não mudam. O painel volta ao login, o login e o checkout mostram "em breve" e a landing não consulta domínio. O Caddy serve `/var/www/citmail.com.br` com o bloco `citmail.com.br` de `api/deploy/producao/Caddyfile` (`import csp_site https://api.citmail.com.br`: com a meta em `'self'`, a interseção continua `'self'`).
 
-Execução manual pelo responsável. **Placeholders obrigatórios:** nunca citar host, IP, porta SSH ou usuário de deploy reais; usar `<host-da-vps>`, `<porta-ssh>`, `<usuario-de-deploy-producao>`.
+Execução manual pelo responsável. **Placeholders obrigatórios:** nunca citar host, IP, porta SSH ou usuário de deploy reais; usar `<host-da-vps>`, `<porta-ssh>`, `<usuario-de-deploy-producao>`, `<usuario-de-deploy-homologacao>`.
 
 ## Roteiro [roteiro]
 
 Ordem importa: o DNS vira por último, logo antes do Caddy e da publicação; tudo o que dá para preparar sem tráfego vem antes.
 
-0. **Pré-requisitos.** A #93 (API de produção) publicada e a **#94 aplicada na VPS** (o snippet `csp_site` de `cabecalhos.caddy` importado uma única vez no topo do Caddyfile global): sem ela, o bloco do site não passa no `caddy validate`.
+0. **Pré-requisitos.** A #93 (API de produção) publicada e a **#94 e a #98 aplicadas na VPS** (`api/deploy/comum/cabecalhos.caddy` instalado pelo roteiro de `docs/homologacao-api.md`, com o snippet `csp_site` de `cabecalhos.caddy` importado uma única vez no topo do Caddyfile global): sem ele, o bloco do site não passa no `caddy validate`.
 1. **Inventário do DNS atual.** Listar os registros de `citmail.com.br` (A, AAAA, MX, TXT, CNAME) e registrar no comentário da história. **Anotar o registro A (e AAAA) antigo do apex e do `www`**: é o valor para reverter. Só A/AAAA mudam; **MX e TXT não são tocados**. Se o domínio passa pela Cloudflare, os registros do apex e do `www` ficam em "DNS only" (sem proxy), senão o Let's Encrypt não valida.
 2. **TTL.** Reduzir o TTL dos registros A/AAAA que vão mudar (ex.: 300 s) com antecedência de pelo menos o TTL antigo.
 3. **Pasta.** Criar com dono o usuário de deploy: `sudo install -d -o <usuario-de-deploy-producao> -g <usuario-de-deploy-producao> -m 755 /var/www/citmail.com.br`. Conferir que o usuário de deploy da homologação **não** escreve ali (`sudo -u <usuario-de-deploy-homologacao> touch /var/www/citmail.com.br/.teste` falha). Se a pasta já existir com conteúdo, **listar e copiar o conteúdo para fora antes da 1ª publicação**: o rsync usa `--delete-delay` e apaga tudo, exceto `.well-known/`.
@@ -18,7 +18,7 @@ Ordem importa: o DNS vira por último, logo antes do Caddy e da publicação; tu
 5. **Aprovações do environment.** O run para de novo no `publicar-site` pedindo aprovação, mesmo com a variable desligada, e segura o `concurrency` (`publicar-producao`): uma execução pendente bloqueia as seguintes. Antes de qualquer "Run workflow", aprovar ou cancelar o run pendente.
 6. **Virar o DNS.** Apex (e `www`, se o registro existir) apontando para `<host-da-vps>`: `dig +short citmail.com.br` = endereço da VPS, antes do item 7, senão o Caddy não emite o certificado.
 7. **Caddy.** Copiar só os blocos `citmail.com.br` e `www.citmail.com.br` de `api/deploy/producao/Caddyfile` para `/etc/caddy/Caddyfile` (o `www` só se o registro DNS existir), rodar `caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile` e só então `systemctl reload caddy`. Conferir o certificado: `curl -vI https://citmail.com.br/` com Let's Encrypt válido.
-8. **Ligar a publicação.** Criar a variable `SITE_PRODUCAO_HABILITADA=true` no environment `producao`, aprovar o deployment e publicar por tag (ou "Run workflow" na `main` com o input `tag`). Se falhar, pôr a variable em `false` até corrigir.
+8. **Ligar a publicação.** Criar a variable `SITE_PRODUCAO_HABILITADA=true` no environment `producao`, rodar "Run workflow" na `main` com o input `tag` = a tag já publicada no roteiro da API (ex.: `v1.1.0`) e aprovar os dois deployments. Não criar tag nova nem mover a existente: o ruleset proíbe. O run reimplanta a API na mesma tag, sem mudar nada, e depois publica o site. Se falhar, pôr a variable em `false` até corrigir.
 9. **Depois da 1ª publicação.** `curl -sI https://citmail.com.br/painel.html` traz o `content-security-policy` do snippet `csp_site`; `curl -sI https://www.citmail.com.br/` redireciona (301) para o apex, se o `www` existir.
 
 ### Cabeçalhos de segurança (pré-requisito da #99)
