@@ -259,3 +259,52 @@ test('CIT-98 CA3: a saída bruta do ZAP vai para arquivo (nunca ao log) e o rela
   assert.ok(textoRunsZap.includes('rm -rf zap-wrk'));
   assert.ok(!/cat "?\$RUNNER_TEMP\/zap\.log/.test(textoRunsZap), 'o log bruto não pode ser impresso');
 });
+
+// CIT-455: smoke atrás do Cloudflare Access
+const jobSmoke = blocoDoJob('smoke');
+const textoJobSmoke = jobSmoke.join('\n');
+const runsSmoke = blocosRun(jobSmoke);
+
+test('CIT-455: smoke no environment homologacao e secrets do service token só em env:', () => {
+  assert.match(textoJobSmoke, /^ {4}environment:\n {6}name: homologacao\s*$/m);
+  const usos = jobSmoke.filter((linha) => linha.includes('CF_ACCESS_'));
+  assert.ok(usos.some((linha) => /CF_ACCESS_CLIENT_ID:\s*\$\{\{ secrets\.CF_ACCESS_CLIENT_ID \}\}/.test(linha)));
+  assert.ok(usos.some((linha) => /CF_ACCESS_CLIENT_SECRET:\s*\$\{\{ secrets\.CF_ACCESS_CLIENT_SECRET \}\}/.test(linha)));
+  assert.ok(!runsSmoke.join('\n').includes('${{'), 'nada de ${{ }} dentro de run:');
+});
+
+test('CIT-455: curl do smoke leva o token por --config na entrada padrão, sem segredo em argv', () => {
+  const bloco = runsSmoke.find((run) => run.includes('publicado='));
+  assert.ok(bloco);
+  assert.match(bloco, /\| curl --config - "\$@"/);
+  assert.match(bloco, /CF-Access-Client-Id: %s/);
+  assert.match(bloco, /CF-Access-Client-Secret: %s/);
+  for (const linha of bloco.split('\n')) {
+    if (/^\s*curl\b|\$\(curl\b/.test(linha)) assert.fail(`curl direto, sem credencial: ${linha.trim()}`);
+    if (/\bcurl\b.*(-H|--header)[^\n]*CF-Access/i.test(linha)) assert.fail('segredo na linha de comando do curl');
+  }
+  assert.doesNotMatch(bloco, /\bset -[a-z]*x/);
+});
+
+test('CIT-455: secrets vazios ou token recusado falham com mensagem que diz o que configurar', () => {
+  const bloco = runsSmoke.find((run) => run.includes('publicado='));
+  assert.ok(bloco);
+  assert.match(bloco, /-z "\$CF_ACCESS_CLIENT_ID".*-z "\$CF_ACCESS_CLIENT_SECRET"/);
+  assert.match(bloco, /::error::Faltam os secrets CF_ACCESS_CLIENT_ID e CF_ACCESS_CLIENT_SECRET no environment homologacao/);
+  assert.match(bloco, /302\|401\|403\)[^\n]*::error::Cloudflare Access recusou o service token/);
+  assert.ok(bloco.indexOf('Faltam os secrets') < bloco.indexOf('publicado='), 'checagem antes da comparação');
+});
+
+test('CIT-455: Playwright do smoke recebe o token por env e roda sem trace (o artefato guardaria os cabeçalhos)', () => {
+  const bloco = jobSmoke.join('\n');
+  const inicio = bloco.indexOf('name: Páginas no domínio');
+  const passo = bloco.slice(inicio, bloco.indexOf('upload-artifact', inicio));
+  assert.match(passo, /CF_ACCESS_CLIENT_ID: \$\{\{ secrets\.CF_ACCESS_CLIENT_ID \}\}/);
+  assert.match(passo, /CF_ACCESS_CLIENT_SECRET: \$\{\{ secrets\.CF_ACCESS_CLIENT_SECRET \}\}/);
+  assert.match(passo, /run: npx playwright test tests\/paginas\.spec\.js .*--trace=off/);
+});
+
+test('CIT-455: smoke da API (apihomol) não depende do Access: sem credencial do token', () => {
+  assert.ok(!textoRunsApi.includes('CF_ACCESS'));
+  assert.ok(!jobApi.join('\n').includes('CF_ACCESS'));
+});
