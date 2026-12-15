@@ -172,6 +172,16 @@ export const CAMINHOS_PERMITIDOS = {
     ['DELETE', DNS_DKIM],
     ['DELETE', `/dns/${DOMINIO_EX}/entry/${ID_ENTRADA_DNS}`]
   ]),
+  // Mini-spike da CIT-60: contratos e período aberto da revenda (só leitura), Talk
+  // só GET, Deck GET/POST/DELETE. Nada de /client/{id}/product com escrita.
+  'existing-domain addons': lista([
+    ...BASE_EXISTENTE,
+    ['GET', `/cloud/usage/client/${REVENDA}/open-period-statement`],
+    ['GET', `/mailbox/${CAIXA_EX}/app-feature/skybox\\.enabletalk`],
+    ['GET', `/mailbox/${CAIXA_EX}/app-feature/skybox\\.enabledeck`],
+    ['POST', `/mailbox/${CAIXA_EX}/app-feature/skybox\\.enabledeck`],
+    ['DELETE', `/mailbox/${CAIXA_EX}/app-feature/skybox\\.enabledeck`]
+  ]),
   'existing-domain dns-baseline': lista([...DNS_BASE, DNS_ENTRADAS, ['GET', DNS_DKIM]]),
   // Vigia de cobrança: período aberto da revenda antes e depois (só leitura).
   'existing-domain dns-setup': lista([

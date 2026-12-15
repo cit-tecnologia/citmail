@@ -10,8 +10,7 @@ if (typeof PRECOS === 'undefined' || !Number.isInteger(PRECOS.dominio) || !PRECO
    DOMAIN & ADD-ONS STATE
 ================================================================ */
 let domainChoice  = null;   // 'new-br' | 'existing'
-const addonQtys   = { talk: 0, backup90: 0, backup365: 0, grupoEmail: 0, skybox: 0, extraDom: 0 };
-let   skyboxPlan  = null; // '50gb' | '100gb' | '1tb'
+const addonQtys   = { grupoEmail: 0, extraDom: 0 };
 
 /* ---- DOMAIN STEP ---- */
 const DOMAIN_OPTS = { 'new-br':'doptBr', 'existing':'doptExist' };
@@ -288,54 +287,36 @@ function goStep3Next() {
 // selecionados e no resumo. `unidade` e `periodo` formam o texto do preço exibido ("/conta/mês").
 // Domínio extra é cobrado por ano na fatura de domínios e fica fora do total mensal.
 const ADDONS = {
-  talk:       { nome: 'Talk',            rotuloCurto: 'Talk',         centavos: PRECOS.addons.talk,       unidade: 'conta',   periodo: 'mês', linha: 'adTalk',      sub: 'asTalk',      qtd: 'aqTalk' },
-  backup90:   { nome: 'Backup 90 dias',  rotuloCurto: 'Backup 90d',   centavos: PRECOS.addons.backup90,   unidade: 'conta',   periodo: 'mês', linha: 'adBackup90',  sub: 'asBackup90',  qtd: 'aqBackup90' },
-  backup365:  { nome: 'Backup 365 dias', rotuloCurto: 'Backup 365d',  centavos: PRECOS.addons.backup365,  unidade: 'conta',   periodo: 'mês', linha: 'adBackup365', sub: 'asBackup365', qtd: 'aqBackup365' },
   grupoEmail: { nome: 'Grupo de E-mail', rotuloCurto: 'Grupo E-mail', centavos: PRECOS.addons.grupoEmail, unidade: 'conta',   periodo: 'mês', linha: 'adGrupo',     sub: 'asGrupo',     qtd: 'aqGrupo' },
-  skybox:     { nome: 'Skybox',          rotuloCurto: 'Skybox',                     unidade: 'conta',   periodo: 'mês', linha: 'adSkybox',    sub: 'asSkybox',    qtd: 'aqSkybox',
-    // Nome acessível do campo contém o texto visível "Quantidade de licenças" (WCAG 2.5.3).
-    rotuloQtd: 'Quantidade de licenças de Skybox',
-    planos: {
-      '50gb':  { centavos: PRECOS.addons.skybox['50gb'],  rotuloCurto: '50GB',  opcao: 'skyOpt50' },
-      '100gb': { centavos: PRECOS.addons.skybox['100gb'], rotuloCurto: '100GB', opcao: 'skyOpt100' },
-      '1tb':   { centavos: PRECOS.addons.skybox['1tb'],   rotuloCurto: '1TB',   opcao: 'skyOpt1tb' },
-    } },
   extraDom:   { nome: 'Domínio extra',   rotuloCurto: 'Domínio extra', centavos: PRECOS.dominio, unidade: 'domínio', periodo: 'ano', linha: 'adExtraDom',  sub: 'asExtraDom',  qtd: 'aqExtraDom' },
 };
 // Add-ons cobrados na mensalidade, na ordem do painel de selecionados e do resumo.
-const ADDONS_MENSAIS = ['talk', 'backup90', 'backup365', 'grupoEmail', 'skybox'];
+const ADDONS_MENSAIS = ['grupoEmail'];
 
-// Ponto único do cálculo, em centavos: preço unitário (Skybox pelo plano escolhido; sem plano, 0) e valor = qtd × preço.
+// Ponto único do cálculo, em centavos: preço unitário e valor = qtd × preço.
 function precoUnitario(key) {
-  if (key === 'skybox') return skyboxPlan ? (ADDONS.skybox.planos[skyboxPlan]?.centavos || 0) : 0;
   return ADDONS[key].centavos;
 }
 function valorAddon(key) {
   return (addonQtys[key] || 0) * precoUnitario(key);
 }
-// Rótulo curto da linha (Skybox com o plano, ex.: "Skybox 50GB").
-function rotuloAddon(key) {
-  const a = ADDONS[key];
-  return key === 'skybox' && skyboxPlan ? `${a.rotuloCurto} ${a.planos[skyboxPlan].rotuloCurto}` : a.rotuloCurto;
-}
-// Linhas mensais com valor (Skybox só com plano e quantidade), usadas no painel de selecionados,
+// Linhas mensais com valor, usadas no painel de selecionados,
 // no resumo e no total. Domínio extra fica fora: é anual, com fatura própria.
 function linhasAddonsMensais() {
   return ADDONS_MENSAIS
     .filter(key => valorAddon(key) > 0)
-    .map(key => ({ key, rotulo: rotuloAddon(key), qtd: addonQtys[key], valor: valorAddon(key) }));
+    .map(key => ({ key, rotulo: ADDONS[key].rotuloCurto, qtd: addonQtys[key], valor: valorAddon(key) }));
 }
 
-// Preenche os preços exibidos no passo 3 (atributo data-preco = chave ou "skybox:plano")
+// Preenche os preços exibidos no passo 3 (atributo data-preco = chave do add-on)
 // e os nomes acessíveis dos controles de quantidade de cada add-on.
 function preencherTextosAddons() {
   document.querySelectorAll('[data-preco]').forEach(el => {
-    const [key, plano] = el.dataset.preco.split(':');
-    const a = ADDONS[key];
-    const preco = plano ? a?.planos?.[plano]?.centavos : a?.centavos;
+    const a = ADDONS[el.dataset.preco];
+    const preco = a?.centavos;
     if (preco === undefined) { console.warn(`data-preco desconhecido: ${el.dataset.preco}`); return; }
     el.textContent = `R$ ${fmtCentavos(preco)}/${a.unidade}/${a.periodo}`;
-    // Riscado irmão com a mesma chave (só add-ons mensais e Skybox; domínio extra não tem)
+    // Riscado irmão com a mesma chave (só add-ons mensais; domínio extra não tem)
     const tabelaEl = el.parentElement.querySelector(`[data-preco-tabela="${el.dataset.preco}"]`);
     if (tabelaEl) tabelaEl.textContent = `R$ ${fmtCentavos(tabelaCentavos(preco))}`;
   });
@@ -343,24 +324,19 @@ function preencherTextosAddons() {
     const inp = document.getElementById(a.qtd);
     const ctrl = inp?.closest('.mini-qty-ctrl');
     if (!ctrl) { console.warn(`controle de quantidade não encontrado: #${a.qtd}`); return; }
-    inp.setAttribute('aria-label', a.rotuloQtd || `Quantidade de ${a.nome}`);
+    inp.setAttribute('aria-label', `Quantidade de ${a.nome}`);
     ctrl.querySelector('[data-acao="menos"]')?.setAttribute('aria-label', `Diminuir ${a.nome}`);
     ctrl.querySelector('[data-acao="mais"]')?.setAttribute('aria-label', `Aumentar ${a.nome}`);
   });
 }
 
-// Seções da sanfona do passo 3 (id do botão = 'sec' + chave). Grupo de E-mail fica fora.
+// Seções da sanfona do passo 3 (id do botão = 'sec' + chave): só o Domínio. Grupo de E-mail fica fora.
 // O período do indicador vem da tabela ADDONS (todos os add-ons de uma seção têm o mesmo).
 const SECOES_ADDONS = {
-  Armazenamento: { addons: ['skybox'], abertaPorPadrao: true },
-  Talk:          { addons: ['talk'] },
-  Backup:        { addons: ['backup90', 'backup365'] },
-  Dominio:       { addons: ['extraDom'] },
+  Dominio: { addons: ['extraDom'] },
 };
-// Skybox conta como seleção com plano OU quantidade (critério 5). Hoje a parte do plano não muda
-// o resultado, porque Armazenamento já abre por padrão; fica para o caso de o padrão mudar.
 function secaoTemSelecao(sec) {
-  return sec.addons.some(key => (addonQtys[key] || 0) > 0 || (key === 'skybox' && !!skyboxPlan));
+  return sec.addons.some(key => (addonQtys[key] || 0) > 0);
 }
 function definirSecao(id, aberta) {
   document.getElementById('sec' + id).setAttribute('aria-expanded', String(aberta));
@@ -370,9 +346,9 @@ function alternarSecao(id) {
   definirSecao(id, document.getElementById('sec' + id).getAttribute('aria-expanded') !== 'true');
   atualizarIndicadoresSecoes();
 }
-// Estado inicial a cada entrada no passo 3: padrão aberta ou com seleção; demais fechadas.
+// Estado inicial a cada entrada no passo 3: fechada, salvo com seleção.
 function abrirSecoesIniciais() {
-  Object.entries(SECOES_ADDONS).forEach(([id, sec]) => definirSecao(id, !!sec.abertaPorPadrao || secaoTemSelecao(sec)));
+  Object.entries(SECOES_ADDONS).forEach(([id, sec]) => definirSecao(id, secaoTemSelecao(sec)));
   atualizarIndicadoresSecoes();
 }
 // Indicador no cabeçalho: subtotal da seção só quando fechada e com valor. O prefixo "subtotal"
@@ -412,17 +388,6 @@ function addonInput(key, raw) {
   refreshAddons();
 }
 
-function selectSkybox(plan) {
-  skyboxPlan = plan;
-  Object.entries(ADDONS.skybox.planos).forEach(([p, cfg]) => {
-    const el = document.getElementById(cfg.opcao);
-    if (el) el.classList.toggle('selected', p === plan);
-    const radio = el && el.querySelector('input[type=radio]');
-    if (radio) radio.checked = p === plan;
-  });
-  refreshAddons();
-}
-
 // Leva cada add-on ao teto do total de contas atual e atualiza o max dos campos. Chamado quando as contas mudam
 // (e na carga): se algum add-on desceu, avisa em #addonsAjusteAviso; senão, limpa o aviso.
 // Não renderiza: quem chama renderiza em seguida (refreshAddons).
@@ -440,7 +405,7 @@ function ajustarAddonsAoTeto() {
 }
 
 function refreshAddons() {
-  // Subtotal e estado ativo de cada linha (Skybox sem plano fica em R$ 0,00 e inativo)
+  // Subtotal e estado ativo de cada linha (sem quantidade fica em R$ 0,00 e inativo)
   Object.entries(ADDONS).forEach(([key, cfg]) => {
     const val = valorAddon(key);
     const subEl = document.getElementById(cfg.sub);
@@ -710,8 +675,7 @@ function montarCorpoOrcamento() {
   const corpo = { ciclo: annualBilling ? 'anual' : 'mensal', contas: {} };
   Object.keys(ACCOUNT_DEFS).forEach(tipo => { if (ckQtys[tipo] > 0) corpo.contas[tipo] = ckQtys[tipo]; });
   const addons = {};
-  ['talk', 'backup90', 'backup365', 'grupoEmail', 'extraDom'].forEach(key => { if (addonQtys[key] > 0) addons[key] = addonQtys[key]; });
-  if (skyboxPlan && addonQtys.skybox > 0) addons.skybox = { plano: skyboxPlan, quantidade: addonQtys.skybox };
+  [...PRECOS.limites.addonsAVenda, 'extraDom'].forEach(key => { if (addonQtys[key] > 0) addons[key] = addonQtys[key]; });
   if (Object.keys(addons).length) corpo.addons = addons;
   if (TIPOS_DOMINIO_API[domainChoice]) corpo.dominio = { tipo: TIPOS_DOMINIO_API[domainChoice] };
   return corpo;
@@ -728,7 +692,6 @@ function validarRespostaOrcamento(r, ciclo) {
   return r.itens.every(it => it && typeof it === 'object'
     && (it.tipo === 'conta' ? Object.prototype.hasOwnProperty.call(ACCOUNT_DEFS, it.chave)
       : it.tipo === 'addon' && Object.prototype.hasOwnProperty.call(ADDONS, it.chave))
-    && (it.plano === undefined || (it.chave === 'skybox' && Object.prototype.hasOwnProperty.call(ADDONS.skybox.planos, it.plano)))
     && inteiroNaoNegativo(it.quantidade) && inteiroNaoNegativo(it.subtotal_centavos) && inteiroNaoNegativo(it.tabela_centavos)
     && Array.isArray(it.descontos)
     && it.descontos.every(d => d && typeof d.rotulo === 'string' && inteiroNaoNegativo(d.valor_centavos)))
@@ -910,9 +873,7 @@ function cascataResumoApi(tabela, descontos) {
 }
 function rotuloItemApi(it) {
   if (it.tipo === 'conta') return `${it.quantidade}× ${ACCOUNT_DEFS[it.chave].label}`;
-  const a = ADDONS[it.chave];
-  const nome = it.chave === 'skybox' && it.plano ? `${a.rotuloCurto} ${a.planos[it.plano].rotuloCurto}` : a.rotuloCurto;
-  return `${nome} ×${it.quantidade}`;
+  return `${ADDONS[it.chave].rotuloCurto} ×${it.quantidade}`;
 }
 function renderResumoApi(r) {
   const anual = r.ciclo === 'anual';
@@ -1452,9 +1413,6 @@ document.querySelectorAll('[data-ir-passo]').forEach(el => {
 });
 document.querySelectorAll('[data-secao]').forEach(el => {
   el.addEventListener('click', e => alternarSecao(e.currentTarget.dataset.secao));
-});
-document.querySelectorAll('[data-skybox]').forEach(el => {
-  el.addEventListener('click', e => selectSkybox(e.currentTarget.dataset.skybox));
 });
 document.querySelectorAll('button[data-addon]').forEach(el => {
   el.addEventListener('click', e => addonChange(e.currentTarget.dataset.addon, Number(e.currentTarget.dataset.addonDelta)));

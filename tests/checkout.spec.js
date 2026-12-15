@@ -162,7 +162,7 @@ async function medirBarra(page, passo) {
 
 /**
  * Preenche o checkout com dados pesados (quantidades altas nos 3 planos, todos os
- * add-ons, Skybox 1 TB e domínio/e-mail fictícios longos) para os testes de
+ * add-ons e domínio/e-mail fictícios longos) para os testes de
  * transbordo e do resumo. Chama direto as funções globais do checkout.html: se alguma
  * deixar de existir, o teste falha.
  * @param {import('@playwright/test').Page} page
@@ -170,8 +170,7 @@ async function medirBarra(page, passo) {
 async function preencherCheckoutPesado(page) {
   await page.evaluate(() => {
     for (let i = 0; i < 40; i++) { ckChangeQty('5gb', 1); ckChangeQty('25gb', 1); ckChangeQty('50gb', 1); }
-    ['talk', 'backup90', 'backup365', 'grupoEmail', 'skybox', 'extraDom'].forEach(k => { for (let i = 0; i < 40; i++) addonChange(k, 1); });
-    selectSkybox('1tb');
+    ['grupoEmail', 'extraDom'].forEach(k => { for (let i = 0; i < 40; i++) addonChange(k, 1); });
     selectDomainOpt('new-br');
     document.getElementById('fDomNew').value = 'empresaficticiacomnomebemcomprido';
     onDomNewInput();
@@ -236,7 +235,7 @@ const SELETORES_TIPO_BODY = [
 ];
 // Passo 3 (add-ons), incluindo o cabeçalho das seções da sanfona, o indicador de subtotal e o aviso de desconto (CIT-21).
 const SELETORES_TIPO_SMALL_PASSO3 = [
-  '.addon-desc', '.addon-price', '.addon-price-tabela', '.addon-period', '.sky-opts-title', '.sky-opt-name', '.sky-opt-price', '.sky-opt-price-tabela', '.sky-qty-label', '.addon-sub-line', '.addons-subtotal-head',
+  '.addon-desc', '.addon-price', '.addon-price-tabela', '.addon-period', '.addon-sub-line', '.addons-subtotal-head',
   '.addon-sec-ind', '.aviso-desconto-texto',
 ];
 const SELETORES_TIPO_BODY_PASSO3 = ['.addon-name', '.addon-sub-val', '.addon-sec-nome', '.aviso-desconto-titulo'];
@@ -619,7 +618,7 @@ test.describe('checkout — CIT-19', { tag: '@CIT-19' }, () => {
 /**
  * Abre a seção de add-ons indicada no passo 3, se estiver fechada.
  * @param {import('@playwright/test').Page} page
- * @param {string} nome nome visível da seção, ex.: 'Backup'
+ * @param {string} nome nome visível da seção, ex.: 'Domínio secundário'
  */
 async function abrirSecao(page, nome) {
   const botao = botaoSecao(page, nome);
@@ -641,12 +640,12 @@ function botaoSecao(page, nome) {
 /**
  * Digita a quantidade de um add-on no campo do passo 3 (dispara o onchange com Tab).
  * @param {import('@playwright/test').Page} page
- * @param {string} secao nome da seção que contém o add-on
- * @param {string} inputId id do campo de quantidade, ex.: 'aqTalk'
+ * @param {string | null} secao nome da seção que contém o add-on (null: add-on fora das seções, como o Grupo de E-mail)
+ * @param {string} inputId id do campo de quantidade, ex.: 'aqGrupo'
  * @param {number} qtd
  */
 async function definirQtdAddon(page, secao, inputId, qtd) {
-  await abrirSecao(page, secao);
+  if (secao) await abrirSecao(page, secao);
   const input = page.locator(`#${inputId}`);
   await input.fill(String(qtd));
   await input.press('Tab');
@@ -672,61 +671,37 @@ test.describe('checkout — add-ons: preços (não regressão)', { tag: '@CIT-21
     await page.evaluate(() => goStep(3));
 
     const precos = await page.evaluate(() => Object.fromEntries(
-      ['#adTalk .addon-price', '#adBackup90 .addon-price', '#adBackup365 .addon-price', '#adGrupo .addon-price', '#adExtraDom .addon-price',
-        '#skyOpt50 .sky-opt-price', '#skyOpt100 .sky-opt-price', '#skyOpt1tb .sky-opt-price']
+      ['#adGrupo .addon-price', '#adExtraDom .addon-price']
         .map(sel => [sel, document.querySelector(sel)?.textContent.trim()])));
     expect(precos).toEqual({
-      '#adTalk .addon-price': 'R$ 4,70/conta/mês',
-      '#adBackup90 .addon-price': 'R$ 6,00/conta/mês',
-      '#adBackup365 .addon-price': 'R$ 19,00/conta/mês',
       '#adGrupo .addon-price': 'R$ 2,00/conta/mês',
       '#adExtraDom .addon-price': 'R$ 79,00/domínio/ano',
-      '#skyOpt50 .sky-opt-price': 'R$ 17,70/conta/mês',
-      '#skyOpt100 .sky-opt-price': 'R$ 28,70/conta/mês',
-      '#skyOpt1tb .sky-opt-price': 'R$ 319,00/conta/mês',
     });
   });
 
-  test('mensal: subtotais por linha, painel de selecionados, resumo e total com todos os add-ons', async ({ page, erros }) => {
+  test('mensal: subtotais por linha, painel de selecionados, resumo e total com todos os add-ons à venda', async ({ page, erros }) => {
     await page.goto('checkout.html?qty5=4');
     await page.evaluate(() => goStep(3));
 
-    await definirQtdAddon(page, 'Talk – Videoconferência', 'aqTalk', 3);
-    await definirQtdAddon(page, 'Backup', 'aqBackup90', 2);
-    await definirQtdAddon(page, 'Backup', 'aqBackup365', 1);
-    await definirQtdAddon(page, 'Armazenamento em nuvem', 'aqSkybox', 2);
-    await page.locator('#skyOpt100').click();
     await definirQtdAddon(page, 'Domínio secundário', 'aqExtraDom', 2);
     const grupo = page.locator('#aqGrupo');
     await grupo.fill('4');
     await grupo.press('Tab');
 
-    await expect(page.locator('#asTalk')).toHaveText('R$ 14,10');
-    await expect(page.locator('#asBackup90')).toHaveText('R$ 12,00');
-    await expect(page.locator('#asBackup365')).toHaveText('R$ 19,00');
     await expect(page.locator('#asGrupo')).toHaveText('R$ 8,00');
-    await expect(page.locator('#asSkybox')).toHaveText('R$ 57,40');
     await expect(page.locator('#asExtraDom')).toHaveText('R$ 158,00');
 
     // Domínio extra (anual, cobrado em fatura própria) fica fora do subtotal mensal dos add-ons.
-    await expect(page.locator('#addonsSubtotalVal')).toHaveText('+ R$ 110,50/mês');
+    await expect(page.locator('#addonsSubtotalVal')).toHaveText('+ R$ 8,00/mês');
     expect(await linhas(page, '#addonsSubtotalLines .addon-sub-line')).toEqual([
-      ['Talk', 'R$ 14,10/mês'],
-      ['Backup 90d', 'R$ 12,00/mês'],
-      ['Backup 365d', 'R$ 19,00/mês'],
       ['Grupo E-mail', 'R$ 8,00/mês'],
-      ['Skybox 100GB', 'R$ 57,40/mês'],
     ]);
 
     expect(await linhas(page, '#sumAccountLines .sum-line')).toEqual([
       ['4× E-mail 5 GB', 'R$ 40,00'],
-      ['Talk ×3', 'R$ 14,10'],
-      ['Backup 90d ×2', 'R$ 12,00'],
-      ['Backup 365d ×1', 'R$ 19,00'],
       ['Grupo E-mail ×4', 'R$ 8,00'],
-      ['Skybox 100GB ×2', 'R$ 57,40'],
     ]);
-    await expect(page.locator('#sumTotal')).toHaveText('R$ 150,50');
+    await expect(page.locator('#sumTotal')).toHaveText('R$ 48,00');
     await expect(page.locator('#sumPeriod')).toHaveText('/mês');
   });
 
@@ -734,51 +709,16 @@ test.describe('checkout — add-ons: preços (não regressão)', { tag: '@CIT-21
     await page.goto('checkout.html?qty5=2&cycle=annual');
     await page.evaluate(() => goStep(3));
 
-    await definirQtdAddon(page, 'Talk – Videoconferência', 'aqTalk', 1);
-    await definirQtdAddon(page, 'Backup', 'aqBackup365', 2);
-    await definirQtdAddon(page, 'Armazenamento em nuvem', 'aqSkybox', 1);
-    await page.locator('#skyOpt50').click();
+    await definirQtdAddon(page, null, 'aqGrupo', 2);
 
-    // 2 × 8,00 (−20% anual) + 4,70 + 2 × 19,00 + 17,70 = 76,40
-    await expect(page.locator('#sumTotal')).toHaveText('R$ 76,40');
-    await expect(page.locator('#sumPeriod')).toHaveText('/mês · R$ 916,80/ano');
-    await expect(page.locator('#addonsSubtotalVal')).toHaveText('+ R$ 60,40/mês');
+    // 2 × 8,00 (−20% anual) + 2 × 2,00 (add-on sem desconto anual) = 20,00
+    await expect(page.locator('#sumTotal')).toHaveText('R$ 20,00');
+    await expect(page.locator('#sumPeriod')).toHaveText('/mês · R$ 240,00/ano');
+    await expect(page.locator('#addonsSubtotalVal')).toHaveText('+ R$ 4,00/mês');
     expect(await linhas(page, '#sumAccountLines .sum-line')).toEqual([
       ['2× E-mail 5 GB', 'R$ 16,00'],
-      ['Talk ×1', 'R$ 4,70'],
-      ['Backup 365d ×2', 'R$ 38,00'],
-      ['Skybox 50GB ×1', 'R$ 17,70'],
+      ['Grupo E-mail ×2', 'R$ 4,00'],
     ]);
-  });
-
-  test('Skybox 1 TB: preço por licença no subtotal, no painel e no resumo', async ({ page, erros }) => {
-    await page.goto('checkout.html?qty5=2');
-    await page.evaluate(() => goStep(3));
-
-    await abrirSecao(page, 'Armazenamento em nuvem');
-    await page.locator('#skyOpt1tb').click();
-    await definirQtdAddon(page, 'Armazenamento em nuvem', 'aqSkybox', 3);
-
-    await expect(page.locator('#asSkybox')).toHaveText('R$ 957,00');
-    await expect(page.locator('#addonsSubtotalVal')).toHaveText('+ R$ 957,00/mês');
-    expect(await linhas(page, '#addonsSubtotalLines .addon-sub-line')).toEqual([['Skybox 1TB', 'R$ 957,00/mês']]);
-    expect(await linhas(page, '#sumAccountLines .sum-line')).toEqual([
-      ['2× E-mail 5 GB', 'R$ 20,00'],
-      ['Skybox 1TB ×3', 'R$ 957,00'],
-    ]);
-    await expect(page.locator('#sumTotal')).toHaveText('R$ 977,00');
-  });
-
-  test('Skybox com quantidade e sem plano: R$ 0,00 e sem linha no painel nem no resumo', async ({ page, erros }) => {
-    await page.goto('checkout.html?qty5=2');
-    await page.evaluate(() => goStep(3));
-
-    await definirQtdAddon(page, 'Armazenamento em nuvem', 'aqSkybox', 5);
-
-    await expect(page.locator('#asSkybox')).toHaveText('R$ 0,00');
-    await expect(page.locator('#addonsSubtotal')).toBeHidden();
-    expect(await linhas(page, '#sumAccountLines .sum-line')).toEqual([['2× E-mail 5 GB', 'R$ 20,00']]);
-    await expect(page.locator('#sumTotal')).toHaveText('R$ 20,00');
   });
 
   test('domínio extra: 2 × R$ 79,00 anuais, fora do total mensal e do resumo', async ({ page, erros }) => {
@@ -795,10 +735,10 @@ test.describe('checkout — add-ons: preços (não regressão)', { tag: '@CIT-21
   });
 });
 
-// Seções da sanfona do passo 3, na ordem da tela.
-const SECOES_ADDONS = ['Armazenamento em nuvem', 'Talk – Videoconferência', 'Backup', 'Domínio secundário'];
+// Seções da sanfona do passo 3, na ordem da tela (CIT-60: só o Domínio; Armazenamento, Talk e Backup saíram).
+const SECOES_ADDONS = ['Domínio secundário'];
 // Nomes dos add-ons nos rótulos dos controles de quantidade (campo `nome` da tabela de preços).
-const NOMES_ADDONS = ['Talk', 'Backup 90 dias', 'Backup 365 dias', 'Skybox', 'Domínio extra', 'Grupo de E-mail'];
+const NOMES_ADDONS = ['Domínio extra', 'Grupo de E-mail'];
 
 /**
  * Estado aberto/fechado de cada seção (aria-expanded do botão), na ordem da tela.
@@ -823,7 +763,7 @@ test.describe('checkout — add-ons: sanfona', { tag: '@CIT-21' }, () => {
     await page.route('https://viacep.com.br/**', route => route.abort());
   });
 
-  test('título do passo é h2 e as seções são h3 com botão, nesta ordem e com estes nomes', async ({ page, erros }) => {
+  test('título do passo é h2 e a seção é h3 com botão, com este nome', async ({ page, erros }) => {
     await page.goto('checkout.html?qty5=2');
     await page.evaluate(() => goStep(3));
 
@@ -840,10 +780,7 @@ test.describe('checkout — add-ons: sanfona', { tag: '@CIT-21' }, () => {
       await expect(painel).toHaveAttribute('role', 'region');
       await expect(painel).toHaveAttribute('aria-labelledby', await botao.getAttribute('id') ?? '');
     }
-    // Conteúdo de cada seção.
-    await expect((await painelSecao(page, 'Armazenamento em nuvem')).locator('#adSkybox')).toHaveCount(1);
-    await expect((await painelSecao(page, 'Talk – Videoconferência')).locator('#adTalk')).toHaveCount(1);
-    await expect((await painelSecao(page, 'Backup')).locator('#adBackup90, #adBackup365')).toHaveCount(2);
+    // Conteúdo da seção.
     await expect((await painelSecao(page, 'Domínio secundário')).locator('#adExtraDom, #domExtrasCampos')).toHaveCount(2);
   });
 
@@ -859,8 +796,7 @@ test.describe('checkout — add-ons: sanfona', { tag: '@CIT-21' }, () => {
     });
     expect(depois, '#adGrupo deveria vir depois das seções').toBe(true);
 
-    await botaoSecao(page, 'Armazenamento em nuvem').click();
-    expect(await estadoSecoes(page)).toEqual(['false', 'false', 'false', 'false']);
+    expect(await estadoSecoes(page)).toEqual(['false']);
     await expect(page.locator('#adGrupo')).toBeVisible();
 
     await page.getByRole('button', { name: 'Aumentar Grupo de E-mail', exact: true }).click();
@@ -871,28 +807,11 @@ test.describe('checkout — add-ons: sanfona', { tag: '@CIT-21' }, () => {
     await expect(page.locator('#sumTotal')).toHaveText('R$ 24,00');
   });
 
-  test('seções são independentes: várias abertas ao mesmo tempo', async ({ page, erros }) => {
-    await page.goto('checkout.html?qty5=2');
-    await page.evaluate(() => goStep(3));
-    expect(await estadoSecoes(page)).toEqual(['true', 'false', 'false', 'false']);
-
-    await botaoSecao(page, 'Talk – Videoconferência').click();
-    await botaoSecao(page, 'Backup').click();
-    await botaoSecao(page, 'Domínio secundário').click();
-    expect(await estadoSecoes(page)).toEqual(['true', 'true', 'true', 'true']);
-    for (const nome of SECOES_ADDONS) await expect(await painelSecao(page, nome)).toBeVisible();
-
-    await botaoSecao(page, 'Backup').click();
-    expect(await estadoSecoes(page)).toEqual(['true', 'true', 'false', 'true']);
-    await expect(await painelSecao(page, 'Backup')).toBeHidden();
-    await expect(await painelSecao(page, 'Talk – Videoconferência')).toBeVisible();
-  });
-
   test('teclado: Enter e Espaço abrem e fecham a seção', async ({ page, erros }) => {
     await page.goto('checkout.html?qty5=2');
     await page.evaluate(() => goStep(3));
-    const botao = botaoSecao(page, 'Talk – Videoconferência');
-    const painel = await painelSecao(page, 'Talk – Videoconferência');
+    const botao = botaoSecao(page, 'Domínio secundário');
+    const painel = await painelSecao(page, 'Domínio secundário');
 
     await botao.focus();
     await page.keyboard.press('Enter');
@@ -910,58 +829,38 @@ test.describe('checkout — add-ons: sanfona', { tag: '@CIT-21' }, () => {
     await expect(painel).toBeHidden();
   });
 
-  test('estado inicial: sem seleção só Armazenamento aberta', async ({ page, erros }) => {
+  test('estado inicial: sem seleção a seção do Domínio fica fechada', async ({ page, erros }) => {
     await page.goto('checkout.html?qty5=2');
     await page.evaluate(() => goStep(3));
-    expect(await estadoSecoes(page)).toEqual(['true', 'false', 'false', 'false']);
-    await expect(await painelSecao(page, 'Armazenamento em nuvem')).toBeVisible();
-    for (const nome of SECOES_ADDONS.slice(1)) await expect(await painelSecao(page, nome)).toBeHidden();
+    expect(await estadoSecoes(page)).toEqual(['false']);
+    for (const nome of SECOES_ADDONS) await expect(await painelSecao(page, nome)).toBeHidden();
   });
 
-  test('estado inicial: seções com seleção abrem ao entrar no passo 3 e ao voltar do passo 4', async ({ page, erros }) => {
+  test('estado inicial: seção com seleção abre ao entrar no passo 3 e ao voltar do passo 4, mesmo fechada pelo usuário', async ({ page, erros }) => {
     await page.goto('checkout.html?qty5=2');
     await page.evaluate(() => goStep(3));
 
-    await abrirSecao(page, 'Backup');
-    await page.getByRole('button', { name: 'Aumentar Backup 365 dias', exact: true }).click();
     await abrirSecao(page, 'Domínio secundário');
     await page.getByRole('button', { name: 'Aumentar Domínio extra', exact: true }).click();
     await page.locator('#fDomExtra1').fill('outraempresa');
-    // Fecha tudo antes de sair do passo.
-    for (const nome of SECOES_ADDONS) {
-      const b = botaoSecao(page, nome);
-      if (await b.getAttribute('aria-expanded') === 'true') await b.click();
-    }
-    expect(await estadoSecoes(page)).toEqual(['false', 'false', 'false', 'false']);
+    // Fecha a seção antes de sair do passo.
+    await botaoSecao(page, 'Domínio secundário').click();
+    expect(await estadoSecoes(page)).toEqual(['false']);
 
     await page.locator('#step3 .btn-primary').click();
     await expect(page.locator('#step4')).toHaveClass(/active/);
     await page.locator('#step4 .btn-back-row').click();
     await expect(page.locator('#step3')).toHaveClass(/active/);
 
-    // Armazenamento (padrão) + Backup e Domínio (com seleção); Talk fechada.
-    expect(await estadoSecoes(page)).toEqual(['true', 'false', 'true', 'true']);
-    await expect(page.getByRole('button', { name: 'Aumentar Backup 365 dias', exact: true })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Aumentar Talk', exact: true })).toBeHidden();
+    // Domínio com seleção abre sozinho.
+    expect(await estadoSecoes(page)).toEqual(['true']);
+    await expect(page.getByRole('button', { name: 'Aumentar Domínio extra', exact: true })).toBeVisible();
 
     // Entrada vinda do passo 2 (goStep) também reaplica o estado.
-    await botaoSecao(page, 'Armazenamento em nuvem').click();
+    await botaoSecao(page, 'Domínio secundário').click();
     await page.evaluate(() => goStep(2));
     await page.evaluate(() => goStep(3));
-    expect(await estadoSecoes(page)).toEqual(['true', 'false', 'true', 'true']);
-  });
-
-  // A regra "Skybox com plano conta como seleção" não é observável hoje: Armazenamento já abre por padrão.
-  test('estado inicial: Talk com quantidade abre a seção; Armazenamento reabre mesmo fechada pelo usuário', async ({ page, erros }) => {
-    await page.goto('checkout.html?qty5=2');
-    await page.evaluate(() => goStep(3));
-    await abrirSecao(page, 'Talk – Videoconferência');
-    await page.getByRole('button', { name: 'Aumentar Talk', exact: true }).click();
-    await botaoSecao(page, 'Talk – Videoconferência').click();
-    await botaoSecao(page, 'Armazenamento em nuvem').click();
-
-    await page.evaluate(() => { goStep(4); goStep(3); });
-    expect(await estadoSecoes(page)).toEqual(['true', 'true', 'false', 'false']);
+    expect(await estadoSecoes(page)).toEqual(['true']);
   });
 
   test('entrar no passo 3 não move o foco para as seções', async ({ page, erros }) => {
@@ -982,55 +881,26 @@ test.describe('checkout — add-ons: sanfona', { tag: '@CIT-21' }, () => {
     // Sem seleção: vazio, aberta ou fechada.
     for (const nome of SECOES_ADDONS) await expect(ind(nome)).toHaveText('');
 
-    // Talk ×3: vazio aberta, subtotal fechada (e no nome acessível do botão).
-    await abrirSecao(page, 'Talk – Videoconferência');
-    await page.getByRole('spinbutton', { name: 'Quantidade de Talk', exact: true }).fill('3');
-    await page.getByRole('spinbutton', { name: 'Quantidade de Talk', exact: true }).press('Tab');
-    await expect(ind('Talk – Videoconferência')).toHaveText('');
-    await expect(botaoSecao(page, 'Talk – Videoconferência')).toHaveAccessibleName('Talk – Videoconferência');
-    await botaoSecao(page, 'Talk – Videoconferência').click();
-    await expect(ind('Talk – Videoconferência')).toHaveText('R$ 14,10/mês');
-    await expect(page.getByRole('button', { name: 'Talk – Videoconferência subtotal R$ 14,10/mês', exact: true })).toHaveCount(1);
-    // "subtotal" não aparece na tela.
-    await expect(botaoSecao(page, 'Talk – Videoconferência').locator('.addon-sec-ind .sr-only')).toHaveCSS('position', 'absolute');
-    await botaoSecao(page, 'Talk – Videoconferência').click();
-    await expect(ind('Talk – Videoconferência')).toHaveText('');
-    await expect(botaoSecao(page, 'Talk – Videoconferência')).toHaveAccessibleName('Talk – Videoconferência');
-
-    // Backup: soma dos dois add-ons.
-    await abrirSecao(page, 'Backup');
-    await page.getByRole('button', { name: 'Aumentar Backup 90 dias', exact: true }).click();
-    await page.getByRole('button', { name: 'Aumentar Backup 365 dias', exact: true }).click();
-    await botaoSecao(page, 'Backup').click();
-    await expect(ind('Backup')).toHaveText('R$ 25,00/mês');
-
-    // Domínio: por ano.
+    // Domínio ×2: vazio aberta, subtotal por ano fechada (e no nome acessível do botão).
     await abrirSecao(page, 'Domínio secundário');
     await page.getByRole('button', { name: 'Aumentar Domínio extra', exact: true }).click();
     await page.getByRole('button', { name: 'Aumentar Domínio extra', exact: true }).click();
+    await expect(ind('Domínio secundário')).toHaveText('');
+    await expect(botaoSecao(page, 'Domínio secundário')).toHaveAccessibleName('Domínio secundário');
     await botaoSecao(page, 'Domínio secundário').click();
     await expect(ind('Domínio secundário')).toHaveText('R$ 158,00/ano');
+    await expect(page.getByRole('button', { name: 'Domínio secundário subtotal R$ 158,00/ano', exact: true })).toHaveCount(1);
+    // "subtotal" não aparece na tela.
+    await expect(botaoSecao(page, 'Domínio secundário').locator('.addon-sec-ind .sr-only')).toHaveCSS('position', 'absolute');
+    await botaoSecao(page, 'Domínio secundário').click();
+    await expect(ind('Domínio secundário')).toHaveText('');
+    await expect(botaoSecao(page, 'Domínio secundário')).toHaveAccessibleName('Domínio secundário');
 
-    // Skybox: só com plano e quantidade.
-    const arm = 'Armazenamento em nuvem';
-    await page.getByRole('button', { name: 'Aumentar Skybox', exact: true }).click();
-    await botaoSecao(page, arm).click();
-    await expect(ind(arm), 'Skybox com quantidade e sem plano').toHaveText('');
-    await abrirSecao(page, arm);
-    await page.getByRole('button', { name: 'Diminuir Skybox', exact: true }).click();
-    await page.locator('#skyOpt100').click();
-    await botaoSecao(page, arm).click();
-    await expect(ind(arm), 'Skybox com plano e sem quantidade').toHaveText('');
-    await abrirSecao(page, arm);
-    await page.getByRole('button', { name: 'Aumentar Skybox', exact: true }).click();
-    await botaoSecao(page, arm).click();
-    await expect(ind(arm), 'Skybox com plano e quantidade').toHaveText('R$ 28,70/mês');
-
-    // Indicador atualiza com a seção fechada quando o valor muda por fora (resumo segue igual).
-    await page.evaluate(() => addonChange('talk', 1));
-    await expect(ind('Talk – Videoconferência')).toHaveText('');
-    await botaoSecao(page, 'Talk – Videoconferência').click();
-    await expect(ind('Talk – Videoconferência')).toHaveText('R$ 18,80/mês');
+    // O valor muda por fora com a seção aberta; o indicador só aparece ao fechar.
+    await page.evaluate(() => addonChange('extraDom', 1));
+    await expect(ind('Domínio secundário')).toHaveText('');
+    await botaoSecao(page, 'Domínio secundário').click();
+    await expect(ind('Domínio secundário')).toHaveText('R$ 237,00/ano');
   });
 
   test('controles de quantidade: nomes acessíveis únicos e campos rotulados', async ({ page, erros }) => {
@@ -1041,60 +911,54 @@ test.describe('checkout — add-ons: sanfona', { tag: '@CIT-21' }, () => {
     for (const nome of NOMES_ADDONS) {
       await expect(page.getByRole('button', { name: `Diminuir ${nome}`, exact: true }), `Diminuir ${nome}`).toHaveCount(1);
       await expect(page.getByRole('button', { name: `Aumentar ${nome}`, exact: true }), `Aumentar ${nome}`).toHaveCount(1);
-      // Skybox tem rótulo visível "Quantidade de licenças:"; o nome acessível o contém (WCAG 2.5.3).
-      const rotulo = nome === 'Skybox' ? 'Quantidade de licenças de Skybox' : `Quantidade de ${nome}`;
-      await expect(page.getByRole('spinbutton', { name: rotulo, exact: true }), rotulo).toHaveCount(1);
+      await expect(page.getByRole('spinbutton', { name: `Quantidade de ${nome}`, exact: true }), `Quantidade de ${nome}`).toHaveCount(1);
     }
-    const rotuloVisivelSkybox = (await page.locator('#adSkybox .sky-qty-label').textContent())?.replace(/:\s*$/, '').trim();
-    expect(rotuloVisivelSkybox).toBe('Quantidade de licenças');
-    await expect(page.locator('#aqSkybox')).toHaveAccessibleName(new RegExp(`^${rotuloVisivelSkybox}`));
     // Todos os botões − e + do passo 3 têm nome próprio (nenhum fica só com "−"/"+").
     const nomes = await page.locator('#step3 .mini-qty-btn').evaluateAll(bs => bs.map(b => b.getAttribute('aria-label')));
     expect(nomes.length).toBe(NOMES_ADDONS.length * 2);
     expect(new Set(nomes).size, 'aria-label repetido nos botões −/+').toBe(nomes.length);
 
-    await page.getByRole('button', { name: 'Aumentar Talk', exact: true }).click();
-    await expect(page.getByRole('spinbutton', { name: 'Quantidade de Talk', exact: true })).toHaveValue('1');
-    await page.getByRole('button', { name: 'Diminuir Talk', exact: true }).click();
-    await expect(page.getByRole('spinbutton', { name: 'Quantidade de Talk', exact: true })).toHaveValue('0');
+    await page.getByRole('button', { name: 'Aumentar Grupo de E-mail', exact: true }).click();
+    await expect(page.getByRole('spinbutton', { name: 'Quantidade de Grupo de E-mail', exact: true })).toHaveValue('1');
+    await page.getByRole('button', { name: 'Diminuir Grupo de E-mail', exact: true }).click();
+    await expect(page.getByRole('spinbutton', { name: 'Quantidade de Grupo de E-mail', exact: true })).toHaveValue('0');
   });
 
   test('campo de quantidade mostra o valor cobrado: negativo vira 0 e fracionário é truncado', async ({ page, erros }) => {
     await page.goto('checkout.html?qty5=2');
     await page.evaluate(() => goStep(3));
-    await abrirSecao(page, 'Talk – Videoconferência');
-    const campo = page.getByRole('spinbutton', { name: 'Quantidade de Talk', exact: true });
+    const campo = page.getByRole('spinbutton', { name: 'Quantidade de Grupo de E-mail', exact: true });
 
     await campo.fill('-3');
     await campo.press('Tab');
     await expect(campo).toHaveValue('0');
-    await expect(page.locator('#asTalk')).toHaveText('R$ 0,00');
+    await expect(page.locator('#asGrupo')).toHaveText('R$ 0,00');
 
     await campo.fill('2.7');
     await campo.press('Tab');
     await expect(campo).toHaveValue('2');
-    await expect(page.locator('#asTalk')).toHaveText('R$ 9,40');
-    expect(await linhas(page, '#addonsSubtotalLines .addon-sub-line')).toEqual([['Talk', 'R$ 9,40/mês']]);
+    await expect(page.locator('#asGrupo')).toHaveText('R$ 4,00');
+    expect(await linhas(page, '#addonsSubtotalLines .addon-sub-line')).toEqual([['Grupo E-mail', 'R$ 4,00/mês']]);
   });
 
   test('painel fechado: atributo hidden e controles ocultos', async ({ page, erros }) => {
     await page.goto('checkout.html?qty5=2');
     await page.evaluate(() => goStep(3));
 
-    const painel = await painelSecao(page, 'Backup');
-    await expect(botaoSecao(page, 'Backup')).toHaveAttribute('aria-expanded', 'false');
+    const painel = await painelSecao(page, 'Domínio secundário');
+    await expect(botaoSecao(page, 'Domínio secundário')).toHaveAttribute('aria-expanded', 'false');
     await expect(painel).toHaveAttribute('hidden', '');
     await expect(painel).toBeHidden();
-    await expect(page.getByRole('button', { name: 'Aumentar Backup 90 dias', exact: true })).toBeHidden();
-    await expect(page.locator('#aqBackup365')).toBeHidden();
+    await expect(page.getByRole('button', { name: 'Aumentar Domínio extra', exact: true })).toBeHidden();
+    await expect(page.locator('#aqExtraDom')).toBeHidden();
 
-    await botaoSecao(page, 'Backup').click();
+    await botaoSecao(page, 'Domínio secundário').click();
     await expect(painel).not.toHaveAttribute('hidden');
-    await expect(page.getByRole('button', { name: 'Aumentar Backup 90 dias', exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Aumentar Domínio extra', exact: true })).toBeVisible();
 
-    await botaoSecao(page, 'Armazenamento em nuvem').click();
-    await expect(page.locator('#skyOpt50')).toBeHidden();
-    await expect(page.getByRole('button', { name: 'Aumentar Skybox', exact: true })).toBeHidden();
+    await botaoSecao(page, 'Domínio secundário').click();
+    await expect(painel).toHaveAttribute('hidden', '');
+    await expect(page.locator('#aqExtraDom')).toBeHidden();
   });
 
   test('chevron gira 180° fechada; com movimento reduzido não há transição', async ({ page, erros }) => {
@@ -1102,13 +966,14 @@ test.describe('checkout — add-ons: sanfona', { tag: '@CIT-21' }, () => {
     await page.evaluate(() => goStep(3));
     const chevron = (/** @type {string} */ nome) => botaoSecao(page, nome).locator('.addon-sec-chevron');
 
-    await expect(chevron('Armazenamento em nuvem')).toHaveCSS('transform', 'none');
-    await expect(chevron('Backup')).toHaveCSS('transform', /^matrix\(-1, .*, -1, 0, 0\)$/);
-    await expect(chevron('Backup')).not.toHaveCSS('transition-duration', '0s');
+    await expect(chevron('Domínio secundário')).toHaveCSS('transform', /^matrix\(-1, .*, -1, 0, 0\)$/);
+    await expect(chevron('Domínio secundário')).not.toHaveCSS('transition-duration', '0s');
+
+    await botaoSecao(page, 'Domínio secundário').click();
+    await expect(chevron('Domínio secundário')).toHaveCSS('transform', 'none');
 
     await page.emulateMedia({ reducedMotion: 'reduce' });
-    await expect(chevron('Backup')).toHaveCSS('transition-duration', '0s');
-    await expect(chevron('Armazenamento em nuvem')).toHaveCSS('transition-duration', '0s');
+    await expect(chevron('Domínio secundário')).toHaveCSS('transition-duration', '0s');
   });
 
   for (const largura of [320, 412, 1280]) {
@@ -1124,7 +989,7 @@ test.describe('checkout — add-ons: sanfona', { tag: '@CIT-21' }, () => {
           const b = botaoSecao(page, nome);
           if ((await b.getAttribute('aria-expanded') === 'true') !== (estado === 'abertas')) await b.click();
         }
-        expect(await estadoSecoes(page)).toEqual(Array(4).fill(estado === 'abertas' ? 'true' : 'false'));
+        expect(await estadoSecoes(page)).toEqual(Array(SECOES_ADDONS.length).fill(estado === 'abertas' ? 'true' : 'false'));
 
         const m = await page.evaluate(() => {
           const doc = document.documentElement;
@@ -1148,12 +1013,12 @@ test.describe('checkout — add-ons: sanfona', { tag: '@CIT-21' }, () => {
         });
         const ctx = `largura ${largura}px, seções ${estado}`;
         expect(m.docOverflow, `${ctx}: rolagem horizontal do documento`).toBeLessThanOrEqual(0);
-        expect(m.medidos, `${ctx}: elementos medidos`).toBe(estado === 'abertas' ? 12 : 8);
+        expect(m.medidos, `${ctx}: elementos medidos`).toBe(estado === 'abertas' ? 3 : 2);
         expect(m.transbordando, `${ctx}: botão ou painel transbordando`).toEqual([]);
         expect(m.foraDoBotao, `${ctx}: conteúdo fora do botão`).toEqual([]);
         expect(m.indicadores, `${ctx}: indicadores`).toEqual(estado === 'abertas'
-          ? ['', '', '', '']
-          : ['R$ 12.760,00/mês', 'R$ 188,00/mês', 'R$ 1.000,00/mês', 'R$ 1.580,00/ano']);
+          ? ['']
+          : ['R$ 1.580,00/ano']);
       }
     });
   }
@@ -1286,7 +1151,7 @@ test.describe('checkout — CIT-22: preço de tabela por item (CA2)', { tag: '@C
     await page.route('https://viacep.com.br/**', route => route.abort());
   });
 
-  test('cada um dos 10 itens mostra a tabela riscada exata, lida dentro do próprio contêiner', async ({ page, erros }) => {
+  test('cada um dos 4 itens mostra a tabela riscada exata, lida dentro do próprio contêiner', async ({ page, erros }) => {
     await page.goto('checkout.html?qty5=2');
     await page.evaluate(() => goStep(3));
     for (const nome of SECOES_ADDONS) await abrirSecao(page, nome);
@@ -1296,13 +1161,7 @@ test.describe('checkout — CIT-22: preço de tabela por item (CA2)', { tag: '@C
       ['#ckCard5 .mini-row-tabela', '#ckCard5 [data-preco-tabela="conta:5gb"]', 'R$ 11,76'],
       ['#ckCard25 .mini-row-tabela', '#ckCard25 [data-preco-tabela="conta:25gb"]', 'R$ 18,82'],
       ['#ckCard50 .mini-row-tabela', '#ckCard50 [data-preco-tabela="conta:50gb"]', 'R$ 29,41'],
-      ['#adTalk .addon-price-tabela', '#adTalk [data-preco-tabela="talk"]', 'R$ 5,53'],
-      ['#adBackup90 .addon-price-tabela', '#adBackup90 [data-preco-tabela="backup90"]', 'R$ 7,06'],
-      ['#adBackup365 .addon-price-tabela', '#adBackup365 [data-preco-tabela="backup365"]', 'R$ 22,35'],
       ['#adGrupo .addon-price-tabela', '#adGrupo [data-preco-tabela="grupoEmail"]', 'R$ 2,35'],
-      ['#skyOpt50 .sky-opt-price-tabela', '#skyOpt50 [data-preco-tabela="skybox:50gb"]', 'R$ 20,82'],
-      ['#skyOpt100 .sky-opt-price-tabela', '#skyOpt100 [data-preco-tabela="skybox:100gb"]', 'R$ 33,76'],
-      ['#skyOpt1tb .sky-opt-price-tabela', '#skyOpt1tb [data-preco-tabela="skybox:1tb"]', 'R$ 375,29'],
     ];
     for (const [contSel, sSel, texto] of casos) {
       const s = page.locator(sSel);
@@ -1353,7 +1212,7 @@ test.describe('checkout — CIT-22: rótulos com 15% e sem frases de urgência f
     for (const nome of SECOES_ADDONS) await abrirSecao(page, nome);
 
     const textos = await page.evaluate(() => {
-      const sels = ['#avisoDescontoAddons', '.mini-calc-row', '.addon-row', '.sky-opt', '#orderSummary'];
+      const sels = ['#avisoDescontoAddons', '.mini-calc-row', '.addon-row', '.addon-incluso', '#orderSummary'];
       return sels.map(sel => /** @type {[string, string]} */ ([sel, [...document.querySelectorAll(sel)].map(e => e.textContent).join(' ')]));
     });
     for (const [sel, texto] of textos) {
@@ -1389,28 +1248,18 @@ test.describe('checkout — CIT-22: passo 1 com tabela riscada por tipo (CA8)', 
   });
 });
 
-test.describe('checkout — CIT-22: passo 3 com tabela riscada em add-ons e Skybox (CA9)', { tag: '@CIT-22' }, () => {
+test.describe('checkout — CIT-22: passo 3 com tabela riscada nos add-ons (CA9)', { tag: '@CIT-22' }, () => {
   test.beforeEach(async ({ page }) => {
     await page.route('https://viacep.com.br/**', route => route.abort());
   });
 
-  test('add-ons mensais e Skybox mostram a tabela riscada; [data-preco] mantém o texto de hoje; domínio extra sem riscado', async ({ page, erros }) => {
+  test('add-ons mensais mostram a tabela riscada; [data-preco] mantém o texto de hoje; domínio extra sem riscado', async ({ page, erros }) => {
     await page.goto('checkout.html?qty5=2');
     await page.evaluate(() => goStep(3));
     for (const nome of SECOES_ADDONS) await abrirSecao(page, nome);
 
-    await expect(page.locator('#adTalk .addon-price')).toHaveText('R$ 4,70/conta/mês');
-    await expect(page.locator('#adTalk .addon-price-tabela')).toHaveText('de R$ 5,53');
-    await expect(page.locator('#adBackup90 .addon-price')).toHaveText('R$ 6,00/conta/mês');
-    await expect(page.locator('#adBackup90 .addon-price-tabela')).toHaveText('de R$ 7,06');
-    await expect(page.locator('#adBackup365 .addon-price')).toHaveText('R$ 19,00/conta/mês');
-    await expect(page.locator('#adBackup365 .addon-price-tabela')).toHaveText('de R$ 22,35');
     await expect(page.locator('#adGrupo .addon-price')).toHaveText('R$ 2,00/conta/mês');
     await expect(page.locator('#adGrupo .addon-price-tabela')).toHaveText('de R$ 2,35');
-    await expect(page.locator('#skyOpt50 .sky-opt-price')).toHaveText('R$ 17,70/conta/mês');
-    await expect(page.locator('#skyOpt50 .sky-opt-price-tabela')).toHaveText('de R$ 20,82');
-    await expect(page.locator('#skyOpt100 .sky-opt-price-tabela')).toHaveText('de R$ 33,76');
-    await expect(page.locator('#skyOpt1tb .sky-opt-price-tabela')).toHaveText('de R$ 375,29');
 
     await expect(page.locator('#adExtraDom .addon-price')).toHaveText('R$ 79,00/domínio/ano');
     await expect(page.locator('#adExtraDom [data-preco-tabela]')).toHaveCount(0);
@@ -1450,48 +1299,44 @@ test.describe('checkout — CIT-22: cascata e economia no resumo (CA10)', { tag:
     await expect(page.locator('#sumEconomia')).toHaveText('Você economiza R$ 18,10/mês');
   });
 
-  test('3×5GB anual + Talk ×3', async ({ page, erros }) => {
+  test('3×5GB anual + Grupo de E-mail ×3', async ({ page, erros }) => {
     await page.goto('checkout.html?qty5=3&cycle=annual');
     await page.evaluate(() => goStep(3));
-    await definirQtdAddon(page, 'Talk – Videoconferência', 'aqTalk', 3);
+    await definirQtdAddon(page, null, 'aqGrupo', 3);
 
     expect(await linhas(page, '#sumAccountLines .sum-line')).toEqual([
       ['3× E-mail 5 GB', 'R$ 24,00'],
-      ['Talk ×3', 'R$ 14,10'],
+      ['Grupo E-mail ×3', 'R$ 6,00'],
     ]);
     const discs = page.locator('#sumAccountLines .sum-disc');
     await expect(discs).toHaveCount(2);
     await expect(discs.nth(0)).toHaveText('de R$ 35,28 · −15% contratação −R$ 5,28 · −20% anual −R$ 6,00');
-    await expect(discs.nth(1)).toHaveText('de R$ 16,59 · −15% contratação −R$ 2,49');
-    await expect(page.locator('#sumEconomia')).toHaveText('Você economiza R$ 13,77/mês (R$ 165,24/ano)');
+    await expect(discs.nth(1)).toHaveText('de R$ 7,05 · −15% contratação −R$ 1,05');
+    await expect(page.locator('#sumEconomia')).toHaveText('Você economiza R$ 12,33/mês (R$ 147,96/ano)');
   });
 
-  test('caso do teste 664: 2×5GB anual + Talk ×1 + Backup 365 ×2 + Skybox 50 ×1', async ({ page, erros }) => {
+  test('caso do teste 664 reduzido (CIT-60): 2×5GB anual + Grupo de E-mail ×2 + Domínio extra ×1', async ({ page, erros }) => {
     await page.goto('checkout.html?qty5=2&cycle=annual');
     await page.evaluate(() => goStep(3));
-    await definirQtdAddon(page, 'Talk – Videoconferência', 'aqTalk', 1);
-    await definirQtdAddon(page, 'Backup', 'aqBackup365', 2);
-    await definirQtdAddon(page, 'Armazenamento em nuvem', 'aqSkybox', 1);
-    await page.locator('#skyOpt50').click();
-    await expect(page.locator('#sumTotal')).toHaveText('R$ 76,40'); // guarda: total não muda (CA1)
+    await definirQtdAddon(page, null, 'aqGrupo', 2);
+    await definirQtdAddon(page, 'Domínio secundário', 'aqExtraDom', 1);
+    await expect(page.locator('#sumTotal')).toHaveText('R$ 20,00'); // guarda: total mensal não muda (o domínio extra é anual e avulso)
 
     const discs = page.locator('#sumAccountLines .sum-disc');
-    await expect(discs).toHaveCount(4);
+    await expect(discs).toHaveCount(2);
     await expect(discs.nth(0)).toHaveText('de R$ 23,52 · −15% contratação −R$ 3,52 · −20% anual −R$ 4,00');
-    await expect(discs.nth(1)).toHaveText('de R$ 5,53 · −15% contratação −R$ 0,83');
-    await expect(discs.nth(2)).toHaveText('de R$ 44,70 · −15% contratação −R$ 6,70');
-    await expect(discs.nth(3)).toHaveText('de R$ 20,82 · −15% contratação −R$ 3,12');
-    await expect(page.locator('#sumEconomia')).toHaveText('Você economiza R$ 18,17/mês (R$ 218,04/ano)');
+    await expect(discs.nth(1)).toHaveText('de R$ 4,70 · −15% contratação −R$ 0,70');
+    await expect(page.locator('#sumEconomia')).toHaveText('Você economiza R$ 8,22/mês (R$ 98,64/ano)');
   });
 
-  test('add-ons exigem ao menos uma conta: sem contas, Talk fica em 0 com max=0 e o resumo segue vazio', async ({ page, erros }) => {
+  test('add-ons exigem ao menos uma conta: sem contas, Grupo de E-mail fica em 0 com max=0 e o resumo segue vazio', async ({ page, erros }) => {
     await page.goto('checkout.html');
     await expect(page.locator('#sumEconomia')).toBeHidden();
 
     await page.evaluate(() => goStep(3));
-    await definirQtdAddon(page, 'Talk – Videoconferência', 'aqTalk', 2);
-    await expect(page.locator('#aqTalk')).toHaveValue('0');
-    await expect(page.locator('#aqTalk')).toHaveAttribute('max', '0');
+    await definirQtdAddon(page, null, 'aqGrupo', 2);
+    await expect(page.locator('#aqGrupo')).toHaveValue('0');
+    await expect(page.locator('#aqGrupo')).toHaveAttribute('max', '0');
     await expect(page.locator('#sumAccountLines')).toContainText('Nenhuma conta selecionada');
     await expect(page.locator('#sumEconomia')).toBeHidden();
   });
@@ -1502,7 +1347,7 @@ test.describe('checkout — CIT-22: cores dos riscados e dos preços cobrados (C
     await page.route('https://viacep.com.br/**', route => route.abort());
   });
 
-  test('riscado usa --cit-error; cobrado de add-ons/Skybox e a economia usam --cit-success-strong, nunca --cit-success', async ({ page, erros }) => {
+  test('riscado usa --cit-error; cobrado dos add-ons e a economia usam --cit-success-strong, nunca --cit-success', async ({ page, erros }) => {
     await page.goto('checkout.html?qty5=2');
     await page.evaluate(() => goStep(3));
 
@@ -1513,10 +1358,9 @@ test.describe('checkout — CIT-22: cores dos riscados e dos preços cobrados (C
 
     await expect(page.locator('#ckCard5 [data-preco-tabela="conta:5gb"]')).toHaveCSS('color', erro);
     await expect(page.locator('#sumAccountLines .sum-disc s').first()).toHaveCSS('color', erro);
-    await expect(page.locator('#adTalk .addon-price')).toHaveCSS('color', sucessoForte);
-    await expect(page.locator('#skyOpt50 .sky-opt-price')).toHaveCSS('color', sucessoForte);
+    await expect(page.locator('#adGrupo .addon-price')).toHaveCSS('color', sucessoForte);
     await expect(page.locator('#sumEconomia')).toHaveCSS('color', sucessoForte);
-    await expect(page.locator('#adTalk .addon-price')).not.toHaveCSS('color', sucesso);
+    await expect(page.locator('#adGrupo .addon-price')).not.toHaveCSS('color', sucesso);
     await expect(page.locator('#sumEconomia')).not.toHaveCSS('color', sucesso);
   });
 
@@ -1561,28 +1405,22 @@ test.describe('checkout — CIT-22: contraste do riscado e do cobrado (CA13)', {
     await page.evaluate(() => goStep(3));
     const c = await contrastes(page, [
       '#ckCard5 [data-preco-tabela="conta:5gb"]',
-      '#adTalk .addon-price',
-      '#skyOpt50 .sky-opt-price',
+      '#adGrupo .addon-price',
       '#sumEconomia',
       '#sumAccountLines .sum-disc s',
     ]);
     for (const [sel, valor] of Object.entries(c)) expect(valor, `contraste de ${sel}`).toBeGreaterThanOrEqual(4.5);
   });
 
-  test('add-ons ativos (Talk ×1, Skybox 50 selecionado) mantêm contraste ≥ 4,5:1 sobre o fundo real de seleção', async ({ page, erros }) => {
+  test('add-on ativo (Grupo de E-mail ×1) mantém contraste ≥ 4,5:1 sobre o fundo real de seleção', async ({ page, erros }) => {
     await page.goto('checkout.html?qty5=2');
     await page.evaluate(() => goStep(3));
-    await definirQtdAddon(page, 'Talk – Videoconferência', 'aqTalk', 1);
-    await definirQtdAddon(page, 'Armazenamento em nuvem', 'aqSkybox', 1);
-    await page.locator('#skyOpt50').click();
-    await expect(page.locator('#adTalk')).toHaveClass(/active/);
-    await expect(page.locator('#skyOpt50')).toHaveClass(/selected/);
+    await definirQtdAddon(page, null, 'aqGrupo', 1);
+    await expect(page.locator('#adGrupo')).toHaveClass(/active/);
 
     const c = await contrastes(page, [
-      '#adTalk [data-preco-tabela="talk"]',
-      '#adTalk .addon-price',
-      '#skyOpt50 [data-preco-tabela="skybox:50gb"]',
-      '#skyOpt50 .sky-opt-price',
+      '#adGrupo [data-preco-tabela="grupoEmail"]',
+      '#adGrupo .addon-price',
     ]);
     for (const [sel, valor] of Object.entries(c)) expect(valor, `contraste de ${sel} (ativo)`).toBeGreaterThanOrEqual(4.5);
   });
@@ -1621,15 +1459,12 @@ test.describe('checkout — CIT-22: altura do resumo com cascata e economia (CA1
   }
 
   for (const largura of [1280, 961]) {
-    test(`${largura}x900, caso do teste 664 (2×5GB anual + Talk + Backup 365×2 + Skybox 50): total e economia alcançáveis rolando só o resumo`, async ({ page, erros }) => {
+    test(`${largura}x900, caso do teste 664 reduzido (2×5GB anual + Grupo ×2): total e economia alcançáveis rolando só o resumo`, async ({ page, erros }) => {
       await page.setViewportSize({ width: largura, height: 900 });
       await page.goto('checkout.html?qty5=2&cycle=annual');
       await page.evaluate(() => document.fonts.ready);
       await page.evaluate(() => goStep(3));
-      await definirQtdAddon(page, 'Talk – Videoconferência', 'aqTalk', 1);
-      await definirQtdAddon(page, 'Backup', 'aqBackup365', 2);
-      await definirQtdAddon(page, 'Armazenamento em nuvem', 'aqSkybox', 1);
-      await page.locator('#skyOpt50').click();
+      await definirQtdAddon(page, null, 'aqGrupo', 2);
       await esperarScrollEstavel(page);
 
       const scrollYAntes = await page.evaluate(() => window.scrollY);
@@ -1665,11 +1500,11 @@ test.describe('checkout — CIT-22: fonte única de preços, sem valor fixo no H
       const contadores = {
         '.mini-calc-row': doc.querySelectorAll('.mini-calc-row').length,
         '.addon-row': doc.querySelectorAll('.addon-row').length,
-        '.sky-opt': doc.querySelectorAll('.sky-opt').length,
+        '.addon-incluso': doc.querySelectorAll('.addon-incluso').length,
       };
       const regex = /\d+,\d\d/g;
       const achados = [];
-      for (const sel of ['.mini-calc-row', '.addon-row', '.sky-opt', '#doptBr']) {
+      for (const sel of ['.mini-calc-row', '.addon-row', '.addon-incluso', '#doptBr']) {
         doc.querySelectorAll(sel).forEach(el => {
           const casados = (el.textContent.match(regex) || []).filter(v => v !== '0,00');
           if (casados.length) achados.push(`${sel}#${el.id || ''}: ${casados.join(',')}`);
@@ -1678,7 +1513,7 @@ test.describe('checkout — CIT-22: fonte única de preços, sem valor fixo no H
       return { contadores, achados };
     }, html);
 
-    expect(resultado.contadores, 'contagem de contêineres do checkout').toEqual({ '.mini-calc-row': 3, '.addon-row': 6, '.sky-opt': 3 });
+    expect(resultado.contadores, 'contagem de contêineres do checkout').toEqual({ '.mini-calc-row': 3, '.addon-row': 2, '.addon-incluso': 1 });
     expect(resultado.achados, 'preço fixo no HTML bruto do checkout (sem executar JS)').toEqual([]);
 
     // Chaves antigas removidas; domínio principal e extra derivam da mesma PRECOS.dominio (CIT-31).
@@ -1764,7 +1599,7 @@ test.describe('checkout — domínio: preço de PRECOS.dominio', { tag: '@CIT-31
   });
 });
 
-// CIT-59 CA5: tetos de quantidade (contas 500 por tipo; add-ons até o total de contas; skybox 50; extraDom 20)
+// CIT-59 CA5: tetos de quantidade (contas 500 por tipo; add-ons até o total de contas; extraDom 20)
 // e regra D6 (add-ons exigem ao menos uma conta). Os limites vêm de PRECOS.limites e tetoAddon (assets/precos.js).
 test.describe('checkout — CIT-59: tetos de quantidade (CA5)', { tag: '@CIT-59' }, () => {
   test.beforeEach(async ({ page }) => {
@@ -1806,20 +1641,6 @@ test.describe('checkout — CIT-59: tetos de quantidade (CA5)', { tag: '@CIT-59'
     }
   });
 
-  for (const [secao, id] of /** @type {const} */ ([
-    ['Talk – Videoconferência', 'aqTalk'],
-    ['Backup', 'aqBackup90'],
-    ['Backup', 'aqBackup365'],
-  ])) {
-    test(`CA5 add-ons: #${id} não passa do total de contas (5 com 3 contas vira 3, max="3")`, async ({ page, erros }) => {
-      await page.goto('checkout.html?qty25=3');
-      await page.evaluate(() => goStep(3));
-      await definirQtdAddon(page, secao, id, 5);
-      await expect(page.locator(`#${id}`)).toHaveValue('3');
-      await expect(page.locator(`#${id}`)).toHaveAttribute('max', '3');
-    });
-  }
-
   test('CA5 add-ons: #aqGrupo não passa do total de contas (5 com 3 contas vira 3, max="3")', async ({ page, erros }) => {
     await page.goto('checkout.html?qty25=3');
     await page.evaluate(() => goStep(3));
@@ -1830,20 +1651,20 @@ test.describe('checkout — CIT-59: tetos de quantidade (CA5)', { tag: '@CIT-59'
     await expect(grupo).toHaveAttribute('max', '3');
   });
 
-  test('CA5 add-ons: reduzir de 3 para 2 contas desce o Talk para 2, recalcula o resumo e avisa em #addonsAjusteAviso', async ({ page, erros }) => {
+  test('CA5 add-ons: reduzir de 3 para 2 contas desce o Grupo de E-mail para 2, recalcula o resumo e avisa em #addonsAjusteAviso', async ({ page, erros }) => {
     await page.goto('checkout.html?qty25=3');
     await page.evaluate(() => goStep(3));
-    await definirQtdAddon(page, 'Talk – Videoconferência', 'aqTalk', 3);
-    await expect(page.locator('#aqTalk')).toHaveValue('3');
+    await definirQtdAddon(page, null, 'aqGrupo', 3);
+    await expect(page.locator('#aqGrupo')).toHaveValue('3');
 
     await page.evaluate(() => goStep(1));
     await page.locator('button[data-qtd-conta="25gb"][data-qtd-delta="-1"]').click();
     await expect(page.locator('#ckQty25')).toHaveValue('2');
     await page.evaluate(() => goStep(3));
 
-    await expect(page.locator('#aqTalk')).toHaveValue('2');
-    await expect(page.locator('#aqTalk')).toHaveAttribute('max', '2');
-    await expect(page.locator('#asTalk')).toHaveText('R$ 9,40');
+    await expect(page.locator('#aqGrupo')).toHaveValue('2');
+    await expect(page.locator('#aqGrupo')).toHaveAttribute('max', '2');
+    await expect(page.locator('#asGrupo')).toHaveText('R$ 4,00');
     const aviso = page.locator('#addonsAjusteAviso');
     await expect(aviso).toHaveAttribute('aria-live', 'polite');
     await expect(aviso).toHaveText(/\S/);
@@ -1853,7 +1674,7 @@ test.describe('checkout — CIT-59: tetos de quantidade (CA5)', { tag: '@CIT-59'
   test('CA5 aviso: logo após reduzir contas no passo 1, #addonsAjusteAviso está visível com o texto novo e fora de qualquer .step-panel', async ({ page, erros }) => {
     await page.goto('checkout.html?qty25=3');
     await page.evaluate(() => goStep(3));
-    await definirQtdAddon(page, 'Talk – Videoconferência', 'aqTalk', 3);
+    await definirQtdAddon(page, null, 'aqGrupo', 3);
     await page.evaluate(() => goStep(1));
     await page.locator('button[data-qtd-conta="25gb"][data-qtd-delta="-1"]').click();
 
@@ -1867,39 +1688,29 @@ test.describe('checkout — CIT-59: tetos de quantidade (CA5)', { tag: '@CIT-59'
   test('CA5 aviso: + num add-on já travado no teto não limpa o aviso; uma mudança real de quantidade limpa', async ({ page, erros }) => {
     await page.goto('checkout.html?qty25=3');
     await page.evaluate(() => goStep(3));
-    await definirQtdAddon(page, 'Talk – Videoconferência', 'aqTalk', 3);
+    await definirQtdAddon(page, null, 'aqGrupo', 3);
     await page.evaluate(() => goStep(1));
     await page.locator('button[data-qtd-conta="25gb"][data-qtd-delta="-1"]').click();
     await page.evaluate(() => goStep(3));
     const aviso = page.locator('#addonsAjusteAviso');
     await expect(aviso).toHaveText(/\S/);
-    await expect(page.locator('#aqTalk')).toHaveValue('2');
+    await expect(page.locator('#aqGrupo')).toHaveValue('2');
 
-    await abrirSecao(page, 'Talk – Videoconferência');
-    await page.getByRole('button', { name: 'Aumentar Talk', exact: true }).click();
-    await expect(page.locator('#aqTalk')).toHaveValue('2');
+    await page.getByRole('button', { name: 'Aumentar Grupo de E-mail', exact: true }).click();
+    await expect(page.locator('#aqGrupo')).toHaveValue('2');
     await expect(aviso, 'sem mudança de quantidade o aviso continua').toHaveText(/\S/);
 
-    await page.getByRole('button', { name: 'Diminuir Talk', exact: true }).click();
-    await expect(page.locator('#aqTalk')).toHaveValue('1');
+    await page.getByRole('button', { name: 'Diminuir Grupo de E-mail', exact: true }).click();
+    await expect(page.locator('#aqGrupo')).toHaveValue('1');
     await expect(aviso, 'mudança real limpa o aviso').toHaveText('');
   });
 
   test('CA5 add-ons: sem reajuste, #addonsAjusteAviso fica vazio', async ({ page, erros }) => {
     await page.goto('checkout.html?qty25=3');
     await page.evaluate(() => goStep(3));
-    await definirQtdAddon(page, 'Talk – Videoconferência', 'aqTalk', 2);
-    await expect(page.locator('#aqTalk')).toHaveValue('2');
+    await definirQtdAddon(page, null, 'aqGrupo', 2);
+    await expect(page.locator('#aqGrupo')).toHaveValue('2');
     await expect(page.locator('#addonsAjusteAviso')).toHaveText('');
-  });
-
-  test('CA5 skybox: 60 com plano de 50 GB vira 50', async ({ page, erros }) => {
-    await page.goto('checkout.html?qty5=2');
-    await page.evaluate(() => goStep(3));
-    await abrirSecao(page, 'Armazenamento em nuvem');
-    await page.locator('#skyOpt50').click();
-    await definirQtdAddon(page, 'Armazenamento em nuvem', 'aqSkybox', 60);
-    await expect(page.locator('#aqSkybox')).toHaveValue('50');
   });
 
   test('CA5 domínio extra: 25 vira 20 e são 20 campos de domínio extra', async ({ page, erros }) => {
@@ -1910,13 +1721,12 @@ test.describe('checkout — CIT-59: tetos de quantidade (CA5)', { tag: '@CIT-59'
     await expect(page.locator('#domExtrasCampos input')).toHaveCount(20);
   });
 
-  test('CA5 D6: sem contas, Talk, Skybox e domínio extra ficam em 0 com max="0"', async ({ page, erros }) => {
+  test('CA5 D6: sem contas, Grupo de E-mail e domínio extra ficam em 0 com max="0"', async ({ page, erros }) => {
     await page.goto('checkout.html');
     await page.evaluate(() => goStep(3));
-    await definirQtdAddon(page, 'Talk – Videoconferência', 'aqTalk', 2);
+    await definirQtdAddon(page, null, 'aqGrupo', 2);
     await definirQtdAddon(page, 'Domínio secundário', 'aqExtraDom', 2);
-    await definirQtdAddon(page, 'Armazenamento em nuvem', 'aqSkybox', 1);
-    for (const id of ['aqTalk', 'aqExtraDom', 'aqSkybox']) {
+    for (const id of ['aqGrupo', 'aqExtraDom']) {
       await expect(page.locator(`#${id}`), `#${id} valor`).toHaveValue('0');
       await expect(page.locator(`#${id}`), `#${id} max`).toHaveAttribute('max', '0');
     }
@@ -1925,28 +1735,28 @@ test.describe('checkout — CIT-59: tetos de quantidade (CA5)', { tag: '@CIT-59'
   test('CA5 D6: sem contas, o resumo mostra "Nenhuma conta selecionada" e #sumEconomia fica oculto', async ({ page, erros }) => {
     await page.goto('checkout.html');
     await page.evaluate(() => goStep(3));
-    await definirQtdAddon(page, 'Talk – Videoconferência', 'aqTalk', 2);
+    await definirQtdAddon(page, null, 'aqGrupo', 2);
     await expect(page.locator('#sumAccountLines')).toContainText('Nenhuma conta selecionada');
     await expect(page.locator('#sumEconomia')).toBeHidden();
   });
 
-  test('CA5 D6: zerar as contas leva o Talk a 0', async ({ page, erros }) => {
+  test('CA5 D6: zerar as contas leva o Grupo de E-mail a 0', async ({ page, erros }) => {
     await page.goto('checkout.html?qty25=1');
     await page.evaluate(() => goStep(3));
-    await definirQtdAddon(page, 'Talk – Videoconferência', 'aqTalk', 1);
-    await expect(page.locator('#aqTalk')).toHaveValue('1');
+    await definirQtdAddon(page, null, 'aqGrupo', 1);
+    await expect(page.locator('#aqGrupo')).toHaveValue('1');
 
     await page.evaluate(() => goStep(1));
     await page.locator('button[data-qtd-conta="25gb"][data-qtd-delta="-1"]').click();
     await expect(page.locator('#ckQty25')).toHaveValue('0');
     await page.evaluate(() => goStep(3));
-    await expect(page.locator('#aqTalk')).toHaveValue('0');
-    await expect(page.locator('#aqTalk')).toHaveAttribute('max', '0');
+    await expect(page.locator('#aqGrupo')).toHaveValue('0');
+    await expect(page.locator('#aqGrupo')).toHaveAttribute('max', '0');
   });
 
   // Viewport explícito: o perfil mobile do projeto é Pixel 7 (412 px), então 375 e 320 são definidos aqui.
   for (const largura of [1280, 375, 320]) {
-    test(`CA5 largura ${largura}px: tetos de #ckQty5 e #aqTalk sem rolagem horizontal em cada passo visitado`, async ({ page, erros }) => {
+    test(`CA5 largura ${largura}px: tetos de #ckQty5 e #aqGrupo sem rolagem horizontal em cada passo visitado`, async ({ page, erros }) => {
       await page.setViewportSize({ width: largura, height: largura === 1280 ? 900 : 800 });
       const semRolagem = async (/** @type {string} */ onde) => {
         const m = await page.evaluate(() => ({ sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth }));
@@ -1959,15 +1769,15 @@ test.describe('checkout — CIT-59: tetos de quantidade (CA5)', { tag: '@CIT-59'
       await semRolagem('passo 1');
 
       await page.evaluate(() => goStep(3));
-      await definirQtdAddon(page, 'Talk – Videoconferência', 'aqTalk', 600);
-      await expect(page.locator('#aqTalk')).toHaveValue('500');
+      await definirQtdAddon(page, null, 'aqGrupo', 600);
+      await expect(page.locator('#aqGrupo')).toHaveValue('500');
       await semRolagem('passo 3 com 500 contas');
 
       await page.goto('checkout.html?qty25=3');
       await page.evaluate(() => document.fonts.ready);
       await page.evaluate(() => goStep(3));
-      await definirQtdAddon(page, 'Talk – Videoconferência', 'aqTalk', 5);
-      await expect(page.locator('#aqTalk')).toHaveValue('3');
+      await definirQtdAddon(page, null, 'aqGrupo', 5);
+      await expect(page.locator('#aqGrupo')).toHaveValue('3');
       await semRolagem('passo 3 com 3 contas');
 
       await page.evaluate(() => goStep(1));
@@ -2306,10 +2116,10 @@ test.describe('checkout — CIT-51: aceite', { tag: '@CIT-51' }, () => {
     expect(externas).toEqual([]);
   });
 
-  test('CA3 checkout mantém checkout.css?v=7 e checkout.js?v=12', async ({ erros }) => {
+  test('CA3 checkout referencia checkout.css?v=8 e checkout.js?v=13', async ({ erros }) => {
     const html = readFileSync(new URL('../checkout.html', import.meta.url), 'utf8');
-    expect(html).toContain('assets/checkout.css?v=7');
-    expect(html).toContain('assets/checkout.js?v=12');
+    expect(html).toContain('assets/checkout.css?v=8');
+    expect(html).toContain('assets/checkout.js?v=13');
   });
 });
 

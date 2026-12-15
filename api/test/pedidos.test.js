@@ -138,10 +138,10 @@ function montarCorpo(sobre = {}) {
   return corpo;
 }
 
-// Domínio novo mais 1 extra e 2 Talk: o exemplo do plano (23.990 = 8.190 recorrente + 15.800 avulso).
+// Domínio novo mais 1 extra e 2 Grupo de E-mail: o exemplo do plano (23.450 = 7.650 recorrente + 15.800 avulso).
 function corpoComDominios(sobre = {}) {
   return montarCorpo({
-    addons: { talk: 2, extraDom: 1 },
+    addons: { grupoEmail: 2, extraDom: 1 },
     dominio: { tipo: 'novo', nome: 'exemplo-ficticio' },
     dominios_extras: ['outro-ficticio.com.br'],
     ...sobre,
@@ -296,7 +296,7 @@ test('CA1: no ciclo anual a assinatura de contas é YEARLY e vale a mensalidade 
 
 test('CA2: domínio novo mais 1 extra cria a assinatura de domínios anual de 158,00 e devolve 2 faturas', async () => {
   const corpo = corpoComDominios();
-  assert.equal(corpo.total_exibido_centavos, 23990);
+  assert.equal(corpo.total_exibido_centavos, 23450);
   const resposta = await enviar(corpo);
 
   assert.equal(resposta.status, 201);
@@ -309,7 +309,7 @@ test('CA2: domínio novo mais 1 extra cria a assinatura de domínios anual de 15
   ]);
   const [contas, dominios] = stub.chamadasDe('POST /subscriptions').map((c) => c.corpo);
   assert.equal(contas.cycle, 'MONTHLY');
-  assert.equal(contas.value, 81.9);
+  assert.equal(contas.value, 76.5);
   assert.equal(contas.externalReference, `pedido:${resposta.corpo.pedidoId}:contas`);
   assert.equal(dominios.cycle, 'YEARLY');
   assert.equal(dominios.value, 158);
@@ -529,7 +529,7 @@ test('CA7: o pedido de domínios e contas grava pedido, domínios, assinaturas e
   assert.equal(pedido.estado, 'aguardando_pagamento');
   assert.equal(pedido.criando_desde, null);
   assert.equal(pedido.ciclo, 'mensal');
-  assert.equal(pedido.total_centavos, 23990);
+  assert.equal(pedido.total_centavos, 23450);
   assert.equal(pedido.versao_tabela_precos, VERSAO);
   assert.deepEqual(pedido.itens, { itens: orcamento.itens, avulsos: orcamento.avulsos });
   assert.equal(pedido.contato_nome, 'Fulana de Teste');
@@ -548,7 +548,7 @@ test('CA7: o pedido de domínios e contas grava pedido, domínios, assinaturas e
 
   const assinaturas = await assinaturasDe(pedido.id);
   assert.deepEqual(assinaturas.map((a) => [a.tipo, a.ciclo, a.valor_centavos, a.estado]), [
-    ['contas', 'mensal', 8190, 'ativa'],
+    ['contas', 'mensal', 7650, 'ativa'],
     ['dominios', 'anual', 15800, 'ativa'],
   ]);
   assert.ok(assinaturas.every((a) => /^sub_stub_\d+$/.test(a.asaas_assinatura_id)));
@@ -821,15 +821,15 @@ test('CA10: versao_tabela antiga responde 409 total_divergente com o total e a v
   await semEfeitos(corpo.cliente.documento);
 });
 
-test('CA10: a versão da tabela de preços em vigor é a do plano (2026-11-07.1)', () => {
-  assert.equal(VERSAO, '2026-11-07.1');
+test('CA10: a versão da tabela de preços em vigor é a do plano (2026-12-15.1)', () => {
+  assert.equal(VERSAO, '2026-12-15.1');
 });
 
-test('CA10: o total do pedido inclui o avulso de domínios (23.990 no exemplo do plano)', async () => {
+test('CA10: o total do pedido inclui o avulso de domínios (23.450 no exemplo do plano)', async () => {
   const corpo = corpoComDominios();
-  const resposta = await enviar({ ...corpo, total_exibido_centavos: 8190 });
+  const resposta = await enviar({ ...corpo, total_exibido_centavos: 7650 });
 
-  assert.deepEqual(resposta.corpo, { erro: 'total_divergente', total_centavos: 23990, versao_tabela: VERSAO });
+  assert.deepEqual(resposta.corpo, { erro: 'total_divergente', total_centavos: 23450, versao_tabela: VERSAO });
 });
 
 // ---------------------------------------------------------------------------
@@ -1890,3 +1890,29 @@ test('CIT-291 CA13: pedido que vira expirado entre a leitura e a rotação do to
   assert.ok(!JSON.stringify(repeticao.corpo).includes('https://'));
   assert.equal(stub.chamadas.length, chamadasAntes);
 });
+
+// ---------------------------------------------------------------------------
+// CIT-60: add-ons retirados do checkout
+// ---------------------------------------------------------------------------
+
+for (const [rotulo, addons, campo] of [
+  ['talk 1', { talk: 1 }, 'addons.talk'],
+  ['talk 0', { talk: 0 }, 'addons.talk'],
+  ['backup90 1', { backup90: 1 }, 'addons.backup90'],
+  ['backup365 1', { backup365: 1 }, 'addons.backup365'],
+  ['skybox 50gb ×1', { skybox: { plano: '50gb', quantidade: 1 } }, 'addons.skybox'],
+  ['skybox 50gb ×0', { skybox: { plano: '50gb', quantidade: 0 } }, 'addons.skybox'],
+]) {
+  test(`CIT-60 CA2: add-on retirado (${rotulo}) responde 400 campo não permitido, sem linhas nem chamadas ao Asaas`, async () => {
+    const corpo = montarCorpo({ addons });
+    const resposta = await enviar(corpo);
+
+    assert.deepEqual(resposta, {
+      status: 400,
+      corpo: { erro: 'validacao', campos: [{ campo, mensagem: 'campo não permitido' }] },
+    });
+    assert.equal(await contarPedidos(corpo.chave_idempotencia), 0);
+    assert.equal(await contar('SELECT count(*)::int AS n FROM assinatura a JOIN pedido p ON p.id = a.pedido_id WHERE p.chave_idempotencia = $1', [corpo.chave_idempotencia]), 0);
+    await semEfeitos(corpo.cliente.documento);
+  });
+}

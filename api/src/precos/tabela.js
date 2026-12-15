@@ -4,10 +4,12 @@
 // versão, no mesmo PR. Todos os valores em centavos inteiros.
 
 // Formato AAAA-MM-DD.N (ADR 0012, item 5).
-export const VERSAO = '2026-11-07.1'
+export const VERSAO = '2026-12-15.1'
 
 export const CONTAS = { '5gb': 1000, '25gb': 1600, '50gb': 2500 }
 
+// Preços legados (talk, backup90, backup365, skybox): não alterar sem regra de migração
+// (ADR 0012 item 7); assinaturas antigas são recalculadas por eles.
 export const ADDONS = {
   talk: 470,
   backup90: 600,
@@ -32,7 +34,8 @@ export const LIMITES = {
   minimoPorTipo: { '5gb': 2, '25gb': 1, '50gb': 1 },
   addonsPorConta: ['talk', 'backup90', 'backup365', 'grupoEmail'],
   addonsPorContaMax: 500,
-  skybox: 50,
+  // Add-ons por conta à venda hoje (entrada nova); `addonsPorConta` segue com os legados.
+  addonsAVenda: ['grupoEmail'],
   extraDom: 20
 }
 
@@ -40,7 +43,6 @@ export const LIMITES = {
 export function tetoAddon(chave, totalContas) {
   if (totalContas === 0) return 0
   if (LIMITES.addonsPorConta.includes(chave)) return Math.min(totalContas, LIMITES.addonsPorContaMax)
-  if (chave === 'skybox') return LIMITES.skybox
   if (chave === 'extraDom') return LIMITES.extraDom
   return 0
 }

@@ -25,7 +25,7 @@ Tempo até "e-mail ativo" (meta de 5 min): a parte da API é de cerca de 2 s (`P
 | CA2. Senha nova vale na hora | Verificado | Troca 16:35:25; senha antiga recusada 16:38:10; nova aceita 16:38:26. As duas valeram já na primeira tentativa, cerca de 3 min depois da troca (o prazo de 60 s não foi testado no limite). Em 2026-11-19, a troca também respondeu 200. | 2026-12-09 |
 | CA3. DNS | Parcial | Zona hospedada: `default-entries` criou MX, SPF, DMARC, CNAMEs e SRV, e trocou os NS (seção "DNS"). SPF próprio e DKIM: não verificados (o script parou antes). DNS externo: só o TXT de verificação foi devolvido; nada publicado nem validado. | 2026-10-13, 2026-12-09 |
 | CA4. Suspensão e reativação | Parcial | Caixa: suspensão 16:38:48, login recusado "Conta desativada" 16:39:50; reativação 16:40:36, login aceito 16:43:07. Domínio (`status=blocked|active`): não verificado. Cliente: `block` e `unblock` 200. | 2026-10-13, 2026-11-05, 2026-12-09 |
-| CA5. Add-ons | Não verificado | Só documentação (seção "Add-ons"); nenhuma feature ligada. | — |
+| CA5. Add-ons | Parcial | Talk e Deck já vêm ligados numa caixa nova, sem cobrança; o `DELETE` do Deck na caixa não desliga (mini-spike da CIT-60, seção própria). Skybox, CitBackup e Grupo de E-mail não verificados (exigem compra). | 2026-12-14 |
 | CA6. Cota | Não verificado | A janela com as duas licenças não chegou às caixas. | — |
 | CA7. Fecho e go/no-go | Verificado | Este relatório. Custo da compra controlada: não conferido na fatura (pendência). | 2026-12-09 |
 | CA8. Sem segredo | Verificado no PR | Gitleaks e `check-secrets` rodam no passo de revisão do PR; este relatório usa só marcadores. | 2026-12-09 |
@@ -105,6 +105,38 @@ Nada foi ligado nem consultado na API: tudo abaixo vem da OpenAPI e do catálogo
 | CitBackup | `POST /backup/client` (`products[]`, `confirm_purchase`) | `/backup/client/{id}` | `GET /backup/client/{id}` | Sim (produto no catálogo). Não existe "Backup 90/365" com esse nome. |
 | Grupo de E-mail | `POST /group` | `DELETE /group/{g}` | `GET /group/{g}` | Sim (produto no catálogo). |
 | Domínio extra | `POST /domain` | `DELETE /domain/{d}` | `GET /domain/{d}` | Sim: o `POST /domain` acrescentou os contratos Domínio e E-mail Quarentena (verificado em 2026-10-13). |
+
+## Mini-spike de add-ons (CIT-60, 2026-12-11)
+
+Objetivo: verificar na API real o Deck (ativar e desativar) e só consultar o Talk, numa caixa de teste de `citflow.com.br`, sem compra. Ferramenta: `poc existing-domain addons <caixa> --confirm=<hoje>` (lista branca exata: Talk só `GET`; Deck `GET`, `POST` e `DELETE`; leituras de contratos e do período aberto da revenda antes e depois; `PARE` com saída 3 se aparecer contrato novo, se algum contrato mudar de `amount` ou se o total do período aberto subir).
+
+Situação: **executado em 2026-12-14**, com autorização do responsável naquela execução (caixa de teste `poc48-2@citflow.com.br`, licença Premium 50GB livre, sem compra).
+
+- Leitura prévia (`existing-domain status`, 2026-12-11 e 2026-12-14): `citflow.com.br` ativo, dono revenda; SkyMail Premium 50GB com `amount` 1 e `count` 0; `poc48-1` purgada. Em 2026-12-11 a criação da caixa foi bloqueada pela permissão do ambiente do agente; em 2026-12-14 o responsável autorizou explicitamente.
+- `create-mailbox`: HTTP 201 em 2,29 s; Premium 50GB `count` 0 → 1 (`amount` 1, sem compra).
+- `addons` (horários de Brasília, 2026-12-14):
+
+| Chamada | HTTP | Latência | Resposta |
+|---|---|---|---|
+| `GET .../app-feature/skybox.enabletalk` | 200 | 436 ms | `isEnable: true` ("It has the skybox.enabletalk enabled.") |
+| `GET .../app-feature/skybox.enabledeck` | 200 | 382 ms | `isEnable: true` |
+| `POST .../app-feature/skybox.enabledeck` | 200 | 358 ms | corpo vazio |
+| `GET .../app-feature/skybox.enabledeck` | 200 | 459 ms | `isEnable: true` |
+| `DELETE .../app-feature/skybox.enabledeck` | 200 | 354 ms | corpo vazio |
+| `GET .../app-feature/skybox.enabledeck` | 200 | 384 ms | `isEnable: true` (continua ligado) |
+
+- Vigia de cobrança: contratos da revenda 27 → 27, período aberto total 0 → 0 (itens 0 → 0), Premium 50GB `count` 1 → 1. Saída 0 (sem `PARE`).
+- `delete-mailbox`: exclusão lógica HTTP 200 e definitiva HTTP 200; Premium 50GB `count` de volta a 0. `cleanup`: 0 remoções de caixa; as 11 pendências listadas são todas de DNS de `citflow.com.br` e anteriores a esta execução (NS da marca `emailemnuvem` e MX/TXT do `default-entries`, aceitos pelo responsável em 2026-12-11); o subcomando `addons` não tem rota de DNS na lista branca.
+
+Conclusão por add-on:
+
+| Add-on | Situação |
+|---|---|
+| Talk | **Já vem ligado** numa caixa nova, sem compra nem contrato novo (`isEnable: true` no primeiro `GET`). Não foi ativado nem desativado (só consulta). Vendê-lo como adicional pago cobraria por algo que toda caixa já tem; não há como entregar "só para quem pagou" pela rota da caixa. |
+| Deck | **Já vem ligado** e o `DELETE` na caixa responde 200 sem desligar (o `GET` seguinte continua `true`): a feature é herdada de nível acima (domínio ou cliente), e a rota da caixa não controla o estado efetivo. Sem cobrança observada. |
+| Skybox, CitBackup e Grupo de E-mail | Exigem compra: não verificados, por decisão do responsável. Skybox e CitBackup não casam com o catálogo. |
+
+Consequência para a #60: Talk não deve ser vendido como adicional pago (já incluso em toda caixa); Deck não é ofertado no checkout. Para a #76, ativar Talk/Deck por caixa não tem efeito observável; desligar exigiria investigar o nível de domínio/cliente (fora deste mini-spike, que não escreve nesses níveis).
 
 ## Riscos
 

@@ -99,7 +99,8 @@ export const SUBCOMANDOS_DOMINIO_EXISTENTE = [
   'existing-domain cleanup',
   'existing-domain dns-baseline',
   'existing-domain dns-setup',
-  'existing-domain dns-check'
+  'existing-domain dns-check',
+  'existing-domain addons'
 ]
 export const ESCRITAS = [
   'create-client',
@@ -1350,6 +1351,67 @@ async function mostrarStatusExistente(sessao) {
   return 0
 }
 
+// `existing-domain addons <mailbox>` (mini-spike da CIT-60, 2026-12-11): Talk só
+// leitura (há o produto pago "Talk Add-on"); Deck GET, POST, GET, DELETE, GET;
+// tenta desligar com `DELETE`; na caixa o estado é herdado (ver o spike). Contratos e período aberto da revenda lidos antes e
+// depois: contrato novo, sumido ou com outro `amount`, ou período maior, → PARE (3).
+async function addonsExistente(sessao, { posicionais }) {
+  const { manifesto, cliente, agora } = sessao
+  const caixa = caixaDoDominioExistente(manifesto, posicionais[0])
+  if (caixa.estado !== 'active') throw new ErroDeTrava(`caixa ${caixa.endereco} não está ativa no manifesto (${caixa.estado}): nada foi chamado`)
+  await confirmarDonoExistente(cliente, manifesto)
+  const revenda = String(manifesto.revenda.clientId)
+  const antes = await fotografar(cliente, revenda, agora)
+  if (antes.periodo.status !== 200 || antes.periodo.total === null) {
+    throw new ErroDeTrava(`período aberto da revenda ilegível antes (HTTP ${antes.periodo.status}): nenhuma feature tocada`)
+  }
+  const premiumAntes = await lerPremium(sessao)
+  const base = `/mailbox/${caixa.endereco}/app-feature`
+  const chamadas = []
+  const chamar = async (metodo, chave) => {
+    const resposta = await cliente.requisitar(metodo, `${base}/${chave}`, metodo === 'GET' ? undefined : { repetir: false })
+    const corpo = resposta.status === 200 && metodo === 'GET' ? JSON.stringify(dadosDe(resposta) ?? null).slice(0, 200) : mensagemDe(resposta)
+    chamadas.push({ metodo, chave, em: sessao.instante(), status: resposta.status, ms: resposta.ms, corpo })
+    sessao.dizer(`${metodo} ${chave}: HTTP ${resposta.status} (${resposta.ms} ms) ${corpo}`)
+    return resposta
+  }
+  const registro = { em: sessao.instante(), caixa: caixa.endereco, chamadas }
+  registroDominioExistente(manifesto).addons = [...(registroDominioExistente(manifesto).addons ?? []), registro]
+  await chamar('GET', FEATURES.talk)
+  await chamar('GET', FEATURES.deck)
+  sessao.salvar()
+  await chamar('POST', FEATURES.deck)
+  await chamar('GET', FEATURES.deck)
+  const remocao = await chamar('DELETE', FEATURES.deck)
+  const final = await chamar('GET', FEATURES.deck)
+  const depois = await fotografar(cliente, revenda, agora)
+  const premiumDepois = await lerPremium(sessao)
+  const { licencas, periodo } = variacoes(antes, depois)
+  if (premiumDepois.amount !== premiumAntes.amount || premiumDepois.count !== premiumAntes.count) {
+    licencas.push(`${PRODUTO_DOMINIO_EXISTENTE}: amount ${premiumAntes.amount} → ${premiumDepois.amount}, count ${premiumAntes.count} → ${premiumDepois.count}`)
+  }
+  Object.assign(registro, {
+    contratos: { antes: antes.contratos.length, depois: depois.contratos.length },
+    periodo: { antes: antes.periodo, depois: depois.periodo },
+    variacoes: [...licencas, ...periodo]
+  })
+  sessao.dizer(
+    `revenda: contratos ${antes.contratos.length} → ${depois.contratos.length}; período aberto total ${antes.periodo.total} → ${depois.periodo.total}, itens ${antes.periodo.itens ?? '?'} → ${depois.periodo.itens ?? '?'}; ` +
+      `${PRODUTO_DOMINIO_EXISTENTE} count ${premiumAntes.count} → ${premiumDepois.count}`
+  )
+  if (registro.variacoes.length > 0) {
+    sessao.dizer(`PARE: variação na cobrança da revenda (${registro.variacoes.join('; ')}); avise o responsável e confira no painel`)
+    return 3
+  }
+  const removido = remocao.status >= 200 && remocao.status < 300
+  const aindaLigado = dadosDe(final)?.isEnable === true
+  if (!removido || aindaLigado) {
+    sessao.dizer(`AVISO: o Deck não terminou desligado (DELETE HTTP ${remocao.status}; GET final ${aindaLigado ? 'com isEnable: true' : `HTTP ${final.status}`}); na caixa o estado é herdado (ver o spike)`)
+    return 1
+  }
+  return final.status === 200 || final.status === 404 ? 0 : 1
+}
+
 // --- DNS de e-mail do modo domínio existente (decisão de 2026-12-09) ---
 // Reversível só partindo do zero: `dns-baseline` grava a zona inteira; o
 // `dns-setup` cria MX/SPF/DKIM por API e, depois de cada passo, confere que a
@@ -1738,7 +1800,8 @@ const ACOES = {
   'existing-domain cleanup': (sessao) => limparDominioExistente(sessao),
   'existing-domain dns-baseline': linhaDeBaseDns,
   'existing-domain dns-setup': configurarDnsExistente,
-  'existing-domain dns-check': conferirDnsExistente
+  'existing-domain dns-check': conferirDnsExistente,
+  'existing-domain addons': addonsExistente
 }
 
 export async function executar(argumentos, {

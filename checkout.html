@@ -11,7 +11,7 @@
   <link rel="stylesheet" href="assets/fonts.css" />
   <link rel="stylesheet" href="assets/tokens.css" />
 
-  <link rel="stylesheet" href="assets/checkout.css?v=7" />
+  <link rel="stylesheet" href="assets/checkout.css?v=8" />
 </head>
 
 <body>
@@ -250,7 +250,7 @@
       <div class="step-panel card" id="step3">
         <h2 class="card-title"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#puzzle"></use></svg> Add-ons e Serviços Extras</h2>
         <p class="step-intro">
-          Serviços cobrados por conta, somados à mesma fatura. Use <strong>+</strong> e <strong>−</strong> para ajustar a quantidade. O total é atualizado automaticamente.
+          Serviços opcionais, somados à fatura. Use <strong>+</strong> e <strong>−</strong> para ajustar a quantidade. O total é atualizado automaticamente.
         </p>
 
         <div class="aviso-desconto" id="avisoDescontoAddons">
@@ -261,159 +261,8 @@
           </div>
         </div>
 
-        <!-- Add-ons em seções recolhíveis (sanfona); Grupo de E-mail fica fora, sempre visível -->
+        <!-- Add-ons em seções recolhíveis (sanfona, só o Domínio); Talk incluso e Grupo de E-mail ficam fora, sempre visíveis -->
         <div class="addon-list">
-
-          <div class="addon-sec">
-            <h3 class="addon-sec-head">
-              <button type="button" class="addon-sec-btn" id="secArmazenamento" aria-expanded="true" aria-controls="secArmazenamentoPainel" data-secao="Armazenamento">
-                <span class="addon-sec-nome">Armazenamento em nuvem</span>
-                <span class="addon-sec-ind" id="secArmazenamentoInd" hidden><span class="sr-only">subtotal </span><span class="addon-sec-ind-val"></span></span>
-                <svg class="icon addon-sec-chevron" aria-hidden="true"><use href="assets/icons.svg#chevron-up"></use></svg>
-              </button>
-            </h3>
-            <div class="addon-sec-painel" id="secArmazenamentoPainel" role="region" aria-labelledby="secArmazenamento">
-              <!-- Skybox -->
-              <div class="addon-row addon-row--stack" id="adSkybox">
-                <div class="addon-head">
-                  <span class="addon-icon"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#cloud"></use></svg></span>
-                  <div class="addon-info">
-                    <div class="addon-name">Skybox — Armazenamento em Nuvem</div>
-                    <div class="addon-desc">Guarde arquivos com segurança na nuvem CITCloud</div>
-                  </div>
-                  <div class="addon-sub">
-                    <div class="addon-sub-val" id="asSkybox">R$ 0,00</div>
-                    <div class="addon-period">/mês</div>
-                  </div>
-                </div>
-                <!-- Plan selector -->
-                <div class="sky-opts" id="skyboxOpts">
-                  <div class="sky-opts-title">Selecione o plano e a quantidade de licenças:</div>
-                  <label class="sky-opt" id="skyOpt50" data-skybox="50gb">
-                    <input type="radio" name="skybox" value="50gb" />
-                    <div class="sky-opt-name">50 GB / conta</div>
-                    <div class="sky-opt-price-col">
-                      <div class="sky-opt-price-tabela"><span class="sr-only">de </span><s data-preco-tabela="skybox:50gb"></s></div>
-                      <div class="sky-opt-price" data-preco="skybox:50gb"></div>
-                    </div>
-                  </label>
-                  <label class="sky-opt" id="skyOpt100" data-skybox="100gb">
-                    <input type="radio" name="skybox" value="100gb" />
-                    <div class="sky-opt-name">100 GB / conta</div>
-                    <div class="sky-opt-price-col">
-                      <div class="sky-opt-price-tabela"><span class="sr-only">de </span><s data-preco-tabela="skybox:100gb"></s></div>
-                      <div class="sky-opt-price" data-preco="skybox:100gb"></div>
-                    </div>
-                  </label>
-                  <label class="sky-opt" id="skyOpt1tb" data-skybox="1tb">
-                    <input type="radio" name="skybox" value="1tb" />
-                    <div class="sky-opt-name">1 TB / conta</div>
-                    <div class="sky-opt-price-col">
-                      <div class="sky-opt-price-tabela"><span class="sr-only">de </span><s data-preco-tabela="skybox:1tb"></s></div>
-                      <div class="sky-opt-price" data-preco="skybox:1tb"></div>
-                    </div>
-                  </label>
-                  <!-- Skybox qty -->
-                  <div class="sky-qty">
-                    <span class="sky-qty-label">Quantidade de licenças:</span>
-                    <div class="mini-qty-ctrl" id="qcSkybox">
-                      <button class="mini-qty-btn" data-acao="menos" data-addon="skybox" data-addon-delta="-1">−</button>
-                      <input class="mini-qty-val" id="aqSkybox" type="number" value="0" min="0" data-addon="skybox" />
-                      <button class="mini-qty-btn" data-acao="mais" data-addon="skybox" data-addon-delta="1">+</button>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <div class="addon-sec">
-            <h3 class="addon-sec-head">
-              <button type="button" class="addon-sec-btn" id="secTalk" aria-expanded="false" aria-controls="secTalkPainel" data-secao="Talk">
-                <span class="addon-sec-nome">Talk – Videoconferência</span>
-                <span class="addon-sec-ind" id="secTalkInd" hidden><span class="sr-only">subtotal </span><span class="addon-sec-ind-val"></span></span>
-                <svg class="icon addon-sec-chevron" aria-hidden="true"><use href="assets/icons.svg#chevron-up"></use></svg>
-              </button>
-            </h3>
-            <div class="addon-sec-painel" id="secTalkPainel" role="region" aria-labelledby="secTalk" hidden>
-              <!-- Talk -->
-              <div class="addon-row" id="adTalk">
-                <span class="addon-icon"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#video"></use></svg></span>
-                <div class="addon-info">
-                  <div class="addon-name">Talk – Videoconferência</div>
-                  <div class="addon-desc">Reuniões, chamadas e webinars integrados ao e-mail</div>
-                  <div class="addon-price-tabela"><span class="sr-only">de </span><s data-preco-tabela="talk"></s></div>
-                  <div class="addon-price" data-preco="talk"></div>
-                </div>
-                <div class="addon-ctrl">
-                  <div class="mini-qty-ctrl" id="qcTalk">
-                    <button class="mini-qty-btn" data-acao="menos" data-addon="talk" data-addon-delta="-1">−</button>
-                    <input class="mini-qty-val" id="aqTalk" type="number" value="0" min="0" data-addon="talk" />
-                    <button class="mini-qty-btn" data-acao="mais" data-addon="talk" data-addon-delta="1">+</button>
-                  </div>
-                  <div class="addon-sub">
-                    <div class="addon-sub-val" id="asTalk">R$ 0,00</div>
-                    <div class="addon-period">/mês</div>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <div class="addon-sec">
-            <h3 class="addon-sec-head">
-              <button type="button" class="addon-sec-btn" id="secBackup" aria-expanded="false" aria-controls="secBackupPainel" data-secao="Backup">
-                <span class="addon-sec-nome">Backup</span>
-                <span class="addon-sec-ind" id="secBackupInd" hidden><span class="sr-only">subtotal </span><span class="addon-sec-ind-val"></span></span>
-                <svg class="icon addon-sec-chevron" aria-hidden="true"><use href="assets/icons.svg#chevron-up"></use></svg>
-              </button>
-            </h3>
-            <div class="addon-sec-painel" id="secBackupPainel" role="region" aria-labelledby="secBackup" hidden>
-              <!-- Backup 90d -->
-              <div class="addon-row" id="adBackup90">
-                <span class="addon-icon"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#database"></use></svg></span>
-                <div class="addon-info">
-                  <div class="addon-name">Backup 90 dias</div>
-                  <div class="addon-desc">Retenção e restauração de e-mails por 90 dias</div>
-                  <div class="addon-price-tabela"><span class="sr-only">de </span><s data-preco-tabela="backup90"></s></div>
-                  <div class="addon-price" data-preco="backup90"></div>
-                </div>
-                <div class="addon-ctrl">
-                  <div class="mini-qty-ctrl" id="qcBackup90">
-                    <button class="mini-qty-btn" data-acao="menos" data-addon="backup90" data-addon-delta="-1">−</button>
-                    <input class="mini-qty-val" id="aqBackup90" type="number" value="0" min="0" data-addon="backup90" />
-                    <button class="mini-qty-btn" data-acao="mais" data-addon="backup90" data-addon-delta="1">+</button>
-                  </div>
-                  <div class="addon-sub">
-                    <div class="addon-sub-val" id="asBackup90">R$ 0,00</div>
-                    <div class="addon-period">/mês</div>
-                  </div>
-                </div>
-              </div>
-
-              <!-- Backup 365d -->
-              <div class="addon-row" id="adBackup365">
-                <span class="addon-icon"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#shield-check"></use></svg></span>
-                <div class="addon-info">
-                  <div class="addon-name">Backup 365 dias</div>
-                  <div class="addon-desc">Retenção e restauração de e-mails por 1 ano</div>
-                  <div class="addon-price-tabela"><span class="sr-only">de </span><s data-preco-tabela="backup365"></s></div>
-                  <div class="addon-price" data-preco="backup365"></div>
-                </div>
-                <div class="addon-ctrl">
-                  <div class="mini-qty-ctrl" id="qcBackup365">
-                    <button class="mini-qty-btn" data-acao="menos" data-addon="backup365" data-addon-delta="-1">−</button>
-                    <input class="mini-qty-val" id="aqBackup365" type="number" value="0" min="0" data-addon="backup365" />
-                    <button class="mini-qty-btn" data-acao="mais" data-addon="backup365" data-addon-delta="1">+</button>
-                  </div>
-                  <div class="addon-sub">
-                    <div class="addon-sub-val" id="asBackup365">R$ 0,00</div>
-                    <div class="addon-period">/mês</div>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
 
           <div class="addon-sec">
             <h3 class="addon-sec-head">
@@ -450,6 +299,12 @@
               </div>
             </div>
           </div>
+
+          <!-- Talk incluso em toda caixa (informativo, sem preço nem controle) -->
+          <p class="addon-incluso" id="addonTalkIncluso">
+            <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#circle-check"></use></svg>
+            <span>Incluso em toda caixa: Talk (videoconferência).</span>
+          </p>
 
           <!-- Grupo de email -->
           <div class="addon-row" id="adGrupo">
@@ -769,8 +624,8 @@
 
   </div><!-- /checkout-wrapper -->
 
-  <script src="assets/precos.js?v=26"></script>
-  <script src="assets/checkout.js?v=12"></script>
+  <script src="assets/precos.js?v=27"></script>
+  <script src="assets/checkout.js?v=13"></script>
 
 </body>
 </html>

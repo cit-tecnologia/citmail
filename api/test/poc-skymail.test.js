@@ -1206,7 +1206,7 @@ test('revisão: todo subcomando que chama a API tem lista branca (delete-mailbox
   for (const subcomando of comApi) {
     assert.ok(CAMINHOS_PERMITIDOS[subcomando], `${subcomando} sem lista branca`);
   }
-  assert.equal(SUBCOMANDOS_DOMINIO_EXISTENTE.length, 10);
+  assert.equal(SUBCOMANDOS_DOMINIO_EXISTENTE.length, 11);
   verificarRequisicao('delete-mailbox', 'DELETE', `/mailbox/deleted/${CAIXA_5}`, null, CONTEXTO);
   assert.throws(() => verificarRequisicao('delete-mailbox', 'DELETE', `/mailbox/joao@${DOMINIO}`, null, CONTEXTO), /fora da lista branca/);
 });
@@ -1912,6 +1912,42 @@ test('domínio existente: Premium 50GB pelo nome exato e único; count obrigató
   for (const count of [undefined, null, 'x']) assert.throws(() => exigirLicencaPremium({ amount: 1, count }, 0), /sem count/);
 });
 
+test('existing-domain addons (CIT-60): Talk só GET, Deck GET/POST/DELETE na caixa do modo, leituras de cobrança da revenda e nada de compra', () => {
+  const addons = (metodo, caminho, corpo = null) => verificarRequisicao('existing-domain addons', metodo, caminho, corpo, CONTEXTO_EX);
+  const feature = (chave, caixa = CAIXA_EX) => `/mailbox/${caixa}/app-feature/skybox.${chave}`;
+  addons('GET', feature('enabletalk'));
+  addons('GET', feature('enabledeck'));
+  addons('POST', feature('enabledeck'));
+  addons('DELETE', feature('enabledeck'));
+  addons('GET', `/client/${REVENDA}/product`);
+  addons('GET', `/cloud/usage/client/${REVENDA}/open-period-statement`);
+  const recusadas = [
+    ['POST', feature('enabletalk')],
+    ['DELETE', feature('enabletalk')],
+    ['PUT', feature('enabledeck')],
+    ['GET', `/mailbox/${CAIXA_EX}/app-feature`],
+    ['POST', feature('enabledeck', CAIXA_REAL)],
+    ['POST', feature('enabledeck', CAIXA_5)],
+    ['POST', `/mailbox/${CAIXA_EX}/app-feature/skybox.enabledeckX`],
+    ['POST', `/domain/${DOMINIO_EX}/app-feature/skybox.enabledeck`],
+    ['POST', `/client/${REVENDA}/app-feature/skybox.enabledeck`],
+    ['POST', `/client/${REVENDA}/product`],
+    ['PUT', `/client/${REVENDA}/product/${P_PREMIUM}`],
+    ['GET', `/cloud/usage/client/${POC}/open-period-statement`],
+    ['POST', '/backup/client'],
+    ['POST', '/group'],
+    ['POST', '/domain'],
+    ['POST', '/mailbox'],
+    ['PUT', `/mailbox/${CAIXA_EX}`],
+    ['DELETE', `/mailbox/${CAIXA_EX}`],
+  ];
+  for (const [metodo, caminho] of recusadas) assert.throws(() => addons(metodo, caminho), /fora da lista branca/, `${metodo} ${caminho}`);
+  assert.throws(() => addons('POST', feature('enabledeck'), { confirm_purchase: 'true' }), /confirm_purchase/);
+  assert.throws(() => addons('POST', feature('enabledeck'), { value: 'true' }), /campo\(s\) value recusado/);
+  assert.throws(() => addons('POST', `${feature('enabledeck')}?clientId=${REVENDA}`), /query string recusada/);
+  assert.ok(ESCRITAS.includes('existing-domain addons'));
+});
+
 test('domínio existente: lista branca só com as rotas do modo; nenhuma escrita em domínio, cliente, produto, DNS, SMTP, grupo ou feature', () => {
   const escritasPorSubcomando = {
     'existing-domain create-mailbox': ['POST /mailbox'],
@@ -1924,6 +1960,7 @@ test('domínio existente: lista branca só com as rotas do modo; nenhuma escrita
     'existing-domain dns-baseline': [],
     'existing-domain dns-setup': [`POST /dns/${DOMINIO_EX}/entry/default-entries`, `POST /smtp-out/spf/${DOMINIO_EX}`, `POST /smtp-out/dkim/${DOMINIO_EX}/skymail/configuration`],
     'existing-domain dns-check': [],
+    'existing-domain addons': [`POST /mailbox/${CAIXA_EX}/app-feature/skybox.enabledeck`, `DELETE /mailbox/${CAIXA_EX}/app-feature/skybox.enabledeck`],
   };
   assert.deepEqual(Object.keys(escritasPorSubcomando).sort(), [...SUBCOMANDOS_DOMINIO_EXISTENTE].sort());
   const soDns = (subcomando) => / dns-/.test(subcomando);

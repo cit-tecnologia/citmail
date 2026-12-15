@@ -6,8 +6,10 @@
 const PRECOS = {
   // Versão da tabela, no formato AAAA-MM-DD.N (ADR 0012): muda com qualquer preço, desconto ou limite,
   // aqui e em api/src/precos/tabela.js, no mesmo PR (o teste de paridade da API compara os dois).
-  versao: '2026-11-07.1',
+  versao: '2026-12-15.1',
   contas: { '5gb': 1000, '25gb': 1600, '50gb': 2500 },
+  // Preços legados (talk, backup90, backup365, skybox): não alterar sem regra de migração
+  // (ADR 0012 item 7); assinaturas antigas são recalculadas por eles.
   addons: {
     talk: 470,
     backup90: 600,
@@ -22,7 +24,8 @@ const PRECOS = {
     minimoPorTipo: { '5gb': 2, '25gb': 1, '50gb': 1 },
     addonsPorConta: ['talk', 'backup90', 'backup365', 'grupoEmail'],
     addonsPorContaMax: 500,
-    skybox: 50,
+    // Add-ons por conta à venda hoje (entrada nova); `addonsPorConta` segue com os legados.
+    addonsAVenda: ['grupoEmail'],
     extraDom: 20,
   },
 };
@@ -82,12 +85,11 @@ function cascataCentavos(atualUnit, qtd, { conta = false, anual = false } = {}) 
 }
 
 // Teto de um add-on dado o total de contas (igual ao tetoAddon da API). Sem contas, nenhum add-on.
-// Por conta (talk, backups, grupo de e-mail): até o total de contas, nunca acima de addonsPorContaMax.
+// Por conta (`addonsPorConta`, legados inclusos): até o total de contas, nunca acima de `addonsPorContaMax`; `skybox` e chaves desconhecidas: 0.
 function tetoAddon(chave, totalContas) {
   const lim = PRECOS.limites;
   if (totalContas === 0) return 0;
   if (lim.addonsPorConta.includes(chave)) return Math.min(totalContas, lim.addonsPorContaMax);
-  if (chave === 'skybox') return lim.skybox;
   if (chave === 'extraDom') return lim.extraDom;
   return 0;
 }
