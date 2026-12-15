@@ -8,7 +8,7 @@
 // - `refs` do modelo: `{ contaId, assinaturaId, cobrancaAsaasId }`; chave `fatura_nova-<cobrancaAsaasId>`.
 // - O GET da cobrança usa `asaas.buscarPagamento(id)` (mesmo contrato do `conta_suspensa`), com `status`,
 //   `value` em reais, `dueDate` e `invoiceUrl`; 404 é `ErroAsaas('nao_encontrado', 404)`.
-// - Status `PENDING` e `AWAITING_RISK_ANALYSIS` enviam; `RECEIVED`/`CONFIRMED` -> `COBRANCA_PAGA`; `DELETED` e 404 ->
+// - Só o status `PENDING` envia (`AWAITING_RISK_ANALYSIS` -> `COBRANCA_INDISPONIVEL`); `RECEIVED`/`CONFIRMED` -> `COBRANCA_PAGA`; `DELETED` e 404 ->
 //   `COBRANCA_REMOVIDA`; `OVERDUE` -> `COBRANCA_VENCIDA`. Códigos gravados em `email_envio.erro_codigo`.
 // - `fatura_retida` verdadeiro -> `FATURA_RETIDA`; `assinatura.estado = 'cancelada'` -> `ASSINATURA_CANCELADA`;
 //   `conta_titular.estado = 'cancelada'` -> `CONTA_CANCELADA`.
@@ -56,7 +56,7 @@ after(async () => {
 
 beforeEach(async () => {
   await banco.admin.query(
-    'TRUNCATE email_envio, evento_processado, evento, conta_titular, assinatura, pedido_dominio, pedido, cliente CASCADE'
+    'TRUNCATE email_envio, solicitacao_cancelamento, evento_processado, evento, conta_titular, assinatura, pedido_dominio, pedido, cliente CASCADE'
   );
   captura = criarCapturaDeLog();
   log = criarLogger({ level: 'debug', stream: captura.stream });
@@ -89,7 +89,7 @@ function criarAsaasFalso(resposta = PAGAMENTO_PENDENTE) {
 }
 
 /** Conta do titular, pedido ativo e assinatura de contas (`sub_cit102`); devolve `{ assinaturaId, pedidoId }`. */
-async function semear({ contaEstado = 'ativa', assinaturaEstado = 'ativa', faturaRetida = false } = {}) {
+async function semear({ contaEstado = 'ativa', assinaturaEstado = 'ativa', faturaRetida = false, encerraEm = '2027-01-31' } = {}) {
   const pedido = await semearPedido(banco.admin, {
     estado: 'ativo', faturaRetida, assinaturas: { contas: 'sub_cit102' }
   });
@@ -97,7 +97,17 @@ async function semear({ contaEstado = 'ativa', assinaturaEstado = 'ativa', fatur
     'INSERT INTO conta_titular (id, cliente_id, email, estado, senha_hash) VALUES ($1, $2, $3, $4, $5)',
     [CONTA, pedido.clienteId, EMAIL, contaEstado, 'hash-ficticio-do-titular']
   );
-  if (assinaturaEstado !== 'ativa') {
+  if (assinaturaEstado === 'cancelamento_solicitado') {
+    const { rows: [solicitacao] } = await banco.admin.query(
+      `INSERT INTO solicitacao_cancelamento (conta_titular_id, cliente_id, protocolo, motivo, encerra_em)
+       VALUES ($1, $2, 'CAN-20261215-00000102', 'preco', '2027-01-31') RETURNING id`,
+      [CONTA, pedido.clienteId]
+    );
+    await banco.admin.query(
+      `UPDATE assinatura SET estado = 'cancelamento_solicitado', solicitacao_cancelamento_id = $2, encerra_em = $3 WHERE id = $1`,
+      [pedido.assinaturaContasId, solicitacao.id, encerraEm]
+    );
+  } else if (assinaturaEstado !== 'ativa') {
     await banco.admin.query('UPDATE assinatura SET estado = $2 WHERE id = $1', [pedido.assinaturaContasId, assinaturaEstado]);
   }
   return { assinaturaId: pedido.assinaturaContasId, pedidoId: pedido.pedidoId };
@@ -211,11 +221,64 @@ for (const [rotulo, invoiceUrl, base] of [
   });
 }
 
-test('CIT-102 CA2: a fatura AWAITING_RISK_ANALYSIS no envio é enviada como PENDING', TAG, async () => {
+test('CIT-102 CA2: a fatura AWAITING_RISK_ANALYSIS no envio fica nao_enviado com COBRANCA_INDISPONIVEL', TAG, async () => {
   const asaas = criarAsaasFalso({ ...PAGAMENTO_PENDENTE, status: 'AWAITING_RISK_ANALYSIS' });
-  const mensagem = await esperarEnviado(await enviarFaturaNova({ asaas }));
+  await esperarSemEnvio(await enviarFaturaNova({ asaas }), 'COBRANCA_INDISPONIVEL');
+});
+
+for (const [rotulo, subscription] of [['de outra assinatura', 'sub_outra'], ['sem assinatura', null]]) {
+  test(`CIT-102 CA2: cobrança ${rotulo} fica nao_enviado com COBRANCA_INDISPONIVEL`, TAG, async () => {
+    const asaas = criarAsaasFalso({ ...PAGAMENTO_PENDENTE, subscription });
+    await esperarSemEnvio(await enviarFaturaNova({ asaas }), 'COBRANCA_INDISPONIVEL');
+  });
+}
+
+// A efetivação do cancelamento remove as cobranças que vencem em ou depois de `encerra_em`.
+for (const [rotulo, dueDate, encerraEm] of [
+  ['vence em encerra_em', '2027-01-10', '2027-01-10'],
+  ['vence depois de encerra_em', '2027-01-20', '2027-01-10'],
+  ['está com encerra_em nula', '2027-01-10', null]
+]) {
+  test(`CIT-102 CA2: cancelamento solicitado, cobrança que ${rotulo}, fica nao_enviado com COBRANCA_APOS_ENCERRAMENTO`, TAG, async () => {
+    const asaas = criarAsaasFalso({ ...PAGAMENTO_PENDENTE, dueDate });
+    await esperarSemEnvio(
+      await enviarFaturaNova({ asaas, semente: { assinaturaEstado: 'cancelamento_solicitado', encerraEm } }),
+      'COBRANCA_APOS_ENCERRAMENTO'
+    );
+  });
+}
+
+test('CIT-102 CA2: cancelamento solicitado, cobrança que vence antes de encerra_em, é enviada', TAG, async () => {
+  const mensagem = await esperarEnviado(
+    await enviarFaturaNova({ semente: { assinaturaEstado: 'cancelamento_solicitado', encerraEm: '2027-01-11' } })
+  );
   assert.equal(mensagem.assunto, ASSUNTO);
 });
+
+// Asaas fora: o aviso não pode se perder sem sinal (`nao_enviado`); a linha fica `pendente` para o `email_parado`.
+for (const [rotulo, tentativa] of [['fora da última tentativa', { feita: 0, maxima: 3 }], ['na última tentativa', { feita: 2, maxima: 3 }]]) {
+  test(`CIT-102 CA2: ErroAsaas no GET ${rotulo} relança e a linha continua pendente`, TAG, async () => {
+    const stub = await novoStub();
+    const { assinaturaId } = await semear();
+    const { id } = await solicitar(banco, {
+      chaveIdempotencia: `fatura_nova-${COBRANCA}`, modelo: 'fatura_nova',
+      refs: { contaId: CONTA, assinaturaId, cobrancaAsaasId: COBRANCA }
+    }, modelosPadrao);
+    const linha = await linhaDe(banco, id);
+    const transporte = transporteDe(stub);
+    try {
+      const handler = criarHandlerEmail({
+        pool: banco.app, modelos: modelosPadrao, transporte, remetente: REMETENTE, painelUrlBase: undefined, log,
+        asaas: criarAsaasFalso(new ErroAsaas('http_5xx', 503)), asaasBaseUrl: BASE_PROD
+      });
+      await assert.rejects(handler({ log, tentativa }, { envioId: linha.id, geracao: linha.geracao }), ErroAsaas);
+    } finally {
+      transporte.close();
+    }
+    assert.equal((await linhaDe(banco, linha.id)).estado, 'pendente');
+    assert.equal(stub.mensagens.length, 0);
+  });
+}
 
 // --- CA2: nao_enviado -----------------------------------------------------
 
