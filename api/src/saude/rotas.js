@@ -12,7 +12,7 @@ const corpoSaude = {
 
 // Rota técnica: acessa o pool direto (`app.banco`), sem serviço/repositório (ADR 0002).
 export default async function rotasSaude(app) {
-  // `warn`: o monitoramento externo (ADR 0011) chama a cada minuto; a falha continua no log.
+  // `warn`: o monitoramento externo (ADR 0011) chama a cada 5 min; a falha continua no log.
   app.get('/health', {
     logLevel: 'warn',
     schema: { response: { 200: corpoSaude, 503: corpoSaude } }
