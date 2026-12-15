@@ -104,6 +104,8 @@ const handlersEmail = {
     responderPara: config.emailResponderPara,
     // Base do link de senha (CIT-72): só com `PAINEL_HABILITADO`; sem ela, `SEM_URL_PAINEL`.
     painelUrlBase: config.painelUrlBase,
+    // Webmail do e-mail de conta ativada (CIT-227): só com `CITMAIL_SERVICO_EMAIL_HABILITADO`.
+    webmailUrl: config.webmailUrl,
     // E-mails de inadimplência (CIT-80): valor e link da fatura lidos no Asaas no envio.
     asaas,
     asaasBaseUrl: config.asaasBaseUrl,
