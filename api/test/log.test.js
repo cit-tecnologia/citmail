@@ -113,7 +113,7 @@ test('CA3: cabeçalho Authorization nunca aparece no log, mesmo numa resposta de
 // exportada de `api/src/log.js` encolher ou ganhar um nome sem que este
 // teste mude, o `deepEqual` abaixo falha.
 const NOMES_ESPERADOS_CA3 = [
-  'senha', 'token', 'email', 'telefone', 'nome', 'cpf', 'cnpj', 'cpfCnpj', 'documento',
+  'senha', 'senhaAtual', 'token', 'email', 'telefone', 'nome', 'cpf', 'cnpj', 'cpfCnpj', 'documento',
   'razaoSocial', 'nascimento', 'dataNascimento', 'cep', 'endereco', 'logradouro', 'numero',
   'complemento', 'bairro', 'cidade',
   'localidade',
@@ -147,11 +147,11 @@ function acessarNivel(linha, profundidade) {
   return linha.a.b.c;
 }
 
-test('CA3: os 64 campos sensíveis da decisão 5 são mascarados na raiz e em até 3 níveis de aninhamento', async (t) => {
+test('CA3: os 65 campos sensíveis da decisão 5 são mascarados na raiz e em até 3 níveis de aninhamento', async (t) => {
   const { app, captura, fechar } = await construirAppTeste();
   t.after(fechar);
 
-  assert.equal(NOMES_ESPERADOS_CA3.length, 64);
+  assert.equal(NOMES_ESPERADOS_CA3.length, 65);
   assert.deepEqual([...camposSensiveis].sort(), [...NOMES_ESPERADOS_CA3].sort());
 
   for (let profundidade = 0; profundidade <= 3; profundidade++) {

@@ -14,6 +14,8 @@ export const camposSensiveis = [
   'ipAceite', 'ip_aceite',
   // ViaCEP.
   'localidade',
+  // Senha do painel na troca da senha da caixa (CIT-82).
+  'senhaAtual',
   // Credenciais em inglês.
   'password', 'authorization', 'accessToken', 'access_token', 'refreshToken', 'apiKey',
   // Cliente e pagamento do Asaas (`creditCard` traz o `creditCardToken`, que permite cobrar de novo).

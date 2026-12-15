@@ -1,0 +1,12 @@
+# Agenda do backup diário da homologação (CIT-95). Instalado como
+# /etc/systemd/system/citmail-homolog-backup.timer; só ligar depois de confirmar o segundo disco.
+[Unit]
+Description=CITMail backup diário do banco (homologação)
+
+[Timer]
+OnCalendar=*-*-* 03:30:00 America/Sao_Paulo
+Persistent=true
+RandomizedDelaySec=15min
+
+[Install]
+WantedBy=timers.target

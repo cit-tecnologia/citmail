@@ -5,10 +5,17 @@ name: Publicar produção
 # dono root na VPS (sudo -n /usr/local/lib/citmail/implantar <tag> <sha>), que busca a tag no GitHub,
 # confere que o commit pertence à main e monta o release como root.
 # Environment "producao" (deployment branches: só main e as tags v*.*.*; um único aprovador): secrets
-# SSH_HOST, USER_PASSWORD, SSH_KNOWN_HOSTS; secrets SSH_PORT, SSH_USER (o log do Actions público mostra variables) (usuário de deploy próprio da produção).
+# SSH_HOST, SSH_PORT, SSH_USER (usuário de deploy próprio da produção), USER_PASSWORD, SSH_KNOWN_HOSTS. Porta e usuário são
+# secrets, e não variables, porque o repositório é público e o Actions mostra variables no log.
 # Só implanta com a variable API_PRODUCAO_HABILITADA=true no environment (ligada no fim do roteiro); sem ela,
 # o job entra no environment (registra um deployment), pula os steps e termina verde com aviso no resumo.
 # Para reimplantar uma tag, use "Run workflow" na main com o input tag.
+#
+# Depois da API, o job publicar-site publica o site em https://citmail.com.br (CIT-404; roteiro em
+# docs/producao-site.md): só quando a API foi publicada (output publicado do publicar-api) e com a variable
+# SITE_PRODUCAO_HABILITADA=true no environment (mesma lógica de steps da API). Os arquivos são os mesmos da
+# homologação, no modo local: a ligação do front à API de produção é da CIT-99 (docs/producao-site.md).
+# O smoke-site compara o sha256 publicado com o do commit da tag e roda tests/paginas.spec.js no domínio.
 
 on:
   push:
@@ -47,6 +54,10 @@ jobs:
     environment:
       name: producao
       url: https://api.citmail.com.br/api/health
+    # só fica true depois do smoke da API; o publicar-site depende dele
+    outputs:
+      publicado: ${{ steps.fim.outputs.publicado }}
+      sha: ${{ steps.implantar.outputs.sha }}
     steps:
       - name: Publicação da API desligada
         if: vars.API_PRODUCAO_HABILITADA != 'true'
@@ -65,6 +76,7 @@ jobs:
         run: sudo apt-get update -qq && sudo apt-get install -y -qq sshpass
 
       - name: Valida a tag e dispara o instalador na VPS
+        id: implantar
         if: vars.API_PRODUCAO_HABILITADA == 'true'
         # tag e secrets só via env (nunca ${{ }} dentro do script); a saída remota mostra só etapa e código
         # (o log completo fica na VPS, em /srv/citmail/implantacoes/)
@@ -101,6 +113,7 @@ jobs:
             exit 1
           fi
           echo "Implantando $TAG ($SHA)"
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
 
           faltando=()
           [ -n "$SSH_HOST" ] || faltando+=("secret SSH_HOST")
@@ -152,3 +165,181 @@ jobs:
             echo "::error::CORS: a origem https://novo.citmail.com.br recebeu access-control-allow-origin"
             exit 1
           fi
+
+      - name: Registra a API como publicada
+        id: fim
+        if: vars.API_PRODUCAO_HABILITADA == 'true'
+        run: echo "publicado=true" >> "$GITHUB_OUTPUT"
+
+  publicar-site:
+    needs: publicar-api
+    # só depois de a API ser publicada (e do smoke dela); dispatch fora da main fica "skipped" junto com o publicar-api.
+    # A variable SITE_PRODUCAO_HABILITADA é do environment: fica no if: de cada step (o if: do job não a enxerga)
+    if: needs.publicar-api.outputs.publicado == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: producao
+      url: https://citmail.com.br/
+    outputs:
+      publicado: ${{ steps.fim.outputs.publicado }}
+      sha: ${{ steps.tag.outputs.sha }}
+    steps:
+      - name: Publicação do site desligada
+        if: vars.SITE_PRODUCAO_HABILITADA != 'true'
+        run: |
+          echo "Publicação do site desligada: a variable SITE_PRODUCAO_HABILITADA do environment producao não é true (roteiro em docs/producao-site.md)." >> "$GITHUB_STEP_SUMMARY"
+
+      # histórico completo para conferir a tag com a main
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        if: vars.SITE_PRODUCAO_HABILITADA == 'true'
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Valida a tag
+        id: tag
+        if: vars.SITE_PRODUCAO_HABILITADA == 'true'
+        # mesmas regras do publicar-api (validação duplicada de propósito); tag só via env
+        env:
+          TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+          SHA_API: ${{ needs.publicar-api.outputs.sha }}
+        run: |
+          if [[ ! "$TAG" =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
+            echo "::error::tag inválida (esperado vX.Y.Z)"
+            exit 1
+          fi
+          maior="${BASH_REMATCH[1]}"
+          menor="${BASH_REMATCH[2]}"
+          if [ "${#maior}" -gt 9 ] || [ "${#menor}" -gt 9 ] || [ "${#BASH_REMATCH[3]}" -gt 9 ]; then
+            echo "::error::tag inválida (esperado vX.Y.Z)"
+            exit 1
+          fi
+          if [ "$((10#$maior))" -lt 1 ] || { [ "$((10#$maior))" -eq 1 ] && [ "$((10#$menor))" -lt 1 ]; }; then
+            echo "::error::tag abaixo do piso v1.1.0"
+            exit 1
+          fi
+          SHA=$(git rev-parse --verify --quiet "refs/tags/$TAG^{commit}") || SHA=''
+          if [[ ! "$SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::tag inexistente no repositório"
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "$SHA" origin/main; then
+            echo "::error::o commit da tag não pertence à main"
+            exit 1
+          fi
+          if [ "$SHA" != "$SHA_API" ]; then
+            echo "::error::o sha validado aqui difere do validado pelo publicar-api"
+            exit 1
+          fi
+          echo "Publicando o site de $TAG ($SHA)"
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+
+      # o site sai do commit da tag, não do ref do dispatch
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        if: vars.SITE_PRODUCAO_HABILITADA == 'true'
+        with:
+          ref: ${{ steps.tag.outputs.sha }}
+          persist-credentials: false
+
+      # lista de permissão: só o que o site usa vai para o servidor (sem symlinks nem arquivos ocultos)
+      - name: Monta dist/
+        if: vars.SITE_PRODUCAO_HABILITADA == 'true'
+        run: |
+          if [ -n "$(find ./*.html assets -type l)" ]; then
+            echo "::error::symlink não é permitido no site publicado"
+            exit 1
+          fi
+          mkdir -p dist
+          cp ./*.html dist/
+          cp -r assets dist/
+          find dist -name '.*' -exec rm -rf {} +
+          test -f dist/index.html && test -f dist/checkout.html && test -f dist/assets/icons.svg && test -f dist/assets/precos.js && test -f dist/assets/landing.js && test -f dist/assets/checkout.js && test -f dist/login.html && test -f dist/painel.html && test -f dist/termos.html && test -f dist/pedido.html && test -f dist/definir-senha.html && test -f dist/assets/definir-senha.js && test -f dist/assets/definir-senha.css && test -f dist/assets/login.js && test -f dist/assets/painel.js && test -f dist/assets/fonts.css && test -f dist/assets/tokens.css && test -f dist/assets/landing.css && test -f dist/assets/checkout.css && test -f dist/assets/login.css && test -f dist/assets/painel.css && test -f dist/assets/termos.css && test -f dist/assets/pedido.css && test -f dist/assets/pedido.js && test -f dist/assets/fonts/montserrat-600.woff2 && test -f dist/assets/fonts/montserrat-700.woff2 && test -f dist/assets/fonts/montserrat-800.woff2 && test -f dist/assets/fonts/poppins-400.woff2 && test -f dist/assets/fonts/poppins-500.woff2 && test -f dist/assets/fonts/poppins-600.woff2
+          find dist -type f | sort
+
+      - name: Instala sshpass
+        if: vars.SITE_PRODUCAO_HABILITADA == 'true'
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq sshpass
+
+      - name: Envia para a VPS
+        if: vars.SITE_PRODUCAO_HABILITADA == 'true'
+        # secrets só via env (nunca ${{ }} dentro do script); sshpass -e lê a senha de SSHPASS
+        env:
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSHPASS: ${{ secrets.USER_PASSWORD }}
+          SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
+          SSH_PORT: ${{ secrets.SSH_PORT }}
+          SSH_USER: ${{ secrets.SSH_USER }}
+        run: |
+          faltando=()
+          [ -n "$SSH_HOST" ] || faltando+=("secret SSH_HOST")
+          [ -n "$SSHPASS" ] || faltando+=("secret USER_PASSWORD")
+          [ -n "$SSH_KNOWN_HOSTS" ] || faltando+=("secret SSH_KNOWN_HOSTS")
+          [ -n "$SSH_PORT" ] || faltando+=("secret SSH_PORT")
+          [ -n "$SSH_USER" ] || faltando+=("secret SSH_USER")
+          if [ ${#faltando[@]} -gt 0 ]; then
+            echo "::error::Environment producao incompleto: ${faltando[*]}"
+            exit 1
+          fi
+
+          # os valores entram no comando do ssh: só formatos esperados (evita injetar opções como -o ProxyCommand)
+          [[ "$SSH_PORT" =~ ^[0-9]{1,5}$ ]] || { echo "::error::secret SSH_PORT inválido"; exit 1; }
+          [[ "$SSH_USER" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || { echo "::error::secret SSH_USER inválido"; exit 1; }
+          [[ "$SSH_HOST" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ ]] || { echo "::error::secret SSH_HOST inválido"; exit 1; }
+
+          known_hosts="$RUNNER_TEMP/known_hosts"
+          printf '%s\n' "$SSH_KNOWN_HOSTS" > "$known_hosts"
+          chmod 600 "$known_hosts"
+
+          # destino fixo; --delete-delay + --delay-updates trocam os arquivos no fim; só .well-known/ (certificado) é preservado
+          rsync -rtp --chmod=D755,F644 -O --delete-delay --delay-updates --itemize-changes \
+            --filter 'P /.well-known/' \
+            -e "sshpass -e ssh -p $SSH_PORT -o UserKnownHostsFile=$known_hosts -o StrictHostKeyChecking=yes -o ConnectTimeout=15 -o PubkeyAuthentication=no -o PreferredAuthentications=password,keyboard-interactive -o NumberOfPasswordPrompts=1" \
+            dist/ "$SSH_USER@$SSH_HOST:/var/www/citmail.com.br/"
+
+      - name: Registra o site como publicado
+        id: fim
+        if: vars.SITE_PRODUCAO_HABILITADA == 'true'
+        run: echo "publicado=true" >> "$GITHUB_OUTPUT"
+
+  smoke-site:
+    needs: publicar-site
+    if: needs.publicar-site.outputs.publicado == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      CITMAIL_BASE_URL: https://citmail.com.br/
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ needs.publicar-site.outputs.sha }}
+          persist-credentials: false
+
+      - name: Conteúdo publicado igual ao commit
+        run: |
+          total=0
+          while read -r arquivo; do
+            total=$((total + 1))
+            esperado=$(sha256sum "$arquivo" | cut -d' ' -f1)
+            publicado=$(curl -fsS --retry 3 --retry-all-errors -H 'Cache-Control: no-cache' "${CITMAIL_BASE_URL}${arquivo}" | sha256sum | cut -d' ' -f1)
+            echo "$arquivo: commit $esperado, publicado $publicado"
+            [ "$esperado" = "$publicado" ] || { echo "::error::$arquivo publicado difere do commit"; exit 1; }
+          done < <(git ls-files '*.html' assets)
+          [ "$total" -gt 0 ] || { echo "::error::nenhum arquivo para comparar"; exit 1; }
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+
+      - name: Páginas no domínio
+        run: npx playwright test tests/paginas.spec.js --retries=0
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: failure()
+        with:
+          name: smoke-site-producao
+          path: test-results/
+          retention-days: 1
