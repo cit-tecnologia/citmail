@@ -74,6 +74,7 @@ const consumidores = consumidoresDoAmbiente({
   filas: filasPublicador,
   servicoEmailHabilitado: config.skymailHabilitado,
   dnsHabilitado: config.dnsHabilitado,
+  addonsHabilitado: config.addonsHabilitado,
   inadimplenciaHabilitado: config.inadimplenciaHabilitado
 })
 const handlersConsumidores = criarHandlersDeConsumidores({ pool, consumidores })

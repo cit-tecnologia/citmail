@@ -155,12 +155,12 @@ test('CIT-101 CA7: uma solicitação viva por conta (23505); depois de recusada,
   assert.equal(await codigoDeErro(solicitar(banco.app, outra.contaId, PROTOCOLO)), '23505', 'protocolo duplicado');
 });
 
-test('CIT-101 CA7: o CHECK da auditoria lista as 19 ações de vocabulario.js e recusa ação fora dele (23514)', TAG, async () => {
+test('CIT-101 CA7: o CHECK da auditoria lista as 20 ações de vocabulario.js e recusa ação fora dele (23514)', TAG, async () => {
   const { rows: [{ definicao }] } = await banco.admin.query(
     "SELECT pg_get_constraintdef(oid) AS definicao FROM pg_constraint WHERE conname = 'auditoria_acao_check'",
   );
   const doBanco = [...definicao.matchAll(/'([a-z_]+)'/g)].map((m) => m[1]).sort();
-  assert.equal(ACOES.length, 19);
+  assert.equal(ACOES.length, 20);
   assert.deepEqual(doBanco, [...ACOES].sort());
   const inserir = (acao) => banco.admin.query(
     `INSERT INTO auditoria (autor_tipo, autor_id, acao, alvo_tipo, alvo_id, resultado, ip, detalhes)
@@ -197,7 +197,7 @@ const definicaoAcoes = async (pool) => (await pool.query(
 )).rows[0].d;
 
 async function downRecusado(url) {
-  await assert.rejects(aplicarMigracoes(url, 'down', 1), (erro) => {
+  await assert.rejects(aplicarMigracoes(url, 'down', 2), (erro) => {
     assert.match(erro.message, /solicitações de exclusão com registros: down recusado/);
     assert.equal(erro.code, 'P0001');
     return true;
@@ -232,7 +232,7 @@ test('CIT-101 CA7: o down é recusado (P0001) com auditoria exclusao_recusada', 
 
 test('CIT-101 CA7: up/down/up: o down limpo remove tabela e função e restaura as 17 ações; o up recria', TAG, async () => {
   await comBancoMigrado(async (url, pool) => {
-    await aplicarMigracoes(url, 'down', 1);
+    await aplicarMigracoes(url, 'down', 2);
     assert.equal(await temTabela(pool), false);
     assert.equal(await temFuncao(pool), false);
     const acoes = await definicaoAcoes(pool);

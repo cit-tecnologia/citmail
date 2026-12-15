@@ -14,6 +14,7 @@ import { emailExclusaoSolicitada } from '../email/consumidor-exclusao-solicitada
 import { emailContaReativada, emailContaSuspensa } from '../email/consumidor-inadimplencia.js'
 import { handlersPadrao } from '../fila/worker.js'
 import { criarConsumidoresDns } from '../dns/consumidor.js'
+import { criarConsumidoresAddons } from '../addons/consumidor.js'
 import { criarConsumidoresInadimplencia } from '../inadimplencia/consumidor.js'
 import { criarAlertaCancelamento } from '../painel/consumidor-alerta-cancelamento.js'
 import { criarAlertaExclusao } from '../painel/consumidor-alerta-exclusao.js'
@@ -61,13 +62,15 @@ export const consumidoresPadrao = Object.freeze({
  * `inadimplencia_paga` (`cobranca_paga`) (CIT-79): a flag exige `WEBHOOK_ASAAS_HABILITADO`, que produz os dois
  * eventos (mesma regra da 75: a condição é a flag que produz os eventos consumidos). Com `inadimplenciaHabilitado`,
  * mesmo sem `filas`, `email_conta_suspensa` (`conta_suspensa`) e `email_conta_reativada` (`conta_reativada`)
- * (CIT-80): sem fila própria e sem depender do painel, pela mesma regra.
+ * (CIT-80): sem fila própria e sem depender do painel, pela mesma regra. Com `addonsHabilitado`
+ * (`CITMAIL_ADDONS_HABILITADO`) **e** `filas`, `addons_conta` (CIT-76), que registra o estado dos add-ons a cada `conta_ativada`.
  */
 export function consumidoresDoAmbiente({
-  painelHabilitado, filas, servicoEmailHabilitado = false, dnsHabilitado = false, inadimplenciaHabilitado = false
+  painelHabilitado, filas, servicoEmailHabilitado = false, dnsHabilitado = false, inadimplenciaHabilitado = false,
+  addonsHabilitado = false
 }) {
   const comInadimplencia = inadimplenciaHabilitado && Boolean(filas)
-  if (!painelHabilitado && !dnsHabilitado && !inadimplenciaHabilitado && !(servicoEmailHabilitado && filas)) return consumidoresPadrao
+  if (!painelHabilitado && !dnsHabilitado && !inadimplenciaHabilitado && !addonsHabilitado && !(servicoEmailHabilitado && filas)) return consumidoresPadrao
   return Object.freeze({
     ...consumidoresPadrao,
     ...(painelHabilitado
@@ -85,6 +88,7 @@ export function consumidoresDoAmbiente({
     ...(servicoEmailHabilitado && filas ? criarConsumidoresProvisionamento({ filas }) : {}),
     ...(servicoEmailHabilitado && dnsHabilitado && filas ? criarConsumidoresDns({ filas }) : {}),
     ...(dnsHabilitado ? { email_dns_instrucoes: emailDnsInstrucoes, email_dominio_verificado: emailDominioVerificado } : {}),
+    ...(addonsHabilitado && filas ? criarConsumidoresAddons({ filas }) : {}),
     ...(comInadimplencia ? criarConsumidoresInadimplencia({ filas }) : {}),
     ...(inadimplenciaHabilitado ? { email_conta_suspensa: emailContaSuspensa, email_conta_reativada: emailContaReativada } : {})
   })

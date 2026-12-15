@@ -113,6 +113,7 @@ Resposta esperada: status `200`, cabeçalho `x-request-id` e corpo `{"status":"o
 | `npm run reprocessar -- <jobId>` | Devolve um job em "falhou" para a fila, com o mesmo id e as tentativas zeradas. Sai 0 se reenfileirou, 1 se o `jobId` é inválido (fora de `^[\w-]{1,64}$`; nada é alterado), se o job não existe ou se o Redis não respondeu em 10 s, e 2 se o job não está em "falhou". Não imprime os dados do job. Depois de um `TimeoutError` o reenfileiramento pode ter sido aplicado mesmo assim: confira o estado do job antes de repetir. |
 | `npm run dominio -- <subcomando>` | Tarefas manuais de registro e renovação de domínio novo (CIT-77): `listar`, `mostrar`, `registrado`, `renovado` (ver "Tarefas de domínio"). Lê `api/.env` se existir; só `DATABASE_URL`, `NODE_ENV` e `LOG_LEVEL`. Sai 0 ok, 1 uso, entrada inválida, tarefa inexistente ou falha (nada gravado) e 2 estado que não permite (tarefa concluída, pedido cancelado, tipo de tarefa diferente). |
 | `npm run exclusao -- <subcomando>` | Pedidos de exclusão de dados pessoais (CIT-101): `listar`, `mostrar`, `recusar` (ver "Pedidos de exclusão de dados"). Lê `api/.env` se existir; só `DATABASE_URL`, `NODE_ENV` e `LOG_LEVEL`. Sai 0 ok, 1 uso, entrada inválida, protocolo inexistente ou falha (nada gravado) e 2 pedido já recusado. |
+| `npm run addons -- <subcomando>` | Add-ons contratados (CIT-76): `listar` (pendentes) e `concluir <pedido> <chave> --operador <apelido>` (ver "Add-ons contratados"). Lê `api/.env` se existir; só `DATABASE_URL`, `NODE_ENV` e `LOG_LEVEL`. Sai 0 ok e 1 uso, entrada inválida, add-on inexistente ou fora de `pendente_manual` ou falha (nada gravado). |
 | `npm run lint` | Roda o ESLint (regras recomendadas, `eslint.config.js`) sem tolerar aviso (`--max-warnings=0`). |
 | `npm test` | Roda a suíte `node:test` sem acesso à rede externa (ver "Como rodar os testes"). |
 
@@ -708,3 +709,15 @@ Fora do escopo desta história (CIT-53), documentados aqui como referência:
 - [0014 — Criação do pedido no Asaas](../docs/adr/0014-criacao-do-pedido-no-asaas.md)
 - [0015 — Webhook do Asaas](../docs/adr/0015-webhook-do-asaas.md)
 - [0016 — Status do pedido por token](../docs/adr/0016-status-do-pedido-por-token.md)
+
+## Add-ons contratados (CIT-76)
+
+Com `CITMAIL_ADDONS_HABILITADO=true` (exige `CITMAIL_SERVICO_EMAIL_HABILITADO=true`), o consumidor `addons_conta` grava, a cada `conta_ativada`, uma linha em `pedido_addon` por add-on do pedido: `grupoEmail` fica `pendente_manual` e gera o alerta `Add-on para ativar: pedido=<uuid> chave=grupoEmail quantidade=<n>` (sem dado pessoal); `talk` fica `incluso`; `backup90`, `backup365` e `skybox` ficam `nao_suportado` (só a linha, sem alerta). Nenhuma chamada à Skymail.
+
+Roteiro da equipe ao receber o alerta:
+
+1. No portal da Skymail, ativar o Grupo de E-mail, na quantidade do alerta, para o domínio do pedido.
+2. No servidor, `npm run addons -- listar` mostra os pendentes (pedido, chave, quantidade).
+3. Depois de ativado, `npm run addons -- concluir <pedido> <chave> --operador <apelido>`: `pendente_manual` passa a `ativo` e a auditoria `addon_ativado` (autor `equipe`) é gravada. Outro estado sai com código 1.
+
+Limite: pedido com domínio novo só chega ao `conta_ativada` depois da #77 (registro de domínio); até lá os add-ons desses pedidos ficam sem linha. Domínio extra fica fora (história própria).

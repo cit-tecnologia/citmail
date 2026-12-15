@@ -18,6 +18,7 @@
     "worker": "node --env-file-if-exists=.env src/worker.js",
     "reprocessar": "node --env-file-if-exists=.env src/cli/reprocessar.js",
     "dominio": "node --env-file-if-exists=.env src/cli/dominio.js",
+    "addons": "node --env-file-if-exists=.env src/cli/addons.js",
     "exclusao": "node --env-file-if-exists=.env src/cli/exclusao.js",
     "lint": "eslint . --max-warnings=0",
     "test": "node --import ./test/sem-rede.js --test --test-concurrency=1"

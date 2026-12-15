@@ -1292,3 +1292,18 @@ test('CA10: criarAdaptadorSkymail com a flag ligada e sem pool lança erro na mo
   const config = carregarConfigWorker({ ...AMBIENTE_WORKER_DEV, ...SKYMAIL_COMPLETO, CITMAIL_SERVICO_EMAIL_BASE_URL: 'http://127.0.0.1:4321' });
   assert.throws(() => criarAdaptadorSkymail(config, {}), /pool/);
 });
+
+// CIT-76 CA6: CITMAIL_ADDONS_HABILITADO exige CITMAIL_SERVICO_EMAIL_HABILITADO.
+const TAG_76 = { tag: '@CIT-76' };
+
+test('CIT-76 CA6: CITMAIL_ADDONS_HABILITADO sem a flag do serviço de e-mail falha na carga, citando a variável', TAG_76, () => {
+  assert.throws(
+    () => carregarConfigWorker({ ...AMBIENTE_WORKER_DEV, CITMAIL_ADDONS_HABILITADO: 'true' }),
+    (erro) => erro.message.includes('CITMAIL_ADDONS_HABILITADO') && erro.message.includes('CITMAIL_SERVICO_EMAIL_HABILITADO'),
+  );
+});
+
+test('CIT-76 CA6: CITMAIL_ADDONS_HABILITADO desligada carrega normalmente e vale false', TAG_76, () => {
+  assert.equal(carregarConfigWorker(AMBIENTE_WORKER_DEV).addonsHabilitado, false);
+  assert.equal(carregarConfigWorker({ ...AMBIENTE_WORKER_DEV, CITMAIL_ADDONS_HABILITADO: 'false' }).addonsHabilitado, false);
+});
