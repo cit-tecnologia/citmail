@@ -123,7 +123,9 @@ export function criarWorkers({
                     ? { alteracaoId: pedidoSeguro(job.data?.alteracaoId) }
                     : job.data?.tipo === 'provisionamento' || job.data?.tipo === 'dns'
                       ? { pedidoId: pedidoSeguro(job.data?.pedidoId) }
-                      : { jobId: job.data?.jobId }
+                      : job.data?.tipo === 'caixa_operacao'
+                        ? { operacaoId: pedidoSeguro(job.data?.operacaoId) }
+                        : { jobId: job.data?.jobId }
         log.error(ids, 'alerta falhou')
       }
     } catch (err) {

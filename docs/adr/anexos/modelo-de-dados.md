@@ -177,6 +177,7 @@ Caixa de e-mail criada na Skymail.
 - **Relações:** pertence a 1 conta do titular; vem de 0 ou 1 pedido.
 - **Regras:** senha nunca gravada (E4-H2, E5-H7). Mínimo de 2 caixas de 5 GB se o tipo existir; última caixa não é excluída (E5-H6).
 - **Implementado em parte (CIT-81):** ainda sem tabela. `GET /api/painel/caixas` deriva a lista do banco local: uma caixa (`contato@<domínio principal>`) por pedido `ativo` do cliente; `tamanho` da auditoria `caixa_criada` (`detalhes.plano`, a cota gravada na Skymail), com o plano do pedido como fallback sem auditoria; `estado` da conta do titular (`ativa` ou `suspensa`); data de criação = `ocorrido_em` da auditoria. A resposta traz `fonte: 'local'` e `atualizadoEm` (instante da leitura, não `sincronizada_em`). A tabela e a sincronização com a Skymail ficam para história futura, com a criação de caixa (#84); o estado por caixa (por exemplo, `inadimplencia_conta.caixa_alvo`) também fica para a #84.
+- **Implementado (CIT-84):** `caixa_adicional` (as caixas criadas pelo painel; `endereco` é dado pessoal, único entre `criando`, `ativa` e `excluindo`) e `caixa_operacao` (criação ou exclusão com a intenção `de`/`para`/valor; uma aberta por cliente; `ip` apagado ao fechar). O titular continua derivado do pedido. Sem `DELETE` para o papel da aplicação; down recusado com registros.
 
 ## Entidade: evento
 
@@ -308,4 +309,5 @@ Transições:
 | 2026-12-13 | Suspensão por inadimplência (CIT-79): GRANT em `suspensa_em`/`motivo_suspensao`, CHECK `conta_titular_suspensao_coerente`, tabelas `inadimplencia_cobranca` e `inadimplencia_conta`; transições `→ suspensa` e `suspensa →` implementadas. | CIT-79 |
 | 2026-12-14 | Tabela auxiliar `solicitacao_exclusao` (pedido de exclusão de dados: CHECKs, trigger `aberta → recusada`, índice parcial `solicitacao_exclusao_viva_idx`, `INSERT`/`UPDATE` por coluna para o papel da aplicação); ações de auditoria `exclusao_solicitada` e `exclusao_recusada`; lista de ações da auditoria completada. | CIT-101 |
 | 2026-12-13 | Item `NS` no array jsonb `pedido_dominio.dns_verificacao_registros` (sem migração), lido pelo `nsStatus` do painel. | CIT-345 |
+| 2026-12-15 | Tabelas `caixa_adicional` e `caixa_operacao`; ação de auditoria `caixa_criada` com alvo `caixa` (HMAC do endereço). | CIT-84 |
 | a definir | Revisão prevista pela #48 (PoC Skymail): campos da caixa marcados "provisório (#48)", lista de add-ons do pedido. | #48 |

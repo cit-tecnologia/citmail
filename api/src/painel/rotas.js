@@ -10,7 +10,9 @@ import { buscarContaParaLogin, buscarContaPorId } from '../contas/repositorio.js
 import {
   CANCELAMENTO_TIMEOUT_MS, gerarSufixoProtocolo, lerCancelamento, MOTIVOS_CANCELAMENTO, solicitarCancelamento
 } from './cancelamento.js'
-import { lerCaixasDoPainel, TETO_CAIXAS } from './caixas.js'
+import { dadosDeCriacao, preverCriacao, solicitarCriacao } from '../caixas/criacao.js'
+import { MOTIVOS_FALHA } from '../caixas/vocabulario.js'
+import { lerCaixasDoPainel, TETO_CAIXAS, TETO_NAO_CRIADAS } from './caixas.js'
 import { alterarDados, DADOS_TIMEOUT_MS, lerDados } from './dados.js'
 import { lerExclusao, solicitarExclusao } from './exclusao.js'
 import { trocarSenhaDaCaixa } from './senha-caixa.js'
@@ -230,21 +232,57 @@ const respostaDns = objetoFechado({
 }, ['estado', 'dominio', 'dkim', 'registros', 'verificadoEm', 'ultimaVerificacaoEm', 'aviso48h', 'nsStatus', 'situacao'])
 const respostaVerificarDns = objetoFechado({ enfileirado: { type: 'boolean', const: true } })
 
-// Caixas do painel (CIT-81): lista derivada do banco local (`fonte` só `local` até a sincronização com a Skymail).
+// Caixas do painel (CIT-81): lista do banco local (`fonte` só `local` até a sincronização com a Skymail). CIT-84: `id` nulo
+// no titular; `motivo` só em `nao_criada`; `podeCriar` e `criacao` só com `CITMAIL_CAIXA_CRIAR_HABILITADO` (`criacao`
+// ausente sem um pedido ativo único). Valores em centavos.
+const TAMANHO_CAIXA = { type: 'string', enum: ['5gb', '25gb', '50gb'] }
+const CENTAVOS = { type: 'integer', minimum: 0 }
+const CICLO = { type: 'string', enum: ['mensal', 'anual'] }
 const respostaCaixas = objetoFechado({
   fonte: { type: 'string', enum: ['local'] },
   atualizadoEm: { type: 'string' },
   caixas: {
     type: 'array',
-    maxItems: TETO_CAIXAS,
+    maxItems: TETO_CAIXAS + TETO_NAO_CRIADAS,
     items: objetoFechado({
+      id: { type: ['string', 'null'] },
       endereco: { type: 'string' },
-      tamanho: { type: 'string', enum: ['5gb', '25gb', '50gb'] },
-      estado: { type: 'string', enum: ['ativa', 'suspensa'] },
-      criadaEm: DATA_HORA
-    })
-  }
+      tamanho: TAMANHO_CAIXA,
+      estado: { type: 'string', enum: ['ativa', 'suspensa', 'criando', 'excluindo', 'nao_criada'] },
+      criadaEm: DATA_HORA,
+      motivo: { type: 'string', enum: MOTIVOS_FALHA }
+    }, ['id', 'endereco', 'tamanho', 'estado', 'criadaEm'])
+  },
+  podeCriar: { type: 'boolean' },
+  criacao: objetoFechado({
+    dominio: { type: 'string' },
+    ciclo: CICLO,
+    precos: objetoFechado({ '5gb': CENTAVOS, '25gb': CENTAVOS, '50gb': CENTAVOS })
+  })
+}, ['fonte', 'atualizadoEm', 'caixas'])
+
+// Criação de caixa (CIT-84). `previa`: a mesma no 200 e no 409 `valor_mudou`; `minimo`: mínimo de contas do tamanho.
+const camposPrevia = {
+  acao: { type: 'string', enum: ['criar'] },
+  tamanho: TAMANHO_CAIXA,
+  ciclo: CICLO,
+  de: CENTAVOS,
+  para: CENTAVOS,
+  mudaValor: { type: 'boolean' },
+  valorAtualCentavos: CENTAVOS,
+  valorNovoCentavos: CENTAVOS,
+  minimoAplicado: { type: 'boolean' },
+  minimo: CENTAVOS
+}
+const respostaPrevia = objetoFechado(camposPrevia)
+const corpoCriarCaixa = objetoFechado({
+  local: { type: 'string', maxLength: 64 },
+  tamanho: TAMANHO_CAIXA,
+  valorEsperado: { type: 'integer', minimum: 1 }
 })
+const resposta202Caixa = objetoFechado({ estado: { type: 'string', const: 'criando' } })
+const resposta400Caixa = objetoFechado({ erro: { type: 'string' }, campos: { type: 'array', items: { type: 'string' } } }, ['erro'])
+const resposta409Caixa = objetoFechado({ erro: { type: 'string' }, previa: respostaPrevia }, ['erro'])
 
 // Senha da caixa (CIT-82): o tamanho da senha é regra do serviço (400 `senha_invalida`); aqui, só um teto do corpo.
 // `incerto`: a troca pode ter sido aplicada na Skymail.
@@ -338,7 +376,7 @@ export default async function rotasPainel(app, {
   origens, sessoes, limitador, trava, hash = hashPadrao, auditoria, asaas, faturaTimeoutMs = FATURA_TIMEOUT_MS,
   auditoriaTransacional = registrarAuditoria, dadosTimeoutMs = DADOS_TIMEOUT_MS,
   cancelamentoTimeoutMs = CANCELAMENTO_TIMEOUT_MS, gerarSufixo = gerarSufixoProtocolo,
-  dnsHabilitado = false, filas, agora = Date.now, asaasBaseUrl, skymail, hmacDaCaixa
+  dnsHabilitado = false, caixaCriarHabilitado = false, filas, agora = Date.now, asaasBaseUrl, skymail, hmacDaCaixa
 }) {
   const registrar = auditoria ?? ((dados) => registrarAuditoria(app.banco, dados))
 
@@ -730,16 +768,67 @@ export default async function rotasPainel(app, {
     const { conta } = request.sessaoPainel
     if (!(await consumirPorConta({ limitador, request, reply, rota: 'caixas', contaId: conta.id }))) return reply
     try {
-      const { corpo, descartes } = await lerCaixasDoPainel({ banco: app.banco, conta, agora: agora() })
+      const { corpo, descartes, titulares } = await lerCaixasDoPainel({ banco: app.banco, conta, agora: agora() })
       for (const { pedidoId, motivo } of descartes) {
         request.log.warn({ motivo: 'caixa_descartada', pedidoId, causa: motivo }, 'caixa descartada na lista do painel')
       }
-      return corpo
+      if (!caixaCriarHabilitado) return corpo
+      const criacao = dadosDeCriacao(titulares)
+      return { ...corpo, podeCriar: true, ...(criacao ? { criacao } : {}) }
     } catch (erro) {
       request.log.error({ codigo: erro.code ?? erro.name }, 'falha ao ler as caixas do painel')
       return reply.code(503).send({ erro: 'caixas_indisponiveis' })
     }
   })
+
+  // CIT-84: prévia do valor e criação de caixa, só com `CITMAIL_CAIXA_CRIAR_HABILITADO` (desligada, 404). Nenhuma das duas
+  // chama o Asaas ou a Skymail: quem cobra e cria é o worker.
+  if (caixaCriarHabilitado) {
+    // Schema fechado → sessão → limite por conta (`LIMITES.caixaPrevia`) → banco.
+    app.get('/painel/caixas/previa', {
+      preHandler: exigirSessao,
+      schema: {
+        querystring: objetoFechado({ acao: { type: 'string', enum: ['criar'] }, tamanho: TAMANHO_CAIXA }),
+        response: {
+          200: respostaPrevia, 401: respostaErro, 403: respostaErro, 409: respostaErro, 422: respostaErro, 429: resposta429, 503: respostaErro
+        }
+      }
+    }, async (request, reply) => {
+      const { conta } = request.sessaoPainel
+      if (!(await consumirPorConta({ limitador, request, reply, rota: 'caixaPrevia', contaId: conta.id }))) return reply
+      const { status, corpo } = await preverCriacao({ banco: app.banco, conta, tamanho: request.query.tamanho, log: request.log })
+      return reply.code(status).send(corpo)
+    })
+
+    // `Origin` (403 antes do corpo) → sessão → schema fechado (400 `dados_invalidos`) → limite por conta
+    // (`LIMITES.caixaCriar`) → transação curta → fila. Cliente, autor e IP só da sessão e do request.
+    app.post('/painel/caixas', {
+      onRequest: exigirOrigem,
+      preHandler: exigirSessao,
+      attachValidation: true,
+      schema: {
+        body: corpoCriarCaixa,
+        response: {
+          202: resposta202Caixa,
+          400: resposta400Caixa,
+          401: respostaErro,
+          403: respostaErro,
+          409: resposta409Caixa,
+          422: respostaErro,
+          429: resposta429,
+          503: respostaErro
+        }
+      }
+    }, async (request, reply) => {
+      if (request.validationError) return reply.code(400).send({ erro: 'dados_invalidos' })
+      const { conta } = request.sessaoPainel
+      if (!(await consumirPorConta({ limitador, request, reply, rota: 'caixaCriar', contaId: conta.id }))) return reply
+      const { status, corpo } = await solicitarCriacao({
+        banco: app.banco, filas, conta, corpo: request.body, ip: request.ip, requestId: request.id, log: request.log
+      })
+      return reply.code(status).send(corpo)
+    })
+  }
 
   // CIT-82: troca da senha de uma caixa da conta. Ordem: `Origin` (403 antes do corpo) → schema → sessão → limite por conta
   // (`LIMITES.senhaCaixa`; 429 sem banco) → política → flag → senha do painel (403 `reautenticacao`; 5 falhas por janela) →

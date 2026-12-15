@@ -50,6 +50,9 @@ export const LIMITES = {
   dns: { conta: 120 },
   // CIT-81: leituras da lista de caixas (`GET /api/painel/caixas`) por conta da sessão. Só banco, como o DNS.
   caixas: { conta: 120 },
+  // CIT-84: prévias do valor (só banco) e pedidos de criação de caixa por conta da sessão.
+  caixaPrevia: { conta: 60 },
+  caixaCriar: { conta: 10 },
   // CIT-82: trocas de senha de caixa por conta da sessão. Cada uma faz 1 PUT na Skymail (e o login, se preciso), na fila
   // serial do processo (ADR 0017, item 11).
   senhaCaixa: { conta: 10 },

@@ -201,6 +201,18 @@ export async function lerDominiosAtivos(executor, clienteId) {
   return rows
 }
 
+/** Caixas adicionais `ativa` dos pedidos `ativo` do cliente (CIT-84): endereços, só em memória. */
+export async function lerAdicionaisAtivas(executor, clienteId) {
+  const { rows } = await executor.query(
+    `SELECT c.endereco
+       FROM caixa_adicional c JOIN pedido p ON p.id = c.pedido_id
+      WHERE c.cliente_id = $1 AND c.estado = 'ativa' AND p.estado = 'ativo'
+      ORDER BY c.criada_em, c.id`,
+    [clienteId]
+  )
+  return rows.map((linha) => linha.endereco)
+}
+
 /** Reservas `caixa` com `post_enviado_em` entre os HMACs dados: `[{ recurso_hmac, pedido_id }]`. */
 export async function lerReservasCaixa(executor, hmacs) {
   if (hmacs.length === 0) return []

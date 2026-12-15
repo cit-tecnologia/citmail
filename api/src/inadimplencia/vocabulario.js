@@ -2,6 +2,8 @@
 // `MOTIVOS_RESOLUCAO` são as listas dos CHECKs da migração `inadimplencia` (mudou aqui, muda lá, numa nova
 // migração); `CODIGOS_FALHA` também é a lista do alerta `inadimplencia` (`alertas/telegram.js`).
 
+import { TETO_CAIXAS } from '../caixas/vocabulario.js'
+
 export const JOB_INADIMPLENCIA = 'ajustar_inadimplencia'
 
 export const CODIGOS_FALHA = Object.freeze([
@@ -12,8 +14,8 @@ export const MOTIVOS_RESOLUCAO = Object.freeze([
   'paga', 'removida', 'assinatura_cancelada', 'conta_cancelada', 'pedido_inativo'
 ])
 
-// Caixas do titular por conta (uma por pedido `ativo` com domínio principal) e pendências relidas no Asaas por execução.
-export const MAX_CAIXAS = 5
+// Caixas por conta (o titular de cada pedido `ativo` com domínio principal e as adicionais `ativa`, CIT-84) e pendências relidas no Asaas por execução.
+export const MAX_CAIXAS = TETO_CAIXAS
 export const MAX_PENDENCIAS = 10
 // Varredura: grupo prioritário (novas em atraso, marcas e suspensas com pendência resolvida) e rodízio das suspensas.
 export const LIMITE_VARREDURA = 50

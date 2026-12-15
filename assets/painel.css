@@ -450,6 +450,50 @@ body.sessao-pendente .app { display: none; }
   .caixa-campo:first-child, .caixa-trocar-senha { grid-column: 1 / -1; }
 }
 
+/* ── CIT-84: criar caixa ── */
+.caixas-acoes, .caixa-form-acoes { display: flex; flex-wrap: wrap; gap: var(--cit-space-3); }
+.caixas-acoes { margin-bottom: var(--cit-space-4); }
+.caixas-acoes .btn, .caixa-form-acoes .btn { height: auto; min-height: 44px; }
+.caixas-acoes .btn:disabled, .caixa-form-acoes .btn:disabled { opacity: .55; cursor: not-allowed; }
+.caixas-atualizar { border-color: var(--cit-border-color); background: var(--cit-bg-base); color: var(--cit-text-primary); }
+.caixas-atualizar:hover { background: var(--cit-bg-muted); }
+.caixa-form { margin-bottom: var(--cit-space-4); }
+.caixa-form .alert { margin-bottom: 0; }
+.caixa-form-titulo { font-size: 1.125rem; color: var(--cit-text-primary); }
+.caixa-endereco { display: flex; align-items: center; gap: var(--cit-space-2); min-width: 0; }
+.caixa-endereco input { flex: 1 1 50%; min-width: 0; }
+.caixa-dominio { flex: 0 1 auto; min-width: 0; overflow-wrap: anywhere; color: var(--cit-text-primary); }
+.caixa-dica { font-size: var(--cit-text-small); color: var(--cit-text-secondary); }
+.caixa-tamanhos { border: 0; min-width: 0; }
+.caixa-tamanhos legend { font-size: var(--cit-text-small); font-weight: 500; color: var(--cit-text-secondary); margin-bottom: var(--cit-space-1); }
+.caixa-opcoes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--cit-space-3); }
+.caixa-opcao {
+  display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; column-gap: var(--cit-space-2);
+  min-height: 44px; padding: var(--cit-space-3); cursor: pointer;
+  border: 1px solid var(--cit-border-color-strong); border-radius: var(--cit-radius-sm); background: var(--cit-bg-base);
+}
+.caixa-opcao input { accent-color: var(--cit-primary); width: 18px; height: 18px; }
+.caixa-opcao:has(input:checked) { border-color: var(--cit-primary); background: var(--cit-primary-subtle); }
+.caixa-opcao:has(input:focus-visible) { box-shadow: var(--cit-focus-ring); }
+.caixa-opcao-nome { font-weight: 600; color: var(--cit-text-primary); }
+.caixa-opcao-preco { grid-column: 2; font-size: var(--cit-text-small); color: var(--cit-text-secondary); }
+.caixa-previa {
+  display: flex; flex-direction: column; gap: var(--cit-space-1); min-width: 0;
+  padding: var(--cit-space-4); border-radius: var(--cit-radius-md);
+  background: var(--cit-bg-subtle); border: 1px solid var(--cit-border-color);
+  font-size: .9375rem; color: var(--cit-text-primary); overflow-wrap: anywhere;
+}
+.caixa-previa-linha { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 var(--cit-space-3); }
+.caixa-previa-novo { font-weight: 600; }
+.caixa-previa-nota { font-size: var(--cit-text-small); color: var(--cit-text-secondary); }
+.caixa-estado.is-andamento { background: var(--cit-blue-50); color: var(--cit-blue-800); }
+.caixa-estado.is-falha { background: var(--cit-error-subtle); color: var(--cit-error-strong); }
+.caixa-motivo { grid-column: 1 / -1; font-size: var(--cit-text-small); color: var(--cit-text-secondary); overflow-wrap: anywhere; }
+@media(max-width:768px) {
+  .caixa-opcoes { grid-template-columns: minmax(0, 1fr); }
+  .caixa-form-acoes .btn { flex: 1 1 auto; }
+}
+
 /* ── CIT-345: DNS ── */
 /* Grade no desktop (tipo, nome, valor, status, copiar); cartões empilhados abaixo de 768 px. O valor quebra em qualquer ponto. */
 .dns-nota { font-size: .9375rem; color: var(--cit-text-secondary); margin-bottom: var(--cit-space-4); }

@@ -112,6 +112,17 @@ A VPS real pode divergir deste roteiro (servidor web, caminho do `node`, nome da
 - [ ] 1ª execução por "Run workflow" verde (jobs `publicar-api` e `smoke` do site na mesma execução).
 - [ ] Telegram próprio da homologação.
 
+### Criação de caixa (CIT-84) [roteiro]
+
+Condição para ligar `CITMAIL_CAIXA_CRIAR_HABILITADO`, com o Asaas em sandbox:
+
+- [ ] Licenças livres na revenda, em cada tamanho a testar.
+- [ ] Criar uma caixa com conta já paga (a prévia diz "Já incluída na sua assinatura"): o valor no Asaas não muda.
+- [ ] Criar outra acima das contas pagas: o valor novo no Asaas é o da prévia.
+- [ ] Definir a senha das duas pelo painel e entrar no webmail.
+- [ ] Com a chave do Asaas inválida no worker, pedir uma caixa: nenhuma caixa na Skymail, alerta `caixa_operacao` no Telegram. Restaurar a chave.
+- [ ] Zero operações abertas (consulta em `api/README.md`, "Caixas adicionais").
+
 ## Runbook
 
 O job `publicar-api` mostra só as linhas `etapa: ...` e `resultado: <código>` (o Actions do repositório é público). O detalhe de cada etapa (saída do `npm`, do `node-pg-migrate`, do `systemctl` e do `curl`) fica na VPS, em `implantacoes/<sha>-<run_id>.log` (`/srv/citmail-homolog/implantacoes/`), legível só pelo usuário de deploy. Não copiar esse log para PR, Taiga ou issue sem antes tirar dados da VPS.

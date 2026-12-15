@@ -155,6 +155,38 @@
         <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#circle-check"></use></svg>
         <span id="emailsAvisoTexto"></span>
       </div>
+      <!-- CIT-84: só com a criação ligada (`podeCriar` na resposta); o script traz #btnCriarCaixa para cá. -->
+      <div class="caixas-acoes" id="emailsAcoes" hidden>
+        <button type="button" class="btn caixas-atualizar" id="btnAtualizarCaixas"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#refresh-cw"></use></svg> Atualizar</button>
+      </div>
+      <form class="dados-card caixa-form" id="formCriarCaixa" aria-labelledby="criarCaixaTitulo" novalidate hidden>
+        <h2 class="caixa-form-titulo" id="criarCaixaTitulo">Criar caixa</h2>
+        <div class="dados-campo">
+          <label for="fCaixaLocal">Nome da caixa</label>
+          <div class="caixa-endereco">
+            <input type="text" id="fCaixaLocal" maxlength="64" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="caixaDominio caixaLocalDica" />
+            <span class="caixa-dominio" id="caixaDominio"></span>
+          </div>
+          <span class="caixa-dica" id="caixaLocalDica">Letras sem acento, números, ponto, hífen e sublinhado.</span>
+        </div>
+        <fieldset class="caixa-tamanhos">
+          <legend>Tamanho</legend>
+          <div class="caixa-opcoes">
+            <label class="caixa-opcao"><input type="radio" name="caixaTamanho" value="5gb" /><span class="caixa-opcao-nome">5 GB</span><span class="caixa-opcao-preco" data-preco="5gb"></span></label>
+            <label class="caixa-opcao"><input type="radio" name="caixaTamanho" value="25gb" /><span class="caixa-opcao-nome">25 GB</span><span class="caixa-opcao-preco" data-preco="25gb"></span></label>
+            <label class="caixa-opcao"><input type="radio" name="caixaTamanho" value="50gb" /><span class="caixa-opcao-nome">50 GB</span><span class="caixa-opcao-preco" data-preco="50gb"></span></label>
+          </div>
+        </fieldset>
+        <div class="caixa-previa" id="caixaPrevia" role="status" hidden></div>
+        <div class="alert alert-error" id="caixaErro" role="alert" hidden>
+          <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#circle-x"></use></svg>
+          <span id="caixaErroMsg"></span>
+        </div>
+        <div class="caixa-form-acoes">
+          <button type="submit" class="btn btn-primary" id="caixaConfirmar" disabled>Criar caixa</button>
+          <button type="button" class="btn caixas-atualizar" id="caixaCancelar">Cancelar</button>
+        </div>
+      </form>
       <div class="caixas-vazio" id="emailsVazio" hidden>
         <p class="caixas-nota">Nenhuma caixa de e-mail até agora.</p>
         <button type="button" class="btn btn-primary" id="btnCriarCaixa" disabled aria-describedby="criarCaixaNota"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#plus"></use></svg> Criar caixa</button>

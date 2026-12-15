@@ -10,6 +10,8 @@
 // O token vai na URL: nunca entra em log nem no erro lançado (erro novo, sem `cause`,
 // porque a `cause` do `fetch` pode repetir a URL).
 
+import { CODIGOS_ALERTA as CODIGOS_CAIXA } from '../caixas/vocabulario.js'
+
 const UUID_ESTRITO = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 const CODIGO = /^[a-z][a-z0-9_]{0,47}$/
 const PROTOCOLO = /^CAN-[0-9]{8}-[0-9A-HJKMNP-TV-Z]{8}$/
@@ -101,6 +103,9 @@ const CODIGOS_INADIMPLENCIA = new Set([
 ])
 const codigoInadimplenciaSeguro = (codigo) => CODIGOS_INADIMPLENCIA.has(codigo) ? codigo : '-'
 
+// Códigos do alerta de operação de caixa (CIT-84); outro vira `-`.
+const codigoCaixaSeguro = (codigo) => CODIGOS_CAIXA.includes(codigo) ? codigo : '-'
+
 // Alerta de disponibilidade (CIT-96): listas fechadas; outro valor vira `-`. Nunca URL, IP nem corpo da resposta.
 const ALVOS_DISPONIBILIDADE = new Set(['api', 'landing'])
 const AMBIENTES_DISPONIBILIDADE = new Set(['producao', 'homologacao'])
@@ -134,6 +139,10 @@ export function montarTextoAlerta(dados = {}) {
   // `{ tipo: 'inadimplencia', contaId, codigo }` (CIT-79): suspensão ou reativação da conta parada.
   if (dados.tipo === 'inadimplencia') {
     return `Inadimplência parada: conta=${pedidoSeguro(dados.contaId)} codigo=${codigoInadimplenciaSeguro(dados.codigo)}`
+  }
+  // `{ tipo: 'caixa_operacao', operacaoId, codigo }` (CIT-84): criação de caixa parada ou desfeita depois da cobrança.
+  if (dados.tipo === 'caixa_operacao') {
+    return `Operação de caixa: operacao=${pedidoSeguro(dados.operacaoId)} codigo=${codigoCaixaSeguro(dados.codigo)}`
   }
   // `{ tipo: 'provisionamento', pedidoId, codigo }` (CIT-68): pedido em `falha_no_provisionamento`.
   if (dados.tipo === 'provisionamento') {
@@ -219,6 +228,9 @@ function camposDoLog(dados) {
   }
   if (dados.tipo === 'dns') {
     return { tipo: 'dns', codigo: codigoDnsSeguro(dados.codigo), pedido: pedidoSeguro(dados.pedidoId) }
+  }
+  if (dados.tipo === 'caixa_operacao') {
+    return { tipo: 'caixa_operacao', codigo: codigoCaixaSeguro(dados.codigo), operacao: pedidoSeguro(dados.operacaoId) }
   }
   if (dados.tipo === 'provisionamento') {
     return { tipo: 'provisionamento', codigo: codigoProvisionamentoSeguro(dados.codigo), pedido: pedidoSeguro(dados.pedidoId) }

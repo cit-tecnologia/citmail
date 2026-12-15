@@ -1,5 +1,5 @@
-// Job `ajustar_inadimplencia` (CIT-79): reconciliador único da suspensão e da reativação da caixa do titular
-// (`contato@<domínio principal>` de cada pedido `ativo`, até `MAX_CAIXAS`). Sob a trava `inadimplencia` da
+// Job `ajustar_inadimplencia` (CIT-79): reconciliador único da suspensão e da reativação das caixas da conta
+// (`contato@<domínio principal>` de cada pedido `ativo` e as adicionais `ativa`, CIT-84, até `MAX_CAIXAS`). Sob a trava `inadimplencia` da
 // conta, sem transação aberta durante o HTTP:
 //   1. relê a conta e o estado operacional (`inadimplencia_conta`); menos de 30 s desde um efeito incerto →
 //      adiado, sem HTTP;
@@ -28,7 +28,7 @@ import { hmacRecurso } from '../provisionamento/repositorio.js'
 import { classificarErro, FalhaInadimplencia, InadimplenciaAdiada } from './erros.js'
 import {
   assinaturasDaSuspensao, baixarSemReleitura, criarMarca, garantirEstadoConta, gravarCobrancaSuspensao, gravarIncerto,
-  gravarReleitura, lerConta, lerDominiosAtivos, lerPendenciasAbertas, lerReservasCaixa, limparFalha, limparMarca,
+  gravarReleitura, lerAdicionaisAtivas, lerConta, lerDominiosAtivos, lerPendenciasAbertas, lerReservasCaixa, limparFalha, limparMarca,
   marcarContaConferida, marcarContaTentada, marcarFalha, reativarConta, reescreverMarca, suspenderConta, tudoRelido
 } from './repositorio.js'
 import {
@@ -169,7 +169,8 @@ export function criarHandlerInadimplencia({
   }
 
   // Caixas conhecidas: pedido `ativo` do cliente com domínio principal cuja reserva `caixa` (HMAC de
-  // `contato@<domínio>`) é do próprio pedido e tem `post_enviado_em`. Endereços só em memória.
+  // `contato@<domínio>`) é do próprio pedido e tem `post_enviado_em`, e as adicionais
+  // `ativa` (CIT-84). Endereços só em memória.
   async function caixasConhecidas(clienteId) {
     const candidatas = (await lerDominiosAtivos(pool, clienteId)).map(({ pedido_id: pedidoId, dominio }) => {
       const endereco = `${LOCAL_TITULAR}@${normalizarDominio(dominio)}`
@@ -177,7 +178,8 @@ export function criarHandlerInadimplencia({
     })
     const reservas = await lerReservasCaixa(pool, candidatas.map((c) => c.hmac))
     const donos = new Map(reservas.map((r) => [r.recurso_hmac, r.pedido_id]))
-    return candidatas.filter((c) => donos.get(c.hmac) === c.pedidoId).slice(0, MAX_CAIXAS).map((c) => c.endereco)
+    const titulares = candidatas.filter((c) => donos.get(c.hmac) === c.pedidoId).map((c) => c.endereco)
+    return [...titulares, ...await lerAdicionaisAtivas(pool, clienteId)].slice(0, MAX_CAIXAS)
   }
 
   async function ajustar({ contaId, contexto, limite, log, execucao }) {

@@ -11,7 +11,8 @@
 // `CITMAIL_SERVICO_EMAIL_HABILITADO`, os consumidores e o job do provisionamento na Skymail (CIT-68) e, com
 // `CITMAIL_DNS_HABILITADO` também, o consumidor e o job do DNS e DKIM do domínio (CIT-333) e, com
 // `CITMAIL_DNS_VERIFICACAO_HABILITADO`, o job e o laço da verificação do DNS (CIT-74) e, com
-// `CITMAIL_INADIMPLENCIA_HABILITADO`, os consumidores, o job e a varredura da suspensão por inadimplência (CIT-79).
+// `CITMAIL_INADIMPLENCIA_HABILITADO`, os consumidores, o job e a varredura da suspensão por inadimplência (CIT-79);
+// com os adaptadores da Skymail e do Asaas, o job e o laço das operações de caixa (CIT-84).
 // Sem CORS; o token do Telegram só existe aqui (menor privilégio).
 import { carregarConfigWorker } from './config.js'
 import { criarLogger } from './log.js'
@@ -40,6 +41,7 @@ import { criarHandlerProvisionamento, JOB_PROVISIONAMENTO } from './provisioname
 import { criarHandlerDns, JOB_DNS } from './dns/job.js'
 import { montarVerificacaoDns } from './dns/laco-verificacao.js'
 import { montarInadimplencia } from './inadimplencia/laco.js'
+import { montarCaixas } from './caixas/laco.js'
 
 let config
 try {
@@ -147,6 +149,13 @@ const inadimplencia = montarInadimplencia({
   config, pool, adaptador: adaptadorSkymail, asaas, trava: travaSkymail, filas: filasPublicador, log
 })
 Object.assign(handlersProvisionamento, inadimplencia.handlers)
+// Caixas adicionais (CIT-84): handler `caixa_operacao` e laço sempre que houver os dois adaptadores. A flag
+// `CITMAIL_CAIXA_CRIAR_HABILITADO` é só da API: desligada, o worker continua fechando as operações abertas.
+const caixas = montarCaixas({
+  config, pool, adaptador: adaptadorSkymail, asaas, trava: travaSkymail, filas: filasPublicador, log
+})
+if (!caixas.iniciarLaco) log.warn('operações de caixa sem os adaptadores da skymail e do asaas: desligadas')
+Object.assign(handlersProvisionamento, caixas.handlers)
 const workers = criarWorkers({
   conexao,
   filas,
@@ -182,6 +191,7 @@ const enfileiradorEmail = iniciarEnfileiradorEmail({
 })
 const lacoVerificacaoDns = verificacaoDns.iniciarLaco?.() ?? null
 const varreduraInadimplencia = inadimplencia.iniciarLaco?.() ?? null
+const lacoCaixas = caixas.iniciarLaco?.() ?? null
 const tarefasDominio = iniciarTarefasDominio({
   pool,
   filas: filasPublicador,
@@ -256,6 +266,7 @@ for (const sinal of ['SIGTERM', 'SIGINT']) {
       await tarefasDominio.close()
       await lacoVerificacaoDns?.close()
       await varreduraInadimplencia?.close()
+      await lacoCaixas?.close()
       await reconciliacaoAssinaturas?.close()
       await datasCancelamento?.close()
       await efetivacaoCancelamentos?.close()
