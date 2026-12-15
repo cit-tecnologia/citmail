@@ -1,0 +1,5 @@
+# Modelo de /etc/sudoers.d/citmail (CIT-93). Trocar <usuario-de-deploy-producao> pelo usuário de deploy
+# dedicado da produção e conferir com visudo -cf antes de instalar (dono root, chmod 440).
+# Uma única linha: o deploy só dispara o instalador como root. A validação dos argumentos
+# (<tag> <sha>) é feita pelo próprio instalador, não pelo sudoers.
+<usuario-de-deploy-producao> ALL=(root) NOPASSWD: /usr/local/lib/citmail/implantar

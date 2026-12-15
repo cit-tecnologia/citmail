@@ -1,0 +1,28 @@
+# API do CITMail em produção (CIT-93; ADR 0006). Instalada na VPS como
+# /etc/systemd/system/citmail-api.service; roteiro em docs/producao-api.md.
+# Requer systemd >= 245 (LogNamespace). Porta 3200 só no loopback, atrás do Caddy.
+[Unit]
+Description=CITMail API (produção)
+After=network.target postgresql.service redis-server.service
+Wants=postgresql.service redis-server.service
+
+[Service]
+Type=simple
+User=citmail
+Group=citmail
+WorkingDirectory=/srv/citmail/current
+ExecStart=/usr/bin/node /srv/citmail/current/src/servidor.js
+EnvironmentFile=/etc/citmail/app.env
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=30
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+# O login de migração (dono do schema) não é lido pela API nem pelo worker.
+InaccessiblePaths=-/etc/citmail/migracao.env
+LogNamespace=citmail
+
+[Install]
+WantedBy=multi-user.target
