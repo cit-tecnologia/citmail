@@ -1,20 +1,30 @@
 // Varredura de faturas novas (CIT-102; ADR 0010), rotina `varredura_faturas` do worker, atrás de
-// `CITMAIL_AVISO_FATURA_HABILITADO`. A cada intervalo, um lote de assinaturas com o 1º pagamento já visto, em
-// rodízio por `assinatura.faturas_varridas_em` (as nulas primeiro): `listarFaturas` e, para cada fatura aberta,
-// recente e ainda a vencer, uma transação com `INSERT ... ON CONFLICT DO NOTHING` em `cobranca_aviso` e, só se a
-// linha nasceu, `solicitarEmail` (`fatura_nova`, chave `fatura_nova-<cobrancaAsaasId>`). Não toca pedido, assinatura
-// (além da marca de rodízio) nem `evento`: o caminho do pagamento fica como está. Nunca lança; logs só com nome e
-// código do erro e contagens.
+// `CITMAIL_AVISO_FATURA_HABILITADO`. A cada intervalo, todas as assinaturas com o 1º pagamento já visto, em lotes
+// (rodízio por `assinatura.faturas_varridas_em`, as nulas primeiro), com pausa entre os lotes; a marca é gravada
+// antes do GET, para uma assinatura que sempre falha ir ao fim da fila e não travar as outras. Por assinatura:
+// `listarFaturas` e, para cada fatura `PENDING`, recente e ainda a vencer (e, com cancelamento solicitado, anterior
+// ao `encerra_em`: a efetivação remove as cobranças a partir dele), uma transação com `INSERT ... ON CONFLICT DO
+// NOTHING` em `cobranca_aviso` e, só se a linha nasceu, `solicitarEmail` (`fatura_nova`, chave
+// `fatura_nova-<cobrancaAsaasId>`). Um 429 do Asaas encerra o ciclo; `signal` (o `close()` do worker) interrompe o
+// GET em andamento e o laço. Não toca pedido, assinatura (além da marca de rodízio) nem `evento`: o caminho do
+// pagamento fica como está. Nunca lança; logs só com nome e código do erro e contagens.
 import { FUSO } from '../inadimplencia/vocabulario.js'
+import { ErroAsaas } from '../asaas/cliente.js'
+import { vencePosEncerramento } from './modelos/cobranca.js'
 import { solicitarEmail } from './servico.js'
 
 export const INTERVALO_VARREDURA_FATURAS_MS = 21600000
 export const LOTE_VARREDURA_FATURAS = 50
+export const PAUSA_ENTRE_LOTES_MS = 2000
 export const JANELA_EMISSAO_DIAS = 7
-const STATUS_AVISAVEL = ['PENDING', 'AWAITING_RISK_ANALYSIS']
+// `AWAITING_RISK_ANALYSIS` fica de fora: o cliente já pagou no cartão e a fatura só aguarda a análise.
+const STATUS_AVISAVEL = ['PENDING']
 const ESTADOS_SEM_1O_PAGAMENTO = ['criando', 'aguardando_pagamento', 'falhou_na_criacao', 'cancelado', 'expirado']
 
-const SQL_LOTE = `SELECT a.id, a.asaas_assinatura_id, c.id AS conta_id
+// `$3`: instante de início do ciclo; `$4`: ids já tentados neste ciclo. O critério de parada não depende da marca
+// nem do sucesso: uma assinatura tentada não volta no mesmo ciclo, mesmo que a gravação da marca falhe.
+const SQL_LOTE = `SELECT a.id, a.asaas_assinatura_id, a.estado, to_char(a.encerra_em, 'YYYY-MM-DD') AS encerra_em,
+       c.id AS conta_id
   FROM assinatura a
   JOIN pedido p ON p.id = a.pedido_id
   JOIN conta_titular c ON c.cliente_id = a.cliente_id
@@ -22,6 +32,8 @@ const SQL_LOTE = `SELECT a.id, a.asaas_assinatura_id, c.id AS conta_id
    AND NOT p.fatura_retida
    AND ((a.tipo = 'contas' AND NOT (p.estado = ANY($2)))
      OR (a.tipo = 'dominios' AND p.dominio_pago_em IS NOT NULL))
+   AND (a.faturas_varridas_em IS NULL OR a.faturas_varridas_em < $3::timestamptz)
+   AND a.id <> ALL($4::uuid[])
  ORDER BY a.faturas_varridas_em NULLS FIRST, a.id
  LIMIT $1`
 
@@ -58,36 +70,70 @@ async function avisar(pool, assinatura, item) {
   }
 }
 
+// Pausa entre lotes; acaba antes se o `signal` abortar.
+function esperar(ms, signal) {
+  return new Promise((resolver) => {
+    if (signal?.aborted) return resolver()
+    const timer = setTimeout(fim, ms)
+    function fim() {
+      clearTimeout(timer)
+      signal?.removeEventListener('abort', fim)
+      resolver()
+    }
+    signal?.addEventListener('abort', fim, { once: true })
+  })
+}
+
 /**
- * Um ciclo. Nunca lança. Devolve `{ assinaturas, avisos, falhas }` (contagens), ou `erro` se a seleção falhar.
- * @param {{ pool: object, asaas: object, log: object, relogio?: () => number, lote?: number }} deps
+ * Um ciclo (todos os lotes). Nunca lança. Devolve `{ assinaturas, avisos, falhas, lotes }` (contagens), mais
+ * `limitado: true` se o Asaas respondeu 429 e `erro` se a seleção falhou.
+ * @param {{ pool: object, asaas: object, log: object, relogio?: () => number, lote?: number, pausaMs?: number, signal?: AbortSignal }} deps
  */
-export async function executarVarreduraFaturas({ pool, asaas, log, relogio = Date.now, lote = LOTE_VARREDURA_FATURAS }) {
-  const resultado = { assinaturas: 0, avisos: 0, falhas: 0 }
-  let assinaturas
+export async function executarVarreduraFaturas({
+  pool, asaas, log, relogio = Date.now, lote = LOTE_VARREDURA_FATURAS, pausaMs = PAUSA_ENTRE_LOTES_MS, signal
+}) {
+  const resultado = { assinaturas: 0, avisos: 0, falhas: 0, lotes: 0 }
+  const { hoje, limiteEmissao } = diasDeBrasilia(relogio(), JANELA_EMISSAO_DIAS)
   try {
-    ;({ rows: assinaturas } = await pool.query(SQL_LOTE, [lote, ESTADOS_SEM_1O_PAGAMENTO]))
+    const { rows: [{ inicio }] } = await pool.query('SELECT clock_timestamp() AS inicio')
+    const tentadas = []
+    laco: while (!signal?.aborted) {
+      const { rows: assinaturas } = await pool.query(SQL_LOTE, [lote, ESTADOS_SEM_1O_PAGAMENTO, inicio, tentadas])
+      if (assinaturas.length === 0) break
+      resultado.lotes += 1
+      for (const assinatura of assinaturas) {
+        if (signal?.aborted) break laco
+        resultado.assinaturas += 1
+        tentadas.push(assinatura.id)
+        try {
+          await pool.query('UPDATE assinatura SET faturas_varridas_em = clock_timestamp() WHERE id = $1', [assinatura.id])
+          const { itens, temMais } = await asaas.listarFaturas(assinatura.asaas_assinatura_id, { signal })
+          if (temMais) log.warn({ assinaturaId: assinatura.id }, 'faturas da assinatura passam do limite da página')
+          for (const item of itens) {
+            if (item.subscription !== assinatura.asaas_assinatura_id || !STATUS_AVISAVEL.includes(item.status) ||
+              item.vencimento < hoje || item.emissao < limiteEmissao ||
+              vencePosEncerramento(assinatura.estado, assinatura.encerra_em, item.vencimento)) continue
+            resultado.avisos += await avisar(pool, assinatura, item)
+          }
+        } catch (err) {
+          if (signal?.aborted) break laco
+          resultado.falhas += 1
+          log.warn({ erro: err?.name, codigo: err?.code ?? err?.tipo, assinaturaId: assinatura.id }, 'varredura de faturas da assinatura falhou')
+          if (err instanceof ErroAsaas && err.status === 429) {
+            resultado.limitado = true
+            break laco
+          }
+        }
+      }
+      if (assinaturas.length < lote) break
+      await esperar(pausaMs, signal)
+    }
   } catch (err) {
     log.warn({ erro: err?.name, codigo: err?.code }, 'seleção da varredura de faturas falhou')
     return { ...resultado, erro: err?.name ?? 'Error' }
   }
-  const { hoje, limiteEmissao } = diasDeBrasilia(relogio(), JANELA_EMISSAO_DIAS)
-  for (const assinatura of assinaturas) {
-    resultado.assinaturas += 1
-    try {
-      const { itens, temMais } = await asaas.listarFaturas(assinatura.asaas_assinatura_id)
-      if (temMais) log.warn({ assinaturaId: assinatura.id }, 'faturas da assinatura passam do limite da página')
-      for (const item of itens) {
-        if (item.subscription !== assinatura.asaas_assinatura_id || !STATUS_AVISAVEL.includes(item.status) ||
-          item.vencimento < hoje || item.emissao < limiteEmissao) continue
-        resultado.avisos += await avisar(pool, assinatura, item)
-      }
-      await pool.query('UPDATE assinatura SET faturas_varridas_em = now() WHERE id = $1', [assinatura.id])
-    } catch (err) {
-      resultado.falhas += 1
-      log.warn({ erro: err?.name, codigo: err?.code ?? err?.tipo, assinaturaId: assinatura.id }, 'varredura de faturas da assinatura falhou')
-    }
-  }
+  // Só contagens; falhas repetidas (a mesma assinatura em ciclos seguidos) aparecem como `falhas` > 0 a cada ciclo.
+  log[resultado.falhas > 0 ? 'warn' : 'info'](resultado, 'varredura de faturas concluída')
   return resultado
 }
 
@@ -98,15 +144,18 @@ export async function executarVarreduraFaturas({ pool, asaas, log, relogio = Dat
  * @returns {{ close: () => Promise<void> }}
  */
 export function iniciarVarreduraFaturas({
-  pool, asaas, log, intervaloMs = INTERVALO_VARREDURA_FATURAS_MS, relogio = Date.now, lote, aoCiclo
+  pool, asaas, log, intervaloMs = INTERVALO_VARREDURA_FATURAS_MS, relogio = Date.now, lote, pausaMs, aoCiclo
 }) {
   let parado = false
   let timer
   let emCurso = null
+  const abortador = new AbortController()
 
   async function rodar() {
     try {
-      aoCiclo?.(await executarVarreduraFaturas({ pool, asaas, log, relogio, lote }))
+      // O resultado é lido antes: `aoCiclo?.(await ...)` não avaliaria o argumento sem `aoCiclo` (o ciclo nunca rodaria).
+      const resultado = await executarVarreduraFaturas({ pool, asaas, log, relogio, lote, pausaMs, signal: abortador.signal })
+      aoCiclo?.(resultado)
     } catch (err) {
       log.error({ erro: err?.name }, 'ciclo da varredura de faturas falhou')
     }
@@ -127,6 +176,7 @@ export function iniciarVarreduraFaturas({
   return {
     async close() {
       parado = true
+      abortador.abort()
       clearTimeout(timer)
       if (emCurso) await emCurso
     }

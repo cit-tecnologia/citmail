@@ -20,6 +20,8 @@ import { criarSessoes } from './painel/sessoes.js'
 import { criarLimitador } from './limite/limitador.js'
 import { criarTrava } from './painel/trava.js'
 import rotasDisponibilidade from './dominios/rotas-disponibilidade.js'
+import { criarFachadaTrocaSenha } from './skymail/index.js'
+import { hmacCaixa } from './skymail/registro.js'
 import { criarConsultaRdap } from './dominios/rdap.js'
 import { criarCacheDisponibilidade } from './dominios/cache-disponibilidade.js'
 
@@ -55,7 +57,8 @@ function construirValidador(externos, opcoesAjv) {
 // dados)`, no lugar de `registrarAuditoria` na transação); do cancelamento (CIT-88):
 // `cancelamentoTimeoutMs` (prazo total das consultas ao Asaas; padrão 8000) e
 // `gerarSufixoProtocolo` (no lugar do sufixo aleatório do protocolo); do DNS (CIT-74): `agora` (ms) e
-// `resolvedor` (aceito e nunca usado: as rotas só enfileiram).
+// `resolvedor` (aceito e nunca usado: as rotas só enfileiram); da senha da caixa (CIT-82): `trocaSenhaPrazoMs` (prazo
+// total da troca; padrão e teto 15000).
 // `dominios` (CIT-90, testes): `limitador` (de `criarLimitador`, de quem o criou; com ele o
 // app não cria conexão para os domínios), `rdap` (`{ consultar }`, no lugar de
 // `criarConsultaRdap`) e `cache` (`{ ler, gravar }`, no lugar de `criarCacheDisponibilidade`).
@@ -148,6 +151,7 @@ export function construirApp(config, { pool, logStream, filas, asaas, pedidos, p
   const painelHabilitado = config.painelHabilitado ?? config.nodeEnv !== 'production'
   const dominiosHabilitado = config.dominiosHabilitado ?? config.nodeEnv !== 'production'
   const pedidosHabilitado = config.pedidosHabilitado ?? config.nodeEnv !== 'production'
+  if (config.nodeEnv === 'production' && painelHabilitado) app.log.warn('painel liberado em produção pelo responsável')
   let limitador = painel.limitador ?? dominios.limitador
   const precisaConexao = (painelHabilitado && !painel.sessoes) || (dominiosHabilitado && !limitador) ||
     (pedidosHabilitado && !limitador && !pedidos?.limitador) || (cupomHabilitado && !limitador)
@@ -202,7 +206,7 @@ export function construirApp(config, { pool, logStream, filas, asaas, pedidos, p
   }
   // ADR 0008 (CIT-70): mesmo padrão; desligada, as rotas não são registradas (404). Sem
   // `REDIS_URL`, login e sessão respondem 503 e o logout, 204. Em produção, `carregarConfig`
-  // recusa a flag ligada até a liberação do painel lá (CIT-57 e decisão do responsável).
+  // só aceita a flag ligada com Redis, smtp e `PAINEL_PRODUCAO_LIBERADO=true` (CIT-405).
   // Senha por link (CIT-71): mesma flag; o "esqueci" enfileira na fila `jobs` pela mesma
   // conexão de produtor das sessões (falha rápida). Sem limitador, as rotas de login e de
   // senha respondem 503. `painel.sessoes` injetado exige `painel.limitador` e, desde a
@@ -233,6 +237,9 @@ export function construirApp(config, { pool, logStream, filas, asaas, pedidos, p
       filasPainel ??= filasProprias
     }
     const origensPainel = config.painelOrigens ?? []
+    // CIT-82 (ADR 0017, item 11): a rota recebe só a fachada com `trocarSenha` e a função do HMAC, nunca o adaptador nem
+    // o segredo. Flag desligada: `undefined` e a rota responde 503.
+    const skymail = criarFachadaTrocaSenha(config, { pool: poolBanco, prazoMs: painel.trocaSenhaPrazoMs })
     app.register(rotasPainel, {
       prefix: '/api',
       origens: origensPainel,
@@ -252,7 +259,9 @@ export function construirApp(config, { pool, logStream, filas, asaas, pedidos, p
       filas: filasPainel,
       agora: painel.agora,
       // #355: host da fatura por ambiente (`urlFaturaDoAmbiente`) nas faturas da conta suspensa.
-      asaasBaseUrl: config.asaasBaseUrl
+      asaasBaseUrl: config.asaasBaseUrl,
+      skymail,
+      hmacDaCaixa: skymail && ((endereco) => hmacCaixa(endereco, config.skymailLogSegredo))
     })
     app.register(rotasSenha, {
       prefix: '/api',

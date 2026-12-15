@@ -688,6 +688,20 @@ test('CIT-382 CA5: o texto do alerta da anonimização traz só o protocolo e o 
   );
 });
 
+test('CIT-95 CA6: montarTextoAlerta do tipo backup devolve o texto exato, sem host, caminho nem banco', () => {
+  assert.equal(
+    montarTextoAlerta({ tipo: 'backup' }),
+    'Backup do banco falhou: unidade=citmail-homolog-backup.service',
+  );
+});
+
+test('CIT-95 CA6: montarTextoAlerta do tipo backup ignora campos extras (caminho, banco, host)', () => {
+  const texto = montarTextoAlerta({
+    tipo: 'backup', banco: 'banco_ficticio', caminho: '/var/backups/ficticio', host: 'host-ficticio.exemplo.com.br',
+  });
+  assert.equal(texto, 'Backup do banco falhou: unidade=citmail-homolog-backup.service');
+});
+
 // CIT-96: alerta de disponibilidade (`tipo: 'disponibilidade'`), direto pelo monitor, sem dado pessoal.
 test('CIT-96: montarTextoAlerta de disponibilidade leva alvo, ambiente, estado, código e minutos', { tag: '@CIT-96' }, () => {
   assert.equal(

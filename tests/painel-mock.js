@@ -31,6 +31,9 @@ export const CONTRA_SITE_PUBLICADO = !!process.env.CITMAIL_BASE_URL;
  * @property {number} [atrasoResumo]   CIT-73: atraso (ms) da resposta de GET /resumo (cartões ficam ocultos até ela)
  * @property {number|'abort'} caixas   CIT-81: resposta de GET /api/painel/caixas (padrão 200 com `corpoCaixas`)
  * @property {any} corpoCaixas         CIT-81: corpo do 200 de /caixas (padrão: `CAIXAS_PADRAO`)
+ * @property {number|'abort'} senhaCaixa   CIT-82: resposta de POST /api/painel/caixas/senha (padrão 204)
+ * @property {any} [corpoSenhaCaixa]   CIT-82: corpo da resposta de erro
+ * @property {number} [atrasoSenhaCaixa] CIT-82: atraso (ms) da resposta
  * @property {number} [atrasoCaixas]   CIT-81: atraso (ms) da resposta de GET /caixas (lido na chegada do pedido)
  * @property {number|'abort'} faturas  CIT-86: resposta de GET /api/painel/faturas (padrão 200 com `corpoFaturas`)
  * @property {any} corpoFaturas        CIT-86: corpo do 200 de /faturas (padrão: `FATURAS_PADRAO`)
@@ -160,7 +163,7 @@ function responder(route, status, corpo, limite) {
  */
 export async function mockarPainel(page, inicial = {}) {
   /** @type {EstadoPainel} */
-  const estado = { sessao: 401, modo: 'completo', suspensao: 200, corpoSuspensao: { faturas: [] }, login: 401, logout: 204, esqueci: 202, validar: 200, definir: 204, tipo: 'primeiro_acesso', email: EMAIL, esperaSegundos: 840, resumo: 200, corpoResumo: RESUMO_PADRAO, caixas: 200, corpoCaixas: CAIXAS_PADRAO, faturas: 200, corpoFaturas: FATURAS_PADRAO, dados: 200, corpoDados: DADOS_PADRAO, salvarDados: 200, cancelamento: 200, corpoCancelamento: { aberta: false }, solicitarCancelamento: 201, dns: 200, corpoDns: DNS_PADRAO, verificarDns: 202, reqs: [], ...inicial };
+  const estado = { sessao: 401, modo: 'completo', suspensao: 200, corpoSuspensao: { faturas: [] }, login: 401, logout: 204, esqueci: 202, validar: 200, definir: 204, tipo: 'primeiro_acesso', email: EMAIL, esperaSegundos: 840, resumo: 200, corpoResumo: RESUMO_PADRAO, caixas: 200, corpoCaixas: CAIXAS_PADRAO, senhaCaixa: 204, faturas: 200, corpoFaturas: FATURAS_PADRAO, dados: 200, corpoDados: DADOS_PADRAO, salvarDados: 200, cancelamento: 200, corpoCancelamento: { aberta: false }, solicitarCancelamento: 201, dns: 200, corpoDns: DNS_PADRAO, verificarDns: 202, reqs: [], ...inicial };
   // CIT-78: 429 em qualquer rota (login, esqueci, validar, definir); corpo e espera vêm do estado, lidos na hora da resposta
   const resp = (route, status, corpo) => responder(route, status, corpo, estado);
   const registrar = (rota, req) => {
@@ -203,6 +206,13 @@ export async function mockarPainel(page, inicial = {}) {
     if (atraso) await new Promise(resolve => setTimeout(resolve, atraso));
     if (status === 200) return resp(route, 200, corpo);
     return resp(route, status, erro('caixas', 'caixas', status));
+  });
+  // CIT-82: troca da senha da caixa; o POST fica em estado.reqs como 'senhaCaixa' (corpo enviado)
+  await page.route('**/api/painel/caixas/senha', async route => {
+    registrar('senhaCaixa', route.request());
+    const { senhaCaixa: status, corpoSenhaCaixa: corpo, atrasoSenhaCaixa: atraso } = estado;
+    if (atraso) await new Promise(resolve => setTimeout(resolve, atraso));
+    return resp(route, status, corpo);
   });
   await page.route('**/api/painel/faturas', async route => {
     registrar('faturas', route.request());
@@ -290,7 +300,7 @@ export async function mockarPainel(page, inicial = {}) {
   return estado;
 }
 
-/** Quantas vezes a rota foi chamada. @param {EstadoPainel} estado @param {'sessao'|'suspensao'|'resumo'|'caixas'|'faturas'|'dados'|'dados:post'|'cancelamento'|'cancelamento:post'|'dns'|'dns:post'|'login'|'logout'|'esqueci'|'validar'|'definir'} rota */
+/** Quantas vezes a rota foi chamada. @param {EstadoPainel} estado @param {'sessao'|'suspensao'|'resumo'|'caixas'|'senhaCaixa'|'faturas'|'dados'|'dados:post'|'cancelamento'|'cancelamento:post'|'dns'|'dns:post'|'login'|'logout'|'esqueci'|'validar'|'definir'} rota */
 export const chamadas = (estado, rota) => estado.reqs.filter(r => r.rota === rota).length;
 
 /**
@@ -300,7 +310,7 @@ export const chamadas = (estado, rota) => estado.reqs.filter(r => r.rota === rot
  */
 export function descartarPainel(erros) {
   for (let i = erros.length - 1; i >= 0; i--) {
-    if (/\/api\/painel\/(sessao|suspensao|resumo|caixas|faturas|dados|cancelamento|dns|dns\/verificar|login|logout|senha\/(esqueci|validar|definir))$/.test(erros[i].split(' ').slice(1).join(' '))) erros.splice(i, 1);
+    if (/\/api\/painel\/(sessao|suspensao|resumo|caixas|caixas\/senha|faturas|dados|cancelamento|dns|dns\/verificar|login|logout|senha\/(esqueci|validar|definir))$/.test(erros[i].split(' ').slice(1).join(' '))) erros.splice(i, 1);
   }
 }
 

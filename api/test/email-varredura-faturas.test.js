@@ -8,6 +8,8 @@
 //   lança; `relogio` devolve ms) e `iniciarVarreduraFaturas({ pool, asaas, log, relogio, intervaloMs, aoCiclo })`,
 //   que roda um ciclo logo ao iniciar, os seguintes a cada `intervaloMs`, e devolve `{ close() }`.
 // - `asaas` é `{ listarFaturas(assinaturaId) -> { itens, temMais } }` (itens no formato de `cliente.js`).
+// - Revisão: um ciclo varre todas as elegíveis em lotes (marca `faturas_varridas_em` antes do GET), com `pausaMs` entre
+//   lotes; 429 encerra o ciclo; `signal` aborta; só `PENDING` avisa; cancelamento solicitado só avisa antes de `encerra_em`.
 // - Tabela `cobranca_aviso(cobranca_asaas_id, assinatura_id, vencimento, criado_em, lembrete_solicitado_em)` e coluna
 //   `assinatura.faturas_varridas_em`; lote de 50 assinaturas por ciclo, nulas primeiro.
 // - `email_envio`: `modelo = 'fatura_nova'`, `chave_idempotencia = 'fatura_nova-<cobrancaAsaasId>'`,
@@ -116,8 +118,8 @@ async function semear({
   return { asaasId, assinaturaId, pedidoId: pedido.pedidoId, contaId: conta.id };
 }
 
-const ciclo = (asaas, relogio = AGORA_MS) =>
-  executarVarreduraFaturas({ pool: banco.app, asaas, log, relogio: () => relogio });
+const ciclo = (asaas, relogio = AGORA_MS, extras = {}) =>
+  executarVarreduraFaturas({ pool: banco.app, asaas, log, relogio: () => relogio, pausaMs: 0, ...extras });
 
 const avisos = async () => (await banco.admin.query('SELECT * FROM cobranca_aviso ORDER BY cobranca_asaas_id')).rows;
 const envios = async () => (await banco.admin.query('SELECT * FROM email_envio ORDER BY chave_idempotencia')).rows;
@@ -173,10 +175,9 @@ test('CIT-102 CA1: uma fatura nova numa volta seguinte gera só o aviso dela', T
   assert.equal((await avisos()).length, 2);
 });
 
-test('CIT-102 CA1: AWAITING_RISK_ANALYSIS avisa como PENDING, sem log de alerta', TAG, async () => {
+test('CIT-102 CA1: AWAITING_RISK_ANALYSIS não avisa (o cliente já pagou no cartão)', TAG, async () => {
   await umaVolta([fatura('pay_a1', { status: 'AWAITING_RISK_ANALYSIS' })]);
-  assert.deepEqual(await totais(), [1, 1]);
-  assert.deepEqual(captura.linhas().filter((l) => l.level >= 40), []);
+  assert.deepEqual(await totais(), [0, 0]);
 });
 
 for (const [rotulo, extras] of [
@@ -259,7 +260,7 @@ test('CIT-102 CA1: assinatura com cancelamento_solicitado ainda é consultada e 
 
 // --- CA1: falhas, lote e rodízio ---------------------------------------------
 
-test('CIT-102 CA1: erro do Asaas numa assinatura não impede as outras e deixa faturas_varridas_em nula só nela', TAG, async () => {
+test('CIT-102 CA1: erro do Asaas numa assinatura não impede as outras, e a marca de rodízio vem antes do GET', TAG, async () => {
   const ruim = await semear();
   const boa = await semear();
   const asaas = criarAsaasFalso({
@@ -270,8 +271,171 @@ test('CIT-102 CA1: erro do Asaas numa assinatura não impede as outras e deixa f
   assert.deepEqual((await envios()).map((e) => e.chave_idempotencia), ['fatura_nova-pay_boa']);
   const { rows } = await banco.admin.query('SELECT id, faturas_varridas_em FROM assinatura');
   const varridaEm = (id) => rows.find((r) => r.id === id).faturas_varridas_em;
-  assert.equal(varridaEm(ruim.assinaturaId), null);
-  assert.notEqual(varridaEm(boa.assinaturaId), null);
+  assert.ok(varridaEm(ruim.assinaturaId) instanceof Date, 'a falha também marca a tentativa');
+  assert.ok(varridaEm(boa.assinaturaId) instanceof Date);
+});
+
+test('CIT-102 CA1: com lote 1, a assinatura que sempre falha é tentada uma vez por ciclo e não trava as outras', TAG, async () => {
+  const ruim = await semear();
+  const boa = await semear();
+  const asaas = criarAsaasFalso({
+    [ruim.asaasId]: new ErroAsaas('http_5xx', 503),
+    [boa.asaasId]: comFaturas(boa.asaasId, [fatura('pay_boa')])
+  });
+  const resultado = await ciclo(asaas, AGORA_MS, { lote: 1 });
+  assert.equal(asaas.chamadas.filter((id) => id === ruim.asaasId).length, 1);
+  assert.deepEqual((await envios()).map((e) => e.chave_idempotencia), ['fatura_nova-pay_boa']);
+  assert.equal(resultado.falhas, 1);
+  assert.equal(resultado.lotes, 2);
+});
+
+test('CIT-102 CA1: o ciclo termina e tenta cada assinatura uma vez mesmo se a marca de rodízio não grava', TAG, async () => {
+  for (let i = 0; i < 3; i += 1) await semear();
+  await banco.admin.query(`CREATE FUNCTION sem_marca_cit102() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN NEW.faturas_varridas_em := OLD.faturas_varridas_em; RETURN NEW; END $$`);
+  await banco.admin.query('CREATE TRIGGER sem_marca_cit102 BEFORE UPDATE ON assinatura FOR EACH ROW EXECUTE FUNCTION sem_marca_cit102()');
+  try {
+    const asaas = criarAsaasFalso();
+    const resultado = await ciclo(asaas, AGORA_MS, { lote: 1 });
+    assert.equal(asaas.chamadas.length, 3);
+    assert.equal(new Set(asaas.chamadas).size, 3);
+    assert.equal(resultado.lotes, 3);
+  } finally {
+    await banco.admin.query('DROP TRIGGER sem_marca_cit102 ON assinatura');
+    await banco.admin.query('DROP FUNCTION sem_marca_cit102()');
+  }
+});
+
+test('CIT-102 CA1: o resultado do ciclo vai ao log só com contagens', TAG, async () => {
+  await umaVolta([fatura('pay_log1')]);
+  const linha = captura.linhas().find((l) => l.msg === 'varredura de faturas concluída');
+  assert.ok(linha, 'esperava o log de conclusão do ciclo');
+  assert.equal(linha.avisos, 1);
+  assert.equal(linha.assinaturas, 1);
+  assert.equal(linha.falhas, 0);
+  assert.doesNotMatch(captura.texto(), /titular102|exemplo\.test|asaas\.com|5990|59,90/);
+});
+
+test('CIT-102 CA1: falhas no ciclo saem no log de conclusão em nível warn, com a contagem', TAG, async () => {
+  const ruim = await semear();
+  await ciclo(criarAsaasFalso({ [ruim.asaasId]: new ErroAsaas('http_5xx', 503) }));
+  const linha = captura.linhas().find((l) => l.msg === 'varredura de faturas concluída');
+  assert.equal(linha.level, 40);
+  assert.equal(linha.falhas, 1);
+});
+
+test('CIT-102 CA1: um 429 do Asaas encerra o ciclo (as demais ficam para o próximo)', TAG, async () => {
+  for (let i = 0; i < 3; i += 1) await semear();
+  const chamadas = [];
+  const asaas = {
+    async listarFaturas(id) {
+      chamadas.push(id);
+      throw new ErroAsaas('http_429', 429, { retryAfterMs: 1000 });
+    }
+  };
+  const resultado = await ciclo(asaas, AGORA_MS, { lote: 1 });
+  assert.equal(chamadas.length, 1);
+  assert.equal(resultado.limitado, true);
+  const { rows: [{ n }] } = await banco.admin.query('SELECT count(*)::int AS n FROM assinatura WHERE faturas_varridas_em IS NULL');
+  assert.equal(n, 2);
+});
+
+test('CIT-102 CA1: um signal já abortado não faz nenhuma chamada ao Asaas', TAG, async () => {
+  await semear();
+  const asaas = criarAsaasFalso();
+  const controlador = new AbortController();
+  controlador.abort();
+  await ciclo(asaas, AGORA_MS, { signal: controlador.signal });
+  assert.deepEqual(asaas.chamadas, []);
+});
+
+test('CIT-102 CA1: o abort durante o GET passa o signal ao Asaas e interrompe o ciclo sem contar falha', TAG, async () => {
+  for (let i = 0; i < 3; i += 1) await semear();
+  const controlador = new AbortController();
+  const recebidos = [];
+  const asaas = {
+    async listarFaturas(_id, opcoes) {
+      recebidos.push(opcoes?.signal);
+      controlador.abort();
+      throw new DOMException('abortado', 'AbortError');
+    }
+  };
+  const resultado = await ciclo(asaas, AGORA_MS, { signal: controlador.signal });
+  assert.equal(recebidos.length, 1);
+  assert.equal(recebidos[0], controlador.signal);
+  assert.equal(resultado.falhas, 0);
+});
+
+test('CIT-102 CA1: o close() aborta o GET em andamento e termina logo', TAG, async () => {
+  await semear();
+  let iniciou;
+  const emGet = new Promise((resolver) => { iniciou = resolver; });
+  const asaas = {
+    listarFaturas(_id, { signal }) {
+      iniciou();
+      return new Promise((_resolver, rejeitar) => {
+        signal.addEventListener('abort', () => rejeitar(new DOMException('abortado', 'AbortError')), { once: true });
+      });
+    }
+  };
+  const varredura = iniciarVarreduraFaturas({ pool: banco.app, asaas, log, relogio: () => AGORA_MS, pausaMs: 0 });
+  await emGet;
+  const inicio = Date.now();
+  await varredura.close();
+  assert.ok(Date.now() - inicio < 2000, 'o close() devia terminar sem esperar o GET');
+});
+
+test('CIT-102 CA1: o laço roda o ciclo mesmo sem aoCiclo (como no worker)', TAG, async () => {
+  const assinatura = await semear();
+  const asaas = criarAsaasFalso({ [assinatura.asaasId]: comFaturas(assinatura.asaasId, [fatura('pay_sem_gancho')]) });
+  const varredura = iniciarVarreduraFaturas({ pool: banco.app, asaas, log, relogio: () => AGORA_MS, pausaMs: 0 });
+  const limite = Date.now() + 5000;
+  while ((await totais())[1] === 0 && Date.now() < limite) await new Promise((resolver) => setTimeout(resolver, 50));
+  await varredura.close();
+  assert.deepEqual(await totais(), [1, 1]);
+});
+
+test('CIT-102 CA1: duas varreduras simultâneas gravam um único aviso e um único e-mail por fatura', TAG, async () => {
+  const assinatura = await semear();
+  const asaas = criarAsaasFalso({ [assinatura.asaasId]: comFaturas(assinatura.asaasId, [fatura('pay_conc')]) });
+  await Promise.all([ciclo(asaas), ciclo(asaas)]);
+  assert.deepEqual(await totais(), [1, 1]);
+});
+
+test('CIT-102 CA1: se o pedido do e-mail falha, o aviso é desfeito e a próxima volta tenta de novo', TAG, async () => {
+  const assinatura = await semear();
+  const asaas = criarAsaasFalso({ [assinatura.asaasId]: comFaturas(assinatura.asaasId, [fatura('pay_rb')]) });
+  await banco.admin.query(`CREATE FUNCTION falha_cit102() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'falha de teste'; END $$`);
+  await banco.admin.query('CREATE TRIGGER falha_cit102 BEFORE INSERT ON email_envio FOR EACH ROW EXECUTE FUNCTION falha_cit102()');
+  try {
+    const resultado = await ciclo(asaas);
+    assert.equal(resultado.falhas, 1);
+    assert.deepEqual(await totais(), [0, 0], 'a transação inteira volta atrás');
+  } finally {
+    await banco.admin.query('DROP TRIGGER falha_cit102 ON email_envio');
+    await banco.admin.query('DROP FUNCTION falha_cit102()');
+  }
+  await ciclo(asaas);
+  assert.deepEqual(await totais(), [1, 1]);
+});
+
+// --- Cancelamento solicitado: a efetivação remove as cobranças a partir de `encerra_em` (2027-01-31) --------------
+
+for (const [rotulo, vencimento, esperado] of [
+  ['vence antes de encerra_em avisa', '2027-01-30', [1, 1]],
+  ['vence em encerra_em não avisa', '2027-01-31', [0, 0]],
+  ['vence depois de encerra_em não avisa', '2027-02-05', [0, 0]]
+]) {
+  test(`CIT-102 CA1: cancelamento solicitado, fatura que ${rotulo}`, TAG, async () => {
+    await umaVolta([fatura('pay_canc', { vencimento })], { semente: { assinaturaEstado: 'cancelamento_solicitado' } });
+    assert.deepEqual(await totais(), esperado);
+  });
+}
+
+test('CIT-102 CA1: cancelamento solicitado sem encerra_em não avisa', TAG, async () => {
+  const assinatura = await semear({ assinaturaEstado: 'cancelamento_solicitado' });
+  await banco.admin.query('UPDATE assinatura SET encerra_em = NULL WHERE id = $1', [assinatura.assinaturaId]);
+  await ciclo(criarAsaasFalso({ [assinatura.asaasId]: comFaturas(assinatura.asaasId, [fatura('pay_sem')]) }));
+  assert.deepEqual(await totais(), [0, 0]);
 });
 
 test('CIT-102 CA1: a falha do Asaas vai ao log só com nome e código, sem a mensagem do erro', TAG, async () => {
@@ -297,19 +461,15 @@ test('CIT-102 CA1: temMais true gera log de aviso e os itens recebidos são proc
   assert.ok(captura.linhas().some((l) => l.level === 40), 'esperava um log de aviso (warn)');
 });
 
-test('CIT-102 CA1: 51 assinaturas -> 50 na primeira volta e a restante na segunda, sem repetir', TAG, async () => {
-  const todas = [];
-  for (let i = 0; i < LOTE + 1; i += 1) todas.push(await semear());
+test('CIT-102 CA1: 51 assinaturas com lote 50 -> um ciclo varre as 51, em 2 lotes, sem repetir', TAG, async () => {
+  for (let i = 0; i < LOTE + 1; i += 1) await semear();
   const asaas = criarAsaasFalso();
-  await ciclo(asaas);
-  assert.equal(asaas.chamadas.length, LOTE);
-  assert.equal(new Set(asaas.chamadas).size, LOTE);
-  const faltante = todas.find((a) => !asaas.chamadas.includes(a.asaasId));
-  assert.ok(faltante, 'uma assinatura devia ficar para a segunda volta');
-  const primeira = asaas.chamadas.length;
-  await ciclo(asaas);
-  assert.ok(asaas.chamadas.slice(primeira).includes(faltante.asaasId));
+  const resultado = await ciclo(asaas);
+  assert.equal(asaas.chamadas.length, LOTE + 1);
   assert.equal(new Set(asaas.chamadas).size, LOTE + 1);
+  assert.equal(resultado.lotes, 2);
+  await ciclo(asaas);
+  assert.equal(asaas.chamadas.length, 2 * (LOTE + 1), 'o ciclo seguinte varre todas de novo');
 });
 
 test('CIT-102 CA1: a varredura grava faturas_varridas_em das assinaturas lidas com sucesso', TAG, async () => {

@@ -18,11 +18,16 @@ import { SELETOR_DKIM } from './vocabulario.js'
 // - DNS e DKIM (CIT-333) por lista branca: em `/dns` e `/smtp-out`, só as 4 rotas do job de DNS (com o
 //   método certo; `default-entries` só com `force=false`); o resto é recusado sem envio.
 // - `timeoutMs` por requisição (padrão: o do construtor; teto `TETO_TIMEOUT_MS`).
+// - `sinal` (CIT-82, só a API): prazo total da chamada, da espera na fila à leitura da resposta. Vencido antes do envio,
+//   nada sai (`timeout` sem efeito incerto e sem linha no log); durante o envio, ele é cancelado. Com `sinal`, o 429 do
+//   login também não se repete. Com `prazoMs` (a duração do `sinal`), fila segurada por um 429 além dele falha na hora
+//   com `limite`, sem envio. O erro 429 leva `esperaMs`, e o da fase de login, `fase: 'login'`.
 // - `registrar` roda por requisição HTTP depois de liberar a vez da fila; falha ao gravar não
 //   derruba a chamada.
 
 export const TIMEOUT_PADRAO_MS = 10_000
-export const INTERVALO_PADRAO_MS = 1000
+// O limite da Skymail é de 120 por minuto somando API e worker: cada processo fica abaixo de 60 (CIT-82).
+export const INTERVALO_PADRAO_MS = 1100
 export const MAX_TENTATIVAS_429 = 3
 export const TETO_ESPERA_429_MS = 60_000
 export const LIMITE_CORPO_BYTES = 1024 * 1024
@@ -40,8 +45,21 @@ const ROTAS_DNS_PERMITIDAS = [
   { metodo: 'POST', rota: new RegExp(`^/smtp-out/dkim/[a-z0-9.-]+/${SELETOR_DKIM}/configuration$`), corpo: (c) => c === undefined || c === null }
 ]
 
-function dormirReal(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms))
+// Termina antes da hora se o `sinal` abortar.
+function dormirReal(ms, sinal) {
+  if (sinal?.aborted) return Promise.resolve()
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, ms)
+    sinal?.addEventListener('abort', () => {
+      clearTimeout(timer)
+      resolve()
+    }, { once: true })
+  })
+}
+
+// Prazo vencido antes do envio: nada saiu, então não há efeito nem linha no log.
+function prazoSemEnvio() {
+  return { erro: new ErroSkymail('timeout'), semEnvio: true }
 }
 
 // X-RateLimit-Reset sem formato documentado: acima de 1e9 é instante Unix em segundos; abaixo,
@@ -161,16 +179,28 @@ export function criarClienteSkymail({
     return resultado
   }
 
+  // Fila segurada por um 429 além do prazo da chamada: nada sai e o erro leva quanto falta. Senão, null.
+  function filaSegurada(venceEm = Infinity) {
+    if (liberadoEm <= venceEm) return null
+    const erro = new ErroSkymail('limite')
+    erro.esperaMs = liberadoEm - relogio()
+    return { erro, semEnvio: true }
+  }
+
   // Um envio HTTP. Nunca rejeita: devolve `{ status, corpo, cabecalhos }` ou `{ erro }`, com a
   // duração e o status para o log. Corpo de erro nunca é lido.
-  async function enviar(metodo, caminho, { corpo, autenticado, limiteMs = timeoutMs }) {
+  async function enviar(metodo, caminho, { corpo, autenticado, limiteMs = timeoutMs, sinal: prazo, venceEm }) {
+    const segurada = filaSegurada(venceEm)
+    if (segurada) return segurada
     const espera = Math.max(ultimoEnvio + intervaloMs, liberadoEm) - relogio()
-    if (espera > 0) await dormir(espera)
+    if (espera > 0) await dormir(espera, prazo)
+    if (prazo?.aborted) return prazoSemEnvio()
     ultimoEnvio = relogio()
 
     const cabecalhos = { Accept: 'application/json' }
     if (autenticado) cabecalhos.Authorization = `bearer ${token}`
-    const sinal = AbortSignal.timeout(limiteMs)
+    const limite = AbortSignal.timeout(limiteMs)
+    const sinal = prazo ? AbortSignal.any([limite, prazo]) : limite
     const opcoes = { method: metodo, headers: cabecalhos, redirect: 'manual', signal: sinal }
     if (corpo !== undefined && corpo !== null) {
       cabecalhos['Content-Type'] = 'application/x-www-form-urlencoded'
@@ -220,8 +250,9 @@ export function criarClienteSkymail({
   }
 
   // Login dentro da vez de quem precisou dele. Devolve o envio (com `erro` se falhou).
-  async function login(linhas, correlacaoId) {
-    const envio = await enviar('POST', '/auth/login', { corpo: { username: usuario ?? '', password: senha ?? '' }, autenticado: false })
+  async function login(linhas, correlacaoId, sinal, venceEm) {
+    const envio = await enviar('POST', '/auth/login', { corpo: { username: usuario ?? '', password: senha ?? '' }, autenticado: false, sinal, venceEm })
+    if (envio.semEnvio) return envio
     const jti = envio.erro ? null : envio.corpo?.data?.jti
     if (!envio.erro && (typeof jti !== 'string' || jti === '')) {
       envio.erro = new ErroSkymail('resposta_invalida', { status: envio.httpStatus })
@@ -259,10 +290,12 @@ export function criarClienteSkymail({
    * @param {string} caminho rota com query, já validada pelo chamador
    * @param {{ corpo?: object, repetir?: boolean, operacao?: string, recursoTipo?: string,
    *   recursoRef?: string | null, endereco?: string, correlacaoId?: string, log?: object,
-   *   timeoutMs?: number }} [opcoes] `timeoutMs`: só desta requisição (inteiro positivo, até `TETO_TIMEOUT_MS`)
+   *   timeoutMs?: number, sinal?: AbortSignal, prazoMs?: number }} [opcoes] `timeoutMs`: só desta requisição (inteiro positivo, até
+   *   `TETO_TIMEOUT_MS`); `sinal`: prazo total da chamada, com a espera na fila; `prazoMs`: a
+   *   duração dele
    */
   async function requisitar(metodo, caminho, opcoes = {}) {
-    const { corpo, repetir = true, operacao, recursoTipo, recursoRef = null, endereco, correlacaoId, log } = opcoes
+    const { corpo, repetir = true, operacao, recursoTipo, recursoRef = null, endereco, correlacaoId, log, sinal } = opcoes
     const limiteMs = Number.isSafeInteger(opcoes.timeoutMs) && opcoes.timeoutMs > 0
       ? Math.min(opcoes.timeoutMs, TETO_TIMEOUT_MS)
       : timeoutMs
@@ -272,28 +305,38 @@ export function criarClienteSkymail({
     let tentativa = 0
     let recusas401 = 0
     let respostas429 = 0
+    const venceEm = opcoes.prazoMs === undefined ? undefined : relogio() + opcoes.prazoMs
 
     for (;;) {
+      if (sinal?.aborted) throw prazoSemEnvio().erro
+      const segurada = filaSegurada(venceEm)
+      if (segurada) throw segurada.erro
       tentativa += 1
+      let comecou = false
       const linhas = []
       // 429: calcula a espera e a grava em `liberadoEm` ainda dentro da vez, para segurar a fila.
       const segurarFila = (envio) => {
         if (envio.erro?.status !== 429) return envio
         envio.espera = esperaDoReset(envio.cabecalhos?.get('x-ratelimit-reset'), relogio(), respostas429)
+        envio.erro.esperaMs = envio.espera
         if (envio.espera <= TETO_ESPERA_429_MS) liberadoEm = Math.max(liberadoEm, relogio() + envio.espera)
         return envio
       }
-      const envio = await naVez(async () => {
+      const vez = naVez(async () => {
+        if (sinal?.aborted) return prazoSemEnvio()
+        comecou = true
         if (!token) {
-          const entrada = await login(linhas, correlacaoId)
+          const entrada = await login(linhas, correlacaoId, sinal, venceEm)
           // Login falhou: o pedido nem saiu, então não há efeito incerto.
           if (entrada.erro) {
             entrada.erro.efeitoIncerto = false
+            entrada.erro.fase = 'login'
             return segurarFila({ ...entrada, fase: 'login' })
           }
         }
         const geracaoUsada = geracao
-        const saida = await enviar(metodo, caminho, { corpo, autenticado: true, limiteMs })
+        const saida = await enviar(metodo, caminho, { corpo, autenticado: true, limiteMs, sinal, venceEm })
+        if (saida.semEnvio) return saida
         linhas.push(linhaDe(saida, { ...dados, tentativa }))
         // Só o 401 com o token vigente o invalida; o próximo da fila faz o login. Hoje a fila serial
         // torna a geração sempre igual aqui (nada troca o token entre o envio e esta linha); a
@@ -301,6 +344,12 @@ export function criarClienteSkymail({
         if (saida.erro?.status === 401 && geracaoUsada === geracao) token = null
         return segurarFila(saida)
       })
+      // Prazo vencido ainda na fila: responde já, sem esperar a vez (que não envia nada).
+      const envio = await (sinal
+        ? Promise.race([vez, new Promise((resolve) => {
+          sinal.addEventListener('abort', () => { if (!comecou) resolve(prazoSemEnvio()) }, { once: true })
+        })])
+        : vez)
       await registrarLinhas(linhas, log)
 
       const { erro } = envio
@@ -310,7 +359,7 @@ export function criarClienteSkymail({
         if (recusas401 >= 2) throw erro
         continue
       }
-      if (erro.status === 429 && (repetir || envio.fase === 'login')) {
+      if (erro.status === 429 && (repetir || (envio.fase === 'login' && !sinal))) {
         respostas429 += 1
         if (envio.espera > TETO_ESPERA_429_MS || respostas429 >= MAX_TENTATIVAS_429) throw erro
         continue
