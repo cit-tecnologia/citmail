@@ -20,6 +20,7 @@
     "dominio": "node --env-file-if-exists=.env src/cli/dominio.js",
     "exclusao": "node --env-file-if-exists=.env src/cli/exclusao.js",
     "carga": "node carga/carga.js",
+    "monitor": "node src/cli/monitor.js",
     "lint": "eslint . --max-warnings=0",
     "test": "node --import ./test/sem-rede.js --test --test-concurrency=1"
   },
