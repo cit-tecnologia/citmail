@@ -376,8 +376,27 @@ test.describe('checkout-cupom — CA4: cupom pela URL', { tag: '@CIT-100' }, () 
   });
 
   test.describe('modo local (127.0.0.1)', () => {
+    for (const query of ['qty5=2', 'qty5=2&cupom=']) {
+      test(`CA4 no modo local, com ?${query}, o bloco do cupom fica oculto e fora do Tab`, async ({ page, erros }) => {
+        await abrir(page, { query });
+        await expect(page.locator('#orderSummary')).toBeVisible();
+        await expect(page.locator('#cupomBloco')).toBeHidden();
+        await page.locator('#orderSummary').focus();
+        await page.keyboard.press('Tab');
+        expect(await page.evaluate(() => document.getElementById('orderSummary').contains(document.activeElement)),
+          'nada focável dentro do resumo').toBe(false);
+        descartarApi(erros);
+      });
+    }
+
+    test('CA4 o bloco do cupom nasce oculto no HTML, sem piscar na carga', async ({ request, erros }) => {
+      const html = await (await request.get('checkout.html')).text();
+      expect(html).toMatch(/<div class="cupom" id="cupomBloco" hidden>/);
+    });
+
     test('CA4 no modo local o #fCupom aparece preenchido e desabilitado, com "O cupom será validado na contratação." e sem requisição à API', async ({ page, erros }) => {
       const { apis } = await abrir(page, { query: 'qty5=2&cupom=promo030' });
+      await expect(page.locator('#btnCupomAbrir')).toBeVisible();
       await expect(page.locator('#fCupom')).toHaveValue('PROMO030');
       await expect(page.locator('#fCupom')).toBeVisible();
       await expect(page.locator('#fCupom')).toBeDisabled();
@@ -540,6 +559,7 @@ test.describe('checkout-cupom — campo recolhido atrás de "Tenho um cupom"', {
   test('sem cupom na URL o campo nasce recolhido; o botão abre e fecha pelo teclado, com aria-expanded e aria-controls', async ({ page, erros }) => {
     await abrir(page);
     const botao = page.getByRole('button', { name: 'Tenho um cupom' });
+    await expect(botao).toBeVisible();
     await expect(botao).toHaveAttribute('aria-controls', 'cupomPainel');
     await expect(botao).toHaveAttribute('aria-expanded', 'false');
     await expect(page.locator('#fCupom')).toBeHidden();
