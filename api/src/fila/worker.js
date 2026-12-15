@@ -4,7 +4,7 @@
 import { Job, UnrecoverableError, Worker } from 'bullmq'
 import { executarJob } from '../jobs/executar.js'
 import { jobExemplo } from '../jobs/exemplo.js'
-import { pedidoSeguro } from '../alertas/telegram.js'
+import { chaveAddonSegura, pedidoSeguro } from '../alertas/telegram.js'
 
 // Handlers fora de produção. Em produção (`nodeEnv === 'production'`) o job de
 // exemplo não é registrado: enfileirado lá, vai a `failed` como job desconhecido.
@@ -124,7 +124,9 @@ export function criarWorkers({
                     ? { alteracaoId: pedidoSeguro(job.data?.alteracaoId) }
                     : job.data?.tipo === 'provisionamento' || job.data?.tipo === 'dns'
                       ? { pedidoId: pedidoSeguro(job.data?.pedidoId) }
-                      : { jobId: job.data?.jobId }
+                      : job.data?.tipo === 'addon'
+                        ? { pedidoId: pedidoSeguro(job.data?.pedidoId), chave: chaveAddonSegura(job.data?.chave) }
+                        : { jobId: job.data?.jobId }
         log.error(ids, 'alerta falhou')
       }
     } catch (err) {

@@ -2,6 +2,7 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { test, expect } from './fixtures.js';
 import { test as testSemErros } from '@playwright/test';
+import { registrarViolacoesCsp, violacoesCsp } from './csp-util.js';
 import { DNS_PADRAO, BASE_API, EMAIL, SENHA, mockarPainel, descartarPainel, chamadas } from './painel-mock.js';
 
 // CIT-49: landing e checkout sem handler nem script inline, com CSP por meta (ADR 0013).
@@ -32,22 +33,6 @@ function lerFonte(nome) {
 function primeirasTagsDoHead(html) {
   const head = html.slice(html.search(/<head[^>]*>/i));
   return [...head.matchAll(/<(meta|link|script|title|style|base)\b[^>]*>/gi)].slice(0, 2).map(m => m[0]);
-}
-
-/** Registra em window.__csp as violações de CSP da própria página (não do pop-up). Chamar antes do goto. */
-async function registrarViolacoesCsp(page) {
-  await page.addInitScript(() => {
-    // @ts-ignore
-    window.__csp = [];
-    document.addEventListener('securitypolicyviolation', e => {
-      // @ts-ignore
-      window.__csp.push({ violatedDirective: e.violatedDirective, blockedURI: e.blockedURI });
-    });
-  });
-}
-
-async function violacoesCsp(page) {
-  return page.evaluate(() => /** @type {any} */ (window).__csp || []);
 }
 
 /** Atributos on* que sobrarem em qualquer elemento do DOM (pega markup montado por innerHTML). */

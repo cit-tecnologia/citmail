@@ -177,7 +177,8 @@ ALTER TABLE auditoria ADD CONSTRAINT auditoria_acao_check CHECK (acao IN (
   'login', 'login_falhou', 'conta_bloqueada', 'caixa_criada', 'caixa_excluida', 'senha_trocada',
   'cadastro_alterado', 'assinatura_cancelada', 'dados_excluidos', 'conta_suspensa', 'conta_reativada',
   'dominio_registrado_manualmente', 'dados_titular_consultados', 'cancelamento_solicitado', 'assinatura_alterada',
-  'cancelamento_data_calculada', 'pedido_expirado', 'exclusao_solicitada', 'exclusao_recusada', 'exclusao_aprovada'
+  'cancelamento_data_calculada', 'pedido_expirado', 'exclusao_solicitada', 'exclusao_recusada', 'addon_ativado',
+  'exclusao_aprovada'
 ));
 
 DO $$
@@ -210,7 +211,7 @@ ALTER TABLE auditoria ADD CONSTRAINT auditoria_acao_check CHECK (acao IN (
   'login', 'login_falhou', 'conta_bloqueada', 'caixa_criada', 'caixa_excluida', 'senha_trocada',
   'cadastro_alterado', 'assinatura_cancelada', 'dados_excluidos', 'conta_suspensa', 'conta_reativada',
   'dominio_registrado_manualmente', 'dados_titular_consultados', 'cancelamento_solicitado', 'assinatura_alterada',
-  'cancelamento_data_calculada', 'pedido_expirado', 'exclusao_solicitada', 'exclusao_recusada'
+  'cancelamento_data_calculada', 'pedido_expirado', 'exclusao_solicitada', 'exclusao_recusada', 'addon_ativado'
 ));
 
 CREATE OR REPLACE FUNCTION public.solicitacao_exclusao_transicao() RETURNS trigger

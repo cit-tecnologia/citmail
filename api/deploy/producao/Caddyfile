@@ -1,0 +1,15 @@
+# Proxy da API de produção (CIT-93; ADRs 0006, 0007 e 0013, item 3).
+# Bloco a acrescentar em /etc/caddy/Caddyfile; HTTPS automático (Let's Encrypt) para o host.
+# X-Forwarded-For é sobrescrito com o IP da conexão: o valor enviado pelo cliente é descartado,
+# e a API (trustProxy só no loopback) registra o IP real. Sem diretiva de log de acesso:
+# o log técnico é o da API, no journald (namespace citmail).
+# import csp_api: snippet da #94 (api/deploy/comum/cabecalhos.caddy), cujo arquivo já foi importado
+# uma única vez no topo do Caddyfile global; aqui não se reimporta o arquivo nem se declara snippet.
+# Sem a #94 aplicada na VPS, a linha "import csp_api" sai do bloco (roteiro, item 15).
+# O site (citmail.com.br) fica para outra história; este arquivo só tem o bloco da API.
+api.citmail.com.br {
+	import csp_api
+	reverse_proxy 127.0.0.1:3200 {
+		header_up X-Forwarded-For {remote_host}
+	}
+}

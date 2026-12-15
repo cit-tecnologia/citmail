@@ -29,6 +29,7 @@ import { criarHandlerEmail, JOB_EMAIL } from './email/servico.js'
 import { iniciarEnfileiradorEmail } from './email/enfileirador.js'
 import { modelosDoAmbiente } from './email/modelos/index.js'
 import { criarTransporte } from './email/transporte.js'
+import { iniciarVarreduraFaturas } from './email/varredura-faturas.js'
 import { iniciarTarefasDominio } from './dominios/laco.js'
 import { criarHandlersSenha } from './senhas/job-esqueci.js'
 import { criarTrava } from './painel/trava.js'
@@ -68,6 +69,12 @@ const filas = criarFilas({ conexao, ...opcoesFilas })
 const conexaoProdutor = criarConexaoProdutor(config.redisUrl)
 const filasPublicador = criarFilas({ conexao: conexaoProdutor, ...opcoesFilas })
 
+// Add-ons (CIT-76): sem a flag, `conta_ativada` é marcado como publicado sem o consumidor `addons_conta` e o
+// estado dos add-ons não é registrado; recuperável com `npm run addons -- sync`.
+if (config.skymailHabilitado && !config.addonsHabilitado) {
+  log.warn('CITMAIL_ADDONS_HABILITADO desligada com a Skymail ligada: add-ons de contas ativadas agora não serão registrados; ligue a flag e rode `npm run addons -- sync`')
+}
+
 // O publicador e os handlers usam o mesmo registro: consumidor sem handler iria a `failed`.
 // O alerta do cancelamento (CIT-88) enfileira pelas filas do publicador (falha rápida).
 // Provisionamento (CIT-68): consumidores só com `CITMAIL_SERVICO_EMAIL_HABILITADO`, enfileirando pelas
@@ -77,6 +84,7 @@ const consumidores = consumidoresDoAmbiente({
   filas: filasPublicador,
   servicoEmailHabilitado: config.skymailHabilitado,
   dnsHabilitado: config.dnsHabilitado,
+  addonsHabilitado: config.addonsHabilitado,
   inadimplenciaHabilitado: config.inadimplenciaHabilitado
 })
 const handlersConsumidores = criarHandlersDeConsumidores({ pool, consumidores })
@@ -107,6 +115,8 @@ const handlersEmail = {
     responderPara: config.emailResponderPara,
     // Base do link de senha (CIT-72): só com `PAINEL_HABILITADO`; sem ela, `SEM_URL_PAINEL`.
     painelUrlBase: config.painelUrlBase,
+    // Webmail do e-mail de conta ativada (CIT-227): só com `CITMAIL_SERVICO_EMAIL_HABILITADO`.
+    webmailUrl: config.webmailUrl,
     // E-mails de inadimplência (CIT-80): valor e link da fatura lidos no Asaas no envio.
     asaas,
     asaasBaseUrl: config.asaasBaseUrl,
@@ -183,6 +193,9 @@ const enfileiradorEmail = iniciarEnfileiradorEmail({
 })
 const lacoVerificacaoDns = verificacaoDns.iniciarLaco?.() ?? null
 const varreduraInadimplencia = inadimplencia.iniciarLaco?.() ?? null
+// Aviso de fatura nova (CIT-102): varredura de `listarFaturas` só com `CITMAIL_AVISO_FATURA_HABILITADO` (que
+// exige o e-mail e `ASAAS_API_KEY`).
+const varreduraFaturas = config.avisoFaturaHabilitado ? iniciarVarreduraFaturas({ pool, asaas, log }) : null
 const tarefasDominio = iniciarTarefasDominio({
   pool,
   filas: filasPublicador,
@@ -267,6 +280,7 @@ for (const sinal of ['SIGTERM', 'SIGINT']) {
       await tarefasDominio.close()
       await lacoVerificacaoDns?.close()
       await varreduraInadimplencia?.close()
+      await varreduraFaturas?.close()
       await reconciliacaoAssinaturas?.close()
       await datasCancelamento?.close()
       await efetivacaoCancelamentos?.close()
