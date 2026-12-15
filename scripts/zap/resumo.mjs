@@ -1,6 +1,7 @@
-// CIT-98: classifica o JSON do zap-baseline.py. Uso: node scripts/zap/resumo.mjs <zap.json>
+// CIT-98: classifica o JSON do zap-baseline.py. Uso: node scripts/zap/resumo.mjs <zap.json> [host esperado]
 // Imprime e escreve em $GITHUB_STEP_SUMMARY só id, nome, risco e contagem por regra (nunca URL, evidence, param nem otherinfo).
-// Saída: 1 com alerta de riskcode 3 (High), 2 com JSON ausente, inválido ou de estrutura inesperada, 0 nos demais casos.
+// Saída: 1 com alerta de riskcode 3 (High); 2 com JSON ausente, inválido, de estrutura inesperada ou sem nenhum site analisado
+// (com o host esperado, sem nenhum site desse host); 0 nos demais casos. Relatório vazio nunca é verde.
 import { appendFileSync, readFileSync } from 'node:fs';
 
 const RISCOS = { 0: 'Informational', 1: 'Low', 2: 'Medium', 3: 'High' };
@@ -20,6 +21,10 @@ try {
   falhar('relatório do ZAP ausente ou inválido');
 }
 if (!json || !Array.isArray(json.site)) falhar('relatório do ZAP com estrutura inesperada');
+
+const esperado = process.argv[3];
+const analisados = json.site.filter((s) => s && (!esperado || s['@host'] === esperado || String(s['@name'] ?? '').includes(`//${esperado}`)));
+if (analisados.length === 0) falhar('relatório do ZAP sem nenhum site analisado (varredura vazia ou bloqueada)');
 
 const regras = new Map();
 for (const site of json.site) {

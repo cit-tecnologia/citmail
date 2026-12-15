@@ -11,11 +11,11 @@ const script = fileURLToPath(new URL('../../scripts/zap/resumo.mjs', import.meta
 const fixture = fileURLToPath(new URL('./fixtures/zap-exemplo.json', import.meta.url));
 const dados = JSON.parse(readFileSync(fixture, 'utf8'));
 
-function rodar(arquivo) {
+function rodar(arquivo, host) {
   const pasta = mkdtempSync(join(tmpdir(), 'zap-'));
   const summary = join(pasta, 'summary.md');
   writeFileSync(summary, '');
-  const r = spawnSync(process.execPath, [script, arquivo], {
+  const r = spawnSync(process.execPath, [script, arquivo, ...(host ? [host] : [])], {
     encoding: 'utf8',
     env: { ...process.env, GITHUB_STEP_SUMMARY: summary },
   });
@@ -80,4 +80,19 @@ test('CIT-98 CA3: saída e summary só trazem id, nome, risco e contagem (sem UR
     assert.ok(!r.stdout.includes(proibido), `stdout vazou ${proibido}`);
     assert.ok(!r.resumo.includes(proibido), `summary vazou ${proibido}`);
   }
+});
+
+test('CIT-98 CA1: relatório sem nenhum site analisado sai 2, nunca verde', () => {
+  const pasta = mkdtempSync(join(tmpdir(), 'zap-'));
+  const vazio = join(pasta, 'vazio.json');
+  writeFileSync(vazio, JSON.stringify({ site: [] }));
+  assert.equal(rodar(vazio).status, 2);
+  rmSync(pasta, { recursive: true });
+});
+
+test('CIT-98 CA1: com o host esperado, só vale site desse host (página do Access vira outro host)', () => {
+  assert.equal(rodar(fixture, 'exemplo.invalid').status, 1);
+  const r = rodar(fixture, 'novo.exemplo.test');
+  assert.equal(r.status, 2);
+  assert.match(r.stderr + r.stdout, /sem nenhum site analisado/);
 });

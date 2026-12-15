@@ -7,6 +7,14 @@
 - Critério de reprovação: alerta com `riskcode` 3 (High) no JSON, decidido por `scripts/zap/resumo.mjs`. O ZAP não tem nível "crítico"; aqui crítico ou alto é o riskcode 3. Medium vira `::warning::`.
 - O job não desfaz a publicação e não guarda artefato: o repositório é público, então só o resumo (id, nome, risco, quantidade) vai ao step summary.
 
+## Cloudflare Access
+
+A homologação inteira está atrás do Cloudflare Access: sem credencial, toda requisição recebe 403 com uma página da Cloudflare, e o ZAP analisaria essa página (verde falso). O job `zap` usa o environment `homologacao` e o service token dos secrets `CF_ACCESS_CLIENT_ID` e `CF_ACCESS_CLIENT_SECRET` (o mesmo do `smoke`, issue #455), expostos só nos steps que o usam:
+
+- Um step confere os secrets, o 200 da página inicial e que ela é igual à `index.html` do commit; senão o job falha antes da varredura.
+- O ZAP envia `CF-Access-Client-Id` e `CF-Access-Client-Secret` por regras do add-on `replacer` (`-z "-config replacer.full_list(n)..."`, tipo `REQ_HEADER`), restritas por regex de URL ao host da homologação. Chaves conferidas no código do add-on (`ReplacerParam.java`).
+- A saída do ZAP não vai ao log, o relatório bruto é apagado ao fim e `resumo.mjs` falha (saída 2) se o relatório não tiver nenhum site analisado do host da homologação.
+
 ## Regras aceitas
 
 Lista em `scripts/zap/regras.tsv` (formato `-c` do ZAP). Nenhuma regra High é ignorada.
@@ -22,7 +30,9 @@ Lista em `scripts/zap/regras.tsv` (formato `-c` do ZAP). Nenhuma regra High é i
 
 ## Limitações
 
-Sem API scan, sem active scan, sem scan autenticado do painel e sem scan da produção (roteiro do go-live, CIT-99). HSTS provisório de 1 dia.
+- No 404 e no 502 gerados pelo Caddy, o cabeçalho `Server: Caddy` continua (`header -Server` só vale nas respostas normais); aceito.
+- Atrás do `reverse_proxy`, o Referrer-Policy sai duplicado com o mesmo valor (a API também o envia na consulta de pedido); aceito, a API não muda.
+- Sem API scan, sem active scan, sem scan autenticado do painel e sem scan da produção (roteiro do go-live, CIT-99). HSTS provisório de 1 dia.
 
 ## 1º resultado real
 

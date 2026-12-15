@@ -69,3 +69,12 @@ test('CIT-98 CA6: .gitignore com zap-relatorios/ e zap-wrk/', () => {
   assert.ok(linhas.includes('zap-relatorios/'));
   assert.ok(linhas.includes('zap-wrk/'));
 });
+
+test('CIT-98: o README e o documento registram o service token do Access e as limitações dos cabeçalhos', () => {
+  for (const texto of [doc, readme]) {
+    assert.match(texto, /Cloudflare Access/);
+    assert.match(texto, /CF_ACCESS_CLIENT_ID/);
+  }
+  assert.match(doc, /Server: Caddy/);
+  assert.match(doc, /Referrer-Policy.*duplicad/i);
+});

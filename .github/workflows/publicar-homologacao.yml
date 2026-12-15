@@ -225,12 +225,17 @@ jobs:
           retention-days: 1
 
   # CIT-98: varredura passiva (baseline) do OWASP ZAP contra a homologação. Não desfaz a publicação.
-  # O verde ou vermelho vem do JSON (scripts/zap/resumo.mjs: falha só com alerta High), não do código de saída do ZAP.
-  # Repositório público: sem artefato nem environment, só o resumo (id, nome, risco, contagem) no step summary.
+  # O verde ou vermelho vem do JSON (scripts/zap/resumo.mjs: falha com alerta High ou sem site analisado), não do código de saída do ZAP.
+  # A homologação inteira está atrás do Cloudflare Access: o service token (secrets CF_ACCESS_CLIENT_ID e CF_ACCESS_CLIENT_SECRET do
+  # environment homologacao) vai só nos steps que o usam, e o ZAP o envia só para o host da homologação (add-on replacer).
+  # Repositório público: sem artefato, só o resumo (id, nome, risco, contagem) no step summary.
   zap:
     needs: smoke
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    environment:
+      name: homologacao
+      url: ${{ env.HOMOLOGACAO_URL }}
     permissions:
       contents: read
     steps:
@@ -238,16 +243,52 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Baseline passivo do ZAP
+      - name: Conferir que o ZAP verá o nosso site e não a página do Access
+        env:
+          CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
         run: |
+          if [ -z "$CF_ACCESS_CLIENT_ID" ] || [ -z "$CF_ACCESS_CLIENT_SECRET" ]; then
+            echo "::error::secrets CF_ACCESS_CLIENT_ID e CF_ACCESS_CLIENT_SECRET ausentes ou vazios no environment homologacao"
+            exit 1
+          fi
+          umask 077
+          printf 'CF-Access-Client-Id: %s\nCF-Access-Client-Secret: %s\n' "$CF_ACCESS_CLIENT_ID" "$CF_ACCESS_CLIENT_SECRET" > "$RUNNER_TEMP/cf-access.hdr"
+          codigo=$(curl -sS --retry 3 --retry-all-errors -H "@$RUNNER_TEMP/cf-access.hdr" -H 'Cache-Control: no-cache' -o "$RUNNER_TEMP/index-publicado.html" -w '%{http_code}' "${HOMOLOGACAO_URL}index.html")
+          rm -f "$RUNNER_TEMP/cf-access.hdr"
+          if [ "$codigo" != 200 ]; then
+            echo "::error::a homologação respondeu $codigo à página inicial (403 indica Cloudflare Access sem token válido); o ZAP não vai varrer"
+            exit 1
+          fi
+          if [ "$(sha256sum index.html | cut -d' ' -f1)" != "$(sha256sum "$RUNNER_TEMP/index-publicado.html" | cut -d' ' -f1)" ]; then
+            echo "::error::a página inicial publicada não é a do commit (página do Access ou publicação diferente); o ZAP não vai varrer"
+            exit 1
+          fi
+
+      - name: Baseline passivo do ZAP
+        env:
+          CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+        run: |
+          host="${HOMOLOGACAO_URL#https://}"
+          host="${host%%/*}"
+          regex_url="^https://${host//./\\.}/.*"
+          opcoes="-config replacer.full_list(0).description=cf-access-id -config replacer.full_list(0).enabled=true -config replacer.full_list(0).matchtype=REQ_HEADER -config replacer.full_list(0).matchstr=CF-Access-Client-Id -config replacer.full_list(0).regex=false -config replacer.full_list(0).url=$regex_url -config replacer.full_list(0).replacement=$CF_ACCESS_CLIENT_ID"
+          opcoes="$opcoes -config replacer.full_list(1).description=cf-access-secret -config replacer.full_list(1).enabled=true -config replacer.full_list(1).matchtype=REQ_HEADER -config replacer.full_list(1).matchstr=CF-Access-Client-Secret -config replacer.full_list(1).regex=false -config replacer.full_list(1).url=$regex_url -config replacer.full_list(1).replacement=$CF_ACCESS_CLIENT_SECRET"
           mkdir zap-wrk
           cp scripts/zap/regras.tsv zap-wrk/
           chmod 777 zap-wrk
-          docker run --rm -v "$PWD/zap-wrk:/zap/wrk:rw" ghcr.io/zaproxy/zaproxy@sha256:d0fa70b1d435b883ed66ab97f8b50a5406dc75e9fbaeef80a8884293c8f9437c zap-baseline.py -t "$HOMOLOGACAO_URL" -m 2 -c regras.tsv -J zap.json || true
+          docker run --rm -v "$PWD/zap-wrk:/zap/wrk:rw" ghcr.io/zaproxy/zaproxy@sha256:d0fa70b1d435b883ed66ab97f8b50a5406dc75e9fbaeef80a8884293c8f9437c zap-baseline.py -t "$HOMOLOGACAO_URL" -m 2 -c regras.tsv -J zap.json -z "$opcoes" > /dev/null 2>&1 || true
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
 
       - name: Classificar o resultado
-        run: node scripts/zap/resumo.mjs zap-wrk/zap.json
+        run: |
+          host="${HOMOLOGACAO_URL#https://}"
+          node scripts/zap/resumo.mjs zap-wrk/zap.json "${host%%/*}"
+
+      - name: Apagar o relatório bruto
+        if: always()
+        run: rm -rf zap-wrk

@@ -200,9 +200,46 @@ test('CIT-98 CA1: baseline passivo com -m 2, -c regras.tsv e -J; decisão por re
   assert.ok(textoRunsZap.includes('node scripts/zap/resumo.mjs zap-wrk/zap.json'));
 });
 
-test('CIT-98 CA3: zap sem environment, secrets nem upload-artifact, com permissions contents: read', () => {
-  assert.ok(!/^\s*environment:/m.test(textoZap));
-  assert.ok(!textoZap.includes('secrets.'));
+test('CIT-98 CA3: zap sem upload-artifact, com permissions contents: read e environment homologacao', () => {
   assert.ok(!textoZap.includes('upload-artifact'));
   assert.match(textoZap, /^ {4}permissions:\n {6}contents: read\s*$/m);
+  assert.match(textoZap, /^ {6}name: homologacao\s*$/m);
+});
+
+test('CIT-98 CA3: os secrets do Access só entram por env: de step, nunca dentro de run:', () => {
+  assert.ok(!textoRunsZap.includes('secrets.'));
+  assert.ok(!textoRunsZap.includes('${{'));
+  for (const linha of jobZap.filter((l) => l.includes('secrets.'))) {
+    assert.match(linha, /^ {10}CF_ACCESS_CLIENT_(ID|SECRET): \$\{\{ secrets\.CF_ACCESS_CLIENT_(ID|SECRET) \}\}\s*$/, `secret fora de env: de step: ${linha.trim()}`);
+  }
+  assert.ok(textoZap.includes('secrets.CF_ACCESS_CLIENT_ID') && textoZap.includes('secrets.CF_ACCESS_CLIENT_SECRET'));
+  assert.ok(!/(^|\s)set -x/.test(textoRunsZap));
+  assert.ok(!textoRunsZap.includes('echo "$CF_ACCESS'));
+});
+
+test('CIT-98 CA1: antes do ZAP, confere secrets não vazios, 200 e página inicial igual à do commit', () => {
+  const conferencia = blocosRun(jobZap).find((run) => run.includes('index-publicado.html'));
+  assert.ok(conferencia, 'era esperado o step de conferência');
+  assert.ok(conferencia.includes('[ -z "$CF_ACCESS_CLIENT_ID" ]') && conferencia.includes('[ -z "$CF_ACCESS_CLIENT_SECRET" ]'));
+  assert.ok(conferencia.includes("'%{http_code}'") && conferencia.includes('!= 200'));
+  assert.ok(conferencia.includes('sha256sum index.html'));
+  assert.ok(conferencia.includes('exit 1'));
+  assert.ok(textoZap.indexOf('index-publicado.html') < textoZap.indexOf('zap-baseline.py'), 'conferência antes da varredura');
+});
+
+test('CIT-98 CA1: o ZAP manda os cabeçalhos do Access só para o host da homologação (replacer, REQ_HEADER)', () => {
+  assert.ok(textoRunsZap.includes('matchtype=REQ_HEADER'));
+  assert.ok(textoRunsZap.includes('matchstr=CF-Access-Client-Id') && textoRunsZap.includes('matchstr=CF-Access-Client-Secret'));
+  assert.equal((textoRunsZap.match(/replacer\.full_list\(\d\)\.url=\$regex_url/g) ?? []).length, 2);
+  assert.ok(textoRunsZap.includes('replacement=$CF_ACCESS_CLIENT_ID') && textoRunsZap.includes('replacement=$CF_ACCESS_CLIENT_SECRET'));
+  assert.ok(textoRunsZap.includes('-z "$opcoes"'));
+});
+
+test('CIT-98 CA3: o log do ZAP não vai para o log do job e o relatório bruto é apagado', () => {
+  assert.match(textoRunsZap, /zap-baseline\.py .*> \/dev\/null 2>&1 \|\| true/);
+  assert.ok(textoRunsZap.includes('rm -rf zap-wrk'));
+});
+
+test('CIT-98: o job smoke não foi alterado por esta história (sem secrets do Access)', () => {
+  assert.ok(!blocoDoJob('smoke').join('\n').includes('CF_ACCESS'));
 });
