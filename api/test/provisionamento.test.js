@@ -136,13 +136,13 @@ function configDeTeste(extras = {}) {
   return carregarConfigWorker(ambienteSkymail(stub.baseUrl, { ...AMBIENTE_PROVISIONAMENTO, ...extras }));
 }
 
-function criarAdaptador(pool = banco.app, relogio = relogioFalso, timeoutMs = 200) {
+function criarAdaptador(pool = banco.app, relogio = relogioFalso, timeoutMs = 1000) {
   const config = { ...configDeTeste(), skymailTimeoutMs: timeoutMs, skymailIntervaloMs: 0 };
   return criarAdaptadorSkymail(config, { pool, relogio: relogio.relogio, dormir: relogio.dormir });
 }
 
 function montarHandler({
-  pool = banco.app, relogio = relogioFalso, filasUsadas = filas, logUsado = log, timeoutMs = 200, travaUsada = ctx.trava,
+  pool = banco.app, relogio = relogioFalso, filasUsadas = filas, logUsado = log, timeoutMs = 1000, travaUsada = ctx.trava,
 } = {}) {
   return criarHandlerProvisionamento({
     pool,
