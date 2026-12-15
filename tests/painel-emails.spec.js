@@ -459,3 +459,134 @@ test.describe('CIT-81 painel: aba E-mails (caixas)', { tag: '@CIT-81' }, () => {
     });
   });
 });
+
+// CIT-82: troca da senha de uma caixa. A rota real (posse, limite, Skymail e auditoria) é provada em
+// api/test/painel-senha-caixa.test.js; aqui, o diálogo e os textos, com POST /api/painel/caixas/senha mockado.
+test.describe('CIT-82 painel: trocar a senha de uma caixa', { tag: '@CIT-82' }, () => {
+  test.use({ baseURL: BASE_API });
+  test.skip(CONTRA_SITE_PUBLICADO, 'modo API só existe em http://localhost:4200 (Vite local)');
+
+  const ENDERECO = 'contato@exemplo.com.br';
+  const SENHA = 'Senha-nova-ficticia-1';
+  const FALHA = 'Não foi possível trocar a senha agora. Tente de novo em alguns minutos.';
+  const INCERTA = 'A troca pode ter sido aplicada; teste a nova senha antes de tentar de novo.';
+
+  /** @param {import('@playwright/test').Page} page @param {any} [painel] @param {Partial<EstadoCaixas>} [caixas] */
+  async function abrirDialogo(page, painel = {}, caixas = {}) {
+    const { estado } = await abrirEmails(page, caixas, painel);
+    await page.locator('.caixa-trocar-senha').first().click();
+    await expect(page.locator('#senha-caixa-dialogo')).toBeVisible();
+    return estado;
+  }
+
+  /** @param {import('@playwright/test').Page} page @param {string} senha @param {string} [confirmacao] */
+  async function enviar(page, senha, confirmacao = senha) {
+    await page.locator('#senha-caixa-nova').fill(senha);
+    await page.locator('#senha-caixa-confirmacao').fill(confirmacao);
+    await page.locator('#senha-caixa-confirmar').click();
+  }
+
+  /** @param {any} estado */
+  const envios = estado => estado.reqs.filter((/** @type {any} */ r) => r.rota === 'senhaCaixa');
+
+  test('CA1 cada caixa tem o botão; a troca envia endereço e senha, fecha, limpa os campos e avisa', async ({ page, erros }) => {
+    const { estado } = await abrirEmails(page, { corpo: DUAS_CAIXAS });
+    await expect(page.locator('#emailsLista li.caixa-item button.caixa-trocar-senha')).toHaveText(['Trocar senha', 'Trocar senha']);
+    await page.locator('.caixa-trocar-senha').nth(1).click();
+    const dialogo = page.locator('#senha-caixa-fundo > #senha-caixa-dialogo[role="dialog"][aria-modal="true"]');
+    await expect(dialogo).toBeVisible();
+    await expect(page.locator('#senha-caixa-endereco')).toHaveText('contato@b.com.br');
+    await expect(page.locator('input#senha-caixa-nova[type="password"][autocomplete="new-password"]')).toHaveCount(1);
+    await expect(page.locator('input#senha-caixa-confirmacao')).toHaveAttribute('type', 'password');
+
+    await enviar(page, SENHA);
+    await expect(dialogo).toBeHidden();
+    await expect(page.locator('#emailsAviso')).toHaveText('Senha de contato@b.com.br trocada.');
+    await expect(page.locator('#senha-caixa-nova')).toHaveValue('');
+    await expect(page.locator('#senha-caixa-confirmacao')).toHaveValue('');
+    await expect(page.locator('.caixa-trocar-senha').nth(1)).toBeFocused();
+    expect(envios(estado)).toHaveLength(1);
+    expect(envios(estado)[0].corpo).toEqual({ endereco: 'contato@b.com.br', senha: SENHA });
+    descartar(erros);
+  });
+
+  test('CA2 tamanho, endereço e confirmação são conferidos antes do envio', async ({ page, erros }) => {
+    const estado = await abrirDialogo(page);
+    const erro = page.locator('#senha-caixa-erro');
+    for (const [senha, confirmacao, texto] of [
+      ['a'.repeat(11), undefined, 'A senha precisa ter de 12 a 128 caracteres.'],
+      ['a'.repeat(129), undefined, 'A senha precisa ter de 12 a 128 caracteres.'],
+      ['😀'.repeat(11), undefined, 'A senha precisa ter de 12 a 128 caracteres.'],
+      [ENDERECO.toUpperCase(), undefined, 'A senha não pode ser o próprio endereço.'],
+      [SENHA, `${SENHA}x`, 'As senhas não conferem.'],
+    ]) {
+      await enviar(page, /** @type {string} */ (senha), confirmacao);
+      await expect(erro).toBeVisible();
+      await expect(erro).toHaveText(/** @type {string} */ (texto));
+    }
+    expect(envios(estado)).toHaveLength(0);
+    descartar(erros);
+  });
+
+  for (const { nome, status, corpo, texto } of [
+    { nome: 'senha_recusada', status: 400, corpo: { erro: 'senha_recusada' }, texto: 'O serviço de e-mail recusou esta senha. Escolha outra.' },
+    { nome: 'caixa_nao_provisionada', status: 409, corpo: { erro: 'caixa_nao_provisionada' }, texto: 'Esta caixa ainda não está pronta. Tente mais tarde.' },
+    { nome: 'skymail_indisponivel', status: 502, corpo: { erro: 'skymail_indisponivel' }, texto: FALHA },
+    { nome: 'skymail_indisponivel incerto', status: 502, corpo: { erro: 'skymail_indisponivel', incerto: true }, texto: `${FALHA} ${INCERTA}` },
+    { nome: 'skymail_ocupada', status: 503, corpo: { erro: 'skymail_ocupada' }, texto: FALHA },
+    { nome: 'troca_senha_indisponivel', status: 503, corpo: { erro: 'troca_senha_indisponivel' }, texto: FALHA },
+    { nome: 'sem resposta', status: 'abort', corpo: undefined, texto: `${FALHA} ${INCERTA}` },
+  ]) {
+    test(`CA4 ${nome}: texto no diálogo, que continua aberto`, async ({ page, erros }) => {
+      await abrirDialogo(page, { senhaCaixa: status, corpoSenhaCaixa: corpo });
+      await enviar(page, SENHA);
+      await expect(page.locator('#senha-caixa-erro')).toHaveText(texto);
+      await expect(page.locator('#senha-caixa-dialogo')).toBeVisible();
+      await expect(page.locator('#senha-caixa-confirmar')).toBeEnabled();
+      await expect(page.locator('#emailsAviso')).toBeHidden();
+      descartar(erros);
+    });
+  }
+
+  for (const largura of [320, 375]) {
+    test(`CA6 a ${largura} px o diálogo cabe sem rolagem horizontal e os botões aparecem sem rolar`, async ({ page, erros }) => {
+      await page.setViewportSize({ width: largura, height: 667 });
+      await abrirDialogo(page, {}, { corpo: comCaixa({ endereco: ENDERECO_LONGO }) });
+      expect(await semRolagem(page)).toBe(true);
+      expect(await page.locator('#senha-caixa-dialogo').evaluate(d => d.scrollWidth <= d.clientWidth)).toBe(true);
+      for (const id of ['#senha-caixa-cancelar', '#senha-caixa-confirmar']) {
+        await expect(page.locator(id)).toBeInViewport({ ratio: 1 });
+      }
+      descartar(erros);
+    });
+  }
+
+  test('CA6 foco vai para a nova senha, Tab não sai do diálogo e Esc fecha e devolve o foco', async ({ page, erros }) => {
+    const estado = await abrirDialogo(page);
+    const nova = page.locator('#senha-caixa-nova');
+    await expect(nova).toBeFocused();
+    await page.keyboard.press('Shift+Tab');
+    await expect(page.locator('#senha-caixa-confirmar')).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(nova).toBeFocused();
+    await nova.fill(SENHA);
+    await page.keyboard.press('Escape');
+    await expect(page.locator('#senha-caixa-fundo')).toBeHidden();
+    await expect(nova).toHaveValue('');
+    await expect(page.locator('.caixa-trocar-senha')).toBeFocused();
+    expect(envios(estado)).toHaveLength(0);
+    descartar(erros);
+  });
+
+  test('CA1 pagehide fecha o diálogo e apaga as senhas', async ({ page, erros }) => {
+    await abrirDialogo(page);
+    await page.locator('#senha-caixa-nova').fill(SENHA);
+    await page.locator('#senha-caixa-confirmacao').fill(SENHA);
+    await transicao(page, 'pagehide');
+    await expect(page.locator('#senha-caixa-fundo')).toBeHidden();
+    await expect(page.locator('#senha-caixa-nova')).toHaveValue('');
+    await expect(page.locator('#senha-caixa-confirmacao')).toHaveValue('');
+    expect(await page.evaluate(() => document.querySelectorAll('body > [inert]').length)).toBe(0);
+    descartar(erros);
+  });
+});

@@ -1275,10 +1275,12 @@ test('CA10: fora de produção a flag ligada aceita base http://127.0.0.1 com po
   assert.equal(config.skymailHabilitado, true);
 });
 
-test('CA10: carregarConfig da API não lê as variáveis da Skymail', TAG_67, () => {
-  assert.doesNotThrow(() => carregarConfig({ ...AMBIENTE_BASE, CITMAIL_SERVICO_EMAIL_HABILITADO: 'sim' }));
-  assert.doesNotThrow(() => carregarConfig({ ...AMBIENTE_BASE, CITMAIL_SERVICO_EMAIL_HABILITADO: 'true' }));
-  assert.equal(carregarConfig({ ...AMBIENTE_BASE, ...SKYMAIL_COMPLETO }).skymailHabilitado, undefined);
+// CIT-82 (ADR 0017, item 11): a API lê as variáveis só com o painel e a flag ligados (casos em painel-senha-caixa.test.js).
+test('CA10: carregarConfig da API não lê as variáveis da Skymail com o painel desligado', TAG_67, () => {
+  const semPainel = { ...AMBIENTE_BASE, PAINEL_HABILITADO: 'false' };
+  assert.doesNotThrow(() => carregarConfig({ ...semPainel, CITMAIL_SERVICO_EMAIL_HABILITADO: 'sim' }));
+  assert.doesNotThrow(() => carregarConfig({ ...semPainel, CITMAIL_SERVICO_EMAIL_HABILITADO: 'true' }));
+  assert.equal(carregarConfig({ ...semPainel, ...SKYMAIL_COMPLETO }).skymailHabilitado, false);
 });
 
 for (const sufixo of ['?', '#']) {
