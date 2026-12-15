@@ -48,7 +48,7 @@ A `main` só tem a `v1.0.0`, sem o workflow nem o instalador. A tag que dispara 
 3. `npm test` verde (e o job `api` local, se possível).
 4. PR `release/1.1.0` → `main` e PR de volta `release/1.1.0` → `develop`.
 5. Merge dos dois pelo responsável.
-6. Tag `v1.1.0` na `main`, criada **só depois do item 18** do roteiro (antes dele, o push da tag dispara o workflow com a publicação desligada: ele termina verde sem implantar; depois de ligar a variable, "Run workflow" com a tag reimplanta, então a tag não se perde). A tag precisa cair no mesmo commit da `main` usado nos itens 8 a 15 do roteiro: conferir com `git rev-parse origin/main` antes de criá-la, e o **ruleset de tag `v*` (item 17 do roteiro) precisa estar ativo antes da primeira publicação**.
+6. Tag `v1.1.0` na `main`, criada **no item 18** do roteiro, depois de ligar a variable (antes disso, o push da tag dispara o workflow com a publicação desligada: ele termina verde sem implantar; depois de ligar a variable, "Run workflow" com a tag reimplanta, então a tag não se perde). A tag precisa cair no mesmo commit da `main` usado nos itens 8 a 15 do roteiro: conferir com `git rev-parse origin/main` antes de criá-la, e o **ruleset de tag `v*` (item 17 do roteiro) precisa estar ativo antes da primeira publicação**.
 
 ## Roteiro da VPS
 
@@ -88,7 +88,8 @@ A VPS real pode divergir deste roteiro (servidor web, caminho do `node`, nome da
    ```
    Se a `main` avançar antes do item 18, repetir os itens 8 a 15 com o novo commit.
 9. **Namespace do journald.** `sudo install -m 644 api/deploy/journald-namespace.conf /etc/systemd/journald@citmail.conf`.
-10. **Arquivos de ambiente, só com os valores do dia 18.** Sem chave do Asaas nem da Skymail (o bloco "go-live (#99)" do modelo fica fora):
+10. **Telegram.** Bot e chat **próprios da produção**, nunca os da equipe nem os da homologação (o worker em produção não sobe sem eles). Anotar o token e o id do chat: vão para o `app.env` no item 11.
+11. **Arquivos de ambiente, só com os valores do dia 18.** Sem chave do Asaas nem da Skymail (o bloco "go-live (#99)" do modelo fica fora):
     ```sh
     sudo install -o root -g root -m 600 /dev/null /etc/citmail/app.env
     sudo install -o citmail -g citmail -m 600 /dev/null /etc/citmail/migracao.env
@@ -97,7 +98,6 @@ A VPS real pode divergir deste roteiro (servidor web, caminho do `node`, nome da
     stat -c '%a %U' /etc/citmail/app.env /etc/citmail/migracao.env  # 600 root; 600 citmail
     ```
     `DATABASE_URL` do `app.env` usa `<login-app>`; a do `migracao.env`, `<login-migracao>`. `PAINEL_LIMITE_SEGREDO`: `openssl rand -base64 32 | tr '+/' '-_' | tr -d '='`, gerado na VPS. Sem aspas nem comentário na mesma linha.
-11. **Telegram.** Bot e chat **próprios da produção**, nunca os da equipe nem os da homologação (o worker em produção não sobe sem eles).
 12. **Instalador.** `sudo install -o root -g root -m 755 api/deploy/producao/implantar.sh /usr/local/lib/citmail/implantar`, sempre do commit da tag (o do item 8). Com o código 9 (deriva), reinstalar a partir da nova tag e rodar de novo.
 13. **sudoers.**
     ```sh
@@ -110,7 +110,7 @@ A VPS real pode divergir deste roteiro (servidor web, caminho do `node`, nome da
     ```
     O arquivo preenchido nunca volta ao repositório.
 14. **Unidades systemd.** Copiar as duas unidades para `/etc/systemd/system/`, `sudo systemd-analyze verify /etc/systemd/system/citmail-api.service /etc/systemd/system/citmail-worker.service` (sem erro), `sudo systemctl daemon-reload` e `sudo systemctl enable citmail-api.service citmail-worker.service`. Não iniciar ainda: o `current` só existe depois da 1ª implantação.
-15. **Caddy.** Conferir que o `cabecalhos.caddy` da #94 é importado uma única vez no topo do Caddyfile global: `grep -c 'import .*cabecalhos' /etc/caddy/Caddyfile` = 1. Se a #94 não estiver aplicada, tirar a linha `import csp_api` do bloco. Acrescentar o bloco de `api/deploy/producao/Caddyfile` em `/etc/caddy/Caddyfile` e rodar **`caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile` = 0 antes de `sudo systemctl reload caddy`**. Nunca recarregar sem validar: o Caddy é compartilhado com a homologação e o site. Sem `tls internal`: o certificado é do Let's Encrypt.
+15. **Caddy.** Conferir que o `cabecalhos.caddy` da #94 é importado uma única vez no topo do Caddyfile global: `grep -c 'import .*cabecalhos' /etc/caddy/Caddyfile` = 1. Se não for 1, instalar antes o arquivo `api/deploy/comum/cabecalhos.caddy` da mesma tag (#94 e #98), como manda o roteiro de `docs/homologacao-api.md`; sem ele, `import csp_api` não passa na validação. Acrescentar o bloco de `api/deploy/producao/Caddyfile` em `/etc/caddy/Caddyfile` e rodar **`caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile` = 0 antes de `sudo systemctl reload caddy`**. Nunca recarregar sem validar: o Caddy é compartilhado com a homologação e o site. Sem `tls internal`: o certificado é do Let's Encrypt.
 16. **Environment `producao`** (Settings → Environments). **Criar o environment, com o aprovador e a restrição de tag, antes de cadastrar qualquer secret.** Deployment branches e tags só `main` e `v*.*.*`; **um único aprovador** (o responsável), sem "prevent self-review"; secrets `SSH_HOST`, `SSH_PORT`, `SSH_USER` (= `<usuario-de-deploy-producao>`), `USER_PASSWORD` e `SSH_KNOWN_HOSTS` (`ssh-keyscan -p <porta-ssh> <mesmo valor de SSH_HOST>`, impressão digital conferida na VPS); nenhum desses valores vai em variable, porque o log do Actions (público) mostra o valor das variables. Senha mais `sshpass` no dia 18; chave com `command=` forçado como follow-up.
 17. **Ruleset de tag (obrigatório antes da primeira publicação, isto é, antes do item 18).** Ruleset do repositório para tags `v*`: criação, atualização e exclusão só por administradores. Sem ele, quem escreve no repositório cria a tag que dispara o workflow.
 18. **Ligar a implantação (por último).** Criar a variable `API_PRODUCAO_HABILITADA=true` no environment `producao`, criar a tag `v1.1.0` na `main` (item 6 da release; `git rev-parse v1.1.0^{commit}` = `SHA_TAG` do item 8) e acompanhar a 1ª implantação: aprovar o deployment, conferir as linhas `etapa:` e o `resultado: 0`, e o smoke de health e CORS. Antes deste item, o job entra no environment, pula os steps e termina verde com aviso no resumo. Se a execução falhar, pôr a variable em `false` até corrigir.
