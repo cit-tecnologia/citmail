@@ -885,9 +885,16 @@ function mostrarMensagemCupom(texto, { erro = false, campoInvalido = false } = {
   else campo.removeAttribute('aria-invalid');
 }
 
+// Campo recolhido atrás de "Tenho um cupom"; abre sozinho com ?cupom= e quando há uma recusa a mostrar.
+function abrirCupom(aberto) {
+  document.getElementById('cupomPainel').hidden = !aberto;
+  document.getElementById('btnCupomAbrir').setAttribute('aria-expanded', String(aberto));
+}
+
 // Cupom fora do corpo dos próximos orçamentos; o código digitado fica no campo.
 function recusarCupom(texto, campoInvalido = false) {
   cupomAtual = null;
+  abrirCupom(true);
   mostrarMensagemCupom(texto, { erro: true, campoInvalido });
 }
 
@@ -896,7 +903,10 @@ function recusarCupom(texto, campoInvalido = false) {
 function tratarCupomResposta(c) {
   if (c.situacao === 'invalido') recusarCupom(MOTIVOS_CUPOM[c.motivo], c.motivo !== 'indisponivel');
   else if (c.situacao === 'aplicado') mostrarMensagemCupom(`Cupom ${c.codigo} aplicado na 1ª fatura.`);
-  else mostrarMensagemCupom(`Os descontos atuais já são maiores que o do cupom ${c.codigo}; vale o maior.`);
+  else {
+    abrirCupom(true);
+    mostrarMensagemCupom(`Os descontos atuais já são maiores que o do cupom ${c.codigo}; vale o maior.`);
+  }
 }
 
 // Linhas do resumo e da revisão: só com o cupom aplicado no último orçamento confirmado.
@@ -964,6 +974,7 @@ function removerCupom() {
 function iniciarCupom(valor) {
   const codigo = (valor || '').trim().toUpperCase();
   document.getElementById('fCupom').value = codigo.slice(0, 32);
+  if (codigo) abrirCupom(true);
   if (!origemApi()) { mostrarMensagemCupom('O cupom será validado na contratação.'); return; }
   if (!codigo) return;
   if (!PADRAO_CUPOM.test(codigo)) { recusarCupom(MSG_CUPOM_INEXISTENTE, true); return; }
@@ -1591,6 +1602,7 @@ document.getElementById('btnIrPagamento').addEventListener('click', () => enviar
 document.getElementById('btnPedidoRetry').addEventListener('click', () => enviarPedido());
 document.getElementById('btnPedidoRevisar').addEventListener('click', () => revisarDadosPedido());
 document.getElementById('btnCopiarAcompanhamento').addEventListener('click', () => copiarAcompanhamento());
+document.getElementById('btnCupomAbrir').addEventListener('click', () => abrirCupom(document.getElementById('cupomPainel').hidden));
 document.getElementById('btnCupom').addEventListener('click', () => aplicarCupom());
 document.getElementById('btnCupomRemover').addEventListener('click', () => removerCupom());
 document.getElementById('fCupom').addEventListener('keydown', e => {

@@ -155,8 +155,16 @@ async function abrir(page, o = {}) {
   return { orcamentos, pedidos, apis };
 }
 
-/** Digita o código e clica em Aplicar. */
+/** Abre o campo recolhido atrás de "Tenho um cupom", se ainda não estiver aberto. */
+async function abrirCampo(/** @type {import('@playwright/test').Page} */ page) {
+  const botao = page.locator('#btnCupomAbrir');
+  if (await botao.getAttribute('aria-expanded') === 'false') await botao.click();
+  await expect(page.locator('#cupomPainel')).toBeVisible();
+}
+
+/** Abre o campo, digita o código e clica em Aplicar. */
 async function aplicar(/** @type {import('@playwright/test').Page} */ page, /** @type {string} */ codigo) {
+  await abrirCampo(page);
   await page.locator('#fCupom').fill(codigo);
   await page.locator('#btnCupom').click();
 }
@@ -293,6 +301,7 @@ test.describe('checkout-cupom — CA2: cupom recusado com motivo', { tag: '@CIT-
     test(`CA2 o código fora do formato ${JSON.stringify(codigo.length > 12 ? `${codigo.slice(0, 8)}…` : codigo)} não é enviado e mostra "${MSG.inexistente}"`, async ({ page, erros }) => {
       const { orcamentos } = await abrir(page);
       const antes = orcamentos.length;
+      await abrirCampo(page);
       await page.locator('#fCupom').evaluate((el, valor) => { el.removeAttribute('maxlength'); el.value = valor; }, codigo);
       await page.locator('#btnCupom').click();
       await expect(page.locator('#cupomMsg')).toHaveText(MSG.inexistente);
@@ -338,6 +347,8 @@ test.describe('checkout-cupom — CA4: cupom pela URL', { tag: '@CIT-100' }, () 
     test('CA4 ?qty5=2&cupom=promo030 abre com #fCupom = PROMO030, o 1º POST já leva o cupom e a tela chega ao estado do CA1 sem clique', async ({ page, erros }) => {
       const { orcamentos } = await abrir(page, { query: 'qty5=2&cupom=promo030' });
       await esperarAplicado(page);
+      await expect(page.locator('#btnCupomAbrir')).toHaveAttribute('aria-expanded', 'true');
+      await expect(page.locator('#fCupom')).toBeVisible();
       await expect(page.locator('#fCupom')).toHaveValue('PROMO030');
       expect(orcamentos.length).toBeGreaterThanOrEqual(1);
       expect(orcamentos[0].cupom, 'o 1º POST já leva o cupom').toBe('PROMO030');
@@ -368,6 +379,7 @@ test.describe('checkout-cupom — CA4: cupom pela URL', { tag: '@CIT-100' }, () 
     test('CA4 no modo local o #fCupom aparece preenchido e desabilitado, com "O cupom será validado na contratação." e sem requisição à API', async ({ page, erros }) => {
       const { apis } = await abrir(page, { query: 'qty5=2&cupom=promo030' });
       await expect(page.locator('#fCupom')).toHaveValue('PROMO030');
+      await expect(page.locator('#fCupom')).toBeVisible();
       await expect(page.locator('#fCupom')).toBeDisabled();
       await expect(page.locator('#cupomMsg')).toHaveText(MSG.local);
       await expect(page.locator('#sumCupom')).toBeHidden();
@@ -518,6 +530,57 @@ test.describe('checkout-cupom — CA6: só o maior desconto, só na 1ª fatura',
     await expect(page.locator('#sumPrimeiraFatura')).toBeHidden();
     descartarApi(erros);
   });
+});
+
+/* ---------------- Campo recolhido ---------------- */
+
+test.describe('checkout-cupom — campo recolhido atrás de "Tenho um cupom"', { tag: '@CIT-100' }, () => {
+  test.use(ORIGEM_API);
+
+  test('sem cupom na URL o campo nasce recolhido; o botão abre e fecha pelo teclado, com aria-expanded e aria-controls', async ({ page, erros }) => {
+    await abrir(page);
+    const botao = page.getByRole('button', { name: 'Tenho um cupom' });
+    await expect(botao).toHaveAttribute('aria-controls', 'cupomPainel');
+    await expect(botao).toHaveAttribute('aria-expanded', 'false');
+    await expect(page.locator('#fCupom')).toBeHidden();
+    expect((await botao.boundingBox())?.height, 'alvo de toque').toBeGreaterThanOrEqual(44);
+
+    await botao.focus();
+    await page.keyboard.press('Enter');
+    await expect(botao).toHaveAttribute('aria-expanded', 'true');
+    await expect(page.getByLabel('Cupom de desconto')).toBeVisible();
+    await page.keyboard.press('Enter');
+    await expect(botao).toHaveAttribute('aria-expanded', 'false');
+    await expect(page.locator('#fCupom')).toBeHidden();
+    descartarApi(erros);
+  });
+
+  test('recolhido com cupom aplicado, as linhas seguem visíveis; uma recusa no pedido reabre o campo com o motivo', async ({ page, erros }) => {
+    await abrir(page, { pedido: route => json(route, 409, { erro: 'cupom_invalido', motivo: 'esgotado' }) });
+    await aplicar(page, 'PROMO030');
+    await esperarAplicado(page);
+    await page.locator('#btnCupomAbrir').click();
+    await expect(page.locator('#fCupom')).toBeHidden();
+    await expect(page.locator('#sumCupom')).toBeVisible();
+    await chegarRevisao(page);
+    await page.locator('#btnIrPagamento').click();
+    await expect(page.locator('#btnCupomAbrir')).toHaveAttribute('aria-expanded', 'true');
+    await expect(page.locator('#cupomMsg')).toBeVisible();
+    await expect(page.locator('#cupomMsg')).toHaveText(MSG.esgotado);
+    descartarApi(erros);
+  });
+
+  for (const largura of [1280, 961]) {
+    test(`${largura}x900 no modo API, pedido simples (qty5=2): resumo cabe sem barra de rolagem`, async ({ page, erros }) => {
+      await page.setViewportSize({ width: largura, height: 900 });
+      await abrir(page);
+      await page.evaluate(() => document.fonts.ready);
+      await expect(page.locator('#orderSummary')).toHaveAttribute('data-total-confirmado', '2000');
+      const m = await page.locator('#orderSummary').evaluate(el => ({ scroll: el.scrollHeight, cliente: el.clientHeight }));
+      expect(m.scroll).toBeLessThanOrEqual(m.cliente);
+      descartarApi(erros);
+    });
+  }
 });
 
 /* ---------------- CA5: mobile ---------------- */

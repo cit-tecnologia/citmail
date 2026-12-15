@@ -597,8 +597,11 @@
           <div class="sum-line cupom-linha" id="sumCupom" hidden><span></span><span></span></div>
           <div class="sum-line cupom-linha" id="sumPrimeiraFatura" hidden><span>1ª fatura das contas</span><span></span></div>
           <div class="sum-line cupom-linha" id="sumFaturaDominio" hidden><span>Fatura do domínio (à parte)</span><span></span></div>
-          <div class="field">
-            <label for="fCupom">Cupom de desconto</label>
+          <button class="cupom-abrir" id="btnCupomAbrir" type="button" aria-expanded="false" aria-controls="cupomPainel">
+            Tenho um cupom <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#chevron-up"></use></svg>
+          </button>
+          <div class="field" id="cupomPainel" hidden>
+            <label class="sr-only" for="fCupom">Cupom de desconto</label>
             <div class="cupom-campo">
               <input type="text" id="fCupom" maxlength="32" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-describedby="cupomMsg" />
               <button class="btn btn-outline cupom-btn" id="btnCupom" type="button">
