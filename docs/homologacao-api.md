@@ -24,6 +24,10 @@ Este documento tem duas partes: o **roteiro** de preparação da VPS, executado 
 
 **Fronteira de privilégio.** O wrapper root-owned só fixa *qual* comando o deploy pode rodar como `citmail-homolog`; o código que ele executa (`package.json`, `node_modules`, `migrations/`, `src/`) é gravado pelo usuário de deploy. Logo, **o deploy equivale a ler os segredos de homologação** (`app.env` e `migracao.env`): quem tem o secret SSH do environment pode gravar código que roda com eles. A conferência do sha256 do wrapper é integridade (wrapper atualizado), não segurança. O que limita o dano: usuário de deploy dedicado, fora de `sudo`, `adm` e `wheel`, com sudoers só das 3 linhas do modelo; homologação sem dado real de cliente nem credencial de produção. Registrado no ADR 0006 (revisão de 2026-12-11) e nas issues #135 e #136.
 
+## Secrets do environment homologacao (CIT-456)
+
+`SSH_PORT` e `SSH_USER` são **secrets**, como `SSH_HOST`, `USER_PASSWORD` e `SSH_KNOWN_HOSTS`: variables aparecem em claro no log público do Actions. Passo do responsável, **antes do merge da CIT-456**: em Settings → Environments → homologacao → Secrets, criar `SSH_PORT` e `SSH_USER` com os valores das variables de hoje. Depois do merge, rodar "Run workflow" na `develop` e, com a publicação verde, apagar as duas variables. Sem os secrets, o job falha dizendo qual falta.
+
 ## Acesso do smoke ao site (Cloudflare Access)
 
 `novo.citmail.com.br` fica atrás do Cloudflare Access (CIT-455); sem credencial, o job `smoke` recebe 403. Ele entra com um service token, enviado só à origem do site. Passo do responsável:
@@ -43,7 +47,7 @@ A VPS real pode divergir deste roteiro (servidor web, caminho do `node`, nome da
 1. **Versões (conferir e registrar).** Node.js ≥ 20.19 em `/usr/bin/node` (`/usr/bin/node --version`; o `ExecStart` e o wrapper usam esse caminho absoluto); PostgreSQL 17 (`psql --version`); Redis ≥ 6.2 (`redis-server --version`); systemd ≥ 245 (`systemctl --version`, exigido pelo `LogNamespace`). Caddy ≥ 2.7 (`caddy version`; os snippets de `api/deploy/comum/cabecalhos.caddy` usam `{args[0]}`). Se for mais antigo, como o 2.6.2 do Debian 12, trocar por `{args.0}` ou atualizar o Caddy pelo repositório oficial: decisão do responsável, registrada aqui. O `implantar.sh` roda `npm ci --omit=dev` por ssh não interativo, como o usuário de deploy: conferir, de fora da VPS, `ssh -p <porta-ssh> <usuario-de-deploy>@<host-da-vps> 'npm --version'` ≥ 7 (o PATH do ssh não interativo pode diferir do da sessão interativa). Registrar as versões no comentário da história.
 2. **Porta 3100 livre.** `ss -ltnp 'sport = :3100'` sem saída.
 3. **Usuário de serviço.** `sudo useradd --system --no-create-home --shell /usr/sbin/nologin citmail-homolog`.
-4. **Usuário de deploy dedicado.** O `SSH_USER` do environment `homologacao` precisa ser um usuário só de deploy: `id <usuario-de-deploy>` **sem** os grupos `sudo`, `adm` e `wheel`. Se o usuário atual tiver sudo amplo, **não ligar** `API_HOMOLOG_HABILITADA` antes de trocá-lo por um usuário dedicado (a troca afeta também o job do site, que grava em `/var/www/novo.citmail.com.br`).
+4. **Usuário de deploy dedicado.** O `SSH_USER` (secret) do environment `homologacao` precisa ser um usuário só de deploy: `id <usuario-de-deploy>` **sem** os grupos `sudo`, `adm` e `wheel`. Se o usuário atual tiver sudo amplo, **não ligar** `API_HOMOLOG_HABILITADA` antes de trocá-lo por um usuário dedicado (a troca afeta também o job do site, que grava em `/var/www/novo.citmail.com.br`).
 5. **Pastas.**
    ```sh
    sudo install -d -o <usuario-de-deploy> -g <usuario-de-deploy> -m 755 /srv/citmail-homolog /srv/citmail-homolog/releases

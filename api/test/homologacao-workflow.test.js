@@ -180,6 +180,17 @@ test('CIT-57 CA3: rsync da API preserva modos com -rtp e --chmod=D755,F644', () 
   assert.ok(textoRunsApi.includes('--chmod=D755,F644'));
 });
 
+// CIT-456: SSH_PORT e SSH_USER só como secrets: o Actions mostra variables em claro no log, que é público
+test('CIT-456: SSH_PORT e SSH_USER lidos só de secrets, nunca de vars', { tag: '@CIT-456' }, () => {
+  const linhasSsh = linhas.filter((linha) => /^\s*SSH_(PORT|USER):/.test(linha));
+  assert.equal(linhasSsh.length, 4, 'porta e usuário em publicar e em publicar-api');
+  for (const linha of linhasSsh) {
+    assert.match(linha, /SSH_(PORT|USER): \$\{\{ secrets\.SSH_\1 \}\}\s*$/, linha.trim());
+  }
+  assert.ok(!bruto.includes('vars.SSH_'));
+  assert.doesNotMatch(bruto, /faltando\+=\("variable SSH_/);
+});
+
 // CIT-455: smoke atrás do Cloudflare Access
 const jobSmoke = blocoDoJob('smoke');
 const textoJobSmoke = jobSmoke.join('\n');
