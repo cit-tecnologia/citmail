@@ -170,15 +170,20 @@ test.describe('CIT-101 painel: Configurações > Excluir meus dados pessoais', {
         'Como titular dos seus dados, você pode pedir a exclusão dos dados pessoais que a CITMail guarda sobre você, conforme a LGPD (Lei 13.709/2018).',
       );
       await expect(page.locator('#exclusao-removido li')).toHaveText([
-        'E-mail e telefone de contato: anonimizados 30 dias após o encerramento do serviço.',
-        'Endereço IP e registros de acesso ao painel: anonimizados em 30 dias.',
+        'E-mail e telefone no nosso cadastro: trocados por dados fictícios, a partir de 30 dias após a aprovação do pedido ou o encerramento do serviço, o que for mais recente.',
+        'Endereço IP do aceite dos termos e comentário do cancelamento: removidos no mesmo prazo.',
         'Acesso ao painel: senha apagada e login desativado.',
-        'Caixas de e-mail e todo o conteúdo: disponíveis para exportação por 30 dias após o encerramento e depois apagados.',
+        'Caixas de e-mail e todo o conteúdo: disponíveis para exportação por 30 dias após o encerramento e depois apagados pela nossa equipe.',
       ]);
       await expect(page.locator('#exclusao-mantido li')).toHaveText([
         'Nome, CPF ou CNPJ e faturas: guardados por 5 anos, como exige a lei.',
-        'Registros de cobrança e da trilha de auditoria exigidos por obrigação legal.',
+        'E-mail e telefone no Asaas, empresa que processa os pagamentos: continuam no cadastro de cobrança.',
+        'Registros de acesso, com o endereço IP: guardados por no mínimo 6 meses, como exige o Marco Civil da Internet.',
+        'Registros de cobrança, dos domínios contratados e da trilha de auditoria.',
       ]);
+      await expect(page.locator('#exclusao-pseudonimizacao')).toHaveText(
+        'Os dados mantidos ainda podem ser ligados a você pelo CPF ou CNPJ. Por isso, o resultado é uma pseudonimização, e não o apagamento de tudo.',
+      );
       descartar(erros);
     });
 
@@ -213,7 +218,7 @@ test.describe('CIT-101 painel: Configurações > Excluir meus dados pessoais', {
       const d = dialogo(page);
       await expect(d).toHaveAttribute('aria-modal', 'true');
       await expect(d).toContainText(
-        'Essa ação não pode ser desfeita. Se o pedido for aceito, seus dados de contato e o histórico de acesso são anonimizados e suas caixas de e-mail são apagadas; nome, CPF ou CNPJ e registros fiscais e de cobrança continuam guardados conforme a lei.',
+        'Essa ação não pode ser desfeita. Se o pedido for aceito, seu e-mail e telefone são trocados por dados fictícios no nosso cadastro, o acesso ao painel é desativado e nossa equipe apaga suas caixas de e-mail; nome, CPF ou CNPJ, registros de acesso e registros fiscais e de cobrança continuam guardados.',
       );
       await expect(page.locator('label[for="exclusao-ciente"]')).toHaveText('Entendo que essa ação não pode ser desfeita e quero prosseguir.');
       await expect(page.locator('#exclusao-cancelar')).toHaveText('Cancelar');
@@ -563,5 +568,40 @@ test.describe('CIT-101 painel: Configurações > Excluir meus dados pessoais', {
         descartar(erros);
       });
     }
+  });
+});
+
+// CIT-382 CA6: pedido aprovado pela equipe, com o prazo da anonimização.
+test.describe('Pedido de exclusão aprovado', { tag: '@CIT-382' }, () => {
+  test.skip(CONTRA_SITE_PUBLICADO, 'modo API só existe em http://localhost:4200 (Vite local)');
+  test.use({ baseURL: BASE_API });
+  const APROVADO = { ...ABERTO, estado: 'aprovada', prazo: '2027-01-15T01:30:00.000Z' }; // 14/01/2027 22:30 em São Paulo
+  const MSG_APROVADO = 'Aprovado. Seus dados pessoais serão anonimizados a partir de 14/01/2027.';
+
+  for (const largura of [320, 375, 1280]) {
+    test(`CA6 a ${largura} px mostra "Aprovado" com a data de São Paulo, sem rolagem lateral`, async ({ page, erros }) => {
+      await page.setViewportSize({ width: largura, height: 740 });
+      await abrirConfiguracoes(page, { corpoGet: APROVADO });
+      await expect(page.locator('#exclusao-status')).toHaveText(MSG_APROVADO);
+      await expect(page.locator('#exclusao-situacao')).toHaveText('Aprovado');
+      await expect(page.locator('#exclusao-protocolo')).toHaveText(PROTOCOLO);
+      await expect(page.locator('#exclusao-solicitar')).toBeHidden();
+      expect(await semRolagem(page), 'sem rolagem horizontal na página').toBe(true);
+      expect(await page.locator('#exclusao').evaluate(el => el.scrollWidth <= el.clientWidth), 'sem rolagem em #exclusao').toBe(true);
+      descartar(erros);
+    });
+  }
+
+  test('CA6 aprovação desfeita ou pedido novo volta ao texto "Recebido" e à situação "Em análise"', async ({ page, erros }) => {
+    const estado = await abrirConfiguracoes(page, { corpoGet: APROVADO });
+    await expect(page.locator('#exclusao-status')).toHaveText(MSG_APROVADO);
+    estado.corpoGet = ABERTO;
+    await abrirMenuSeMobile(page);
+    await page.locator('.nav-item[data-section="dashboard"]').click();
+    await abrirMenuSeMobile(page);
+    await page.locator('.nav-item[data-section="configuracoes"]').click();
+    await expect(page.locator('#exclusao-status')).toHaveText('Recebido. Nossa equipe analisa o pedido e responde pelo e-mail da sua conta.');
+    await expect(page.locator('#exclusao-situacao')).toHaveText('Em análise');
+    descartar(erros);
   });
 });

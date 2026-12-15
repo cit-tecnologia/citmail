@@ -3,7 +3,8 @@
 // `jobId = alerta-exclusao-<solicitacaoId>`. Idempotência: a marca em `evento_processado` (mesma
 // transação) e o `jobId` (deduplicado enquanto o job está no Redis). Fila fora → lança: a marca
 // não fica e o job tenta de novo. O alerta leva só ids e protocolo; nunca e-mail, nome,
-// documento nem telefone.
+// documento nem telefone. `alerta_exclusao_aprovada` (CIT-382) faz o mesmo para cada
+// `exclusao_dados_aprovada`, gravado pelo trigger de `solicitacao_exclusao`, com o alerta `exclusao_aprovada`.
 import { UnrecoverableError } from 'bullmq'
 import { comPrazo } from '../fila/prazo.js'
 
@@ -11,9 +12,12 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const PROTOCOLO = /^EXC-[0-9]{8}-[0-9A-HJKMNP-TV-Z]{8}$/
 
 /** `filas`: as do publicador (`alertas`), com falha rápida. */
-export function criarAlertaExclusao({ filas }) {
+export const criarAlertaExclusao = ({ filas }) => criarAlerta(filas, 'exclusao_dados_solicitada', 'exclusao')
+export const criarAlertaExclusaoAprovada = ({ filas }) => criarAlerta(filas, 'exclusao_dados_aprovada', 'exclusao_aprovada')
+
+function criarAlerta(filas, nomeEvento, tipo) {
   return {
-    eventos: ['exclusao_dados_solicitada'],
+    eventos: [nomeEvento],
     async tratar({ cliente, evento, log }) {
       const contaId = evento.agregado_id
       if (evento.agregado_tipo !== 'conta_titular') throw new UnrecoverableError('agregado do evento não é conta_titular')
@@ -29,9 +33,9 @@ export function criarAlertaExclusao({ filas }) {
         [solicitacaoId, contaId, protocolo]
       )
       if (rowCount !== 1) throw new UnrecoverableError('solicitação de exclusão inexistente')
-      await comPrazo(filas.alertas.add('exclusao',
-        { tipo: 'exclusao', solicitacaoId, contaId, protocolo },
-        { jobId: `alerta-exclusao-${solicitacaoId}` }))
+      await comPrazo(filas.alertas.add(tipo,
+        { tipo, solicitacaoId, contaId, protocolo },
+        { jobId: `alerta-${tipo}-${solicitacaoId}` }))
       log.info({ eventoId: evento.id, solicitacaoId }, 'alerta de exclusão enfileirado')
     }
   }

@@ -6,7 +6,8 @@
 // acesso e o job do "esqueci a senha" (CIT-71), o consumidor do e-mail do link (CIT-72) e o
 // do alerta de cancelamento (CIT-88); com o adaptador do Asaas, a varredura de reconciliação das
 // alterações de assinatura pendentes (CIT-83); com `PAINEL_HABILITADO`, a varredura da data dos
-// cancelamentos registrados sem data (CIT-289: cálculo só com o adaptador, alerta sempre); com
+// cancelamentos registrados sem data (CIT-289: cálculo só com o adaptador, alerta sempre) e a anonimização
+// dos pedidos de exclusão aprovados (CIT-382); com
 // `EXPIRACAO_HABILITADA` e o adaptador, a expiração do pedido não pago (CIT-291); com
 // `CITMAIL_SERVICO_EMAIL_HABILITADO`, os consumidores e o job do provisionamento na Skymail (CIT-68) e, com
 // `CITMAIL_DNS_HABILITADO` também, o consumidor e o job do DNS e DKIM do domínio (CIT-333) e, com
@@ -35,6 +36,8 @@ import { criarTrava } from './painel/trava.js'
 import { iniciarReconciliacaoAssinaturas } from './assinaturas/reconciliacao.js'
 import { iniciarCalculoDatasCancelamento } from './painel/data-cancelamento.js'
 import { iniciarEfetivacaoCancelamentos } from './painel/efetivacao-cancelamento.js'
+import { iniciarAnonimizacaoExclusoes } from './painel/anonimizacao-exclusao.js'
+import { criarSessoes } from './painel/sessoes.js'
 import { iniciarExpiracaoPedidos } from './pedidos/expiracao.js'
 import { criarAdaptadorSkymail } from './skymail/index.js'
 import { criarHandlerProvisionamento, JOB_PROVISIONAMENTO } from './provisionamento/job.js'
@@ -236,6 +239,16 @@ const efetivacaoCancelamentos = config.painelHabilitado
   })
   : null
 if (efetivacaoCancelamentos && !asaas) log.warn('efetivação do cancelamento sem adaptador do asaas: só o alerta')
+// Anonimização dos pedidos de exclusão aprovados com o prazo vencido (CIT-382): só banco, sessões do painel
+// (mesmo prefixo da API) e alertas pelas filas do publicador.
+const anonimizacaoExclusoes = config.painelHabilitado
+  ? iniciarAnonimizacaoExclusoes({
+    pool,
+    sessoes: criarSessoes({ redis: conexaoProdutor, prefixo: config.filaPrefixo }),
+    filas: filasPublicador,
+    log
+  })
+  : null
 // Expiração do pedido não pago (CIT-291): com `EXPIRACAO_HABILITADA` e o adaptador do Asaas (sem ele, não
 // inicia e avisa), independente de `PAINEL_HABILITADO`; trava `expiracao` por pedido.
 const expiracaoPedidos = iniciarExpiracaoPedidos({
@@ -249,8 +262,8 @@ const expiracaoPedidos = iniciarExpiracaoPedidos({
 })
 
 // Ordem: o publicador, os enfileiradores (webhook e e-mail), o laço das tarefas de domínio, a
-// reconciliação de assinaturas, as varreduras da data e da efetivação do cancelamento e a da expiração
-// do pedido param de criar jobs; `workers.close()` espera o job ativo terminar
+// reconciliação de assinaturas, as varreduras da data e da efetivação do cancelamento, a da anonimização
+// e a da expiração do pedido param de criar jobs; `workers.close()` espera o job ativo terminar
 // e os alertas em curso serem enfileirados; depois filas, pool e conexões. Um segundo
 // sinal durante o encerramento é ignorado (a unidade systemd mata o processo após
 // `TimeoutStopSec`).
@@ -272,6 +285,7 @@ for (const sinal of ['SIGTERM', 'SIGINT']) {
       await reconciliacaoAssinaturas?.close()
       await datasCancelamento?.close()
       await efetivacaoCancelamentos?.close()
+      await anonimizacaoExclusoes?.close()
       await expiracaoPedidos?.close()
       await workers.close()
       await filas.close()

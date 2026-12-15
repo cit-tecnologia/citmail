@@ -7,7 +7,9 @@ import { randomUUID } from 'node:crypto';
 import { UnrecoverableError } from 'bullmq';
 import { criarClienteAsaas } from '../src/asaas/cliente.js';
 import { criarHandlerWebhook } from '../src/asaas/webhook-processamento.js';
+import { mudarEstadoDoPedido, travarPedido } from '../src/asaas/webhook-repositorio.js';
 import { executarDominio } from '../src/cli/dominio.js';
+import { destinatarioValido } from '../src/email/html.js';
 import { consumidoresPadrao, processarEvento } from '../src/eventos/consumidores.js';
 import { criarLogger } from '../src/log.js';
 import { criarCapturaDeLog } from './auxiliares.js';
@@ -1041,6 +1043,119 @@ describe('CIT-291 CA3: pedido expirado', { tag: '@CIT-291' }, () => {
     assert.deepEqual([bruto.situacao, bruto.codigo], ['divergente', 'pagamento_inexistente']);
     assert.deepEqual(filas.estado.alertas, [alertaEsperado('pagamento_inexistente', brutoId, pedido.pedidoId)]);
     assert.equal((await estadoDoPedido(banco.admin, pedido.pedidoId)).estado, 'aguardando_pagamento');
+  });
+});
+
+// ---- CIT-382: pagamento de pedido de cliente já anonimizado ------------------------------------
+
+describe('CIT-382: pagamento depois da anonimização', { tag: '@CIT-382' }, () => {
+  const ANONIMIZAR = 'SELECT public.anonimizar_cliente($1) AS r';
+
+  // Conta com exclusão aprovada há 31 dias e um pedido não pago criado depois da aprovação.
+  async function semearAprovado(opcoes = {}) {
+    const pedido = await semearPedido(banco.admin, { assinaturas: ASSINATURAS_COM_DOMINIOS, dominios: DOMINIO_NOVO, ...opcoes });
+    const { rows: [conta] } = await banco.admin.query(
+      "INSERT INTO conta_titular (cliente_id, email, estado) VALUES ($1, 'titular@exemplo.test', 'ativa') RETURNING id", [pedido.clienteId],
+    );
+    const { rows: [solicitacao] } = await banco.admin.query(
+      `INSERT INTO solicitacao_exclusao (conta_titular_id, cliente_id, protocolo, estado, decidido_em, decidido_por)
+       VALUES ($1, $2, 'EXC-20261214-0A1B2C3D', 'aprovada', now() - interval '31 days', 'operador') RETURNING id`,
+      [conta.id, pedido.clienteId],
+    );
+    return { ...pedido, solicitacaoId: solicitacao.id };
+  }
+
+  async function semEfeitoDoAnonimizado(pedido, contasAntes) {
+    const { estado, dominio_pago_em: dominioPagoEm } = await estadoDoPedido(banco.admin, pedido.pedidoId);
+    assert.deepEqual([estado, dominioPagoEm], ['aguardando_pagamento', null]);
+    assert.deepEqual(await eventosPublicados(banco.admin), [], 'sem evento: nem e-mail, nem provisionamento, nem tarefa de domínio');
+    assert.equal((await banco.admin.query('SELECT 1 FROM email_envio')).rowCount, 0);
+    assert.deepEqual(await contasDoTitular(banco.admin), contasAntes);
+  }
+
+  for (const [rotulo, criarBruto] of [['contas', brutoDeContas], ['domínios', brutoDeDominios]]) {
+    test(`CA5: pagamento de ${rotulo} fica no bruto, sem conta, e-mail nem provisionamento, e alerta a equipe sem dado pessoal`, async () => {
+      const pedido = await semearAprovado();
+      assert.equal((await banco.app.query(ANONIMIZAR, [pedido.solicitacaoId])).rows[0].r, 'executada');
+      const contas = await contasDoTitular(banco.admin);
+      const brutoId = await criarBruto(pedido);
+      await processar(brutoId);
+
+      await semEfeitoDoAnonimizado(pedido, contas);
+      const { rows: [bruto] } = await banco.admin.query(
+        'SELECT situacao, codigo, pagamento_id IS NOT NULL AS pagamento, valor_centavos > 0 AS valor FROM asaas_webhook_evento WHERE id = $1', [brutoId],
+      );
+      assert.deepEqual(bruto, { situacao: 'ignorado', codigo: 'pagamento_apos_anonimizacao', pagamento: true, valor: true });
+      assert.deepEqual(filas.estado.alertas, [alertaEsperado('pagamento_apos_anonimizacao', brutoId, pedido.pedidoId)]);
+    });
+  }
+
+  test('CA5: fatura vencida de cliente anonimizado não emite cobranca_vencida nem alerta', async () => {
+    const pedido = await semearAprovado();
+    await banco.app.query(ANONIMIZAR, [pedido.solicitacaoId]);
+    const contas = await contasDoTitular(banco.admin);
+    const brutoId = await brutoDeContas(pedido, {
+      bruto: { evento: 'PAYMENT_OVERDUE', status: 'OVERDUE' }, pagamento: { status: 'OVERDUE' },
+    });
+    await processar(brutoId);
+    await semEfeitoDoAnonimizado(pedido, contas);
+    assert.equal((await leituraDoBruto(banco.admin, brutoId)).codigo, 'cliente_anonimizado');
+    assert.deepEqual(filas.estado.alertas, []);
+  });
+
+  // `promessa` ainda pendente (à espera da trava) depois de 300 ms.
+  async function espera(promessa, rotulo) {
+    const pendente = Symbol('pendente');
+    const primeiro = await Promise.race([promessa, new Promise((resolve) => setTimeout(resolve, 300, pendente))]);
+    assert.equal(primeiro, pendente, rotulo);
+  }
+
+  test('CA5: corrida, anonimização primeiro: o webhook espera e encontra o cliente já anonimizado', async () => {
+    const pedido = await semearAprovado();
+    const brutoId = await brutoDeContas(pedido);
+    const funcao = await banco.app.connect();
+    let webhook;
+    try {
+      await funcao.query('BEGIN');
+      assert.equal((await funcao.query(ANONIMIZAR, [pedido.solicitacaoId])).rows[0].r, 'executada');
+      webhook = processar(brutoId);
+      await espera(webhook, 'o webhook espera a trava do pedido');
+      await funcao.query('COMMIT');
+    } finally {
+      await funcao.query('ROLLBACK');
+      funcao.release();
+    }
+    await webhook;
+    await semEfeitoDoAnonimizado(pedido, await contasDoTitular(banco.admin));
+    assert.deepEqual(filas.estado.alertas, [alertaEsperado('pagamento_apos_anonimizacao', brutoId, pedido.pedidoId)]);
+  });
+
+  test('CA5: corrida, pagamento primeiro: a anonimização espera, vê o pedido pago e é bloqueada', async () => {
+    const pedido = await semearAprovado();
+    const pagamento = await banco.app.connect();
+    let funcao;
+    try {
+      await pagamento.query('BEGIN');
+      await travarPedido(pagamento, pedido.pedidoId);
+      await mudarEstadoDoPedido(pagamento, pedido.pedidoId, 'pago');
+      funcao = banco.app.query(ANONIMIZAR, [pedido.solicitacaoId]);
+      await espera(funcao, 'a anonimização espera a trava do pedido');
+      await pagamento.query('COMMIT');
+    } finally {
+      await pagamento.query('ROLLBACK');
+      pagamento.release();
+    }
+    assert.equal((await funcao).rows[0].r, 'bloqueada');
+    const { rows: [cliente] } = await banco.admin.query('SELECT anonimizado_em FROM cliente WHERE id = $1', [pedido.clienteId]);
+    assert.equal(cliente.anonimizado_em, null);
+  });
+
+  test('CA5: o endereço fictício gravado na anonimização nunca é destinatário (vale para o e-mail já na fila)', async () => {
+    const pedido = await semearAprovado();
+    await banco.app.query(ANONIMIZAR, [pedido.solicitacaoId]);
+    const [conta] = await contasDoTitular(banco.admin);
+    assert.equal(destinatarioValido(conta.email), false);
+    assert.equal(destinatarioValido('titular@exemplo.test'), true);
   });
 });
 

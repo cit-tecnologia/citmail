@@ -41,12 +41,17 @@ export function limparLinha(valor) {
 // espaço nem segundo `@`. O envelope SMTP leva só ele.
 const ENDERECO = /^[^\s,;<>"()[\]\\@]{1,64}@[^\s,;<>"()[\]\\@]{1,253}$/
 
+// Endereço fictício gravado por `anonimizar_cliente` (CIT-382): nunca recebe e-mail.
+const ANONIMIZADO = /@anonimizado\.invalid$/i
+
 /**
- * true se o valor, depois de `limparLinha`, é um único endereço (o que o handler aceita).
+ * true se o valor, depois de `limparLinha`, é um único endereço (o que o handler aceita) e não é o do
+ * titular anonimizado.
  * Aqui, e não em `servico.js`, para os modelos usarem sem import circular (CIT-72).
  */
 export function destinatarioValido(valor) {
-  return ENDERECO.test(limparLinha(valor))
+  const endereco = limparLinha(valor)
+  return ENDERECO.test(endereco) && !ANONIMIZADO.test(endereco)
 }
 
 function interpolarHtml(valor) {

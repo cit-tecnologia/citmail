@@ -75,6 +75,7 @@ const respostas = {
   }, ['pedidoId', 'estado', 'faturas', 'token']),
   409: objetoFechado({
     erro: tipoTexto,
+    mensagem: tipoTexto,
     total_centavos: { type: 'integer' },
     versao_tabela: tipoTexto,
     versao_termos: tipoTexto,
