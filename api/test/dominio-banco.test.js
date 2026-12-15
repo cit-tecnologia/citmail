@@ -241,7 +241,7 @@ test('CA9: o down vazio remove a tabela e as colunas e restaura o CHECK sem a a�
 test('CA9: o up seguinte ao down recria a tabela, as colunas e a ação', async () => {
   await comBancoMigrado(async (url, pool) => {
     await aplicarMigracoes(url, 'down', 4)
-    await aplicarMigracoes(url, 'up', 2)
+    await aplicarMigracoes(url, 'up', 3)
     assert.equal((await pool.query(ESTRUTURA)).rows[0].n, 4)
     assert.equal(await codigoDeErro(pool.query(INSERT_AUDITORIA, ['dados_titular_consultados'])), undefined)
   })

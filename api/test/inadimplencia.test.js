@@ -1197,7 +1197,8 @@ test('CIT-79 CA8: marca disabled com a conta ativa e a pendência quitada envia 
 test('CIT-79 CA8: a trava do job vive travaInadimplenciaMs(config), calculado pela fórmula do plano', TAG, async () => {
   const { contaId } = await cenario();
   const config = configDeTeste();
-  const esperado = (1 + 2 * 5) * orcamentoChamadaMs(config) + (10 + 1) * config.asaasTimeoutMs + 60_000 + FOLGA_MS + PIOR_CASO_BANCO_MS;
+  // CIT-84: o teto da suspensão passou de 5 para 20 caixas (a conta que o painel pode criar).
+  const esperado = (1 + 2 * 20) * orcamentoChamadaMs(config) + (10 + 1) * config.asaasTimeoutMs + 60_000 + FOLGA_MS + PIOR_CASO_BANCO_MS;
   let ttlLido;
   stub.aoReceber((chamada) => {
     if (chamada.rotulo === 'POST /auth/login') ttlLido = ctx.redis.pttl(`${ctx.prefixo}:trava:inadimplencia:${contaId}`);
@@ -1948,4 +1949,61 @@ test('CIT-79 CA13: os demais 4xx não leem o cabeçalho e mantêm tipo e status'
   assert.equal(erro.tipo, 'http_4xx');
   assert.equal(erro.status, 400);
   assert.equal(erro.retryAfterMs, undefined);
+});
+
+// ---------------------------------------------------------------------------
+// CIT-84 CA7: caixas adicionais na suspensão e na reativação
+// ---------------------------------------------------------------------------
+
+/** `n` caixas adicionais no estado dado, já na Skymail (`status` inicial); devolve os endereços. */
+async function semearAdicionais(pedido, n, { estado = 'ativa', status = 'active', prefixo = 'extra' } = {}) {
+  const enderecos = [];
+  for (let i = 1; i <= n; i += 1) {
+    const endereco = `${prefixo}${i}@${pedido.dominio}`;
+    await banco.admin.query(
+      `INSERT INTO caixa_adicional (cliente_id, pedido_id, endereco, tamanho, estado, encerrada_em)
+       VALUES ($1, $2, $3, '5gb', $4, CASE WHEN $4 IN ('excluida', 'falhou') THEN now() END)`,
+      [pedido.clienteId, pedido.pedidoId, endereco, estado],
+    );
+    stub.semearCaixa({ endereco });
+    stub.caixa(endereco).accountstatus = status;
+    enderecos.push(endereco);
+  }
+  return enderecos;
+}
+
+test('CIT-84 CA7: a suspensão desativa a caixa do titular e as adicionais ativas, e deixa criando e excluindo como estão', TAG, async () => {
+  const pedido = await cenario();
+  const ativas = await semearAdicionais(pedido, 3);
+  const criando = await semearAdicionais(pedido, 1, { estado: 'criando', prefixo: 'criando' });
+  const excluindo = await semearAdicionais(pedido, 1, { estado: 'excluindo', prefixo: 'excluindo' });
+
+  await executar(pedido.contaId, { asaas: asaasOverdue() });
+
+  assert.equal((await contaDoBanco(pedido.contaId)).estado, 'suspensa');
+  for (const endereco of [pedido.endereco, ...ativas]) assert.equal(stub.caixa(endereco).accountstatus, 'disabled', endereco);
+  for (const endereco of [...criando, ...excluindo]) assert.equal(stub.caixa(endereco).accountstatus, 'active', `${endereco} não é tocada`);
+  assert.equal(statusDosPuts().length, 4);
+});
+
+test('CIT-84 CA7: a reativação reativa o titular e as adicionais ativas', TAG, async () => {
+  const pedido = await cenarioSuspensa();
+  const ativas = await semearAdicionais(pedido, 3, { status: 'disabled' });
+
+  await executar(pedido.contaId, { asaas: criarAsaasFalso({ [COBRANCA]: [recebida()] }) });
+
+  assert.equal((await contaDoBanco(pedido.contaId)).estado, 'ativa');
+  for (const endereco of [pedido.endereco, ...ativas]) assert.equal(stub.caixa(endereco).accountstatus, 'active', endereco);
+  assert.equal(statusDosPuts().length, 4);
+});
+
+test('CIT-84 CA7: com o titular e 19 adicionais (20 caixas), todas são suspensas', TAG, async () => {
+  const pedido = await cenario();
+  const ativas = await semearAdicionais(pedido, 19);
+
+  await executar(pedido.contaId, { asaas: asaasOverdue() });
+
+  assert.equal(statusDosPuts().length, 20);
+  for (const endereco of [pedido.endereco, ...ativas]) assert.equal(stub.caixa(endereco).accountstatus, 'disabled', endereco);
+  assert.equal((await marcaDoBanco(pedido.contaId)).caixa_alvo, null, 'sem marca pendente: tudo confirmado');
 });

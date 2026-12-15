@@ -31,6 +31,7 @@ export const MAX_FALHAS_CRIACAO = 8
 export const FALHAS_ATE_ALERTA = 3
 export const REALERTA_MS = 24 * 3600000
 export const ADIAMENTO_MS = 60000
+const MAX_PASSOS = 12
 const RECUO_MAXIMO_MS = 60 * 60000
 const TTL_INADIMPLENCIA_MS = PIOR_CASO_BANCO_MS
 const STATEMENT_TIMEOUT_MS = 1500
@@ -127,12 +128,14 @@ export function criarHandlerCaixaOperacao({ pool, adaptador, asaas, trava, filas
     }
     try {
       // Cada passo muda o estado ou lança: o laço termina em `concluida`, `falhou` ou na falha gravada.
-      for (;;) {
+      // O teto só protege o worker de um passo que não avance: a operação para com falha e o ciclo a retoma.
+      for (let n = 0; n < MAX_PASSOS; n++) {
         operacao = await lerOperacao(pool, operacaoId)
         const passo = passos[operacao.estado]
         if (!passo) return
         await passo(operacao, execucao)
       }
+      throw new Error('operação de caixa sem avanço')
     } catch (erro) {
       await registrarParada(operacao, erro, log)
     } finally {

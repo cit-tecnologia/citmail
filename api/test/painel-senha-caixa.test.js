@@ -447,3 +447,20 @@ test('CIT-82: carregarConfig lê a Skymail só com o painel e a flag ligados', T
     () => carregarConfig({ ...ambiente, PAINEL_HABILITADO: 'true', CITMAIL_ADMIN_PASSWORD: '' }), /CITMAIL_ADMIN_PASSWORD não definida/,
   );
 });
+
+for (const estado of ['criando', 'excluindo']) {
+  test(`CIT-84 CA9: caixa adicional ${estado} não troca a senha: 409 caixa_nao_ativa, sem chamada à Skymail`, { tag: '@CIT-84' }, async () => {
+    const conta = await titular();
+    const { rows: [pedido] } = await teste.pool.query('SELECT id FROM pedido WHERE cliente_id = $1', [conta.clienteId]);
+    const endereco = `extra-${estado}@${conta.endereco.split('@')[1]}`;
+    await teste.pool.query(
+      "INSERT INTO caixa_adicional (cliente_id, pedido_id, endereco, tamanho, estado) VALUES ($1, $2, $3, '5gb', $4)",
+      [conta.clienteId, pedido.id, endereco, estado],
+    );
+    stub.semearCaixa({ endereco });
+    const resposta = await trocar(conta, { endereco });
+    assert.equal(resposta.statusCode, 409, resposta.body);
+    assert.deepEqual(resposta.json(), { erro: 'caixa_nao_ativa' });
+    assert.equal(stub.chamadasDe(PUT).length, 0);
+  });
+}

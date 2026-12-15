@@ -50,22 +50,37 @@ async function limpar() {
   await admin.query('TRUNCATE caixa_operacao, caixa_adicional CASCADE');
 }
 
-async function inserirCaixa(pool, { endereco, estado = 'ativa', tamanho = '5gb' }) {
-  return (await pool.query(
-    `INSERT INTO caixa_adicional (cliente_id, pedido_id, endereco, tamanho, estado)
-     VALUES ($1, $2, $3, $4, $5) RETURNING id`,
-    [cliente.clienteId, pedidoId, endereco, tamanho, estado],
-  )).rows[0].id;
+const FECHADOS = ['concluida', 'falhou'];
+
+// Superusuário: grava o estado e satisfaz os CHECKs de coerência (`encerrada_em` só em `excluida` e `falhou`). O papel da
+// aplicação só insere o estado padrão (`estado` fora do GRANT): `comEstado: false`.
+async function inserirCaixa(pool, { endereco, estado = 'ativa', tamanho = '5gb', comEstado = true }) {
+  const sql = comEstado
+    ? `INSERT INTO caixa_adicional (cliente_id, pedido_id, endereco, tamanho, estado, encerrada_em)
+       VALUES ($1, $2, $3, $4, $5, CASE WHEN $5 IN ('excluida', 'falhou') THEN now() END) RETURNING id`
+    : 'INSERT INTO caixa_adicional (cliente_id, pedido_id, endereco, tamanho) VALUES ($1, $2, $3, $4) RETURNING id';
+  const parametros = comEstado ? [cliente.clienteId, pedidoId, endereco, tamanho, estado] : [cliente.clienteId, pedidoId, endereco, tamanho];
+  return (await pool.query(sql, parametros)).rows[0].id;
 }
 
-async function inserirOperacao(pool, { estado = 'pendente', acao = 'criar', tipo = '5gb', de = 1, para = 2 } = {}) {
+// `caixa_id` é obrigatório (cria a caixa da operação). Operação fechada: `ip` nulo, `concluida_em` e, em `falhou`, `codigo`.
+async function inserirOperacao(pool, { estado = 'pendente', acao = 'criar', tipo = '5gb', de = 1, para = 2, comEstado = true } = {}) {
   sequencia += 1;
   const { rows: [assinatura] } = await admin.query('SELECT id FROM assinatura WHERE pedido_id = $1', [pedidoId]);
+  const caixaId = await inserirCaixa(admin, { endereco: `op${sequencia}@caixas-banco.com.br`, estado: 'criando' });
+  const colunas = 'cliente_id, pedido_id, assinatura_id, caixa_id, acao, tipo, de, para, valor_esperado_centavos, autor_id, request_id';
+  const base = [cliente.clienteId, pedidoId, assinatura.id, caixaId, acao, tipo, de, para, cliente.contaId, `req-banco-${sequencia}`];
+  if (!comEstado) {
+    return (await pool.query(
+      `INSERT INTO caixa_operacao (${colunas}, ip) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 4750, $9, $10, '127.0.0.1') RETURNING id`, base,
+    )).rows[0].id;
+  }
+  const fechada = FECHADOS.includes(estado);
   return (await pool.query(
-    `INSERT INTO caixa_operacao (cliente_id, pedido_id, assinatura_id, acao, estado, tipo, de, para, valor_esperado_centavos,
-                                 autor_id, ip, request_id)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 4750, $9, '127.0.0.1', $10) RETURNING id`,
-    [cliente.clienteId, pedidoId, assinatura.id, acao, estado, tipo, de, para, cliente.contaId, `req-banco-${sequencia}`],
+    `INSERT INTO caixa_operacao (${colunas}, estado, ip, concluida_em, codigo)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 4750, $9, $10, $11, ${fechada ? 'NULL' : "'127.0.0.1'"}, ${fechada ? 'now()' : 'NULL'},
+             ${estado === 'falhou' ? "'cobranca_recusada'" : 'NULL'}) RETURNING id`,
+    [...base, estado],
   )).rows[0].id;
 }
 
@@ -105,6 +120,7 @@ test('CIT-84 dados: o CHECK da operação aceita as ações e estados da CIT-85 
   await inserirOperacao(admin, { acao: 'excluir', estado: 'concluida', de: 3, para: 2 });
   assert.equal(await codigoDe(inserirOperacao(admin, { acao: 'trocar', estado: 'concluida' })), '23514');
   assert.equal(await codigoDe(inserirOperacao(admin, { estado: 'inventado' })), '23514');
+  assert.equal(await codigoDe(inserirOperacao(admin, { de: 3, para: 2 })), '23514', 'criar não reduz a quantidade');
 });
 
 test('CIT-84 dados: duas operações abertas do mesmo cliente violam o índice único parcial (23505)', TAG, async () => {
@@ -124,9 +140,10 @@ test('CIT-84 dados: operação concluida ou falhou não impede uma nova aberta',
 
 test('CIT-84 dados: o papel da aplicação lê, insere e atualiza, mas não apaga', TAG, async () => {
   await limpar();
-  const caixaId = await inserirCaixa(app, { endereco: 'grant@caixas-banco.com.br', estado: 'criando' });
-  const operacaoId = await inserirOperacao(app);
+  const caixaId = await inserirCaixa(app, { endereco: 'grant@caixas-banco.com.br', comEstado: false });
+  const operacaoId = await inserirOperacao(app, { comEstado: false });
   await app.query("UPDATE caixa_adicional SET estado = 'ativa' WHERE id = $1", [caixaId]);
+  assert.equal(await codigoDe(inserirCaixa(app, { endereco: 'estado@caixas-banco.com.br', estado: 'ativa' })), '42501', 'INSERT com estado');
   await app.query("UPDATE caixa_operacao SET estado = 'cobrando', tentativas = 1 WHERE id = $1", [operacaoId]);
   assert.equal(await codigoDe(app.query('DELETE FROM caixa_adicional WHERE id = $1', [caixaId])), '42501');
   assert.equal(await codigoDe(app.query('DELETE FROM caixa_operacao WHERE id = $1', [operacaoId])), '42501');
@@ -134,39 +151,47 @@ test('CIT-84 dados: o papel da aplicação lê, insere e atualiza, mas não apag
 
 test('CIT-84 dados: o papel da aplicação não altera as colunas de identidade da operação (cliente_id, para, valor esperado)', TAG, async () => {
   await limpar();
-  const operacaoId = await inserirOperacao(app);
+  const operacaoId = await inserirOperacao(app, { comEstado: false });
   assert.equal(await codigoDe(app.query('UPDATE caixa_operacao SET cliente_id = cliente_id WHERE id = $1', [operacaoId])), '42501');
   assert.equal(await codigoDe(app.query('UPDATE caixa_operacao SET para = 9 WHERE id = $1', [operacaoId])), '42501');
   assert.equal(await codigoDe(app.query('UPDATE caixa_operacao SET valor_esperado_centavos = 1 WHERE id = $1', [operacaoId])), '42501');
 });
 
-test('CIT-84 dados: o down com linha em caixa_adicional é recusado (P0001) e a tabela continua', TAG, async (t) => {
+// Banco próprio; o pool fecha antes de o banco ser removido (ordem do try/finally).
+async function comBancoMigrado(fn) {
   const outro = await criarBancoTemporario();
-  t.after(() => removerBancoTemporario(outro.nomeBanco));
-  await aplicarMigracoes(outro.url);
-  const pool = new Pool({ connectionString: outro.url, max: 2 });
-  t.after(() => pool.end());
-  const c = await semearContaPainel(pool, { email: 'down-caixa@exemplo.com.br', senha: 'Senha-de-teste-123' });
-  const { pedidoId: p } = await semearPedidoPainel(pool, {
-    clienteId: c.clienteId, dominios: [{ nome: 'down-caixa.com.br', tipo: 'existente', papel: 'principal' }],
+  let pool;
+  try {
+    await aplicarMigracoes(outro.url);
+    pool = new Pool({ connectionString: outro.url, max: 2 });
+    await fn(outro.url, pool);
+  } finally {
+    await pool?.end();
+    await removerBancoTemporario(outro.nomeBanco);
+  }
+}
+
+test('CIT-84 dados: o down com linha em caixa_adicional é recusado (P0001) e a tabela continua', TAG, async () => {
+  await comBancoMigrado(async (url, pool) => {
+    const c = await semearContaPainel(pool, { email: 'down-caixa@exemplo.com.br', senha: 'Senha-de-teste-123' });
+    const { pedidoId: p } = await semearPedidoPainel(pool, {
+      clienteId: c.clienteId, dominios: [{ nome: 'down-caixa.com.br', tipo: 'existente', papel: 'principal' }],
+    });
+    await pool.query(
+      "INSERT INTO caixa_adicional (cliente_id, pedido_id, endereco, tamanho, estado) VALUES ($1, $2, 'x@down-caixa.com.br', '5gb', 'ativa')",
+      [c.clienteId, p],
+    );
+    assert.equal(await codigoDe(aplicarMigracoes(url, 'down', 1)), 'P0001');
+    assert.equal((await pool.query("SELECT to_regclass('caixa_adicional') AS t")).rows[0].t, 'caixa_adicional');
   });
-  await pool.query(
-    "INSERT INTO caixa_adicional (cliente_id, pedido_id, endereco, tamanho, estado) VALUES ($1, $2, 'x@down-caixa.com.br', '5gb', 'ativa')",
-    [c.clienteId, p],
-  );
-  assert.equal(await codigoDe(aplicarMigracoes(outro.url, 'down', 1)), 'P0001');
-  assert.equal((await pool.query("SELECT to_regclass('caixa_adicional') AS t")).rows[0].t, 'caixa_adicional');
 });
 
-test('CIT-84 dados: o down com as duas tabelas vazias as remove e o up seguinte as recria', TAG, async (t) => {
-  const outro = await criarBancoTemporario();
-  t.after(() => removerBancoTemporario(outro.nomeBanco));
-  await aplicarMigracoes(outro.url);
-  const pool = new Pool({ connectionString: outro.url, max: 2 });
-  t.after(() => pool.end());
-  await aplicarMigracoes(outro.url, 'down', 1);
-  const resto = async () => (await pool.query("SELECT to_regclass('caixa_adicional') AS a, to_regclass('caixa_operacao') AS o")).rows[0];
-  assert.deepEqual(await resto(), { a: null, o: null });
-  await aplicarMigracoes(outro.url, 'up', Infinity);
-  assert.deepEqual(await resto(), { a: 'caixa_adicional', o: 'caixa_operacao' });
+test('CIT-84 dados: o down com as duas tabelas vazias as remove e o up seguinte as recria', TAG, async () => {
+  await comBancoMigrado(async (url, pool) => {
+    await aplicarMigracoes(url, 'down', 1);
+    const resto = async () => (await pool.query("SELECT to_regclass('caixa_adicional') AS a, to_regclass('caixa_operacao') AS o")).rows[0];
+    assert.deepEqual(await resto(), { a: null, o: null });
+    await aplicarMigracoes(url, 'up', Infinity);
+    assert.deepEqual(await resto(), { a: 'caixa_adicional', o: 'caixa_operacao' });
+  });
 });
