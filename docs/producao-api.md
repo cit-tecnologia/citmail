@@ -2,7 +2,7 @@
 
 História CIT-93 (épico #40). A API de produção roda na VPS da CIT, atrás do Caddy, em `https://api.citmail.com.br` ([ADR 0006](adr/0006-execucao-na-vps-proxy-e-backup.md), [ADR 0007](adr/0007-dominios-cors-e-cookies-por-ambiente.md)). Uma tag `vX.Y.Z` da `main` (a partir de `v1.1.0`) dispara `.github/workflows/publicar-producao.yml`, que, com os testes verdes, a aprovação do environment `producao` e a variable `API_PRODUCAO_HABILITADA=true`, chama por ssh o instalador `/usr/local/lib/citmail/implantar` na VPS.
 
-Este documento tem quatro partes: a **release para a `main`**, que vem antes de tudo; o **roteiro** de preparação da VPS, executado uma vez pelo responsável (início previsto: 2026-12-18); os **checklists**; e o **runbook**, para quando uma implantação falha. O agente não executa nada na VPS nem no environment `producao`: todo item aqui é manual.
+Este documento tem quatro partes: a **release para a `main`**, que vem antes de tudo; o **roteiro** de preparação da VPS, executado uma vez pelo responsável (início previsto: 2026-12-18); os **checklists**; e o **runbook**, para quando uma implantação falha. O site em `https://citmail.com.br` tem roteiro próprio em [producao-site.md](producao-site.md) (CIT-404). O agente não executa nada na VPS nem no environment `producao`: todo item aqui é manual.
 
 **Placeholders obrigatórios:** este documento nunca cita host, IP, porta SSH ou usuário de deploy reais. Usar `<host-da-vps>`, `<porta-ssh>`, `<usuario-de-deploy-producao>`, `<banco>`, `<login-app>`, `<login-migracao>`. São fixos e não secretos: os usuários `citmail` e `citmail-build`, a porta local `3200`, a raiz `/srv/citmail`, o repositório `/var/lib/citmail/git` e as unidades `citmail-api.service` e `citmail-worker.service`.
 

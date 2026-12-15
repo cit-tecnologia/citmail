@@ -6,10 +6,18 @@
 # import csp_api: snippet da #94 (api/deploy/comum/cabecalhos.caddy), cujo arquivo já foi importado
 # uma única vez no topo do Caddyfile global; aqui não se reimporta o arquivo nem se declara snippet.
 # Sem a #94 aplicada na VPS, a linha "import csp_api" sai do bloco (roteiro, item 15).
-# O site (citmail.com.br) fica para outra história; este arquivo só tem o bloco da API.
+# O bloco do site (citmail.com.br, CIT-404) vem depois, com o mesmo import csp_site da #94; roteiro em docs/producao-site.md.
 api.citmail.com.br {
 	import csp_api
 	reverse_proxy 127.0.0.1:3200 {
 		header_up X-Forwarded-For {remote_host}
 	}
+}
+
+# Site estático (CIT-404): publicado pelo job publicar-site em /var/www/citmail.com.br. csp_site recebe a origem
+# da API; com a meta do HTML ainda em 'self' a interseção continua 'self' (a ligação à API é da CIT-99).
+citmail.com.br {
+	import csp_site https://api.citmail.com.br
+	root * /var/www/citmail.com.br
+	file_server
 }
