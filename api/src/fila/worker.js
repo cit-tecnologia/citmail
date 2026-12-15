@@ -116,7 +116,7 @@ export function criarWorkers({
               ? { tarefaId: pedidoSeguro(job.data?.tarefaId), pedidoId: pedidoSeguro(job.data?.pedidoId) }
               : job.data?.tipo === 'cancelamento' || job.data?.tipo === 'cancelamento_sem_data' ||
                   job.data?.tipo === 'cancelamento_efetivacao' || job.data?.tipo === 'exclusao' ||
-                  job.data?.tipo === 'exclusao_execucao'
+                  job.data?.tipo === 'exclusao_execucao' || job.data?.tipo === 'exclusao_aprovada'
                 ? { solicitacaoId: pedidoSeguro(job.data?.solicitacaoId) }
                 : job.data?.tipo === 'cancelamento_pendencia_financeira'
                   ? { assinaturaId: pedidoSeguro(job.data?.assinaturaId) }

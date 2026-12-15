@@ -149,9 +149,9 @@ Restaurar um dump (cópia do banco) anterior a uma anonimização traz de volta 
 2. **Restaurar** o dump e aplicar as migrações pendentes.
 3. **Repor a solicitação** de cada linha da lista, conforme o que o dump trouxe:
    - `aprovada`: nada a fazer;
-   - `aberta`: `UPDATE solicitacao_exclusao SET estado = 'aprovada', decidido_em = '<decidido_em>', decidido_por = '<decidido_por>' WHERE protocolo = '<protocolo>';` (o trigger só aceita a data passada para o dono da função, que é `<login-migracao>`);
+   - `aberta`: `UPDATE solicitacao_exclusao SET estado = 'aprovada', decidido_em = '<decidido_em>', decidido_por = '<decidido_por>' WHERE protocolo = '<protocolo>';` (o trigger só aceita a data passada para o dono da função, que é `<login-migracao>`; ele grava de novo a auditoria e o alerta da aprovação);
    - ausente: `INSERT INTO solicitacao_exclusao (conta_titular_id, cliente_id, protocolo, solicitado_em, estado, decidido_em, decidido_por) VALUES (...)`, com os valores da lista e `estado = 'aprovada'`.
-4. **Executar:** `SELECT protocolo, public.anonimizar_cliente(id) FROM solicitacao_exclusao WHERE protocolo IN (...);`. Todas devem devolver `executada`. `bloqueada` ou `fora_do_prazo` (o cancelamento ou o pedido voltou a um estado anterior no dump): não religar antes de resolver com o responsável.
+4. **Executar:** `SELECT protocolo, public.anonimizar_cliente(id) FROM solicitacao_exclusao WHERE protocolo IN (...);`. Todas devem devolver `executada`. `bloqueada`, `pedido_parado` ou `fora_do_prazo` (o cancelamento ou o pedido voltou a um estado anterior no dump): não religar antes de resolver com o responsável.
 5. **Conferir:** a consulta do item 1 devolve os mesmos protocolos. Encerrar as sessões se o Redis não foi recriado: a API já recusa a sessão de conta sem data de senha.
 
 ### Primeiro deploy

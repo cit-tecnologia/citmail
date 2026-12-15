@@ -5,7 +5,7 @@
 // CIT-83) e cancelamento sem data de encerramento (`tipo: 'cancelamento_sem_data'`, CIT-289) e efetivação do
 // cancelamento (`tipo: 'cancelamento_efetivacao'` e `'cancelamento_pendencia_financeira'`, CIT-290) e expiração
 // do pedido não pago (`tipo: 'expiracao_pedido'`, `'expiracao_fatura_paga'` e `'expiracao_pagamento_parcial'`,
-// CIT-291) e provisionamento parado (`tipo: 'provisionamento'`, CIT-68) e DNS do domínio (`tipo: 'dns'`, CIT-333) e inadimplência parada (`tipo: 'inadimplencia'`, CIT-79) e pedido de exclusão de dados (`tipo: 'exclusao'`, CIT-101) e anonimização bloqueada ou com falha (`tipo: 'exclusao_execucao'`, CIT-382). O texto leva só ids e códigos, nunca dado pessoal (nem o nome do
+// CIT-291) e provisionamento parado (`tipo: 'provisionamento'`, CIT-68) e DNS do domínio (`tipo: 'dns'`, CIT-333) e inadimplência parada (`tipo: 'inadimplencia'`, CIT-79) e pedido de exclusão de dados (`tipo: 'exclusao'`, CIT-101) e aprovação dele (`tipo: 'exclusao_aprovada'`, CIT-382) e anonimização bloqueada ou com falha (`tipo: 'exclusao_execucao'`, CIT-382). O texto leva só ids e códigos, nunca dado pessoal (nem o nome do
 // domínio: o detalhe é pela CLI `npm run dominio`; nem o motivo ou o comentário do cancelamento).
 // O token vai na URL: nunca entra em log nem no erro lançado (erro novo, sem `cause`,
 // porque a `cause` do `fetch` pode repetir a URL).
@@ -41,7 +41,7 @@ const PROTOCOLO_EXCLUSAO = /^EXC-[0-9]{8}-[0-9A-HJKMNP-TV-Z]{8}$/
 const protocoloExclusaoSeguro = (protocolo) =>
   typeof protocolo === 'string' && PROTOCOLO_EXCLUSAO.test(protocolo) ? protocolo : '-'
 // Códigos da anonimização não executada (CIT-382); outro vira `-`.
-const CODIGOS_EXCLUSAO = new Set(['bloqueada', 'falha'])
+const CODIGOS_EXCLUSAO = new Set(['bloqueada', 'falha', 'pedido_parado'])
 const codigoExclusaoSeguro = (codigo) => CODIGOS_EXCLUSAO.has(codigo) ? codigo : '-'
 const dataSegura = (data) => data === 'pendente' || (typeof data === 'string' && DATA.test(data)) ? data : '-'
 
@@ -171,6 +171,11 @@ export function montarTextoAlerta(dados = {}) {
     return `Exclusão de dados solicitada: protocolo=${protocoloExclusaoSeguro(dados.protocolo)} ` +
       `solicitacao=${pedidoSeguro(dados.solicitacaoId)} conta=${pedidoSeguro(dados.contaId)}`
   }
+  // `{ tipo: 'exclusao_aprovada', solicitacaoId, contaId, protocolo }` (CIT-382): toda aprovação, pela CLI ou por SQL.
+  if (dados.tipo === 'exclusao_aprovada') {
+    return `Exclusão de dados aprovada (recusar desfaz, antes do prazo): protocolo=${protocoloExclusaoSeguro(dados.protocolo)} ` +
+      `solicitacao=${pedidoSeguro(dados.solicitacaoId)} conta=${pedidoSeguro(dados.contaId)}`
+  }
   // `{ tipo: 'exclusao_execucao', codigo, solicitacaoId, protocolo }` (CIT-382): anonimização não executada.
   if (dados.tipo === 'exclusao_execucao') {
     return `Exclusão de dados aprovada e não executada: protocolo=${protocoloExclusaoSeguro(dados.protocolo)} ` +
@@ -256,9 +261,9 @@ function camposDoLog(dados) {
       assinatura: pedidoSeguro(dados.assinaturaId)
     }
   }
-  if (dados.tipo === 'exclusao') {
+  if (dados.tipo === 'exclusao' || dados.tipo === 'exclusao_aprovada') {
     return {
-      tipo: 'exclusao',
+      tipo: dados.tipo,
       protocolo: protocoloExclusaoSeguro(dados.protocolo),
       solicitacao: pedidoSeguro(dados.solicitacaoId),
       conta: pedidoSeguro(dados.contaId)

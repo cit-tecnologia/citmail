@@ -21,7 +21,7 @@ const TELEFONE = '11999990000';
 const PROTOCOLO = 'EXC-20261214-0A1B2C3D';
 const PROTOCOLO_2 = 'EXC-20261204-7K3M9QX2';
 const PROTOCOLO_3 = 'EXC-20261201-ZZZZZZZZ';
-const TRUNCAR = 'TRUNCATE solicitacao_exclusao, solicitacao_cancelamento, assinatura, pedido_dominio, pedido, conta_titular, cliente CASCADE';
+const TRUNCAR = 'TRUNCATE evento, solicitacao_exclusao, solicitacao_cancelamento, assinatura, pedido_dominio, pedido, conta_titular, cliente CASCADE';
 
 let banco;
 let log;
@@ -78,7 +78,7 @@ function semDadoPessoal(texto, rotulo) {
 
 // ---- listar -------------------------------------------------------------------------------
 
-test('CIT-101 CA5: listar mostra só as abertas, da mais antiga para a mais nova, com protocolo, conta e idade em dias', TAG, async () => {
+test('CIT-101 CA5: listar mostra as abertas e as aprovadas, da mais antiga para a mais nova, com protocolo, conta e idade em dias', TAG, async () => {
   const nova = await semear({ email: EMAIL, protocolo: PROTOCOLO, dias: 1 });
   const antiga = await semear({ email: EMAIL_2, protocolo: PROTOCOLO_2, dias: 10 });
   await semear({ email: 'terceira@exemplo.com.br', protocolo: PROTOCOLO_3, dias: 20, estado: 'recusada' });
@@ -93,6 +93,19 @@ test('CIT-101 CA5: listar mostra só as abertas, da mais antiga para a mais nova
   assert.ok(linhaNova.includes(nova.contaId), 'id da conta na linha');
   assert.match(linhaAntiga, /\b10\b/, 'idade em dias da antiga');
   assert.match(linhaNova, /\b1\b/, 'idade em dias da nova');
+});
+
+test('CIT-382 CA1: listar mostra a aprovada com o estado e a data da anonimização, e a executada não', TAG_382, async () => {
+  await semear({ estado: 'aprovada', dias: 6 });
+  await semear({ email: EMAIL_2, protocolo: PROTOCOLO_2 });
+  await semear({ email: 'terceira@exemplo.com.br', protocolo: PROTOCOLO_3, estado: 'executada' });
+  const { codigo, saida, erro } = await rodar(['listar']);
+  assert.equal(codigo, 0, erro);
+  const linhas = saida.trimEnd().split('\n').map((l) => l.split('\t'));
+  assert.deepEqual(linhas[0].slice(4), ['estado', 'anonimiza a partir de']);
+  assert.deepEqual(linhas.slice(1).map((l) => [l[0], ...l.slice(4)]), [
+    [PROTOCOLO, 'aprovada', '2027-01-09'], [PROTOCOLO_2, 'aberta', '-'],
+  ]);
 });
 
 test('CIT-101 CA5: listar sem pedidos abertos devolve 0', TAG, async () => {
@@ -338,11 +351,13 @@ test('CIT-382 CA1: aprovar protocolo inexistente, já aprovado, recusado ou sem 
   assert.equal((await auditoriaDe([contaId], 'exclusao_aprovada')).length, 1);
 });
 
-test('CIT-382 CA1: auditoria que lança → saída 1, a aprovação é desfeita e só o code sai no stderr', TAG_382, async () => {
+test('CIT-382 CA1: auditoria que falha no banco → saída 1, a aprovação é desfeita e só o code sai no stderr', TAG_382, async (t) => {
   await semear();
-  const { codigo, erro } = await aprovar({
-    auditoria: async () => { throw Object.assign(new Error(`${NOME} ${EMAIL}`), { code: 'XX000' }); },
-  });
+  await banco.admin.query(`CREATE FUNCTION auditoria_falha() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN RAISE EXCEPTION 'falha com ${EMAIL}' USING ERRCODE = 'XX000'; END $$`);
+  await banco.admin.query('CREATE TRIGGER auditoria_falha BEFORE INSERT ON auditoria FOR EACH ROW EXECUTE FUNCTION auditoria_falha()');
+  t.after(() => banco.admin.query('DROP FUNCTION auditoria_falha() CASCADE'));
+  const { codigo, erro } = await aprovar();
   assert.equal(codigo, 1);
   assert.match(erro, /XX000/);
   semDadoPessoal(erro, 'stderr');

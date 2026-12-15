@@ -13,7 +13,7 @@ import { criarLogger } from '../log.js'
 import { autorEquipe, IP_CLI } from '../auditoria/equipe.js'
 import { registrarAuditoria } from '../auditoria/servico.js'
 import { dataLocal } from '../dominios/dias-uteis.js'
-import { lerBloqueios } from '../painel/exclusao.js'
+import { lerBloqueios, SQL_PRAZO } from '../painel/exclusao.js'
 import { usuarioDoSistema } from './dominio.js'
 
 const PROTOCOLO = /^EXC-[0-9]{8}-[0-9A-HJKMNP-TV-Z]{8}$/
@@ -84,17 +84,20 @@ function validarOperador(opcoes, erro) {
 
 async function listar({ pool, saida, agora }) {
   const { rows } = await pool.query(
-    `SELECT protocolo, conta_titular_id, solicitado_em
-       FROM solicitacao_exclusao WHERE estado = 'aberta' ORDER BY solicitado_em, id`
+    `SELECT s.protocolo, s.conta_titular_id, s.solicitado_em, s.estado, ${SQL_PRAZO} AS prazo
+       FROM solicitacao_exclusao s WHERE s.estado IN ('aberta', 'aprovada') ORDER BY s.solicitado_em, s.id`
   )
   if (rows.length === 0) {
-    saida.write('nenhum pedido de exclusão aberto\n')
+    saida.write('nenhum pedido de exclusão aberto ou aprovado\n')
     return 0
   }
   const instante = agora()
-  saida.write('protocolo\tconta\tsolicitado em\tidade em dias\n')
+  saida.write('protocolo\tconta\tsolicitado em\tidade em dias\testado\tanonimiza a partir de\n')
   for (const linha of rows) {
-    const colunas = [linha.protocolo, linha.conta_titular_id, dataLocal(linha.solicitado_em), idadeEmDias(linha.solicitado_em, instante)]
+    const colunas = [
+      linha.protocolo, linha.conta_titular_id, dataLocal(linha.solicitado_em), idadeEmDias(linha.solicitado_em, instante),
+      linha.estado, linha.estado === 'aprovada' ? dataLocal(linha.prazo) : '-'
+    ]
     saida.write(`${colunas.map(exibivel).join('\t')}\n`)
   }
   return 0
@@ -154,9 +157,10 @@ async function mostrar({ pool, protocolo, operador, usuarioSistema, auditoria, s
   return 0
 }
 
-// `aberta → aprovada`, com os bloqueios (D4) reconferidos e a auditoria na mesma transação. A trava da
-// linha serializa aprovações e recusas concorrentes.
-async function aprovar({ pool, protocolo, operador, usuarioSistema, auditoria, erro, log }) {
+// `aberta → aprovada`, com os bloqueios (D4) reconferidos. A auditoria `exclusao_aprovada` e o alerta à
+// equipe nascem no trigger de `solicitacao_exclusao`, que lê o usuário do sistema da variável da
+// transação. A trava da linha serializa aprovações e recusas concorrentes.
+async function aprovar({ pool, protocolo, operador, usuarioSistema, erro, log }) {
   let cliente
   try {
     cliente = await pool.connect()
@@ -175,18 +179,11 @@ async function aprovar({ pool, protocolo, operador, usuarioSistema, auditoria, e
       erro.write(`${bloqueios.servico_ativo ? 'serviço ativo' : 'pedido em aberto'}: nada gravado\n`)
       return 2
     }
+    await cliente.query("SELECT set_config('citmail.usuario_sistema', $1, true)", [usuarioSistema])
     await cliente.query(
       "UPDATE solicitacao_exclusao SET estado = 'aprovada', decidido_em = now(), decidido_por = $2 WHERE id = $1",
       [solicitacao.id, operador]
     )
-    await auditoria(cliente, {
-      autor: autorEquipe(operador),
-      acao: 'exclusao_aprovada',
-      alvo: { tipo: 'conta', id: solicitacao.conta_titular_id },
-      resultado: 'sucesso',
-      ip: IP_CLI,
-      detalhes: { protocolo, usuarioSistema }
-    })
     await cliente.query('COMMIT')
   } catch (err) {
     await cliente?.query('ROLLBACK').catch(() => {})
@@ -279,7 +276,7 @@ export async function executarExclusao({
     return mostrar({ pool, protocolo, operador, usuarioSistema: usuario, auditoria, saida, erro, agora, log })
   }
   if (subcomando === 'aprovar') {
-    return aprovar({ pool, protocolo, operador, usuarioSistema: usuario, auditoria, erro, log })
+    return aprovar({ pool, protocolo, operador, usuarioSistema: usuario, erro, log })
   }
 
   const motivo = opcoes['--motivo']

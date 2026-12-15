@@ -272,6 +272,26 @@ test('CIT-382 CA2: o papel da aplicação faz aberta → aprovada e aprovada →
   assert.equal(await codigoDeErro(decidir(banco.app, id, 'aprovada')), 'P0001');
 });
 
+test('CIT-382 CA2: aprovação por SQL direto, sem a CLI, também grava 1 auditoria e 1 evento; recusar não grava nenhum dos dois', TAG_382, async () => {
+  const { contaId } = await semearConta(banco.admin);
+  const id = await solicitar(banco.app, contaId);
+  await decidir(banco.app, id, 'aprovada');
+  await decidir(banco.app, id, 'recusada');
+  const { rows: auditorias } = await banco.admin.query(
+    "SELECT autor_tipo, autor_id, alvo_tipo, detalhes FROM auditoria WHERE acao = 'exclusao_aprovada' AND alvo_id = $1", [contaId],
+  );
+  assert.deepEqual(auditorias, [{
+    autor_tipo: 'equipe', autor_id: 'operador.cit', alvo_tipo: 'conta', detalhes: { protocolo: PROTOCOLO, usuarioSistema: '-' },
+  }]);
+  const { rows: eventos } = await banco.admin.query(
+    "SELECT agregado_tipo, chave_idempotencia, payload FROM evento WHERE nome = 'exclusao_dados_aprovada' AND agregado_id = $1", [contaId],
+  );
+  assert.deepEqual(eventos, [{
+    agregado_tipo: 'conta_titular', chave_idempotencia: `exclusao_dados_aprovada-${PROTOCOLO}`,
+    payload: { contaId, solicitacaoId: id, protocolo: PROTOCOLO },
+  }]);
+});
+
 test('CIT-382 CA2: o papel da aplicação não aprova com data recuada nem marca executada direto (P0001)', TAG_382, async () => {
   const { contaId } = await semearConta(banco.admin);
   const id = await solicitar(banco.app, contaId);
@@ -312,7 +332,7 @@ test('CIT-382 CA7: o papel da aplicação segue sem UPDATE nas colunas que só a
   for (const [tabela, coluna] of [
     ['cliente', 'email'], ['cliente', 'anonimizado_em'], ['pedido', 'contato_nome'], ['pedido', 'contato_email'],
     ['pedido', 'contato_telefone'], ['pedido', 'ip_aceite'], ['solicitacao_cancelamento', 'comentario'],
-    ['solicitacao_cancelamento', 'anonimizada_em'], ['conta_titular', 'email'],
+    ['solicitacao_cancelamento', 'anonimizada_em'], ['conta_titular', 'email'], ['assinatura', 'url_primeira_fatura'],
   ]) {
     assert.equal(await codigoDeErro(banco.app.query(`UPDATE ${tabela} SET ${coluna} = NULL`)), '42501', `${tabela}.${coluna}`);
   }

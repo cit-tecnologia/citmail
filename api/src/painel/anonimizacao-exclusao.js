@@ -3,7 +3,8 @@
 // cancelamento, `SQL_PRAZO`). Quem decide e troca os dados é a função `public.anonimizar_cliente`, que
 // só recebe o id e reconfere estado, prazo e bloqueios; aqui ficam a seleção, o fim das sessões e o
 // alerta. Bloqueio ou erro: a solicitação segue `aprovada`, o ciclo seguinte tenta de novo e a equipe
-// recebe no máximo um alerta a cada 24 h por solicitação. Log e alerta só com protocolo e códigos.
+// recebe no máximo um alerta a cada 24 h por solicitação. Pedido `criando` há mais de 1 h: um aviso
+// próprio, e a função só anonimiza 24 h depois dele. Log e alerta só com protocolo e códigos.
 import { comPrazo } from '../fila/prazo.js'
 import { SQL_PRAZO } from './exclusao.js'
 
@@ -13,13 +14,13 @@ export const LOTE_PADRAO = 10
 const STATEMENT_TIMEOUT_MS = 10000
 const LOCK_TIMEOUT_MS = 1000
 
-// As já marcadas (falha ou alerta) vão para o fim: não seguram o lote.
+// As já tentadas vão para o fim, com ou sem alerta aceito pela fila: não seguram o lote.
 async function buscarVencidas(pool, lote) {
   const { rows } = await pool.query(
-    `SELECT s.id, s.conta_titular_id, s.protocolo, s.execucao_alertada_em
+    `SELECT s.id, s.conta_titular_id, s.protocolo, s.execucao_alertada_em, s.pedido_parado_alertado_em
        FROM solicitacao_exclusao s
       WHERE s.estado = 'aprovada' AND ${SQL_PRAZO} <= now()
-      ORDER BY GREATEST(s.execucao_falha_em, s.execucao_alertada_em) NULLS FIRST, s.decidido_em, s.id
+      ORDER BY s.execucao_tentada_em NULLS FIRST, s.decidido_em, s.id
       LIMIT $1`,
     [lote]
   )
@@ -51,19 +52,19 @@ async function anonimizar(pool, id) {
 
 // A marca só depois de o job ser aceito (fila fora → o ciclo seguinte reenvia). O `jobId` leva a marca
 // anterior: se a gravação da nova falhar, o reenvio é o mesmo job e a fila o descarta.
-async function alertar({ pool, filas, log, linha, codigo, resultado }) {
-  const { id, protocolo, execucao_alertada_em: anterior } = linha
+async function alertar({ pool, filas, log, linha, codigo, resultado, coluna = 'execucao_alertada_em' }) {
+  const { id, protocolo, [coluna]: anterior } = linha
   try {
     const { rowCount } = await pool.query(
       `SELECT 1 FROM solicitacao_exclusao
-        WHERE id = $1 AND (execucao_alertada_em IS NULL OR execucao_alertada_em < now() - interval '24 hours')`,
+        WHERE id = $1 AND (${coluna} IS NULL OR ${coluna} < now() - interval '24 hours')`,
       [id]
     )
     if (rowCount === 0) return
     await comPrazo(filas.alertas.add('exclusao_execucao',
       { tipo: 'exclusao_execucao', codigo, solicitacaoId: id, protocolo },
-      { jobId: `alerta-exclusao_execucao-${id}-${anterior?.getTime() ?? 0}` }))
-    await pool.query('UPDATE solicitacao_exclusao SET execucao_alertada_em = now() WHERE id = $1', [id])
+      { jobId: `alerta-exclusao_execucao-${codigo}-${id}-${anterior?.getTime() ?? 0}` }))
+    await pool.query(`UPDATE solicitacao_exclusao SET ${coluna} = now() WHERE id = $1`, [id])
     resultado.alertadas += 1
   } catch (err) {
     // Erro do ioredis traz host e porta: só o nome ou o código.
@@ -89,6 +90,7 @@ export async function anonimizarExclusoes({ pool, sessoes, filas, log, lote = LO
     const { protocolo } = linha
     let desfecho
     try {
+      await pool.query('UPDATE solicitacao_exclusao SET execucao_tentada_em = now() WHERE id = $1', [linha.id])
       desfecho = await anonimizar(pool, linha.id)
     } catch (err) {
       resultado.falhas += 1
@@ -106,6 +108,12 @@ export async function anonimizarExclusoes({ pool, sessoes, filas, log, lote = LO
       resultado.bloqueadas += 1
       log.warn({ protocolo }, 'anonimização bloqueada: serviço ativo ou pedido em aberto')
       await alertar({ pool, filas, log, linha, codigo: 'bloqueada', resultado })
+      continue
+    }
+    if (desfecho === 'pedido_parado') {
+      resultado.bloqueadas += 1
+      log.warn({ protocolo }, 'anonimização adiada: pedido parado na criação')
+      await alertar({ pool, filas, log, linha, codigo: 'pedido_parado', resultado, coluna: 'pedido_parado_alertado_em' })
       continue
     }
     // `fora_do_prazo` ou `fora_do_estado`: mudou desde a seleção; nada foi alterado.

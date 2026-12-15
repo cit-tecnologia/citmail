@@ -625,6 +625,7 @@ for (const [tipo, campo, esperado] of [
   ['cancelamento_efetivacao', 'solicitacaoId', 'solicitacaoId'],
   ['cancelamento_pendencia_financeira', 'assinaturaId', 'assinaturaId'],
   ['exclusao_execucao', 'solicitacaoId', 'solicitacaoId'],
+  ['exclusao_aprovada', 'solicitacaoId', 'solicitacaoId'],
 ]) {
   test(`CIT-290: alerta ${tipo} que esgota loga "alerta falhou" com ${esperado} (UUID) e sem jobId`, TAG_290, async (t) => {
     const { filas, captura, criarWorkers, fechar } = criarFilasTeste({ alertaTentativas: 1, alertaBackoffMs: 20 });
@@ -675,7 +676,7 @@ test('CIT-68: código desconhecido e pedidoId inválido no alerta de provisionam
 
 test('CIT-382 CA5: o texto do alerta da anonimização traz só o protocolo e o código do vocabulário', { tag: '@CIT-382' }, () => {
   const protocolo = 'EXC-20261214-0A1B2C3D';
-  for (const codigo of ['bloqueada', 'falha']) {
+  for (const codigo of ['bloqueada', 'falha', 'pedido_parado']) {
     assert.equal(
       montarTextoAlerta({ tipo: 'exclusao_execucao', codigo, solicitacaoId: UUID_FICTICIO, protocolo }),
       `Exclusão de dados aprovada e não executada: protocolo=${protocolo} codigo=${codigo}`,

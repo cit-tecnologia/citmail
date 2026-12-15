@@ -1477,7 +1477,7 @@ function pintarExclusaoAberta(d) {
   const aprovada = d.estado === 'aprovada';
   document.getElementById('exclusao-situacao').textContent = aprovada ? 'Aprovado' : 'Em análise';
   document.getElementById('exclusao-status').textContent = aprovada
-    ? `Aprovado. Seus dados pessoais serão anonimizados até ${formatarDataCaixa(d.prazo)}.`
+    ? `Aprovado. Seus dados pessoais serão anonimizados a partir de ${formatarDataCaixa(d.prazo)}.`
     : MSG_EXCLUSAO_RECEBIDA;
   estadoExclusao('exclusao-aberto');
   return true;

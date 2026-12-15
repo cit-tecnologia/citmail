@@ -187,3 +187,25 @@ test('CIT-101 CA2: alerta de exclusão que esgota no worker loga alerta falhou c
   assert.equal(linha.solicitacaoId, UUID_SOLICITACAO);
   assert.equal(linha.jobId, undefined);
 });
+
+test('CIT-382 CA1: aprovação → o evento do trigger vira 1 alerta exclusao_aprovada com ids e protocolo; reprocessar não duplica', { tag: '@CIT-382' }, async () => {
+  const semeado = await semearSolicitacao();
+  await banco.app.query(
+    "UPDATE solicitacao_exclusao SET estado = 'aprovada', decidido_em = now(), decidido_por = 'operador' WHERE id = $1", [semeado.solicitacaoId],
+  );
+  const { rows: eventos } = await banco.admin.query("SELECT id FROM evento WHERE nome = 'exclusao_dados_aprovada'");
+  assert.equal(eventos.length, 1);
+  const consumidor = 'alerta_exclusao_aprovada';
+  const registro = consumidoresComFila();
+  assert.deepStrictEqual(registro[consumidor].eventos, ['exclusao_dados_aprovada']);
+  for (let i = 0; i < 2; i += 1) {
+    await processarEvento({ pool: banco.app, consumidor, tratar: registro[consumidor].tratar, log }, { eventoId: eventos[0].id });
+  }
+  const jobs = await jobsDeAlerta();
+  assert.equal(jobs.length, 1);
+  assert.equal(jobs[0].id, `alerta-exclusao_aprovada-${semeado.solicitacaoId}`);
+  assert.equal(
+    montarTextoAlerta(jobs[0].data),
+    `Exclusão de dados aprovada (recusar desfaz, antes do prazo): protocolo=${PROTOCOLO} solicitacao=${semeado.solicitacaoId} conta=${semeado.contaId}`,
+  );
+});

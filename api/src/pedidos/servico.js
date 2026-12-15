@@ -61,6 +61,7 @@ function respostaFalha(motivo, requestId) {
   return { status: 500, corpo: { erro: 'interno', requestId } }
 }
 
+const MSG_NAO_CONCLUIDA = 'Não foi possível concluir a contratação por aqui. Fale com comercial@citmail.com.br.'
 const EM_CRIACAO = { status: 409, corpo: { erro: 'pedido_em_criacao' } }
 
 function normalizarCliente(cliente) {
@@ -546,9 +547,10 @@ export function criarServicoPedidos({
       return pedido
     }))
     // Documento de titular com os dados já excluídos (CIT-382): reaproveitar o cliente misturaria os registros.
+    // Resposta genérica, sem dizer que o documento já foi de um cliente; o motivo só no log.
     if (anonimizado) {
       log.info({ codigo: 'cadastro_anonimizado' }, 'pedido recusado')
-      return { status: 409, corpo: { erro: 'cadastro_anonimizado' } }
+      return { status: 409, corpo: { erro: 'contratacao_nao_concluida', mensagem: MSG_NAO_CONCLUIDA } }
     }
     if (!criado) {
       const atual = await noBanco(() => repositorio.buscarPedidoPorChave(pool, corpo.chave_idempotencia, prazoRetomadaMs))

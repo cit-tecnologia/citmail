@@ -334,20 +334,23 @@
           <div class="config-bloco">
             <p class="config-subtitulo">O que é removido</p>
             <ul class="config-lista" id="exclusao-removido">
-              <li>E-mail e telefone de contato: anonimizados 30 dias após o encerramento do serviço.</li>
-              <li>Endereço IP e registros de acesso ao painel: anonimizados em 30 dias.</li>
+              <li>E-mail e telefone no nosso cadastro: trocados por dados fictícios, a partir de 30 dias após a aprovação do pedido ou o encerramento do serviço, o que for mais recente.</li>
+              <li>Endereço IP do aceite dos termos e comentário do cancelamento: removidos no mesmo prazo.</li>
               <li>Acesso ao painel: senha apagada e login desativado.</li>
-              <li>Caixas de e-mail e todo o conteúdo: disponíveis para exportação por 30 dias após o encerramento e depois apagados.</li>
+              <li>Caixas de e-mail e todo o conteúdo: disponíveis para exportação por 30 dias após o encerramento e depois apagados pela nossa equipe.</li>
             </ul>
           </div>
           <div class="config-bloco">
             <p class="config-subtitulo">O que é mantido</p>
             <ul class="config-lista" id="exclusao-mantido">
               <li>Nome, CPF ou CNPJ e faturas: guardados por 5 anos, como exige a lei.</li>
-              <li>Registros de cobrança e da trilha de auditoria exigidos por obrigação legal.</li>
+              <li>E-mail e telefone no Asaas, empresa que processa os pagamentos: continuam no cadastro de cobrança.</li>
+              <li>Registros de acesso, com o endereço IP: guardados por no mínimo 6 meses, como exige o Marco Civil da Internet.</li>
+              <li>Registros de cobrança, dos domínios contratados e da trilha de auditoria.</li>
             </ul>
           </div>
         </div>
+        <p class="config-texto" id="exclusao-pseudonimizacao">Os dados mantidos ainda podem ser ligados a você pelo CPF ou CNPJ. Por isso, o resultado é uma pseudonimização, e não o apagamento de tudo.</p>
 
         <div class="alert alert-blue config-estado" id="exclusao-servico-ativo" role="status" hidden>
           <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#info"></use></svg>
@@ -424,7 +427,7 @@
     <h2 class="dialogo-titulo" id="exclusao-dialogo-titulo" tabindex="-1">Confirmar exclusão dos seus dados</h2>
     <div class="alert alert-error dialogo-alerta">
       <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#triangle-alert"></use></svg>
-      <span>Essa ação não pode ser desfeita. Se o pedido for aceito, seus dados de contato e o histórico de acesso são anonimizados e suas caixas de e-mail são apagadas; nome, CPF ou CNPJ e registros fiscais e de cobrança continuam guardados conforme a lei.</span>
+      <span>Essa ação não pode ser desfeita. Se o pedido for aceito, seu e-mail e telefone são trocados por dados fictícios no nosso cadastro, o acesso ao painel é desativado e nossa equipe apaga suas caixas de e-mail; nome, CPF ou CNPJ, registros de acesso e registros fiscais e de cobrança continuam guardados.</span>
     </div>
     <label class="dialogo-ciente" for="exclusao-ciente">
       <input type="checkbox" id="exclusao-ciente" />

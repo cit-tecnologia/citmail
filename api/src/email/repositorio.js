@@ -45,12 +45,16 @@ export async function buscarEnvio(executor, id) {
   return resultado.rows[0] ?? null
 }
 
+// Máscara já trocada pela anonimização do titular (CIT-382) não volta: a própria linha diz, também para o
+// envio que estava em curso.
+const MASCARA = (novo) => `CASE WHEN destinatario_mascarado = 'anonimizado' THEN destinatario_mascarado ELSE ${novo} END`
+
 // Aceite do SMTP. Só sai de `pendente` na mesma geração: false se outra execução ou um
 // reset já mudou a linha.
 export async function marcarEnviado(executor, id, geracao, { destinatarioMascarado, messageId }) {
   const resultado = await executor.query(
     `UPDATE email_envio
-        SET estado = 'enviado', enviado_em = now(), message_id = $3, destinatario_mascarado = $4,
+        SET estado = 'enviado', enviado_em = now(), message_id = $3, destinatario_mascarado = ${MASCARA('$4')},
             tentativas = tentativas + 1, erro_codigo = NULL
       WHERE id = $1 AND estado = 'pendente' AND geracao = $2
       RETURNING id`,
@@ -66,7 +70,7 @@ export async function marcarFalha(executor, id, geracao, { erroCodigo, destinata
     `UPDATE email_envio
         SET estado = CASE WHEN $5 THEN 'falhou' ELSE estado END,
             tentativas = tentativas + 1, erro_codigo = $3,
-            destinatario_mascarado = COALESCE($4, destinatario_mascarado)
+            destinatario_mascarado = ${MASCARA('COALESCE($4, destinatario_mascarado)')}
       WHERE id = $1 AND estado = 'pendente' AND geracao = $2
       RETURNING id`,
     [id, geracao, erroCodigo, destinatarioMascarado ?? null, definitiva === true]

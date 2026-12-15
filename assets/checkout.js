@@ -1201,6 +1201,7 @@ function classificarRespostaPedido(status, d) {
   if (status === 400 && erro === 'validacao') return 'validacao';
   if (status === 409 && erro === 'total_divergente') return 'total';
   if (status === 409 && erro === 'versao_termos_divergente') return 'termos';
+  if (status === 409 && erro === 'contratacao_nao_concluida') return 'recusada';
   if (status === 422 && erro === 'chave_reutilizada') return pedidoAmbiguo ? 'irrecuperavel' : 'definitiva';
   if ((status === 502 || status === 504) && erro === 'asaas_indisponivel') return 'definitiva';
   if (status === 500 && erro === 'interno') return ultimoErroInterno ? 'definitiva' : 'retomavel';
@@ -1253,6 +1254,8 @@ function tratarRespostaPedido(status, d) {
   } else if (classe === 'termos') {
     document.getElementById('termsCheck').checked = false;
     mostrarErroPedido('Os termos foram atualizados. Recarregue a página e aceite a versão nova.', {});
+  } else if (classe === 'recusada') {   // repetir dá no mesmo: sem "Tentar novamente"
+    mostrarErroPedido(`Não foi possível concluir a contratação por aqui. Fale com ${CONTATO_COMERCIAL}.`, {});
   } else {
     mostrarErroPedido(MSG_PEDIDO_GENERICA, { retry: true });
   }
