@@ -22,6 +22,9 @@ import { registrarEvento } from '../eventos/servico.js'
 import { comPrazo } from '../fila/prazo.js'
 import { ErroSkymail } from '../skymail/erros.js'
 import { classificarErro, FalhaProvisionamento, ProvisionamentoAdiado } from './erros.js'
+import { LOCAL_TITULAR, normalizarDominio, planoDoPedido, TIPOS_CONTA } from './constantes.js'
+
+export { LOCAL_TITULAR, normalizarDominio, planoDoPedido, TIPOS_CONTA }
 import {
   ativarPedido, gravarIncerto, hmacRecurso, lerPedidoParaProvisionar, marcarFalha, marcarPostEnviado, marcarTentativa,
   motivoInelegivel, reservarRecurso
@@ -29,9 +32,6 @@ import {
 
 export const JOB_PROVISIONAMENTO = 'provisionar_pedido'
 export const NS = Object.freeze(['ns1.emailemnuvem.com.br', 'ns2.emailemnuvem.com.br', 'ns3.emailemnuvem.com.br'])
-export const LOCAL_TITULAR = 'contato'
-// Cotas da maior para a menor: o titular fica com a maior contratada.
-export const TIPOS_CONTA = Object.freeze(['50gb', '25gb', '5gb'])
 // Requisições HTTP no pior caso: login 1 + domínio (GET, GET, POST, GET) 4 + caixa (GET, GET, GET lixeira,
 // POST, GET, GET lixeira) 6 + licença 1.
 export const CHAMADAS_PEDIDO = 12
@@ -66,39 +66,10 @@ export function travaLicencaMs(config) {
   return CHAMADAS_LICENCA * orcamentoChamadaMs(config) + PIOR_CASO_BANCO_MS
 }
 
-/**
- * Plano da caixa do titular: `{ plano, licencasANomear }` ou null sem conta contratada. Quantidades de
- * `assinatura_quantidade` têm precedência; sem elas, `itens.itens[]` (`tipo: 'conta'`).
- */
-export function planoDoPedido({ quantidades, itens }) {
-  const contas = Object.fromEntries(TIPOS_CONTA.map((tipo) => [tipo, 0]))
-  if (quantidades !== null && typeof quantidades === 'object') {
-    for (const tipo of TIPOS_CONTA) {
-      if (Number.isSafeInteger(quantidades[tipo]) && quantidades[tipo] > 0) contas[tipo] = quantidades[tipo]
-    }
-  } else {
-    for (const item of Array.isArray(itens?.itens) ? itens.itens : []) {
-      if (item?.tipo === 'conta' && Object.hasOwn(contas, item.chave) && Number.isSafeInteger(item.quantidade) && item.quantidade > 0) {
-        contas[item.chave] += item.quantidade
-      }
-    }
-  }
-  const plano = TIPOS_CONTA.find((tipo) => contas[tipo] > 0)
-  if (!plano) return null
-  return {
-    plano,
-    licencasANomear: { '5gb': contas['5gb'], '25gb': contas['25gb'], '50gb': contas['50gb'], [plano]: contas[plano] - 1 }
-  }
-}
-
 function senhaInicial() {
   return randomBytes(32).toString('base64url')
 }
 
-/** Nome do domínio normalizado como na reserva (minúsculas, sem ponto final); também usado pelo DNS (CIT-333). */
-export function normalizarDominio(nome) {
-  return String(nome).toLowerCase().replace(/\.+$/, '')
-}
 
 /** 404 da Skymail (`nao_encontrado`) vira null; os demais erros seguem. */
 export async function ouNulo(promessa) {

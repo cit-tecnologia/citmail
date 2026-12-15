@@ -156,7 +156,7 @@ test('CIT-57 CA4: secrets só em env:, nunca em run:', () => {
   const comSecrets = linhas.filter((linha) => linha.includes('secrets.'));
   assert.ok(comSecrets.length > 0);
   for (const linha of comSecrets) {
-    assert.match(linha, /^\s*[A-Z_][A-Z0-9_]*:\s*\$\{\{\s*secrets\.[A-Z_]+(\s*\|\|\s*vars\.[A-Z_]+)?\s*\}\}\s*$/, `secret fora de env: ${linha.trim()}`);
+    assert.match(linha, /^\s*[A-Z_][A-Z0-9_]*:\s*\$\{\{\s*secrets\.[A-Z_]+\s*\}\}\s*$/, `secret fora de env: ${linha.trim()}`);
   }
 });
 
@@ -180,44 +180,62 @@ test('CIT-57 CA3: rsync da API preserva modos com -rtp e --chmod=D755,F644', () 
   assert.ok(textoRunsApi.includes('--chmod=D755,F644'));
 });
 
-// CIT-456: SSH_PORT e SSH_USER são secrets (transição: `secrets.X || vars.X`) e, vindo de variable, são mascarados antes de aparecer
-const jobsComSsh = [['publicar', jobSite], ['publicar-api', jobApi]];
-
-function stepsDe(job) {
-  const inicio = job.findIndex((linha) => linha === '    steps:');
-  const steps = [];
-  for (const linha of job.slice(inicio + 1)) {
-    if (/^ {6}- /.test(linha)) steps.push([linha]);
-    else if (steps.length) steps[steps.length - 1].push(linha);
-  }
-  return steps.map((s) => s.join('\n'));
-}
-
-test('CIT-456: SSH_PORT e SSH_USER lidos de secrets, com variable só como transição', () => {
+// CIT-456: SSH_PORT e SSH_USER só como secrets: o Actions mostra variables em claro no log, que é público
+test('CIT-456: SSH_PORT e SSH_USER lidos só de secrets, nunca de vars', { tag: '@CIT-456' }, () => {
   const linhasSsh = linhas.filter((linha) => /^\s*SSH_(PORT|USER):/.test(linha));
-  assert.ok(linhasSsh.length >= 4, 'esperado o env de cada job (mascara + envio) em publicar e publicar-api');
+  assert.equal(linhasSsh.length, 4, 'porta e usuário em publicar e em publicar-api');
   for (const linha of linhasSsh) {
-    assert.match(linha, /SSH_(PORT|USER): \$\{\{ secrets\.SSH_(PORT|USER) \|\| vars\.SSH_(PORT|USER) \}\}\s*$/, linha.trim());
+    assert.match(linha, /SSH_(PORT|USER): \$\{\{ secrets\.SSH_\1 \}\}\s*$/, linha.trim());
   }
+  assert.ok(!bruto.includes('vars.SSH_'));
   assert.doesNotMatch(bruto, /faltando\+=\("variable SSH_/);
 });
 
-for (const [nome, job] of jobsComSsh) {
-  test(`CIT-456: ${nome} mascara SSH_PORT e SSH_USER antes de qualquer step que os leia em env:`, () => {
-    const steps = stepsDe(job);
-    const iMask = steps.findIndex((s) => s.includes('::add-mask::$SSH_PORT') && s.includes('::add-mask::$SSH_USER'));
-    assert.ok(iMask !== -1, 'era esperado o step de máscara');
-    const iPrimeiro = steps.findIndex((s) => /^\s+SSH_(PORT|USER):/m.test(s));
-    assert.equal(iPrimeiro, iMask, 'o step de máscara é o primeiro que lê os valores');
-    const mascara = steps[iMask];
-    assert.ok(!mascara.includes('echo "$SSH_') && !/echo [^\n]*\$SSH_(PORT|USER)(?!")/.test(mascara.replace(/::add-mask::\$SSH_\w+/g, '')), 'o step de máscara só imprime ::add-mask::');
-    assert.ok(!steps.some((s) => /^\s+run:.*\$\{\{/m.test(s)), 'nada de ${{ }} em run:');
-  });
-}
+// CIT-455: smoke atrás do Cloudflare Access
+const jobSmoke = blocoDoJob('smoke');
+const textoJobSmoke = jobSmoke.join('\n');
+const runsSmoke = blocosRun(jobSmoke);
 
-test('CIT-456: nenhum step usa vars.SSH_* fora da forma secrets.X || vars.X, nem em run:', () => {
-  for (const linha of linhas) {
-    if (linha.includes('vars.SSH_')) assert.match(linha, /secrets\.SSH_(PORT|USER) \|\| vars\.SSH_(PORT|USER)/);
+test('CIT-455: smoke no environment homologacao e secrets do service token só em env:', () => {
+  assert.match(textoJobSmoke, /^ {4}environment:\n {6}name: homologacao\s*$/m);
+  const usos = jobSmoke.filter((linha) => linha.includes('CF_ACCESS_'));
+  assert.ok(usos.some((linha) => /CF_ACCESS_CLIENT_ID:\s*\$\{\{ secrets\.CF_ACCESS_CLIENT_ID \}\}/.test(linha)));
+  assert.ok(usos.some((linha) => /CF_ACCESS_CLIENT_SECRET:\s*\$\{\{ secrets\.CF_ACCESS_CLIENT_SECRET \}\}/.test(linha)));
+  assert.ok(!runsSmoke.join('\n').includes('${{'), 'nada de ${{ }} dentro de run:');
+});
+
+test('CIT-455: curl do smoke leva o token por --config na entrada padrão, sem segredo em argv', () => {
+  const bloco = runsSmoke.find((run) => run.includes('publicado='));
+  assert.ok(bloco);
+  assert.match(bloco, /\| curl --config - "\$@"/);
+  assert.match(bloco, /CF-Access-Client-Id: %s/);
+  assert.match(bloco, /CF-Access-Client-Secret: %s/);
+  for (const linha of bloco.split('\n')) {
+    if (/^\s*curl\b|\$\(curl\b/.test(linha)) assert.fail(`curl direto, sem credencial: ${linha.trim()}`);
+    if (/\bcurl\b.*(-H|--header)[^\n]*CF-Access/i.test(linha)) assert.fail('segredo na linha de comando do curl');
   }
-  assert.ok(!textoRunsSite.includes('vars.SSH_') && !textoRunsApi.includes('vars.SSH_'));
+  assert.doesNotMatch(bloco, /\bset -[a-z]*x/);
+});
+
+test('CIT-455: secrets vazios ou token recusado falham com mensagem que diz o que configurar', () => {
+  const bloco = runsSmoke.find((run) => run.includes('publicado='));
+  assert.ok(bloco);
+  assert.match(bloco, /-z "\$CF_ACCESS_CLIENT_ID".*-z "\$CF_ACCESS_CLIENT_SECRET"/);
+  assert.match(bloco, /::error::Faltam os secrets CF_ACCESS_CLIENT_ID e CF_ACCESS_CLIENT_SECRET no environment homologacao/);
+  assert.match(bloco, /302\|401\|403\)[^\n]*::error::Cloudflare Access recusou o service token/);
+  assert.ok(bloco.indexOf('Faltam os secrets') < bloco.indexOf('publicado='), 'checagem antes da comparação');
+});
+
+test('CIT-455: Playwright do smoke recebe o token por env e roda sem trace (o artefato guardaria os cabeçalhos)', () => {
+  const bloco = jobSmoke.join('\n');
+  const inicio = bloco.indexOf('name: Páginas no domínio');
+  const passo = bloco.slice(inicio, bloco.indexOf('upload-artifact', inicio));
+  assert.match(passo, /CF_ACCESS_CLIENT_ID: \$\{\{ secrets\.CF_ACCESS_CLIENT_ID \}\}/);
+  assert.match(passo, /CF_ACCESS_CLIENT_SECRET: \$\{\{ secrets\.CF_ACCESS_CLIENT_SECRET \}\}/);
+  assert.match(passo, /run: npx playwright test tests\/paginas\.spec\.js .*--trace=off/);
+});
+
+test('CIT-455: smoke da API (apihomol) não depende do Access: sem credencial do token', () => {
+  assert.ok(!textoRunsApi.includes('CF_ACCESS'));
+  assert.ok(!jobApi.join('\n').includes('CF_ACCESS'));
 });
