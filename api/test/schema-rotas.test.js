@@ -22,6 +22,8 @@ const INVENTARIO = new Map([
   ['GET /api/painel/dados', 'querystring'],
   ['GET /api/painel/caixas', 'querystring'],
   ['POST /api/painel/caixas/senha', 'body'],
+  ['GET /api/painel/dns', 'querystring'],
+  ['POST /api/painel/dns/verificar', 'body'],
   ['POST /api/painel/dados', 'body'],
   ['GET /api/painel/cancelamento', 'querystring'],
   ['POST /api/painel/cancelamento', 'body'],
@@ -39,8 +41,9 @@ const CORPO_ABERTO = new Set(['POST /api/asaas/webhook']);
 // Fora do inventário por decisão da CIT-92: saúde e rotas de exemplo (existem só fora de produção).
 const FORA_DO_ESCOPO = (url) => url === '/api/health' || url === '/api/exemplos' || url.startsWith('/api/exemplos/');
 
+// Inventário com todas as flags de rota ligadas (hoje só o DNS do painel, `dnsVerificacaoHabilitado`).
 async function coletarRotas() {
-  const { app, fechar } = await construirAppTeste({ comBanco: false });
+  const { app, fechar } = await construirAppTeste({ comBanco: false, sobrescritasConfig: { dnsVerificacaoHabilitado: true } });
   const rotas = new Map();
   // Antes do `ready`: as rotas dos plugins só são registradas depois e herdam este hook.
   app.addHook('onRoute', (rota) => {
@@ -87,7 +90,7 @@ function auditar(schema, caminho, { exigeFechado }) {
 
 const MSG_INVENTARIO = 'Rota nova ou removida em /api/*: atualize INVENTARIO em api/test/schema-rotas.test.js e confira o schema dela (DoD da API, itens 1 e 2).';
 
-test('CA5 as rotas /api/* registradas são exatamente as 22 do inventário', { tag: '@CIT-92' }, async () => {
+test('CA5 as rotas /api/* registradas são exatamente as 24 do inventário', { tag: '@CIT-92' }, async () => {
   const rotas = await coletarRotas();
   assert.deepEqual([...rotas.keys()].sort(), [...INVENTARIO.keys()].sort(), MSG_INVENTARIO);
 });
