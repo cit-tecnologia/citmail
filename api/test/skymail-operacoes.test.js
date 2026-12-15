@@ -15,7 +15,7 @@ import {
 
 const TAG = { tag: '@CIT-67' };
 const PASTA_API = fileURLToPath(new URL('..', import.meta.url));
-const TARDIA = { respostaTardiaMs: 600 }; // acima do timeout de teste (200 ms): efeito aplicado, resposta perdida
+const TARDIA = { respostaTardiaMs: 1800 }; // acima do timeout de teste (1000 ms): efeito aplicado, resposta perdida
 let stub;
 
 before(async () => {
@@ -349,8 +349,8 @@ test('CIT-333 P2: criarEntradasPadrao com timeout rejeita timeout com efeito inc
 
 test('CIT-333 P2: criarEntradasPadrao usa timeout próprio maior que o padrão do transporte', TAG_333, async () => {
   stub.semearZona({ dominio: DOMINIO });
-  stub.definir('POST /dns/{d}/entry/default-entries', { atrasoMs: 400 });
-  const { adaptador } = criarAdaptadorDeTeste(stub, { extras: { timeoutEntradasPadraoMs: 1500 } });
+  stub.definir('POST /dns/{d}/entry/default-entries', { atrasoMs: 1500 });
+  const { adaptador } = criarAdaptadorDeTeste(stub, { extras: { timeoutEntradasPadraoMs: 10000 } });
   assert.deepEqual(await adaptador.criarEntradasPadrao({ dominio: DOMINIO }, contexto()), {});
 });
 
