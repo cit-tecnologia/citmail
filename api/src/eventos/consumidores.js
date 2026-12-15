@@ -8,6 +8,7 @@ import { tarefaRegistroDominio } from '../dominios/consumidor-tarefa-registro.js
 import { emailCancelamentoData } from '../email/consumidor-cancelamento-data.js'
 import { emailCancelamentoSolicitado } from '../email/consumidor-cancelamento-solicitado.js'
 import { emailCompraConfirmada } from '../email/consumidor-compra-confirmada.js'
+import { emailContaAtivada } from '../email/consumidor-conta-ativada.js'
 import { emailDnsInstrucoes, emailDominioVerificado } from '../email/consumidor-dns.js'
 import { emailDefinicaoSenha } from '../email/consumidor-definicao-senha.js'
 import { emailExclusaoSolicitada } from '../email/consumidor-exclusao-solicitada.js'
@@ -61,13 +62,15 @@ export const consumidoresPadrao = Object.freeze({
  * `inadimplencia_paga` (`cobranca_paga`) (CIT-79): a flag exige `WEBHOOK_ASAAS_HABILITADO`, que produz os dois
  * eventos (mesma regra da 75: a condição é a flag que produz os eventos consumidos). Com `inadimplenciaHabilitado`,
  * mesmo sem `filas`, `email_conta_suspensa` (`conta_suspensa`) e `email_conta_reativada` (`conta_reativada`)
- * (CIT-80): sem fila própria e sem depender do painel, pela mesma regra.
+ * (CIT-80): sem fila própria e sem depender do painel, pela mesma regra. Com `servicoEmailHabilitado`, mesmo sem
+ * `filas`, `email_conta_ativada` (`conta_ativada`) (CIT-227): a flag é a que produz o evento (o job do provisionamento),
+ * senão o publicador o marcaria como publicado sem linha em `email_envio`.
  */
 export function consumidoresDoAmbiente({
   painelHabilitado, filas, servicoEmailHabilitado = false, dnsHabilitado = false, inadimplenciaHabilitado = false
 }) {
   const comInadimplencia = inadimplenciaHabilitado && Boolean(filas)
-  if (!painelHabilitado && !dnsHabilitado && !inadimplenciaHabilitado && !(servicoEmailHabilitado && filas)) return consumidoresPadrao
+  if (!painelHabilitado && !dnsHabilitado && !inadimplenciaHabilitado && !servicoEmailHabilitado) return consumidoresPadrao
   return Object.freeze({
     ...consumidoresPadrao,
     ...(painelHabilitado
@@ -82,6 +85,7 @@ export function consumidoresDoAmbiente({
           : {})
       }
       : {}),
+    ...(servicoEmailHabilitado ? { email_conta_ativada: emailContaAtivada } : {}),
     ...(servicoEmailHabilitado && filas ? criarConsumidoresProvisionamento({ filas }) : {}),
     ...(servicoEmailHabilitado && dnsHabilitado && filas ? criarConsumidoresDns({ filas }) : {}),
     ...(dnsHabilitado ? { email_dns_instrucoes: emailDnsInstrucoes, email_dominio_verificado: emailDominioVerificado } : {}),
