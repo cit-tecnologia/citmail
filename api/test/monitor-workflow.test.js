@@ -69,7 +69,7 @@ function blocosRun(blocoLinhas) {
 const todosOsPassos = passos(bloco);
 const runs = blocosRun(bloco);
 const textoRuns = runs.join('\n');
-const passoDoPush = todosOsPassos.find((p) => blocosRun(p).some((r) => /git push/.test(r)));
+const passoDoPush = todosOsPassos.find((p) => blocosRun(p).some((r) => /\bpush origin\b/.test(r)));
 
 test('CA6: o workflow tem um job só', TAG, () => {
   assert.equal(nomesDosJobs.length, 1, nomesDosJobs.join(','));
@@ -121,10 +121,10 @@ test('CA6: o input simular_alvo chega à CLI só por env:', TAG, () => {
 });
 
 test('CA6: todo git push vai só para monitoramento, sem force', TAG, () => {
-  const pushes = textoRuns.split('\n').filter((l) => /git push/.test(l));
+  const pushes = textoRuns.split('\n').filter((l) => /\bpush origin\b/.test(l));
   assert.ok(pushes.length > 0, 'era esperado ao menos um git push');
   for (const push of pushes) {
-    assert.match(push, /git push origin HEAD:monitoramento\s*$/, push);
+    assert.match(push, /\bpush origin HEAD:monitoramento\s*$/, push);
     assert.ok(!/(--force|--force-with-lease|\s-f\b|\bmain\b|\bdevelop\b)/.test(push), push);
   }
 });
@@ -144,10 +144,10 @@ test('CA6: o gatilho agendado é */5 * * * * e há workflow_dispatch com simular
   }
 });
 
-test('CA6: o job usa o environment monitoramento, timeout de 5 min e concurrency sem cancelamento', TAG, () => {
+test('CA6: o job usa o environment monitoramento, timeout de 8 min e concurrency sem cancelamento', TAG, () => {
   const texto = linhas.join('\n');
   assert.match(texto, /environment:\s*(monitoramento|\n\s+name:\s*monitoramento)/);
-  assert.match(texto, /timeout-minutes:\s*5\s*$/m);
+  assert.match(texto, /timeout-minutes:\s*8\s*$/m);
   assert.match(texto, /concurrency:/);
   assert.ok(!/cancel-in-progress:\s*true/.test(texto), 'a concurrency não pode cancelar execução em andamento');
 });
@@ -188,4 +188,33 @@ test('CA6: os secrets do Telegram aparecem só no env: do step Monitorar', TAG, 
 
 test('CA6: a variable MONITOR_API_HOMOLOGACAO_HABILITADO liga o alvo api-homologacao', TAG, () => {
   assert.match(linhas.join('\n'), /MONITOR_API_HOMOLOGACAO_HABILITADO/);
+});
+
+const passoDoEstado = todosOsPassos.find((p) => p.some((l) => /name:\s*Estado do monitoramento\s*$/.test(l)));
+
+test('CA6: o step de estado não tem token no git clone nem na URL do remote', TAG, () => {
+  assert.ok(passoDoEstado, 'era esperado o step Estado do monitoramento');
+  const texto = passoDoEstado.join('\n');
+  const run = blocosRun(passoDoEstado).join('\n');
+  assert.ok(!/git clone/.test(run), run);
+  assert.ok(!/GH_TOKEN|github\.token|x-access-token|extraheader/.test(texto), texto);
+  assert.match(run, /git remote add origin "https:\/\/github\.com\/[^"@]*"/);
+  assert.ok(!/https:\/\/[^\s"/]*@/.test(textoRuns), 'URL com credencial embutida');
+});
+
+test('CA6: o step de estado usa git ls-remote --exit-code e não esconde erro com 2>/dev/null', TAG, () => {
+  const run = blocosRun(passoDoEstado).join('\n');
+  assert.match(run, /git ls-remote --exit-code --heads origin monitoramento/);
+  assert.match(run, /-eq 2/);
+  assert.ok(!/2>\s*\/dev\/null/.test(run), run);
+});
+
+test('CA6: o extraheader com o token existe só no step do push, via GH_TOKEN no env', TAG, () => {
+  const comHeader = todosOsPassos.filter((p) => p.some((l) => /extraheader/.test(l)));
+  assert.equal(comHeader.length, 1);
+  assert.equal(comHeader[0], passoDoPush);
+  assert.ok(passoDoPush.some((l) => /^\s+GH_TOKEN:\s*\$\{\{\s*github\.token\s*\}\}\s*$/.test(l)), passoDoPush.join('\n'));
+  assert.match(blocosRun(passoDoPush).join('\n'), /http\.https:\/\/github\.com\/\.extraheader="AUTHORIZATION: basic \$\(printf 'x-access-token:%s' "\$GH_TOKEN" \| base64 -w0\)" push origin HEAD:monitoramento/);
+  const outros = todosOsPassos.filter((p) => p !== passoDoPush && p.some((l) => /GH_TOKEN|github\.token/.test(l)));
+  assert.equal(outros.length, 0);
 });

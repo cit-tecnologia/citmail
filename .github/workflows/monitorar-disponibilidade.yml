@@ -38,7 +38,7 @@ defaults:
 jobs:
   monitorar:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 8
     permissions:
       contents: write
     # deployment: false evita ~288 deployments por dia no environment (o branch policy e os secrets continuam valendo)
@@ -74,21 +74,28 @@ jobs:
             echo "Monitoramento desligado: nenhuma variable MONITOR_*_HABILITADO do environment monitoramento é true (roteiro em docs/monitoramento.md)." >> "$GITHUB_STEP_SUMMARY"
           fi
 
-      # clone do branch monitoramento (órfão, criado na 1ª execução) em subpasta, com credencial só para o push
+      # estado do branch monitoramento (órfão, criado na 1ª execução) em subpasta; repositório público: leitura sem credencial
+      # (o token só entra no step "Grava o histórico")
       - name: Estado do monitoramento
         id: estado
         if: steps.alvos.outputs.lista != ''
         env:
-          GH_TOKEN: ${{ github.token }}
           REPOSITORIO: ${{ github.repository }}
         run: |
-          git clone --no-checkout --depth 1 "https://x-access-token:${GH_TOKEN}@github.com/${REPOSITORIO}.git" estado-monitor
+          git init --quiet estado-monitor
           cd estado-monitor
-          if git fetch --depth 1 origin monitoramento 2>/dev/null; then
-            git checkout -B monitoramento FETCH_HEAD
+          git remote add origin "https://github.com/${REPOSITORIO}.git"
+          codigo=0
+          git ls-remote --exit-code --heads origin monitoramento > /dev/null || codigo=$?
+          if [ "$codigo" -eq 0 ]; then
+            git fetch --quiet --depth 1 origin monitoramento
+            git checkout --quiet -B monitoramento FETCH_HEAD
+          elif [ "$codigo" -eq 2 ]; then
+            echo "Branch monitoramento ainda não existe: começa vazio."
+            git checkout --quiet --orphan monitoramento
           else
-            git checkout --orphan monitoramento
-            git rm -rf --quiet . 2>/dev/null || true
+            echo "::error::git ls-remote falhou (código $codigo): não dá para ler o estado do monitoramento."
+            exit "$codigo"
           fi
 
       - name: Monitorar
@@ -111,6 +118,8 @@ jobs:
       # o job continua vermelho pela falha do step anterior
       - name: Grava o histórico
         if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           if [ ! -d estado-monitor/.git ]; then exit 0; fi
           cd estado-monitor
@@ -119,4 +128,4 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git commit --quiet -m "monitoramento: transição da execução ${GITHUB_RUN_ID}"
-          git push origin HEAD:monitoramento
+          git -c http.https://github.com/.extraheader="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)" push origin HEAD:monitoramento

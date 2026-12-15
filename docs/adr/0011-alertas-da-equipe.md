@@ -94,3 +94,4 @@ await fetch(`https://api.telegram.org/bot${process.env.TELEGRAM_BOT_TOKEN}/sendM
   - O percentual oficial do SLA é o do painel externo (UptimeRobot). O percentual do resumo da execução é conferência interna.
   - Limitação: o `cron` do Actions atrasa ou pula execuções; o percentual do resumo não detecta lacuna de medição.
   - Histórico de incidentes (nome do alvo, horário, código, minutos, `simulado`) no branch órfão `monitoramento`. Detalhes e roteiro em `docs/monitoramento.md`.
+  - Decisão: o histórico no branch `monitoramento` é público (repositório público) e essa exposição é aceita. Ele tem só horários, duração, código e percentual; nunca URL, IP, token nem chat id.

@@ -113,7 +113,10 @@ function incidentesDoHistorico(historico) {
       incidentes.push(abertos.get(reg.alvo))
     } else if (reg.evento === 'normalizado') {
       const aberto = abertos.get(reg.alvo)
-      if (aberto) aberto.fim = new Date(reg.em)
+      if (aberto) {
+        aberto.fim = new Date(reg.em)
+        if (reg.simulado === true) aberto.simulado = true
+      }
       abertos.delete(reg.alvo)
     }
   }
@@ -123,7 +126,7 @@ function incidentesDoHistorico(historico) {
 /**
  * Percentual do mês (UTC, `mes` `AAAA-MM`) do `alvo` (todos, se omitido): 1 − queda / tempo decorrido do mês,
  * formatado como `99,50%`. Incidente aberto conta até `agora`; o que cruza a virada conta só a parte do mês;
- * `simulado: true` fica de fora. Lacuna de medição não é detectada (ADR 0011).
+ * `simulado: true` (no `fora` ou no `normalizado` do incidente) fica de fora. Lacuna de medição não é detectada (ADR 0011).
  */
 export function calcularDisponibilidade(historico, { mes, agora = new Date(), alvo } = {}) {
   const [ano, m] = mes.split('-').map(Number)

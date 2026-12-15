@@ -438,6 +438,14 @@ test('CA3: incidente simulado de 60 min, somado aos 223 min, mantém 99,50%', TA
   assert.equal(percentual(historico, { mes: '2026-12', agora: FIM_DEZ }), '99,50%');
 });
 
+test('CA3: simulado: true só no registro normalizado também deixa o incidente de fora', TAG, () => {
+  const historico = [
+    { alvo: 'api-homologacao', evento: 'fora', em: '2026-12-12T08:00:00Z', codigo: 'http_404' },
+    { alvo: 'api-homologacao', evento: 'normalizado', em: '2026-12-12T09:00:00Z', simulado: true },
+  ];
+  assert.equal(percentual(historico, { mes: '2026-12', agora: FIM_DEZ }), '100,00%');
+});
+
 test('CA3: só incidente simulado mantém 100,00%', TAG, () => {
   const historico = [incidente('api-homologacao', '2026-12-12T08:00:00Z', '2026-12-12T09:00:00Z', true)];
   assert.equal(percentual(historico, { mes: '2026-12', agora: FIM_DEZ }), '100,00%');
