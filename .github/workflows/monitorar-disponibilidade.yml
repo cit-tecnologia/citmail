@@ -1,0 +1,131 @@
+name: Monitorar disponibilidade
+
+# Monitor de disponibilidade (CIT-96, ADR 0011): a cada 5 min checa o site e o health da API e alerta no Telegram
+# (2º bot, só deste workflow) depois de 2 checagens seguidas com falha, e de novo na normalização.
+# O histórico de incidentes vai para o branch órfão "monitoramento" (estado.json e historico/AAAA-MM.jsonl), só
+# quando há transição. O percentual do resumo é conferência interna: o oficial é o do painel externo (docs/monitoramento.md).
+# Environment "monitoramento" (deployment branches: só develop): secrets TELEGRAM_BOT_TOKEN e TELEGRAM_CHAT_ID;
+# variables MONITOR_HOMOLOGACAO_HABILITADO, MONITOR_API_HOMOLOGACAO_HABILITADO e MONITOR_PRODUCAO_HABILITADO.
+
+on:
+  schedule:
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+    inputs:
+      simular_alvo:
+        description: Simula queda de um alvo (o caminho dele passa a responder 404; o incidente não conta no percentual)
+        type: choice
+        default: nenhum
+        options:
+          - nenhum
+          - api-homologacao
+          - landing-homologacao
+          - api-producao
+          - landing-producao
+
+permissions:
+  contents: read
+
+# uma execução por vez, sem cancelar: o estado do branch monitoramento não pode ter dois escritores
+concurrency:
+  group: monitorar-disponibilidade
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  monitorar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      contents: write
+    # deployment: false evita ~288 deployments por dia no environment (o branch policy e os secrets continuam valendo)
+    environment:
+      name: monitoramento
+      deployment: false
+    steps:
+      # actions fixadas por SHA no job com secrets
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+
+      - name: Alvos habilitados
+        id: alvos
+        env:
+          HOMOLOGACAO: ${{ vars.MONITOR_HOMOLOGACAO_HABILITADO }}
+          API_HOMOLOGACAO: ${{ vars.MONITOR_API_HOMOLOGACAO_HABILITADO }}
+          PRODUCAO: ${{ vars.MONITOR_PRODUCAO_HABILITADO }}
+        run: |
+          alvos=()
+          if [ "$HOMOLOGACAO" = "true" ]; then
+            alvos+=(landing-homologacao)
+            if [ "$API_HOMOLOGACAO" = "true" ]; then alvos+=(api-homologacao); fi
+          fi
+          if [ "$PRODUCAO" = "true" ]; then alvos+=(api-producao landing-producao); fi
+          lista="$(IFS=,; echo "${alvos[*]}")"
+          echo "lista=$lista" >> "$GITHUB_OUTPUT"
+          if [ -z "$lista" ]; then
+            echo "Monitoramento desligado: nenhuma variable MONITOR_*_HABILITADO do environment monitoramento é true (roteiro em docs/monitoramento.md)." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      # estado do branch monitoramento (órfão, criado na 1ª execução) em subpasta; repositório público: leitura sem credencial
+      # (o token só entra no step "Grava o histórico")
+      - name: Estado do monitoramento
+        id: estado
+        if: steps.alvos.outputs.lista != ''
+        env:
+          REPOSITORIO: ${{ github.repository }}
+        run: |
+          git init --quiet estado-monitor
+          cd estado-monitor
+          git remote add origin "https://github.com/${REPOSITORIO}.git"
+          codigo=0
+          git ls-remote --exit-code --heads origin monitoramento > /dev/null || codigo=$?
+          if [ "$codigo" -eq 0 ]; then
+            git fetch --quiet --depth 1 origin monitoramento
+            git checkout --quiet -B monitoramento FETCH_HEAD
+          elif [ "$codigo" -eq 2 ]; then
+            echo "Branch monitoramento ainda não existe: começa vazio."
+            git checkout --quiet --orphan monitoramento
+          else
+            echo "::error::git ls-remote falhou (código $codigo): não dá para ler o estado do monitoramento."
+            exit "$codigo"
+          fi
+
+      - name: Monitorar
+        id: monitor
+        if: steps.alvos.outputs.lista != ''
+        env:
+          MONITOR_ALVOS: ${{ steps.alvos.outputs.lista }}
+          MONITOR_SIMULAR_ALVO: ${{ inputs.simular_alvo != 'nenhum' && inputs.simular_alvo || '' }}
+          MONITOR_DIRETORIO_ESTADO: estado-monitor
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          if [ -z "$TELEGRAM_BOT_TOKEN" ] || [ -z "$TELEGRAM_CHAT_ID" ]; then
+            echo "::error::Secrets TELEGRAM_BOT_TOKEN e TELEGRAM_CHAT_ID do environment monitoramento ausentes: o alerta não sairia."
+            exit 2
+          fi
+          node api/src/cli/monitor.js
+
+      # roda também quando o monitor saiu 1 (alvo fora): grava o incidente e evita o alerta repetido a cada 5 min;
+      # o job continua vermelho pela falha do step anterior
+      - name: Grava o histórico
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ ! -d estado-monitor/.git ]; then exit 0; fi
+          cd estado-monitor
+          git add -A
+          if git diff --cached --quiet; then exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit --quiet -m "monitoramento: transição da execução ${GITHUB_RUN_ID}"
+          git -c http.https://github.com/.extraheader="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)" push origin HEAD:monitoramento
