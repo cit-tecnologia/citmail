@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Redis } from 'ioredis';
 import {
-  carregarConfig, carregarConfigBanco, carregarConfigFila, carregarConfigWorker, lerPainelLimiteSegredo, lerPainelUrlBase,
+  carregarConfig, carregarConfigBanco, carregarConfigFila, carregarConfigWorker, lerPainelLimiteSegredo, lerPainelUrlBase, lerWebmailUrl,
 } from '../src/config.js';
 import { construirApp } from '../src/app.js';
 import { PRIVACIDADE_PROVISORIA, TERMOS_MINUTA } from '../src/pedidos/aceite.js';
@@ -1283,6 +1283,8 @@ const SKYMAIL_COMPLETO = {
   CITMAIL_SERVICO_EMAIL_ACCOUNTTYPE_5GB: '101',
   CITMAIL_SERVICO_EMAIL_ACCOUNTTYPE_25GB: '102',
   CITMAIL_SERVICO_EMAIL_ACCOUNTTYPE_50GB: '103',
+  // CIT-227: obrigatória com a flag fora de development e test.
+  CITMAIL_WEBMAIL_URL: 'https://webmail.exemplo.test/',
 };
 const AMBIENTE_WORKER_DEV = { ...AMBIENTE_WORKER, NODE_ENV: 'development' };
 const poolFalsoSkymail = { async query() { return { rows: [] }; }, on() {} };
@@ -1404,4 +1406,58 @@ for (const sufixo of ['?', '#']) {
 test('CA10: criarAdaptadorSkymail com a flag ligada e sem pool lança erro na montagem', TAG_67, () => {
   const config = carregarConfigWorker({ ...AMBIENTE_WORKER_DEV, ...SKYMAIL_COMPLETO, CITMAIL_SERVICO_EMAIL_BASE_URL: 'http://127.0.0.1:4321' });
   assert.throws(() => criarAdaptadorSkymail(config, {}), /pool/);
+});
+
+// CIT-227 (CA6): URL do webmail do e-mail de conta ativada, só no worker e só com CITMAIL_SERVICO_EMAIL_HABILITADO.
+const TAG_227 = { tag: '@CIT-227' };
+const WEBMAIL_PRODUCAO = 'https://webmail.exemplo.invalid/';
+
+test('CIT-227 CA6: lerWebmailUrl aceita https com / no fim, usa o padrão em development e test e exige a variável fora deles', TAG_227, () => {
+  assert.equal(lerWebmailUrl({ CITMAIL_WEBMAIL_URL: 'https://webmail.exemplo.test/app/' }, 'production'), 'https://webmail.exemplo.test/app/');
+  for (const nodeEnv of ['development', 'test']) {
+    assert.equal(lerWebmailUrl({}, nodeEnv), WEBMAIL_PRODUCAO);
+    assert.equal(lerWebmailUrl({ CITMAIL_WEBMAIL_URL: '  ' }, nodeEnv), WEBMAIL_PRODUCAO);
+  }
+  assert.throws(() => lerWebmailUrl({}, 'production'), { message: 'CITMAIL_WEBMAIL_URL não definida' });
+});
+
+test('CIT-227 CA6: lerWebmailUrl recusa http, sem / no fim, query, fragmento, credenciais e texto que não é URL', TAG_227, () => {
+  for (const valor of [
+    'http://webmail.exemplo.test/', 'https://webmail.exemplo.test/sem-barra', 'https://webmail.exemplo.test/?a=1',
+    'https://webmail.exemplo.test/?', 'https://webmail.exemplo.test/#x', 'https://u:s@webmail.exemplo.test/', 'webmail', 'javascript:alert(1)/',
+  ]) {
+    for (const nodeEnv of ['development', 'production']) {
+      assert.throws(() => lerWebmailUrl({ CITMAIL_WEBMAIL_URL: valor }, nodeEnv), /^Error: CITMAIL_WEBMAIL_URL inválida/, valor);
+    }
+  }
+});
+
+test('CIT-227 CA6: lerWebmailUrl recusa loopback e .invalid fora de development e test, e os aceita lá', TAG_227, () => {
+  for (const valor of [
+    'https://localhost/', 'https://127.0.0.1/', 'https://127.1.2.3/webmail/', 'https://[::1]/', 'https://0.0.0.0/',
+    'https://webmail.localhost/', 'https://webmail.exemplo.invalid/', 'https://WEBMAIL.EXEMPLO.INVALID/',
+  ]) {
+    assert.throws(() => lerWebmailUrl({ CITMAIL_WEBMAIL_URL: valor }, 'production'), /^Error: CITMAIL_WEBMAIL_URL inválida/, valor);
+    assert.doesNotThrow(() => lerWebmailUrl({ CITMAIL_WEBMAIL_URL: valor }, 'development'), valor);
+  }
+});
+
+test('CIT-227 CA6: carregarConfigWorker lê CITMAIL_WEBMAIL_URL só com a flag; ligada em produção sem ela, não sobe', TAG_227, () => {
+  const ligada = carregarConfigWorker({ ...AMBIENTE_WORKER_DEV, ...SKYMAIL_COMPLETO });
+  assert.equal(ligada.webmailUrl, 'https://webmail.exemplo.test/');
+  const desligada = carregarConfigWorker({ ...AMBIENTE_WORKER_PRODUCAO, CITMAIL_WEBMAIL_URL: 'invalida' });
+  assert.ok(!Object.hasOwn(desligada, 'webmailUrl'));
+  const { CITMAIL_WEBMAIL_URL: _descartada, ...semWebmail } = SKYMAIL_COMPLETO;
+  assert.throws(
+    () => carregarConfigWorker({ ...AMBIENTE_WORKER_PRODUCAO, ...semWebmail, FILA_BACKOFF_MS: '30000' }),
+    { message: 'CITMAIL_WEBMAIL_URL não definida' },
+  );
+  const producao = carregarConfigWorker({
+    ...AMBIENTE_WORKER_PRODUCAO, ...SKYMAIL_COMPLETO, FILA_BACKOFF_MS: '30000', CITMAIL_WEBMAIL_URL: 'https://webmail.exemplo.test/',
+  });
+  assert.equal(producao.webmailUrl, 'https://webmail.exemplo.test/');
+  assert.throws(
+    () => carregarConfigWorker({ ...AMBIENTE_WORKER_DEV, ...SKYMAIL_COMPLETO, CITMAIL_WEBMAIL_URL: 'http://x/' }),
+    /CITMAIL_WEBMAIL_URL inválida/,
+  );
 });

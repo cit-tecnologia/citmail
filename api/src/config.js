@@ -288,6 +288,43 @@ export function lerPainelUrlBase(env, nodeEnv) {
   return url.href
 }
 
+const WEBMAIL_URL_DEV = 'https://webmail.exemplo.invalid/'
+
+/**
+ * URL fixa do webmail da marca branca, do e-mail de conta ativada (CIT-227; só o worker lê, e só com
+ * `CITMAIL_SERVICO_EMAIL_HABILITADO`). Mesmo formato de `lerPainelUrlBase`, mas só `https:`. Ausente: padrão
+ * `.invalid` em `development` e `test`; fora deles, obrigatória.
+ */
+export function lerWebmailUrl(env, nodeEnv) {
+  const valor = (env.CITMAIL_WEBMAIL_URL ?? '').trim()
+  if (!valor) {
+    if (nodeEnv === 'development' || nodeEnv === 'test') return WEBMAIL_URL_DEV
+    throw new Error('CITMAIL_WEBMAIL_URL não definida')
+  }
+  const invalida = new Error(
+    'CITMAIL_WEBMAIL_URL inválida: use URL https absoluta com / no fim, sem query, fragmento nem credenciais (fora de development e test, ' +
+    'sem loopback nem .invalid)'
+  )
+  let url
+  try {
+    url = new URL(valor)
+  } catch {
+    throw invalida
+  }
+  if (url.protocol !== 'https:' || url.username || url.password || !url.pathname.endsWith('/') ||
+      valor.includes('?') || valor.includes('#')) {
+    throw invalida
+  }
+  // Fora de development e test o e-mail iria a clientes: sem loopback nem `.invalid` (o padrão de dev).
+  const host = url.hostname.replace(/^\[|\]$/g, '')
+  if (!(nodeEnv === 'development' || nodeEnv === 'test') &&
+      (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.invalid') || host === '::1' ||
+       host === '0.0.0.0' || /^127\./.test(host))) {
+    throw invalida
+  }
+  return url.href
+}
+
 // Adaptador da Skymail (CIT-67; só o worker a usa). Só com `CITMAIL_SERVICO_EMAIL_HABILITADO` lê e valida as
 // variáveis, todas obrigatórias. Em produção a base é só `https://api.skymail.net.br` (sem `/v1`).
 const HOST_SKYMAIL = 'api.skymail.net.br'
@@ -561,6 +598,7 @@ export function carregarConfigWorker(env = process.env) {
     dnsVerificacaoIntervaloMs,
     ...(skymailHabilitado ? lerSkymail(env, config.nodeEnv === 'production') : {}),
     ...(painelHabilitado ? { painelUrlBase: lerPainelUrlBase(env, config.nodeEnv) } : {}),
+    ...(skymailHabilitado ? { webmailUrl: lerWebmailUrl(env, config.nodeEnv) } : {}),
     ...email
   }
 }
