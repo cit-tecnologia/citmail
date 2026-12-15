@@ -29,14 +29,19 @@ export function calcularCupom(cupom, { ciclo, totais }) {
   }
 }
 
+// Pedido não pago há mais tempo que isto deixa de segurar um uso, mesmo antes de a expiração o encerrar.
+export const DIAS_USO_SEM_PAGAMENTO = 7
+
 /**
  * Situação do cupom no banco (código já normalizado). `{ cupom: { id, codigo, tipo, valor } }` ou
- * `{ motivo: 'inexistente' | 'expirado' | 'esgotado' }`. Inativo conta como inexistente. Usos =
- * pedidos com o cupom fora de `falhou_na_criacao` e `expirado`. Com `travar` (só dentro de uma
- * transação), toma `pg_advisory_xact_lock` pelo id antes da contagem: a trava vale até o COMMIT ou
- * ROLLBACK e não exige privilégio na tabela (D3).
+ * `{ motivo: 'inexistente' | 'expirado' | 'esgotado' | 'nao_permitido' }`. Inativo conta como inexistente.
+ * Usos = pedidos com o cupom fora de `falhou_na_criacao` e `expirado`, sem os que estão em
+ * `aguardando_pagamento` há mais de `DIAS_USO_SEM_PAGAMENTO`. Com `travar` (só dentro de uma transação),
+ * toma `pg_advisory_xact_lock` pelo id antes das contagens: a trava vale até o COMMIT ou ROLLBACK e não
+ * exige privilégio na tabela (D3). Com `documento` (só o pedido), recusa o 2º uso pelo mesmo cliente com
+ * `nao_permitido`, sem dizer o porquê: a resposta não pode confirmar que o documento é de um cliente.
  */
-export async function buscarSituacaoCupom(executor, codigo, { travar = false } = {}) {
+export async function buscarSituacaoCupom(executor, codigo, { travar = false, documento } = {}) {
   const resultado = await executor.query(
     `SELECT id, codigo, tipo, valor, limite_usos, (valido_ate IS NOT NULL AND valido_ate < now()) AS vencido
        FROM cupom WHERE codigo = $1 AND ativo`,
@@ -45,16 +50,26 @@ export async function buscarSituacaoCupom(executor, codigo, { travar = false } =
   const linha = resultado.rows[0]
   if (!linha) return { motivo: 'inexistente' }
   if (linha.vencido) return { motivo: 'expirado' }
+  if (travar) {
+    await executor.query("SELECT pg_advisory_xact_lock(hashtextextended('cupom:' || $1::text, 0))", [linha.id])
+  }
   if (linha.limite_usos !== null) {
-    if (travar) {
-      await executor.query("SELECT pg_advisory_xact_lock(hashtextextended('cupom:' || $1::text, 0))", [linha.id])
-    }
     const usos = await executor.query(
       `SELECT count(*)::int AS usos FROM pedido
-        WHERE cupom_id = $1 AND estado NOT IN ('falhou_na_criacao', 'expirado')`,
-      [linha.id]
+        WHERE cupom_id = $1 AND estado NOT IN ('falhou_na_criacao', 'expirado')
+          AND NOT (estado = 'aguardando_pagamento' AND criado_em < now() - make_interval(days => $2))`,
+      [linha.id, DIAS_USO_SEM_PAGAMENTO]
     )
     if (usos.rows[0].usos >= linha.limite_usos) return { motivo: 'esgotado' }
+  }
+  if (documento !== undefined) {
+    const doCliente = await executor.query(
+      `SELECT 1 FROM pedido p JOIN cliente c ON c.id = p.cliente_id
+        WHERE p.cupom_id = $1 AND c.documento = $2 AND p.estado NOT IN ('falhou_na_criacao', 'expirado')
+        LIMIT 1`,
+      [linha.id, documento]
+    )
+    if (doCliente.rows.length > 0) return { motivo: 'nao_permitido' }
   }
   return { cupom: { id: linha.id, codigo: linha.codigo, tipo: linha.tipo, valor: linha.valor } }
 }

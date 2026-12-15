@@ -33,7 +33,7 @@ let cupomId;
 let sequencia = 0;
 
 function criarAsaasFalso() {
-  const estado = { assinaturas: new Map(), removidas: [], listagens: [], falhaNoPut: null, criadas: 0 };
+  const estado = { assinaturas: new Map(), removidas: [], listagens: [], falhaNoPut: null, falhaNaRemocao: null, criadas: 0 };
   return {
     estado,
     limpar() {
@@ -41,6 +41,7 @@ function criarAsaasFalso() {
       estado.removidas.length = 0;
       estado.listagens.length = 0;
       estado.falhaNoPut = null;
+      estado.falhaNaRemocao = null;
       estado.criadas = 0;
     },
     semear(id, referencia) { estado.assinaturas.set(id, { referencia }); },
@@ -48,7 +49,11 @@ function criarAsaasFalso() {
       estado.listagens.push(referencia);
       return [...estado.assinaturas.entries()].filter(([, a]) => a.referencia === referencia).map(([id]) => id);
     },
-    async removerAssinatura(id) { estado.removidas.push(id); estado.assinaturas.delete(id); },
+    async removerAssinatura(id) {
+      if (estado.falhaNaRemocao) throw estado.falhaNaRemocao;
+      estado.removidas.push(id);
+      estado.assinaturas.delete(id);
+    },
     async buscarClientePorDocumento() { return null; },
     async criarCliente() { return 'cus_ficticio_1'; },
     async criarAssinatura({ referencia }) {
@@ -57,6 +62,7 @@ function criarAsaasFalso() {
       estado.assinaturas.set(id, { referencia });
       return id;
     },
+    async listarFaturas(id) { return { itens: [{ id: `pay_${id}`, subscription: id, valorCentavos: 1646 }], temMais: false }; },
     async atualizarValorAssinatura() {
       if (estado.falhaNoPut) throw estado.falhaNoPut;
       return { proximoVencimento: '2026-12-18' };
@@ -129,6 +135,21 @@ test('CA7: pedido com cupom em criando além do prazo: remove a assinatura achad
   assert.equal(pedido.estado, 'falhou_na_criacao');
   assert.equal(pedido.falha_motivo, 'criacao_abandonada');
   assert.equal(pedido.criando_desde, null);
+});
+
+test('CA7: compensação incompleta adia: o pedido segue em criando e só é encerrado num ciclo em que a remoção dá certo', TAG, async () => {
+  const id = await semearCriando();
+  asaas.semear('sub_com_desconto', `pedido:${id}:contas`);
+  asaas.estado.falhaNaRemocao = new Error('asaas fora');
+  assert.deepEqual(await ciclo(), { encerrados: 0, adiados: 1, falhas: 0 });
+  assert.equal((await pedidoDe(id)).estado, 'criando');
+  assert.deepEqual(await buscarSituacaoCupom(banco.app, 'ABANDONO'), { motivo: 'esgotado' }, 'o uso continua preso');
+
+  asaas.estado.falhaNaRemocao = null;
+  assert.equal((await ciclo()).encerrados, 0, 'a posse renovada espera o prazo de novo');
+  await banco.admin.query("UPDATE pedido SET criando_desde = now() - interval '1 hour' WHERE id = $1", [id]);
+  assert.equal((await ciclo()).encerrados, 1);
+  assert.deepEqual(asaas.estado.removidas, ['sub_com_desconto']);
 });
 
 test('CA7: procura também a assinatura de domínios do pedido pelo externalReference', TAG, async () => {

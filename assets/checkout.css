@@ -393,6 +393,15 @@ s[data-preco-tabela], .sum-disc s { color: var(--cit-error); text-decoration-lin
 /* Telas de 320px: cada linha do cupom cabe numa linha só. */
 @media (max-width: 360px) { .cupom-linha { font-size: var(--cit-text-caption); gap: var(--cit-space-2); } }
 #sumCupom span:last-child { color: var(--cit-success-strong); }
+/* Recolhido por padrão: o resumo de um pedido simples cabe na janela sem rolar por dentro. */
+.cupom-abrir {
+  display: inline-flex; align-items: center; gap: var(--cit-space-2); min-height: 44px; padding: 0;
+  background: none; border: none; border-radius: var(--cit-radius-sm);
+  font-family: var(--font-body); font-size: var(--cit-text-small); font-weight: 600; color: var(--cit-primary); cursor: pointer;
+}
+.cupom-abrir:hover { color: var(--cit-primary-hover); text-decoration: underline; }
+.cupom-abrir:focus-visible { outline: none; box-shadow: var(--cit-focus-ring); }
+.cupom-abrir[aria-expanded="false"] .icon { transform: rotate(180deg); }
 .cupom-campo { display: flex; gap: var(--cit-space-2); }
 .cupom-campo input { flex: 1 1 0; min-width: 0; min-height: 44px; text-transform: uppercase; }
 .cupom-btn { width: auto; flex-shrink: 0; align-self: flex-start; white-space: nowrap; min-height: 44px; height: 44px; padding: 0 var(--cit-space-4); font-size: .875rem; }

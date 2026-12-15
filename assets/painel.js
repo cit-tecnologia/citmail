@@ -162,6 +162,7 @@ function ocultarPainel() {
   caixasCarregadas = false;
   document.getElementById('btnTentarCaixas').disabled = false;
   limparCaixas();
+  fecharSenhaCaixa(false);
   document.getElementById('emailsErro').hidden = true;
   geracaoFaturas++;
   consultandoFaturas = false;
@@ -205,17 +206,17 @@ function ocultarPainel() {
 }
 
 // setTimeout + abort (e não AbortSignal.timeout) para o page.clock dos testes controlar o prazo.
-async function chamarApi(caminho, opcoes) {
+async function chamarApi(caminho, opcoes, prazoMs = SESSAO_TIMEOUT_MS) {
   const controlador = new AbortController();
-  const prazo = setTimeout(() => controlador.abort(), SESSAO_TIMEOUT_MS);
+  const prazo = setTimeout(() => controlador.abort(), prazoMs);
   let status = 0;
   let dados = null;
   try {
     const r = await fetch(`${origem}${caminho}`, { ...opcoes, credentials: 'include', cache: 'no-store', signal: controlador.signal });
     status = r.status;
-    // O corpo só é lido no 200 e no 201, no 400, no 403 e no 409 (código do erro) e no 429 (espera do limite). 403 de
-    // proxy com HTML vira null (não é conta suspensa).
-    dados = [200, 201, 400, 403, 409, 429].includes(status) ? await r.json().catch(() => null) : null;
+    // O corpo só é lido no 200 e no 201, no 400, no 403, no 404, no 409 e no 502 (código do erro) e no 429 (espera do limite). 403 ou
+    // 502 de proxy com HTML vira null (não é conta suspensa).
+    dados = [200, 201, 400, 403, 404, 409, 429, 502].includes(status) ? await r.json().catch(() => null) : null;
   } catch {
     status = 0;
   } finally {
@@ -510,6 +511,7 @@ let caixasCarregadas = false;   // uma carga por exibição do painel; "Tentar n
 // Apaga a lista e os estados: a cópia do bfcache e a próxima sessão não guardam endereços.
 function limparCaixas() {
   document.getElementById('emailsLista').textContent = '';
+  avisoCaixas('');
   ['emailsLista', 'emailsCabecalho', 'emailsCarregando', 'emailsVazio'].forEach(id => {
     document.getElementById(id).hidden = true;
   });
@@ -536,6 +538,17 @@ function campoCaixa(rotulo, campo, texto) {
   return div;
 }
 
+// CIT-82: o nome acessível leva o endereço, porque a lista repete o botão.
+function botaoTrocarSenha(endereco) {
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'btn caixa-trocar-senha';
+  btn.textContent = 'Trocar senha';
+  btn.setAttribute('aria-label', `Trocar senha de ${endereco}`);
+  btn.addEventListener('click', () => abrirSenhaCaixa(endereco, btn));
+  return btn;
+}
+
 // Item sem endereço → null (ignorado). Tamanho ou estado fora do enum → "—" no campo, sem cor de estado (não some em
 // silêncio). Tudo por textContent.
 function criarItemCaixa(c) {
@@ -558,6 +571,8 @@ function criarItemCaixa(c) {
     estado,
     campoCaixa('Criada em', 'criadaEm', formatarDataCaixa(c.criadaEm)),
   );
+  // CIT-82: só caixa ativa (ou sem o campo, API antiga) troca a senha.
+  if (c.estado === undefined || c.estado === 'ativa') li.append(botaoTrocarSenha(c.endereco));
   return li;
 }
 
@@ -603,6 +618,170 @@ async function carregarCaixas() {
   }
   document.getElementById('emailsErroMsg').textContent = status === 429 ? mensagemLimite(dados?.esperaSegundos) : MSG_CAIXAS_FALHA;
   erro.hidden = false;
+}
+
+/* ── SENHA DA CAIXA (CIT-82) ── */
+// Acima dos 15 s da API, para a resposta dela chegar antes de o navegador desistir.
+const SENHA_CAIXA_TIMEOUT_MS = 20000;
+const MSG_SENHA_TAMANHO = 'A senha precisa ter de 12 a 128 caracteres.';
+const MSG_SENHA_IGUAL = 'A senha não pode ser o próprio endereço.';
+const MSG_SENHA_DIFERENTE = 'As senhas não conferem.';
+const MSG_SENHA_RECUSADA = 'O serviço de e-mail recusou esta senha. Escolha outra.';
+const MSG_SENHA_NAO_PRONTA = 'Esta caixa ainda não está pronta. Tente mais tarde.';
+const MSG_SENHA_NAO_ATIVA = 'Esta caixa não está ativa, e a senha dela não pode ser trocada agora.';
+const MSG_SENHA_EM_ANDAMENTO = 'Outra troca de senha está em andamento. Aguarde alguns segundos e tente de novo.';
+const MSG_SENHA_SEM_CAIXA = 'Esta caixa não está mais na sua conta. A lista foi atualizada.';
+const MSG_SENHA_ATUAL_VAZIA = 'Informe a sua senha do painel.';
+const MSG_SENHA_ATUAL_ERRADA = 'A senha do painel não confere. Use a senha com que você entra aqui, não a da caixa.';
+const MSG_SENHA_FALHA = 'Não foi possível trocar a senha agora. Tente de novo em alguns minutos.';
+const MSG_SENHA_INCERTA = 'A troca pode ter sido aplicada; teste a nova senha antes de tentar de novo.';
+
+const CAMPOS_SENHA_CAIXA = ['senha-caixa-nova', 'senha-caixa-confirmacao', 'senha-caixa-atual'];
+
+let geracaoSenhaCaixa = 0;
+let enviandoSenhaCaixa = false;
+let origemSenhaCaixa = null;   // botão que abriu o diálogo: recebe o foco de volta
+let inertesSenhaCaixa = [];
+
+function senhaCaixaAberta() {
+  return !document.getElementById('senha-caixa-fundo').hidden;
+}
+
+function travarSenhaCaixa(enviando) {
+  enviandoSenhaCaixa = enviando;
+  ['senha-caixa-confirmar', 'senha-caixa-cancelar'].forEach(id => { document.getElementById(id).disabled = enviando; });
+}
+
+function erroSenhaCaixa(texto, campo = 'senha-caixa-nova') {
+  document.getElementById('senha-caixa-erro').textContent = texto;
+  document.getElementById('senha-caixa-aviso').hidden = texto === '';
+  CAMPOS_SENHA_CAIXA.forEach(id => { document.getElementById(id).removeAttribute('aria-invalid'); });
+  if (texto === '') return;
+  document.getElementById(campo).focus();
+}
+
+function avisoCaixas(texto) {
+  document.getElementById('emailsAvisoTexto').textContent = texto;
+  document.getElementById('emailsAviso').hidden = texto === '';
+}
+
+// As senhas nunca ficam nos campos com o diálogo fechado.
+function limparSenhaCaixa() {
+  CAMPOS_SENHA_CAIXA.forEach(id => { document.getElementById(id).value = ''; });
+  document.getElementById('senha-caixa-endereco').textContent = '';
+  erroSenhaCaixa('');
+}
+
+function abrirSenhaCaixa(endereco, botao) {
+  limparSenhaCaixa();
+  avisoCaixas('');
+  origemSenhaCaixa = botao;
+  document.getElementById('senha-caixa-endereco').textContent = endereco;
+  inertesSenhaCaixa = [...document.querySelectorAll('body > *:not(#senha-caixa-fundo):not(script)')].filter(el => !el.inert);
+  inertesSenhaCaixa.forEach(el => { el.inert = true; });
+  document.getElementById('senha-caixa-fundo').hidden = false;
+  document.getElementById('senha-caixa-nova').focus();
+}
+
+function fecharSenhaCaixa(devolverFoco) {
+  geracaoSenhaCaixa++;
+  travarSenhaCaixa(false);
+  limparSenhaCaixa();
+  if (!senhaCaixaAberta()) return;
+  document.getElementById('senha-caixa-fundo').hidden = true;
+  inertesSenhaCaixa.forEach(el => { el.inert = false; });
+  inertesSenhaCaixa = [];
+  // O botão some quando a lista recarrega (404): o foco vai ao título da seção.
+  if (devolverFoco) (origemSenhaCaixa?.isConnected ? origemSenhaCaixa : document.getElementById('emailsTitulo')).focus();
+  origemSenhaCaixa = null;
+}
+
+function cancelarSenhaCaixa() {
+  if (!enviandoSenhaCaixa) fecharSenhaCaixa(true);
+}
+
+function teclaSenhaCaixa(e) {
+  if (e.key === 'Escape') {
+    e.preventDefault();
+    cancelarSenhaCaixa();
+    return;
+  }
+  if (e.key !== 'Tab') return;
+  const controles = [...document.getElementById('senha-caixa-dialogo').querySelectorAll('input, button')].filter(el => !el.disabled);
+  const indice = controles.indexOf(document.activeElement);
+  const saida = e.shiftKey ? indice <= 0 : indice === -1 || indice === controles.length - 1;
+  if (!saida) return;
+  e.preventDefault();
+  controles[e.shiftKey ? controles.length - 1 : 0].focus();
+}
+
+// Mesma regra da API (code points); a API confere de novo.
+function validarSenhaCaixa(endereco, senha, confirmacao, senhaAtual) {
+  const tamanho = Array.from(senha).length;
+  if (senha.trim().toLowerCase() === endereco.toLowerCase()) return { texto: MSG_SENHA_IGUAL, campo: 'senha-caixa-nova' };
+  if (tamanho < 12 || tamanho > 128) return { texto: MSG_SENHA_TAMANHO, campo: 'senha-caixa-nova' };
+  if (senha !== confirmacao) return { texto: MSG_SENHA_DIFERENTE, campo: 'senha-caixa-confirmacao' };
+  if (senhaAtual === '') return { texto: MSG_SENHA_ATUAL_VAZIA, campo: 'senha-caixa-atual' };
+  return null;
+}
+
+function textoErroSenhaCaixa(status, dados) {
+  if (status === 429) return mensagemLimite(dados?.esperaSegundos);
+  if (status === 400 && dados?.erro === 'senha_recusada') return MSG_SENHA_RECUSADA;
+  if (status === 400 && dados?.erro === 'senha_invalida') return MSG_SENHA_TAMANHO;
+  if (status === 409 && dados?.erro === 'caixa_nao_provisionada') return MSG_SENHA_NAO_PRONTA;
+  if (status === 409 && dados?.erro === 'caixa_nao_ativa') return MSG_SENHA_NAO_ATIVA;
+  if (status === 409 && dados?.erro === 'troca_em_andamento') return MSG_SENHA_EM_ANDAMENTO;
+  // Sem resposta (rede ou prazo do navegador), com 500 ou com 502 e 504 do proxy, a troca também pode ter sido aplicada.
+  const semRespostaDaApi = [0, 500, 504].includes(status) || (status === 502 && dados?.erro !== 'skymail_indisponivel');
+  return dados?.incerto === true || semRespostaDaApi ? `${MSG_SENHA_FALHA} ${MSG_SENHA_INCERTA}` : MSG_SENHA_FALHA;
+}
+
+// POST /api/painel/caixas/senha: 204 fecha o diálogo e avisa; falha fica no diálogo, com os campos preenchidos.
+async function confirmarSenhaCaixa() {
+  if (enviandoSenhaCaixa || !senhaCaixaAberta()) return;
+  const endereco = document.getElementById('senha-caixa-endereco').textContent;
+  const senha = document.getElementById('senha-caixa-nova').value;
+  const senhaAtual = document.getElementById('senha-caixa-atual').value;
+  const invalida = validarSenhaCaixa(endereco, senha, document.getElementById('senha-caixa-confirmacao').value, senhaAtual);
+  if (invalida) {
+    erroSenhaCaixa(invalida.texto, invalida.campo);
+    document.getElementById(invalida.campo).setAttribute('aria-invalid', 'true');
+    return;
+  }
+  erroSenhaCaixa('');
+  travarSenhaCaixa(true);
+  const geracao = ++geracaoSenhaCaixa;
+  const { status, dados } = await chamarApi('/api/painel/caixas/senha', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ endereco, senha, senhaAtual }),
+  }, SENHA_CAIXA_TIMEOUT_MS);
+  if (geracao !== geracaoSenhaCaixa) return;
+  travarSenhaCaixa(false);
+  if (status === 204) {
+    fecharSenhaCaixa(true);
+    avisoCaixas(`Senha de ${endereco} trocada.`);
+    return;
+  }
+  if (contaSuspensa(status, dados)) return;
+  if (status === 401) {
+    ocultarPainel();
+    irParaLogin();
+    return;
+  }
+  if (status === 403 && dados?.erro === 'reautenticacao') {
+    document.getElementById('senha-caixa-atual').value = '';
+    erroSenhaCaixa(MSG_SENHA_ATUAL_ERRADA, 'senha-caixa-atual');
+    document.getElementById('senha-caixa-atual').setAttribute('aria-invalid', 'true');
+    return;
+  }
+  if (status === 404 && dados?.erro === 'caixa_nao_encontrada') {
+    erroSenhaCaixa(MSG_SENHA_SEM_CAIXA);
+    carregarCaixas();
+    return;
+  }
+  erroSenhaCaixa(textoErroSenhaCaixa(status, dados));
 }
 
 /* ── DNS DO DOMÍNIO (CIT-345) ── */
@@ -1466,11 +1645,19 @@ function limparExclusao() {
   estadoExclusao(null);
 }
 
-// { aberta: true, protocolo, solicitado_em } do GET, do 201 ou do 409; fora do formato → false (nada pintado).
+const MSG_EXCLUSAO_RECEBIDA = 'Recebido. Nossa equipe analisa o pedido e responde pelo e-mail da sua conta.';
+
+// { aberta: true, protocolo, solicitado_em, estado, prazo } do GET ou do 409 (201 sem estado); fora do formato → false
+// (nada pintado). `aprovada` (CIT-382) mostra o prazo da anonimização.
 function pintarExclusaoAberta(d) {
   if (!d || typeof d !== 'object' || typeof d.protocolo !== 'string' || d.protocolo === '') return false;
   document.getElementById('exclusao-protocolo').textContent = d.protocolo;
   document.getElementById('exclusao-data').textContent = formatarDataCaixa(d.solicitado_em);
+  const aprovada = d.estado === 'aprovada';
+  document.getElementById('exclusao-situacao').textContent = aprovada ? 'Aprovado' : 'Em análise';
+  document.getElementById('exclusao-status').textContent = aprovada
+    ? `Aprovado. Seus dados pessoais serão anonimizados a partir de ${formatarDataCaixa(d.prazo)}.`
+    : MSG_EXCLUSAO_RECEBIDA;
   estadoExclusao('exclusao-aberto');
   return true;
 }
@@ -1807,6 +1994,14 @@ document.getElementById('btnPainelTentar').addEventListener('click', () => {
 });
 document.getElementById('btnResumoTentar').addEventListener('click', () => carregarResumo());
 document.getElementById('btnTentarCaixas').addEventListener('click', () => carregarCaixas());
+document.getElementById('senha-caixa-cancelar').addEventListener('click', () => cancelarSenhaCaixa());
+document.getElementById('senha-caixa-form').addEventListener('submit', e => {
+  e.preventDefault();
+  confirmarSenhaCaixa();
+});
+document.getElementById('senha-caixa-fundo').addEventListener('click', e => {
+  if (e.target === e.currentTarget) cancelarSenhaCaixa();
+});
 document.getElementById('faturasTentar').addEventListener('click', () => carregarFaturas());
 document.getElementById('btnTentarDns').addEventListener('click', () => carregarDns());
 document.getElementById('btnVerificarDns').addEventListener('click', () => verificarDns());
@@ -1836,6 +2031,7 @@ document.getElementById('exclusao-confirmar').addEventListener('click', () => co
 // No documento (e não no diálogo): o foco pode cair no body quando o botão focado é desabilitado durante o envio.
 document.addEventListener('keydown', e => {
   if (dialogoExclusaoAberto()) teclaDialogoExclusao(e);
+  if (senhaCaixaAberta()) teclaSenhaCaixa(e);
 });
 document.getElementById('exclusao-fundo').addEventListener('click', e => {
   if (e.target === e.currentTarget) cancelarDialogoExclusao();

@@ -624,6 +624,8 @@ test('CIT-290: sem token/chatId, o alerta da efetivação só loga os campos val
 for (const [tipo, campo, esperado] of [
   ['cancelamento_efetivacao', 'solicitacaoId', 'solicitacaoId'],
   ['cancelamento_pendencia_financeira', 'assinaturaId', 'assinaturaId'],
+  ['exclusao_execucao', 'solicitacaoId', 'solicitacaoId'],
+  ['exclusao_aprovada', 'solicitacaoId', 'solicitacaoId'],
 ]) {
   test(`CIT-290: alerta ${tipo} que esgota loga "alerta falhou" com ${esperado} (UUID) e sem jobId`, TAG_290, async (t) => {
     const { filas, captura, criarWorkers, fechar } = criarFilasTeste({ alertaTentativas: 1, alertaBackoffMs: 20 });
@@ -670,4 +672,80 @@ test('CIT-68: código desconhecido e pedidoId inválido no alerta de provisionam
     'Provisionamento parado: pedido=- codigo=-',
   );
   assert.equal(montarTextoAlerta({ tipo: 'provisionamento' }), 'Provisionamento parado: pedido=- codigo=-');
+});
+
+test('CIT-382 CA5: o texto do alerta da anonimização traz só o protocolo e o código do vocabulário', { tag: '@CIT-382' }, () => {
+  const protocolo = 'EXC-20261214-0A1B2C3D';
+  for (const codigo of ['bloqueada', 'falha', 'pedido_parado']) {
+    assert.equal(
+      montarTextoAlerta({ tipo: 'exclusao_execucao', codigo, solicitacaoId: UUID_FICTICIO, protocolo }),
+      `Exclusão de dados aprovada e não executada: protocolo=${protocolo} codigo=${codigo}`,
+    );
+  }
+  assert.equal(
+    montarTextoAlerta({ tipo: 'exclusao_execucao', codigo: 'fulano@exemplo.test', protocolo: 'texto livre' }),
+    'Exclusão de dados aprovada e não executada: protocolo=- codigo=-',
+  );
+});
+
+test('CIT-95 CA6: montarTextoAlerta do tipo backup devolve o texto exato, sem host, caminho nem banco', () => {
+  assert.equal(
+    montarTextoAlerta({ tipo: 'backup' }),
+    'Backup do banco falhou: unidade=citmail-homolog-backup.service',
+  );
+});
+
+test('CIT-95 CA6: montarTextoAlerta do tipo backup ignora campos extras (caminho, banco, host)', () => {
+  const texto = montarTextoAlerta({
+    tipo: 'backup', banco: 'banco_ficticio', caminho: '/var/backups/ficticio', host: 'host-ficticio.exemplo.com.br',
+  });
+  assert.equal(texto, 'Backup do banco falhou: unidade=citmail-homolog-backup.service');
+});
+
+// CIT-96: alerta de disponibilidade (`tipo: 'disponibilidade'`), direto pelo monitor, sem dado pessoal.
+test('CIT-96: montarTextoAlerta de disponibilidade leva alvo, ambiente, estado, código e minutos', { tag: '@CIT-96' }, () => {
+  assert.equal(
+    montarTextoAlerta({ tipo: 'disponibilidade', alvo: 'api', ambiente: 'homologacao', estado: 'fora', codigo: 'rede', minutos: 0 }),
+    'Disponibilidade: alvo=api ambiente=homologacao estado=fora codigo=rede minutos=0',
+  );
+  assert.equal(
+    montarTextoAlerta({ tipo: 'disponibilidade', alvo: 'landing', ambiente: 'producao', estado: 'normalizado', codigo: 'http_503', minutos: 17 }),
+    'Disponibilidade: alvo=landing ambiente=producao estado=normalizado codigo=http_503 minutos=17',
+  );
+});
+
+test('CIT-96: disponibilidade simulada ganha o sufixo "(simulado)"', { tag: '@CIT-96' }, () => {
+  assert.equal(
+    montarTextoAlerta({ tipo: 'disponibilidade', alvo: 'landing', ambiente: 'homologacao', estado: 'fora', codigo: 'http_404', minutos: 0, simulado: true }),
+    'Disponibilidade: alvo=landing ambiente=homologacao estado=fora codigo=http_404 minutos=0 (simulado)',
+  );
+});
+
+test('CIT-96: disponibilidade com simulado falso não ganha sufixo', { tag: '@CIT-96' }, () => {
+  const texto = montarTextoAlerta({ tipo: 'disponibilidade', alvo: 'api', ambiente: 'homologacao', estado: 'fora', codigo: 'timeout', minutos: 0, simulado: false });
+  assert.ok(!texto.includes('simulado'), texto);
+});
+
+for (const [campo, valor] of [
+  ['alvo', 'https://api.citmail.com.br/api/health'],
+  ['alvo', 'servidor-x'],
+  ['ambiente', '10.0.0.5'],
+  ['estado', 'caiu'],
+  ['codigo', 'http_503 <corpo da resposta>'],
+  ['codigo', undefined],
+]) {
+  test(`CIT-96: ${campo} ${JSON.stringify(valor)} fora da lista vira "-" no texto de disponibilidade`, { tag: '@CIT-96' }, () => {
+    const dados = { tipo: 'disponibilidade', alvo: 'api', ambiente: 'homologacao', estado: 'fora', codigo: 'rede', minutos: 0, [campo]: valor };
+    const texto = montarTextoAlerta(dados);
+    assert.ok(texto.includes(`${campo}=-`), texto);
+    if (typeof valor === 'string') assert.ok(!texto.includes(valor), texto);
+  });
+}
+
+test('CIT-96: campos extras (URL, corpo da resposta, token) nunca entram no texto de disponibilidade', { tag: '@CIT-96' }, () => {
+  const texto = montarTextoAlerta({
+    tipo: 'disponibilidade', alvo: 'api', ambiente: 'homologacao', estado: 'fora', codigo: 'corpo_invalido', minutos: 3,
+    url: 'https://apihomol.citmail.com.br/api/health', corpo: 'CORPO-DA-RESPOSTA', token: 'TOKEN-FICTICIO',
+  });
+  assert.equal(texto, 'Disponibilidade: alvo=api ambiente=homologacao estado=fora codigo=corpo_invalido minutos=3');
 });

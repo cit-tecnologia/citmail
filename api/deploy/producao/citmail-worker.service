@@ -1,0 +1,36 @@
+# Worker da fila do CITMail em produção (CIT-93; ADRs 0005 e 0006). Instalado na VPS como
+# /etc/systemd/system/citmail-worker.service; roteiro em docs/producao-api.md.
+# Requer systemd >= 245 (LogNamespace). Mesmo app.env da API: as flags precisam coincidir.
+[Unit]
+Description=CITMail worker da fila (produção)
+After=network.target postgresql.service redis-server.service
+Wants=postgresql.service redis-server.service
+
+[Service]
+Type=simple
+User=citmail
+Group=citmail
+WorkingDirectory=/srv/citmail/current
+ExecStart=/usr/bin/node /srv/citmail/current/src/worker.js
+EnvironmentFile=/etc/citmail/app.env
+Restart=on-failure
+RestartSec=5
+# Encerramento gracioso: espera o job ativo e os alertas em curso (ADR 0006, revisão de 2026-10-01).
+TimeoutStopSec=120
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+RestrictSUIDSGID=true
+# O login de migração (dono do schema) não é lido pela API nem pelo worker.
+InaccessiblePaths=-/etc/citmail/migracao.env
+LogNamespace=citmail
+
+[Install]
+WantedBy=multi-user.target

@@ -980,13 +980,13 @@ test('CIT-75 CA10: só a flag do dns decide, sem depender do painel, das filas n
   }
 });
 
-test('CIT-75 CA10: tudo desligado devolve exatamente consumidoresPadrao', TAG, () => {
+test('CIT-75 CA10: tudo desligado devolve consumidoresPadrao; com filas, só mais o alerta de aprovação da exclusão (CIT-382)', TAG, () => {
   assert.equal(consumidoresDoAmbiente({
     painelHabilitado: false, filas: undefined, servicoEmailHabilitado: false, dnsHabilitado: false
   }), consumidoresPadrao);
-  assert.equal(consumidoresDoAmbiente({
+  assert.deepEqual(Object.keys(consumidoresDoAmbiente({
     painelHabilitado: false, filas: criarFilasFalsas(), servicoEmailHabilitado: false
-  }), consumidoresPadrao);
+  })), [...Object.keys(consumidoresPadrao), 'alerta_exclusao_aprovada']);
 });
 
 test('CIT-75 CA10: cada consumidor assina só o seu evento', TAG, () => {

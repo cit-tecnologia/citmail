@@ -179,3 +179,132 @@ test('CIT-57 CA3: rsync da API preserva modos com -rtp e --chmod=D755,F644', () 
   assert.match(rsync, /rsync -rtp\b/);
   assert.ok(textoRunsApi.includes('--chmod=D755,F644'));
 });
+
+// CIT-98: job `zap` (baseline passivo do OWASP ZAP contra a homologação)
+const jobZap = blocoDoJob('zap');
+const textoZap = jobZap.join('\n');
+const textoRunsZap = blocosRun(jobZap).join('\n');
+
+test('CIT-98 CA1: zap depende do smoke, tem timeout 20 e imagem fixada por digest', () => {
+  assert.match(textoZap, /^ {4}needs: smoke\s*$/m);
+  assert.match(textoZap, /^ {4}timeout-minutes: 20\s*$/m);
+  assert.match(textoRunsZap, /ghcr\.io\/zaproxy\/zaproxy@sha256:[0-9a-f]{64}\s/);
+});
+
+test('CIT-98 CA1: baseline passivo com -m 2, -c regras.tsv e -J; decisão por resumo.mjs, não pelo código do ZAP', () => {
+  const linha = textoRunsZap.split('\n').find((l) => l.includes('zap-baseline.py'));
+  assert.ok(linha);
+  assert.ok(linha.includes('-m 2') && linha.includes('-c regras.tsv') && linha.includes('-J zap.json'));
+  assert.match(linha, /\|\| rc=\$\?\s*$/);
+  assert.ok(!textoRunsZap.includes('zap-full-scan') && !textoRunsZap.includes('zap-api-scan'));
+  assert.ok(textoRunsZap.includes('node scripts/zap/resumo.mjs zap-wrk/zap.json'));
+});
+
+test('CIT-98 CA1: ZAP em modo silencioso, sem capacidades e sem escalada de privilégio', () => {
+  assert.ok(textoRunsZap.includes('opcoes="-silent '));
+  assert.ok(textoRunsZap.includes('--cap-drop ALL') && textoRunsZap.includes('--security-opt no-new-privileges'));
+  assert.ok(textoRunsZap.includes('regex_url="^https://${host//./[.]}/.*"'), 'o ponto da regex vai como [.], não como \\.');
+});
+
+test('CIT-98 CA1: falso verde barrado: URL com status diferente de 200 ou nenhuma página 200 falha o job', () => {
+  assert.ok(textoRunsZap.includes('zap.log'));
+  assert.ok(textoRunsZap.includes("grep -qvE ' \\(200 '"));
+  assert.ok(textoRunsZap.includes("robots[.]txt|sitemap[.]xml"), 'o 404 de robots.txt e sitemap.xml é tolerado');
+  assert.match(textoRunsZap, /nenhuma página do site com 200/);
+  assert.match(textoRunsZap, /diferente de 200/);
+});
+
+test('CIT-98: o curl prévio trata erro de rede e apaga o arquivo de cabeçalhos por trap', () => {
+  assert.match(textoRunsZap, /trap 'rm -f "\$RUNNER_TEMP\/cf-access\.hdr"' EXIT/);
+  assert.match(textoRunsZap, /falha de rede/);
+});
+
+test('CIT-98 CA3: zap sem upload-artifact, com permissions contents: read e environment homologacao', () => {
+  assert.ok(!textoZap.includes('upload-artifact'));
+  assert.match(textoZap, /^ {4}permissions:\n {6}contents: read\s*$/m);
+  assert.match(textoZap, /^ {6}name: homologacao\s*$/m);
+});
+
+test('CIT-98 CA3: os secrets do Access só entram por env: de step, nunca dentro de run:', () => {
+  assert.ok(!textoRunsZap.includes('secrets.'));
+  assert.ok(!textoRunsZap.includes('${{'));
+  for (const linha of jobZap.filter((l) => l.includes('secrets.'))) {
+    assert.match(linha, /^ {10}CF_ACCESS_CLIENT_(ID|SECRET): \$\{\{ secrets\.CF_ACCESS_CLIENT_(ID|SECRET) \}\}\s*$/, `secret fora de env: de step: ${linha.trim()}`);
+  }
+  assert.ok(textoZap.includes('secrets.CF_ACCESS_CLIENT_ID') && textoZap.includes('secrets.CF_ACCESS_CLIENT_SECRET'));
+  assert.ok(!/(^|\s)set -x/.test(textoRunsZap));
+  assert.ok(!textoRunsZap.includes('echo "$CF_ACCESS'));
+});
+
+test('CIT-98 CA1: antes do ZAP, confere secrets não vazios, 200 e página inicial igual à do commit', () => {
+  const conferencia = blocosRun(jobZap).find((run) => run.includes('index-publicado.html'));
+  assert.ok(conferencia, 'era esperado o step de conferência');
+  assert.ok(conferencia.includes('[ -z "$CF_ACCESS_CLIENT_ID" ]') && conferencia.includes('[ -z "$CF_ACCESS_CLIENT_SECRET" ]'));
+  assert.ok(conferencia.includes("'%{http_code}'") && conferencia.includes('!= 200'));
+  assert.ok(conferencia.includes('sha256sum index.html'));
+  assert.ok(conferencia.includes('exit 1'));
+  assert.ok(textoZap.indexOf('index-publicado.html') < textoZap.indexOf('zap-baseline.py'), 'conferência antes da varredura');
+});
+
+test('CIT-98 CA1: o ZAP manda os cabeçalhos do Access só para o host da homologação (replacer, REQ_HEADER)', () => {
+  assert.ok(textoRunsZap.includes('matchtype=REQ_HEADER'));
+  assert.ok(textoRunsZap.includes('matchstr=CF-Access-Client-Id') && textoRunsZap.includes('matchstr=CF-Access-Client-Secret'));
+  assert.equal((textoRunsZap.match(/replacer\.full_list\(\d\)\.url=\$regex_url/g) ?? []).length, 2);
+  assert.ok(textoRunsZap.includes('replacement=$CF_ACCESS_CLIENT_ID') && textoRunsZap.includes('replacement=$CF_ACCESS_CLIENT_SECRET'));
+  assert.ok(textoRunsZap.includes('-z "$opcoes"'));
+});
+
+test('CIT-98 CA3: a saída bruta do ZAP vai para arquivo (nunca ao log) e o relatório e o log são apagados', () => {
+  assert.match(textoRunsZap, /zap-baseline\.py .*> "\$RUNNER_TEMP\/zap\.log" 2>&1 \|\| rc=\$\?/);
+  assert.ok(textoRunsZap.includes('rm -rf zap-wrk'));
+  assert.ok(!/cat "?\$RUNNER_TEMP\/zap\.log/.test(textoRunsZap), 'o log bruto não pode ser impresso');
+});
+
+// CIT-455: smoke atrás do Cloudflare Access
+const jobSmoke = blocoDoJob('smoke');
+const textoJobSmoke = jobSmoke.join('\n');
+const runsSmoke = blocosRun(jobSmoke);
+
+test('CIT-455: smoke no environment homologacao e secrets do service token só em env:', () => {
+  assert.match(textoJobSmoke, /^ {4}environment:\n {6}name: homologacao\s*$/m);
+  const usos = jobSmoke.filter((linha) => linha.includes('CF_ACCESS_'));
+  assert.ok(usos.some((linha) => /CF_ACCESS_CLIENT_ID:\s*\$\{\{ secrets\.CF_ACCESS_CLIENT_ID \}\}/.test(linha)));
+  assert.ok(usos.some((linha) => /CF_ACCESS_CLIENT_SECRET:\s*\$\{\{ secrets\.CF_ACCESS_CLIENT_SECRET \}\}/.test(linha)));
+  assert.ok(!runsSmoke.join('\n').includes('${{'), 'nada de ${{ }} dentro de run:');
+});
+
+test('CIT-455: curl do smoke leva o token por --config na entrada padrão, sem segredo em argv', () => {
+  const bloco = runsSmoke.find((run) => run.includes('publicado='));
+  assert.ok(bloco);
+  assert.match(bloco, /\| curl --config - "\$@"/);
+  assert.match(bloco, /CF-Access-Client-Id: %s/);
+  assert.match(bloco, /CF-Access-Client-Secret: %s/);
+  for (const linha of bloco.split('\n')) {
+    if (/^\s*curl\b|\$\(curl\b/.test(linha)) assert.fail(`curl direto, sem credencial: ${linha.trim()}`);
+    if (/\bcurl\b.*(-H|--header)[^\n]*CF-Access/i.test(linha)) assert.fail('segredo na linha de comando do curl');
+  }
+  assert.doesNotMatch(bloco, /\bset -[a-z]*x/);
+});
+
+test('CIT-455: secrets vazios ou token recusado falham com mensagem que diz o que configurar', () => {
+  const bloco = runsSmoke.find((run) => run.includes('publicado='));
+  assert.ok(bloco);
+  assert.match(bloco, /-z "\$CF_ACCESS_CLIENT_ID".*-z "\$CF_ACCESS_CLIENT_SECRET"/);
+  assert.match(bloco, /::error::Faltam os secrets CF_ACCESS_CLIENT_ID e CF_ACCESS_CLIENT_SECRET no environment homologacao/);
+  assert.match(bloco, /302\|401\|403\)[^\n]*::error::Cloudflare Access recusou o service token/);
+  assert.ok(bloco.indexOf('Faltam os secrets') < bloco.indexOf('publicado='), 'checagem antes da comparação');
+});
+
+test('CIT-455: Playwright do smoke recebe o token por env e roda sem trace (o artefato guardaria os cabeçalhos)', () => {
+  const bloco = jobSmoke.join('\n');
+  const inicio = bloco.indexOf('name: Páginas no domínio');
+  const passo = bloco.slice(inicio, bloco.indexOf('upload-artifact', inicio));
+  assert.match(passo, /CF_ACCESS_CLIENT_ID: \$\{\{ secrets\.CF_ACCESS_CLIENT_ID \}\}/);
+  assert.match(passo, /CF_ACCESS_CLIENT_SECRET: \$\{\{ secrets\.CF_ACCESS_CLIENT_SECRET \}\}/);
+  assert.match(passo, /run: npx playwright test tests\/paginas\.spec\.js .*--trace=off/);
+});
+
+test('CIT-455: smoke da API (apihomol) não depende do Access: sem credencial do token', () => {
+  assert.ok(!textoRunsApi.includes('CF_ACCESS'));
+  assert.ok(!jobApi.join('\n').includes('CF_ACCESS'));
+});

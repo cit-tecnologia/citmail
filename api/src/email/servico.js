@@ -137,7 +137,7 @@ export async function solicitarEmail(cliente, dados, modelos = modelosDoAmbiente
  * RCPT/DATA, grava `falhou` e lança `ErroEmailDefinitivo`; na última tentativa
  * (`contexto.tentativa`), grava `falhou` antes de relançar.
  *
- * `carregar(pool, refs, { log, painelUrlBase, asaas, asaasBaseUrl, ultimaTentativa })` pode devolver `{ semEnvio: '<CODIGO>' }`
+ * `carregar(pool, refs, { log, painelUrlBase, webmailUrl, asaas, asaasBaseUrl, ultimaTentativa })` pode devolver `{ semEnvio: '<CODIGO>' }`
  * (CIT-72): código no formato de `erro_codigo` → `nao_enviado` com ele, sem retry nem
  * alerta; fora do formato → `UnrecoverableError` (a linha fica `pendente`). Depois do
  * `marcarEnviado`, o hook opcional `aposEnviar(pool, refs, { tokenHash, log })` recebe o
@@ -147,7 +147,7 @@ export async function solicitarEmail(cliente, dados, modelos = modelosDoAmbiente
  * `tentativa` → false), para o modelo decidir entre relançar e enviar sem o dado de terceiro.
  */
 export function criarHandlerEmail({
-  pool, modelos, transporte, remetente, responderPara, painelUrlBase, asaas, asaasBaseUrl, log: logRaiz
+  pool, modelos, transporte, remetente, responderPara, painelUrlBase, webmailUrl, asaas, asaasBaseUrl, log: logRaiz
 }) {
   validarModelos(modelos)
   const envelopeFrom = enderecoDoRemetente(remetente)
@@ -176,7 +176,7 @@ export function criarHandlerEmail({
 
     const logDoEnvio = log.child?.({ envioId }) ?? log
     const ultimaTentativa = tentativa !== undefined && tentativa.feita + 1 >= tentativa.maxima
-    const dados = await modelo.carregar(pool, envio.refs, { log: logDoEnvio, painelUrlBase, asaas, asaasBaseUrl, ultimaTentativa })
+    const dados = await modelo.carregar(pool, envio.refs, { log: logDoEnvio, painelUrlBase, webmailUrl, asaas, asaasBaseUrl, ultimaTentativa })
     if (dados?.semEnvio !== undefined) {
       if (typeof dados.semEnvio !== 'string' || !CODIGO_ERRO.test(dados.semEnvio)) {
         throw new UnrecoverableError('semEnvio inválido')

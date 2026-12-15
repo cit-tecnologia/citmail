@@ -8,15 +8,17 @@ import { tarefaRegistroDominio } from '../dominios/consumidor-tarefa-registro.js
 import { emailCancelamentoData } from '../email/consumidor-cancelamento-data.js'
 import { emailCancelamentoSolicitado } from '../email/consumidor-cancelamento-solicitado.js'
 import { emailCompraConfirmada } from '../email/consumidor-compra-confirmada.js'
+import { emailContaAtivada } from '../email/consumidor-conta-ativada.js'
 import { emailDnsInstrucoes, emailDominioVerificado } from '../email/consumidor-dns.js'
 import { emailDefinicaoSenha } from '../email/consumidor-definicao-senha.js'
 import { emailExclusaoSolicitada } from '../email/consumidor-exclusao-solicitada.js'
 import { emailContaReativada, emailContaSuspensa } from '../email/consumidor-inadimplencia.js'
 import { handlersPadrao } from '../fila/worker.js'
 import { criarConsumidoresDns } from '../dns/consumidor.js'
+import { criarConsumidoresAddons } from '../addons/consumidor.js'
 import { criarConsumidoresInadimplencia } from '../inadimplencia/consumidor.js'
 import { criarAlertaCancelamento } from '../painel/consumidor-alerta-cancelamento.js'
-import { criarAlertaExclusao } from '../painel/consumidor-alerta-exclusao.js'
+import { criarAlertaExclusao, criarAlertaExclusaoAprovada } from '../painel/consumidor-alerta-exclusao.js'
 import { criarConsumidoresProvisionamento } from '../provisionamento/consumidor.js'
 import { senhaPrimeiroAcesso } from '../senhas/consumidor-primeiro-acesso.js'
 import { buscarEvento, marcarProcessado } from './repositorio.js'
@@ -47,7 +49,9 @@ export const consumidoresPadrao = Object.freeze({
  * pede o e-mail da data calculada a cada `cancelamento_data_calculada`, e `email_exclusao_solicitada` (CIT-101), que
  * pede o e-mail de recebimento a cada `exclusao_dados_solicitada` (os três não usam fila
  * própria: independem de `filas`); com a flag **e** `filas` (as do publicador), `alerta_cancelamento` (CIT-88), que
- * avisa a equipe a cada `cancelamento_solicitado`, e `alerta_exclusao` (CIT-101), a cada `exclusao_dados_solicitada`. Desligada, nenhum deles. Com
+ * avisa a equipe a cada `cancelamento_solicitado`, e `alerta_exclusao` (CIT-101), a cada `exclusao_dados_solicitada`. Desligada, nenhum deles. Só
+ * com `filas`, sem depender de flag, `alerta_exclusao_aprovada` (CIT-382), a cada `exclusao_dados_aprovada`: a aprovação sai
+ * da CLI ou do banco mesmo com o painel desligado. Com
  * `servicoEmailHabilitado` (`CITMAIL_SERVICO_EMAIL_HABILITADO`) **e** `filas`, `provisionamento_conta` e
  * `provisionamento_titular` (CIT-68), que enfileiram o provisionamento na Skymail; com ela, `dnsHabilitado`
  * (`CITMAIL_DNS_HABILITADO`) **e** `filas`, `dns_dominio` (CIT-333), que enfileira o DNS e o DKIM do domínio a
@@ -61,13 +65,17 @@ export const consumidoresPadrao = Object.freeze({
  * `inadimplencia_paga` (`cobranca_paga`) (CIT-79): a flag exige `WEBHOOK_ASAAS_HABILITADO`, que produz os dois
  * eventos (mesma regra da 75: a condição é a flag que produz os eventos consumidos). Com `inadimplenciaHabilitado`,
  * mesmo sem `filas`, `email_conta_suspensa` (`conta_suspensa`) e `email_conta_reativada` (`conta_reativada`)
- * (CIT-80): sem fila própria e sem depender do painel, pela mesma regra.
+ * (CIT-80): sem fila própria e sem depender do painel, pela mesma regra. Com `servicoEmailHabilitado`, mesmo sem
+ * `filas`, `email_conta_ativada` (`conta_ativada`) (CIT-227): a flag é a que produz o evento (o job do provisionamento),
+ * senão o publicador o marcaria como publicado sem linha em `email_envio`.
+ * Com `addonsHabilitado` (`CITMAIL_ADDONS_HABILITADO`) **e** `filas`, `addons_conta` (CIT-76), que registra o estado dos add-ons a cada `conta_ativada`.
  */
 export function consumidoresDoAmbiente({
-  painelHabilitado, filas, servicoEmailHabilitado = false, dnsHabilitado = false, inadimplenciaHabilitado = false
+  painelHabilitado, filas, servicoEmailHabilitado = false, dnsHabilitado = false, inadimplenciaHabilitado = false,
+  addonsHabilitado = false
 }) {
   const comInadimplencia = inadimplenciaHabilitado && Boolean(filas)
-  if (!painelHabilitado && !dnsHabilitado && !inadimplenciaHabilitado && !(servicoEmailHabilitado && filas)) return consumidoresPadrao
+  if (!painelHabilitado && !dnsHabilitado && !inadimplenciaHabilitado && !addonsHabilitado && !servicoEmailHabilitado && !filas) return consumidoresPadrao
   return Object.freeze({
     ...consumidoresPadrao,
     ...(painelHabilitado
@@ -78,13 +86,19 @@ export function consumidoresDoAmbiente({
         email_cancelamento_data: emailCancelamentoData,
         email_exclusao_solicitada: emailExclusaoSolicitada,
         ...(filas
-          ? { alerta_cancelamento: criarAlertaCancelamento({ filas }), alerta_exclusao: criarAlertaExclusao({ filas }) }
+          ? {
+            alerta_cancelamento: criarAlertaCancelamento({ filas }),
+            alerta_exclusao: criarAlertaExclusao({ filas })
+          }
           : {})
       }
       : {}),
+    ...(filas ? { alerta_exclusao_aprovada: criarAlertaExclusaoAprovada({ filas }) } : {}),
+    ...(servicoEmailHabilitado ? { email_conta_ativada: emailContaAtivada } : {}),
     ...(servicoEmailHabilitado && filas ? criarConsumidoresProvisionamento({ filas }) : {}),
     ...(servicoEmailHabilitado && dnsHabilitado && filas ? criarConsumidoresDns({ filas }) : {}),
     ...(dnsHabilitado ? { email_dns_instrucoes: emailDnsInstrucoes, email_dominio_verificado: emailDominioVerificado } : {}),
+    ...(addonsHabilitado && filas ? criarConsumidoresAddons({ filas }) : {}),
     ...(comInadimplencia ? criarConsumidoresInadimplencia({ filas }) : {}),
     ...(inadimplenciaHabilitado ? { email_conta_suspensa: emailContaSuspensa, email_conta_reativada: emailContaReativada } : {})
   })

@@ -61,11 +61,11 @@ test.describe('termos — CIT-51: conteúdo', { tag: '@CIT-51' }, () => {
     await expect(page.locator('main')).toContainText('o conteúdo das caixas fica disponível para exportação por 30 dias e então é apagado.');
   });
 
-  test('CA8 item 10 traz a retenção de 5 anos e o canal do pedido de exclusão', { tag: '@CIT-101' }, async ({ page, erros }) => {
+  test('CA8 item 10 traz a retenção, o que muda com a exclusão e o canal do pedido de exclusão', { tag: '@CIT-101' }, async ({ page, erros }) => {
     await page.goto('termos.html');
     const item10 = page.locator('main');
-    await expect(item10).toContainText('Dados de cobrança e fiscais (nome, CPF/CNPJ e faturas) são guardados por 5 anos, como exige a lei; os demais dados de contato, o IP e os registros de acesso são anonimizados 30 dias após o encerramento.');
-    await expect(item10).toContainText('O titular pode pedir a exclusão dos seus dados pelo painel, em Configurações, ou por e-mail para comercial@citmail.com.br.');
+    await expect(item10).toContainText('Dados de cobrança e fiscais (nome, CPF/CNPJ e faturas) são guardados por 5 anos, como exige a lei. Os registros de acesso, com o endereço IP, são guardados por no mínimo 6 meses, como exige o Marco Civil da Internet. O e-mail e o telefone também ficam no Asaas, que processa os pagamentos.');
+    await expect(item10).toContainText('O titular pode pedir a exclusão dos seus dados pelo painel, em Configurações, ou por e-mail para comercial@citmail.com.br. Se o pedido for aceito, o e-mail, o telefone e o IP do aceite são trocados por dados fictícios no nosso cadastro, a partir de 30 dias após a aprovação do pedido ou o encerramento do serviço, o que for mais recente, e a nossa equipe apaga as caixas. Os dados mantidos ainda podem ser ligados ao titular pelo CPF ou CNPJ (pseudonimização).');
   });
 
   test('CA1 o fonte não tem notas internas, style, atributos on* nem script', async ({ erros }) => {

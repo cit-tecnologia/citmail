@@ -680,6 +680,7 @@ const MOTIVOS_CUPOM = Object.freeze({
   expirado: 'Este cupom expirou.',
   esgotado: 'Este cupom esgotou.',
   indisponivel: MSG_CUPOM_NAO_VALIDADO,
+  nao_permitido: 'Este cupom não pode ser usado neste pedido.',
 });
 let cupomAtual = null;
 
@@ -812,7 +813,7 @@ async function pedirOrcamento() {
   }
   // Limite de tentativas do cupom: o orçamento sem cupom não tem limite, e a compra não pode parar por isso.
   if (status === 429 && corpo.cupom) {
-    recusarCupom(MSG_CUPOM_NAO_VALIDADO);
+    recusarCupom(mensagemLimiteCupom(dados));
     pedirOrcamento();
     return;
   }
@@ -871,6 +872,13 @@ function tentarOrcamentoDeNovo() {
   pedirOrcamento();
 }
 
+// 429 do cupom: o tempo vem de `esperaSegundos`, arredondado para cima em minutos.
+function mensagemLimiteCupom(d) {
+  if (!d || !Number.isInteger(d.esperaSegundos) || d.esperaSegundos < 1) return MSG_CUPOM_NAO_VALIDADO;
+  const minutos = Math.ceil(d.esperaSegundos / 60);
+  return `Muitas tentativas de cupom. Aplique de novo em ${minutos} ${minutos === 1 ? 'minuto' : 'minutos'}.`;
+}
+
 function mostrarMensagemCupom(texto, { erro = false, campoInvalido = false } = {}) {
   const msg = document.getElementById('cupomMsg');
   const campo = document.getElementById('fCupom');
@@ -880,9 +888,16 @@ function mostrarMensagemCupom(texto, { erro = false, campoInvalido = false } = {
   else campo.removeAttribute('aria-invalid');
 }
 
+// Campo recolhido atrás de "Tenho um cupom"; abre sozinho com ?cupom= e quando há uma recusa a mostrar.
+function abrirCupom(aberto) {
+  document.getElementById('cupomPainel').hidden = !aberto;
+  document.getElementById('btnCupomAbrir').setAttribute('aria-expanded', String(aberto));
+}
+
 // Cupom fora do corpo dos próximos orçamentos; o código digitado fica no campo.
 function recusarCupom(texto, campoInvalido = false) {
   cupomAtual = null;
+  abrirCupom(true);
   mostrarMensagemCupom(texto, { erro: true, campoInvalido });
 }
 
@@ -891,7 +906,10 @@ function recusarCupom(texto, campoInvalido = false) {
 function tratarCupomResposta(c) {
   if (c.situacao === 'invalido') recusarCupom(MOTIVOS_CUPOM[c.motivo], c.motivo !== 'indisponivel');
   else if (c.situacao === 'aplicado') mostrarMensagemCupom(`Cupom ${c.codigo} aplicado na 1ª fatura.`);
-  else mostrarMensagemCupom(`Os descontos atuais já são maiores que o do cupom ${c.codigo}; vale o maior.`);
+  else {
+    abrirCupom(true);
+    mostrarMensagemCupom(`Os descontos atuais já são maiores que o do cupom ${c.codigo}; vale o maior.`);
+  }
 }
 
 // Linhas do resumo e da revisão: só com o cupom aplicado no último orçamento confirmado.
@@ -902,6 +920,11 @@ function renderCupom() {
   const linhaFatura = document.getElementById('sumPrimeiraFatura');
   linhaCupom.hidden = !aplicado;
   linhaFatura.hidden = !aplicado;
+  // O cupom não vale no domínio, cobrado em outra fatura: o valor dela aparece ao lado.
+  const avulso = aplicado ? ultimoOrcamentoConfirmado.resposta.totais.avulso_centavos : 0;
+  const linhaDominio = document.getElementById('sumFaturaDominio');
+  linhaDominio.hidden = avulso === 0;
+  linhaDominio.lastElementChild.textContent = avulso > 0 ? `R$ ${fmtCentavos(avulso)}` : '';
   linhaCupom.firstElementChild.textContent = aplicado ? `Cupom ${c.codigo} · 1ª fatura` : '';
   linhaCupom.lastElementChild.textContent = aplicado ? `−R$ ${fmtCentavos(c.desconto_centavos)}` : '';
   linhaFatura.lastElementChild.textContent = aplicado ? `R$ ${fmtCentavos(c.primeira_fatura_centavos)}` : '';
@@ -909,7 +932,8 @@ function renderCupom() {
   const revisao = document.getElementById('revisaoResumo');
   document.getElementById('revisaoCupom')?.remove();
   if (aplicado && revisao.childElementCount > 0) {
-    const item = itemRevisao('Cupom', `${c.codigo}: 1ª fatura R$ ${fmtCentavos(c.primeira_fatura_centavos)}`);
+    const item = itemRevisao('Cupom', `${c.codigo}: 1ª fatura das contas R$ ${fmtCentavos(c.primeira_fatura_centavos)}`
+      + (avulso > 0 ? `; fatura do domínio, à parte, R$ ${fmtCentavos(avulso)}` : ''));
     item.id = 'revisaoCupom';
     revisao.append(item);
   }
@@ -949,10 +973,13 @@ function removerCupom() {
   campo.focus();
 }
 
-// ?cupom= da URL: entra já no 1º orçamento. No modo local, o campo fica só para leitura do código.
+// ?cupom= da URL: entra já no 1º orçamento. No modo local, o bloco só aparece com ?cupom=, e o campo fica só para
+// leitura do código.
 function iniciarCupom(valor) {
   const codigo = (valor || '').trim().toUpperCase();
   document.getElementById('fCupom').value = codigo.slice(0, 32);
+  document.getElementById('cupomBloco').hidden = !origemApi() && !codigo;
+  if (codigo) abrirCupom(true);
   if (!origemApi()) { mostrarMensagemCupom('O cupom será validado na contratação.'); return; }
   if (!codigo) return;
   if (!PADRAO_CUPOM.test(codigo)) { recusarCupom(MSG_CUPOM_INEXISTENTE, true); return; }
@@ -1232,6 +1259,8 @@ function montarCorpoPedido(chave) {
   const cupom = ultimoOrcamentoConfirmado.resposta.cupom;
   if (cupom && cupom.situacao !== 'invalido') corpo.cupom = cupom.codigo;
   else delete corpo.cupom;
+  // Só para o servidor comparar com o cálculo dele (409 se divergir).
+  if (cupom && cupom.situacao === 'aplicado') corpo.primeira_fatura_exibida_centavos = cupom.primeira_fatura_centavos;
   const isCPF = document.getElementById('btnCPF').classList.contains('active');
   const digitos = id => document.getElementById(id).value.replace(/\D/g, '');
   corpo.dominio = {
@@ -1338,8 +1367,9 @@ function classificarRespostaPedido(status, d) {
   // Cupom desligado na API entre o orçamento e o pedido.
   if (status === 400 && erro === 'validacao' && Array.isArray(d.campos) && d.campos.some(c => c && c.campo === 'cupom')) return 'cupom';
   if (status === 400 && erro === 'validacao') return 'validacao';
-  if (status === 409 && erro === 'total_divergente') return 'total';
+  if (status === 409 && (erro === 'total_divergente' || erro === 'primeira_fatura_divergente')) return 'total';
   if (status === 409 && erro === 'versao_termos_divergente') return 'termos';
+  if (status === 409 && erro === 'contratacao_nao_concluida') return 'recusada';
   if (status === 422 && erro === 'chave_reutilizada') return pedidoAmbiguo ? 'irrecuperavel' : 'definitiva';
   if ((status === 502 || status === 504) && erro === 'asaas_indisponivel') return 'definitiva';
   if (status === 500 && erro === 'interno') return ultimoErroInterno ? 'definitiva' : 'retomavel';
@@ -1385,7 +1415,7 @@ function tratarRespostaPedido(status, d) {
     if (marcados) mostrarErroPedido('Revise os dados destacados.', { revisar: true });
     else mostrarErroPedido(MSG_PEDIDO_GENERICA, { retry: true });
   } else if (classe === 'total') {
-    // O total mudou no servidor: refaz o orçamento na hora (sem debounce); o comprador confere e clica de novo.
+    // O total ou a 1ª fatura com cupom mudou no servidor: refaz o orçamento na hora (sem debounce); o comprador confere e clica de novo.
     ultimoOrcamentoConfirmado = null;
     tentarOrcamentoDeNovo();
     mostrarErroPedido('O valor foi atualizado. Confira o novo total e clique de novo em Ir para pagamento.', { foco: 'btnIrPagamento' });
@@ -1399,6 +1429,8 @@ function tratarRespostaPedido(status, d) {
   } else if (classe === 'termos') {
     document.getElementById('termsCheck').checked = false;
     mostrarErroPedido('Os termos foram atualizados. Recarregue a página e aceite a versão nova.', {});
+  } else if (classe === 'recusada') {   // repetir dá no mesmo: sem "Tentar novamente"
+    mostrarErroPedido(`Não foi possível concluir a contratação por aqui. Fale com ${CONTATO_COMERCIAL}.`, {});
   } else {
     mostrarErroPedido(MSG_PEDIDO_GENERICA, { retry: true });
   }
@@ -1575,6 +1607,7 @@ document.getElementById('btnIrPagamento').addEventListener('click', () => enviar
 document.getElementById('btnPedidoRetry').addEventListener('click', () => enviarPedido());
 document.getElementById('btnPedidoRevisar').addEventListener('click', () => revisarDadosPedido());
 document.getElementById('btnCopiarAcompanhamento').addEventListener('click', () => copiarAcompanhamento());
+document.getElementById('btnCupomAbrir').addEventListener('click', () => abrirCupom(document.getElementById('cupomPainel').hidden));
 document.getElementById('btnCupom').addEventListener('click', () => aplicarCupom());
 document.getElementById('btnCupomRemover').addEventListener('click', () => removerCupom());
 document.getElementById('fCupom').addEventListener('keydown', e => {
