@@ -970,10 +970,12 @@ function removerCupom() {
   campo.focus();
 }
 
-// ?cupom= da URL: entra já no 1º orçamento. No modo local, o campo fica só para leitura do código.
+// ?cupom= da URL: entra já no 1º orçamento. No modo local, o bloco só aparece com ?cupom=, e o campo fica só para
+// leitura do código.
 function iniciarCupom(valor) {
   const codigo = (valor || '').trim().toUpperCase();
   document.getElementById('fCupom').value = codigo.slice(0, 32);
+  document.getElementById('cupomBloco').hidden = !origemApi() && !codigo;
   if (codigo) abrirCupom(true);
   if (!origemApi()) { mostrarMensagemCupom('O cupom será validado na contratação.'); return; }
   if (!codigo) return;
