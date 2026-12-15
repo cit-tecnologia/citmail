@@ -131,7 +131,7 @@ const CHAVE = `(el) => el.id || el.textContent.trim()`;
 /** Chaves dos controles focáveis do diálogo, na ordem do DOM. @param {import('@playwright/test').Page} page */
 const focaveis = page => page.evaluate(`(() => {
   const chave = ${CHAVE};
-  const d = document.querySelector('[role="dialog"]');
+  const d = document.querySelector('#exclusao-dialogo');
   return [...d.querySelectorAll('button:not([disabled]), input:not([disabled]), a[href], select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])')]
     .filter(el => el.getClientRects().length > 0).map(chave);
 })()`);
@@ -140,13 +140,13 @@ const focaveis = page => page.evaluate(`(() => {
 const focoAtual = page => page.evaluate(`(() => {
   const chave = ${CHAVE};
   const el = document.activeElement;
-  return { chave: el ? chave(el) : null, dentro: !!el?.closest('[role="dialog"]') };
+  return { chave: el ? chave(el) : null, dentro: !!el?.closest('#exclusao-dialogo') };
 })()`);
 
 /** Foca o controle do diálogo de chave `alvo`. @param {import('@playwright/test').Page} page @param {string} alvo */
 const focar = (page, alvo) => page.evaluate(`((alvo) => {
   const chave = ${CHAVE};
-  const d = document.querySelector('[role="dialog"]');
+  const d = document.querySelector('#exclusao-dialogo');
   [...d.querySelectorAll('button, input, a[href], select, textarea, [tabindex]')].find(el => chave(el) === alvo).focus();
 })(${JSON.stringify(alvo)})`);
 
@@ -359,7 +359,7 @@ test.describe('CIT-101 painel: Configurações > Excluir meus dados pessoais', {
       await abrirDialogo(page);
       const inerte = () => page.evaluate(() => document.getElementById('exclusao-solicitar')?.closest('[inert]') !== null);
       expect(await inerte(), 'botão de pedir inerte com o diálogo aberto').toBe(true);
-      expect(await page.evaluate(() => document.querySelector('[role="dialog"]')?.closest('[inert]') === null), 'diálogo fora do inert').toBe(true);
+      expect(await page.evaluate(() => document.querySelector('#exclusao-dialogo')?.closest('[inert]') === null), 'diálogo fora do inert').toBe(true);
       await page.locator('#exclusao-cancelar').click();
       await expect(dialogo(page)).toBeHidden();
       expect(await inerte(), 'sem inert depois de fechar').toBe(false);
@@ -552,7 +552,7 @@ test.describe('CIT-101 painel: Configurações > Excluir meus dados pessoais', {
         await abrirConfiguracoes(page);
         await abrirDialogo(page);
         expect(await semRolagem(page), 'sem rolagem horizontal').toBe(true);
-        const d = await caixa(page, '[role="dialog"]');
+        const d = await caixa(page, '#exclusao-dialogo');
         expect(d.x, 'diálogo começa dentro da tela').toBeGreaterThanOrEqual(0);
         expect(d.x + d.width, 'diálogo termina dentro da tela').toBeLessThanOrEqual(largura);
         expect(d.y, 'diálogo começa dentro da tela (altura)').toBeGreaterThanOrEqual(0);
