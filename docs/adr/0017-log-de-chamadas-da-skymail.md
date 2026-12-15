@@ -66,7 +66,14 @@ Proposto (CIT-67), na posição conservadora; validar a posteriori com o respons
    - Domínio existente sem `clientId` na resposta → `resposta_invalida` (não `conflito`): o dono não se confirma, e o formato da resposta é risco de contrato (ver Riscos abertos).
 9. **Exclusão repetível:** `excluirCaixa` com 404 no `DELETE /mailbox/{m}` consulta `/mailbox/deleted/{m}`; presente → segue (e, com `{ definitiva: true }`, remove dali); ausente → `{ jaRemovida: true }`. 404 no `DELETE /mailbox/deleted/{m}` → `{ jaRemovida: true }`. A exclusão definitiva libera a licença; quando usá-la é decisão da #68 e da #85.
 10. **Compra recusada no código:** `POST /client/{id}/product` e qualquer corpo com `confirm_purchase` viram `ErroSkymail('recusado')`, sem envio.
-11. **Config no worker, atrás de `CITMAIL_SERVICO_EMAIL_HABILITADO`** (desligada por padrão, em todos os ambientes, produção inclusive). Desligada, nenhuma variável da Skymail é lida e `criarAdaptadorSkymail` devolve `undefined`. Ligada, todas são obrigatórias e, em produção, a base só pode ser `https://api.skymail.net.br`. Só o worker chama a Skymail nesta fase; intervalo padrão de 1000 ms.
+11. **Config no worker, atrás de `CITMAIL_SERVICO_EMAIL_HABILITADO`** (desligada por padrão, em todos os ambientes, produção inclusive). Desligada, nenhuma variável da Skymail é lida e `criarAdaptadorSkymail` devolve `undefined`. Ligada, todas são obrigatórias e, em produção, a base só pode ser `https://api.skymail.net.br`. Só o worker chamava a Skymail na CIT-67; intervalo padrão de 1000 ms.
+
+    **Emenda (CIT-82): a API também chama, só para trocar a senha de uma caixa.**
+    - A API monta o adaptador com a mesma flag e as mesmas variáveis do worker, lidas só com `PAINEL_HABILITADO`. A rota recebe uma fachada congelada que só tem `trocarSenha` (`criarFachadaTrocaSenha`); as outras operações, o adaptador e o segredo do HMAC não chegam a ela.
+    - A chamada é síncrona, porque a fila deixaria a senha no Redis. Vai com `repetir: false` e prazo total de até 15 s (espera na fila do processo, login e `PUT`). Prazo vencido antes do envio não envia nada; durante o envio, o efeito é incerto.
+    - **Custo:** o processo da API, exposto à internet, passa a guardar a credencial da revenda. A superfície de ataque cresce e a credencial é a mesma do worker. A fachada limita o código da rota, não um invasor com execução no processo.
+    - **Sem `travaSkymail`:** duas trocas simultâneas da mesma caixa terminam com a última senha valendo. O risco é aceito; `LIMITES.senhaCaixa` (10 por conta a cada 15 min) o reduz.
+    - **Sessão própria:** a API faz o próprio login e não divide token com o worker. Se a Skymail mantiver uma só sessão por credencial, um derruba o token do outro e o 401 provoca novo login. Validar em homologação.
 
 ### Requisitos para a #68
 
@@ -88,7 +95,7 @@ O adaptador **não é seguro sob concorrência no mesmo recurso**: a fila serial
 
 - Cada chamada à Skymail deixa linhas em `skymail_chamada`; a tabela cresce sem expurgo até haver história de retenção.
 - Trocar `CITMAIL_SERVICO_EMAIL_LOG_SEGREDO` quebra a correlação dos endereços com as linhas antigas.
-- A fila serial bloqueia todas as chamadas do processo durante a espera de um 429 (até 60 s) ou de um timeout. Isso é aceitável só no worker. Se a API passar a chamar a Skymail, é preciso um limitador global no Redis.
+- A fila serial bloqueia todas as chamadas do processo durante a espera de um 429 (até 60 s) ou de um timeout. No worker, isso é aceitável. Na API (CIT-82), cada troca de senha desiste no prazo de 15 s. O intervalo entre envios vale por processo, então API e worker somam até 2 envios por intervalo.
 - Os nomes `CITMAIL_ADMIN_USERNAME`, `CITMAIL_ADMIN_PASSWORD` e `CITMAIL_PRIVATE_KEY` destoam dos `ASAAS_*`; ficam assim para reaproveitar o cofre da PoC.
 - Não há rota HTTP, consumidor de fila nem instância do adaptador nesta história; a #68 liga a flag e instancia.
 
@@ -99,9 +106,10 @@ O adaptador **não é seguro sob concorrência no mesmo recurso**: a fila serial
 - **Contrato aproximado da OpenAPI:** nomes de campos de `POST /mailbox`, da propriedade e o formato do 409 podem divergir; os testes provam o contrato do stub.
 - **Expiração do `jti` desconhecida:** o relogin por geração cobre; `operacao = 'login'` permite medir.
 - **Retenção de `skymail_chamada`:** pendência no README (sem expurgo, a tabela só cresce).
-- **Limitador global:** pendência para quando a API também chamar a Skymail.
+- **Limitador global:** segue pendente. Desde a CIT-82, API e worker chamam a Skymail sem um limite comum no Redis.
 
 ## Revisões
 
 - 2026-12-10: criação (CIT-67).
 - 2026-12-10: revisão da CIT-67 — tabela do item 6 (`resposta_invalida` com efeito incerto em escrita; 409 seguido de 404), 4xx no `POST` de criação refaz a consulta, dono ausente vira `resposta_invalida`, e requisito 5 ampliado.
+- 2026-12-15: item 11 (CIT-82): a API troca a senha da caixa por uma fachada só com `trocarSenha`; custo da credencial na API, ausência de `travaSkymail` e limitador global pendente registrados.

@@ -9,7 +9,7 @@
   <link rel="apple-touch-icon" sizes="180x180" href="assets/brand/apple-touch-icon.png" />
   <link rel="stylesheet" href="assets/fonts.css" />
   <link rel="stylesheet" href="assets/tokens.css" />
-  <link rel="stylesheet" href="assets/painel.css?v=11" />
+  <link rel="stylesheet" href="assets/painel.css?v=12" />
 </head>
 <body class="sessao-pendente">
 
@@ -150,6 +150,10 @@
           <span id="emailsErroMsg">Não foi possível consultar as caixas agora.</span>
           <button type="button" class="btn btn-primary" id="btnTentarCaixas"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#refresh-cw"></use></svg> Tentar novamente</button>
         </span>
+      </div>
+      <div class="alert alert-success" id="emailsAviso" role="status" hidden>
+        <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#circle-check"></use></svg>
+        <span id="emailsAvisoTexto"></span>
       </div>
       <div class="caixas-vazio" id="emailsVazio" hidden>
         <p class="caixas-nota">Nenhuma caixa de e-mail até agora.</p>
@@ -444,9 +448,36 @@
   </div>
 </div>
 
+<!-- DIÁLOGO DE TROCA DE SENHA DA CAIXA (CIT-82; fora de .app para o JS tornar o fundo inerte) -->
+<div class="dialogo-fundo" id="senha-caixa-fundo" hidden>
+  <div class="dialogo" id="senha-caixa-dialogo" role="dialog" aria-modal="true" aria-labelledby="senha-caixa-titulo" aria-describedby="senha-caixa-endereco">
+    <h2 class="dialogo-titulo" id="senha-caixa-titulo">Trocar senha da caixa</h2>
+    <p class="senha-caixa-endereco" id="senha-caixa-endereco"></p>
+    <form class="senha-caixa-form" id="senha-caixa-form" novalidate>
+      <div class="dados-campo">
+        <label for="senha-caixa-nova">Nova senha</label>
+        <input type="password" id="senha-caixa-nova" autocomplete="new-password" aria-describedby="senha-caixa-dica senha-caixa-erro">
+        <p class="senha-caixa-dica" id="senha-caixa-dica">De 12 a 128 caracteres.</p>
+      </div>
+      <div class="dados-campo">
+        <label for="senha-caixa-confirmacao">Confirme a nova senha</label>
+        <input type="password" id="senha-caixa-confirmacao" autocomplete="new-password" aria-describedby="senha-caixa-erro">
+      </div>
+      <div class="alert alert-error dialogo-aviso" id="senha-caixa-aviso" role="alert" hidden>
+        <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#circle-x"></use></svg>
+        <span id="senha-caixa-erro"></span>
+      </div>
+      <div class="cancelamento-acoes dialogo-acoes">
+        <button type="button" class="btn cancelamento-botao cancelamento-voltar" id="senha-caixa-cancelar">Cancelar</button>
+        <button type="submit" class="btn btn-primary cancelamento-botao" id="senha-caixa-confirmar">Trocar senha</button>
+      </div>
+    </form>
+  </div>
+</div>
+
 <!-- TOAST CONTAINER -->
 <div class="toast-wrap" id="toastWrap" role="status" aria-live="polite"></div>
 
-<script src="assets/painel.js?v=18"></script>
+<script src="assets/painel.js?v=19"></script>
 </body>
 </html>

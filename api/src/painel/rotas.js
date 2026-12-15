@@ -13,9 +13,10 @@ import {
 import { lerCaixasDoPainel, TETO_CAIXAS } from './caixas.js'
 import { alterarDados, DADOS_TIMEOUT_MS, lerDados } from './dados.js'
 import { lerExclusao, solicitarExclusao } from './exclusao.js'
+import { trocarSenhaDaCaixa } from './senha-caixa.js'
 import { ESTADOS_DNS, NS_STATUS, SITUACOES_DNS, lerDnsDoPainel, solicitarVerificacaoDns } from './dns.js'
 import { DESCRICOES_FATURA, ESTADOS_FATURA, montarFaturas } from './faturas.js'
-import { consumirNaRota, consumirPorConta, EMAIL_ASCII, LIMITES, responderLimite, resposta429 } from '../limite/limitador.js'
+import { consumirNaRota, consumirPorConta, EMAIL_ASCII, LIMITES, responderLimite, resposta429, segundosDeEspera } from '../limite/limitador.js'
 import { HASH_FALSO, hashPadrao } from './senha.js'
 import { CHAVES_ADDON, ESTADOS_RESUMO, FATURA_TIMEOUT_MS, montarResumo, PLANOS_SKYBOX } from './resumo.js'
 import { MAX_FATURAS_SUSPENSAO, montarSuspensao } from './suspensao.js'
@@ -245,6 +246,14 @@ const respostaCaixas = objetoFechado({
   }
 })
 
+// Senha da caixa (CIT-82): o tamanho da senha é regra do serviço (400 `senha_invalida`); aqui, só um teto do corpo.
+// `incerto`: a troca pode ter sido aplicada na Skymail.
+const corpoSenhaCaixa = objetoFechado({
+  endereco: { type: 'string', minLength: 3, maxLength: 254 },
+  senha: { type: 'string', maxLength: 1024 }
+})
+const respostaErroSkymail = objetoFechado({ erro: { type: 'string' }, incerto: { type: 'boolean', const: true } }, ['erro'])
+
 // Sessão (#355): `modo` diz se a conta está suspensa por inadimplência (`restrito`) ou não (`completo`).
 const respostaSessao = objetoFechado({ email: { type: 'string' }, modo: { type: 'string', enum: ['completo', 'restrito'] } })
 
@@ -328,7 +337,7 @@ export default async function rotasPainel(app, {
   origens, sessoes, limitador, trava, hash = hashPadrao, auditoria, asaas, faturaTimeoutMs = FATURA_TIMEOUT_MS,
   auditoriaTransacional = registrarAuditoria, dadosTimeoutMs = DADOS_TIMEOUT_MS,
   cancelamentoTimeoutMs = CANCELAMENTO_TIMEOUT_MS, gerarSufixo = gerarSufixoProtocolo,
-  dnsHabilitado = false, filas, agora = Date.now, asaasBaseUrl
+  dnsHabilitado = false, filas, agora = Date.now, asaasBaseUrl, skymail, hmacDaCaixa
 }) {
   const registrar = auditoria ?? ((dados) => registrarAuditoria(app.banco, dados))
 
@@ -729,6 +738,45 @@ export default async function rotasPainel(app, {
       request.log.error({ codigo: erro.code ?? erro.name }, 'falha ao ler as caixas do painel')
       return reply.code(503).send({ erro: 'caixas_indisponiveis' })
     }
+  })
+
+  // CIT-82: troca da senha de uma caixa da conta. Ordem: `Origin` (403 antes do corpo) → schema → sessão → limite por conta
+  // (`LIMITES.senhaCaixa`; 429 sem banco) → política → posse → Skymail (fora de transação) → auditoria. A senha não vai a
+  // log, resposta nem auditoria. Flag da Skymail desligada → 503 `troca_senha_indisponivel`.
+  app.post('/painel/caixas/senha', {
+    onRequest: exigirOrigem,
+    preHandler: exigirSessao,
+    schema: {
+      body: corpoSenhaCaixa,
+      response: {
+        204: { type: 'null' },
+        400: resposta400Exclusao,
+        401: respostaErro,
+        403: respostaErro,
+        404: respostaErro,
+        409: respostaErro,
+        429: resposta429,
+        502: respostaErroSkymail,
+        503: respostaErro
+      }
+    }
+  }, async (request, reply) => {
+    const { conta } = request.sessaoPainel
+    if (!(await consumirPorConta({ limitador, request, reply, rota: 'senhaCaixa', contaId: conta.id }))) return reply
+    const { status, corpo, esperaMs } = await trocarSenhaDaCaixa({
+      banco: app.banco,
+      skymail,
+      hmacDaCaixa,
+      auditoria: registrar,
+      conta,
+      corpo: request.body,
+      agora: agora(),
+      ip: request.ip,
+      requestId: request.id,
+      log: request.log
+    })
+    if (esperaMs !== undefined) reply.header('retry-after', String(segundosDeEspera(esperaMs)))
+    return reply.code(status).send(corpo)
   })
 
   // CIT-74: DNS do domínio, só com `CITMAIL_DNS_VERIFICACAO_HABILITADO` (desligada, 404). Sem query (400);

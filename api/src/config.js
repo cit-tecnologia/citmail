@@ -283,7 +283,7 @@ export function lerPainelUrlBase(env, nodeEnv) {
   return url.href
 }
 
-// Adaptador da Skymail (CIT-67; só o worker a usa). Só com `CITMAIL_SERVICO_EMAIL_HABILITADO` lê e valida as
+// Adaptador da Skymail (CIT-67; worker e, desde a CIT-82, a API com o painel ligado). Só com `CITMAIL_SERVICO_EMAIL_HABILITADO` lê e valida as
 // variáveis, todas obrigatórias. Em produção a base é só `https://api.skymail.net.br` (sem `/v1`).
 const HOST_SKYMAIL = 'api.skymail.net.br'
 
@@ -422,6 +422,10 @@ export function carregarConfig(
   const fila = lerFila(env)
   const dominios = lerDominios(env, nodeEnv, fila.redisUrl)
   const asaas = lerAsaas(env, nodeEnv, termosMinuta, privacidadeProvisoria)
+  const painel = lerPainel(env, nodeEnv, corsOrigens, dominios.dominiosHabilitado || asaas.pedidosHabilitado)
+  // CIT-82 (ADR 0017, item 11): troca da senha da caixa. Mesma flag e variáveis do worker, lidas só com o painel ligado
+  // (menor privilégio: sem ele, a API não guarda a credencial da revenda).
+  const skymailHabilitado = painel.painelHabilitado && lerBooleano(env, 'CITMAIL_SERVICO_EMAIL_HABILITADO', false)
   // CIT-233: a criação de pedido usa o limitador (Redis e segredo), como os domínios.
   if (asaas.pedidosHabilitado && nodeEnv === 'production' && !fila.redisUrl) {
     throw new Error('REDIS_URL não definida')
@@ -438,7 +442,9 @@ export function carregarConfig(
     ...asaas,
     ...lerWebhook(env, nodeEnv),
     ...dominios,
-    ...lerPainel(env, nodeEnv, corsOrigens, dominios.dominiosHabilitado || asaas.pedidosHabilitado),
+    ...painel,
+    skymailHabilitado,
+    ...(skymailHabilitado ? lerSkymail(env, nodeEnv === 'production') : {}),
     // Rotas de DNS do painel (CIT-74): só com `PAINEL_HABILITADO` também; desligada por padrão.
     dnsVerificacaoHabilitado: lerBooleano(env, 'CITMAIL_DNS_VERIFICACAO_HABILITADO', false)
   }

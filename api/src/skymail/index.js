@@ -33,3 +33,22 @@ export function criarAdaptadorSkymail(config, { pool, fetch, relogio, dormir, re
   })
   return criarOperacoes(cliente, { timeoutEntradasPadraoMs })
 }
+
+// Prazo total da troca de senha pela API (CIT-82): fila, login e PUT.
+export const PRAZO_TROCA_SENHA_MS = 15_000
+
+/**
+ * Fachada da Skymail para a API (CIT-82; ADR 0017, item 11): só `trocarSenha`. O adaptador inteiro fica no fecho e
+ * nunca chega à rota. Sem repetição em 429 e com prazo total de até `PRAZO_TROCA_SENHA_MS`. Flag desligada: `undefined`.
+ * @param {object} config config da API (`carregarConfig`)
+ * @param {object} dependencias as de `criarAdaptadorSkymail` e `prazoMs` (testes; nunca acima do padrão)
+ */
+export function criarFachadaTrocaSenha(config, { prazoMs = PRAZO_TROCA_SENHA_MS, ...dependencias } = {}) {
+  const adaptador = criarAdaptadorSkymail(config, dependencias)
+  if (!adaptador) return undefined
+  const prazo = Math.min(prazoMs, PRAZO_TROCA_SENHA_MS)
+  return Object.freeze({
+    trocarSenha: ({ endereco, senha }, contexto) =>
+      adaptador.trocarSenha({ endereco, senha }, contexto, { repetir: false, sinal: AbortSignal.timeout(prazo) })
+  })
+}
