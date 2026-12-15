@@ -679,6 +679,15 @@ A API de homologação roda na VPS em `https://apihomol.citmail.com.br` (CIT-57;
 - **Migração e rollback:** a migração roda antes da troca de `current` e não volta no rollback; toda migração segue expandir e contrair (o código anterior funciona com o schema novo). `npm run migrar:reverter` só manual.
 - **Fronteira de privilégio:** o usuário de deploy grava o código que roda como `citmail-homolog`; logo, o deploy equivale a ler os segredos de homologação (ADR 0006, revisão de 2026-12-11).
 
+## Produção
+
+A API de produção roda na VPS em `https://api.citmail.com.br` (CIT-93; ADRs 0006 e 0007), com release, roteiro de preparação, checklist de segredos e runbook em [`docs/producao-api.md`](../docs/producao-api.md).
+
+- **Implantação:** uma tag `vX.Y.Z` da `main` (a partir de `v1.1.0`) dispara `.github/workflows/publicar-producao.yml`; com os testes verdes, a aprovação do environment `producao` e a variable `API_PRODUCAO_HABILITADA=true`, o job `publicar-api` valida a tag, confere que o commit pertence à `main` e roda, por ssh, `sudo -n /usr/local/lib/citmail/implantar <tag> <sha>`. Depois confere o health e o CORS por HTTPS.
+- **Instalador** (`deploy/producao/implantar.sh`, instalado como root a partir da tag): busca a tag no GitHub, monta o release por `git archive`, `npm ci --omit=dev --ignore-scripts` como `citmail-build`, release do root, migração como `citmail`, troca de `current`, restart de `citmail-api.service` e `citmail-worker.service`, health em `127.0.0.1:3200` e worker `active`.
+- **Códigos de saída:** `0` ok; `2` argumento inválido; `3` tag abaixo de `v1.1.0`, que não resolve para o sha ou fora da `main`; `4` `npm ci`; `5` migração; `6` restart; `7` health; `8` worker; `9` deriva (instalador desatualizado: reinstalar a partir da tag). De 6 a 8, rollback manual por um administrador.
+- **Ambiente do dia 18:** `deploy/producao/app.env.modelo`, com CORS só para `https://citmail.com.br`, pedidos, webhook do Asaas, painel e Skymail desligados, e sem chave do Asaas nem da Skymail (bloco comentado do go-live, #99).
+
 ## Como rodar os testes
 
 Suíte `node:test` (nativa do Node.js) em `api/test/`, uma spec por critério de aceite. Nunca usa Playwright (isso é do site, na raiz).
@@ -720,7 +729,6 @@ Fora do escopo desta história (CIT-53), documentados aqui como referência:
 - Chamar a auditoria nas ações críticas reais (as histórias de cada ação); papel `<banco>_retencao` e rotina de pseudonimização do IP (ADR 0013, item 9).
 - Webhook do Asaas (ADR 0015): configurar o webhook no sandbox e conferir as premissas (formato do `id`, `value` do 1º pagamento, status da matriz) na #57; limpeza do bruto após 90 dias; reprocessar os brutos antigos `pagamento_seguinte` (o `cobranca_paga` dos pagamentos seguintes existe desde a CIT-79).
 - Pedidos (ADR 0014): ligar `PEDIDOS_HABILITADO` em produção só depois dos termos finais (fim da minuta; o limite de taxa foi feito na CIT-233); confirmar as premissas do Asaas no sandbox (#57); retomada de `criando` e reconciliação de assinatura órfã por job no worker.
-- Deploy da API de produção na VPS (#93); a homologação foi feita na CIT-57 (seção "Homologação").
 
 ## ADRs relacionados
 
