@@ -415,10 +415,10 @@ test.describe('CIT-73 painel: resumo do dashboard', { tag: '@CIT-73' }, () => {
   });
 
   test.describe('CA6 — regressão', () => {
-    test('CA6 painel.html referencia painel.js?v=16 e painel.css?v=10', () => {
+    test('CA6 painel.html referencia painel.js?v=17 e painel.css?v=11', () => {
       const html = ler('painel.html');
-      expect(html).toContain('assets/painel.js?v=16"');
-      expect(html).toContain('assets/painel.css?v=10"');
+      expect(html).toContain('assets/painel.js?v=17"');
+      expect(html).toContain('assets/painel.css?v=11"');
     });
 
     test('CA6 ROTULOS_PAINEL de assets/painel.js é igual aos rótulos de api/src/pedidos/estados.js', () => {

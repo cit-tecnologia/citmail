@@ -703,6 +703,8 @@ body.modo-restrito .sidebar-nav { display: none; }
   padding: var(--cit-space-6);
   display: flex; flex-direction: column; gap: var(--cit-space-4);
 }
+/* Sem encolher: com a rolagem interna, os filhos do flex em coluna se sobreporiam. */
+.dialogo > * { flex-shrink: 0; }
 .dialogo-titulo { font-size: 1.125rem; color: var(--cit-text-primary); outline: none; }
 .dialogo .alert { margin-bottom: 0; font-size: .9375rem; overflow-wrap: anywhere; }
 .dialogo-ciente {
