@@ -6,8 +6,9 @@ import { destinatarioValido, html, texto } from '../html.js'
 // contaId }`; protocolo, datas e destinatário (e-mail da conta) são lidos no envio, só da
 // solicitação da própria conta. Nunca lê `motivo` nem `comentario`. Datas formatadas no banco
 // (coluna `date`: sem o deslocamento de fuso do `Date`). Texto sobre os dados alinhado a
-// `termos.html`, sem número de dias; mudou o texto ou o contato, sobe a `versao`.
+// `termos.html` (30 dias de exportação, 5 anos de dados fiscais); mudou o texto ou o contato, sobe a `versao`.
 // Versão 2 (CIT-289): solicitação sem data troca o "Até ..." pela frase da data pendente.
+// Versão 3 (CIT-101): prazo de 30 dias e retenção de 5 anos de dados fiscais.
 // `cancelamento_data_calculada` (CIT-289), consumidor `email_cancelamento_data` do evento
 // `cancelamento_data_calculada`: a data calculada depois pela varredura do worker, lida no envio;
 // data já passada no envio (o piso é o dia do pedido) troca o "Até ..." por "Seu cancelamento
@@ -19,7 +20,7 @@ export const FRASE_REVER = `Para rever o pedido, fale com ${CONTATO_CANCELAMENTO
 export const FRASE_NAO_FEZ = `Se você não fez este pedido, escreva para ${CONTATO_CANCELAMENTO}.`
 
 export const fraseRecebido = (v) => `Recebemos seu pedido de cancelamento do CITMail. Protocolo: ${v.protocolo}.`
-const DEPOIS_DA_DATA = 'Depois dessa data, o conteúdo das caixas fica disponível para exportação pelo prazo previsto nos Termos de Uso e então é apagado. O domínio continua sendo seu.'
+const DEPOIS_DA_DATA = 'Depois dessa data, o conteúdo das caixas fica disponível para exportação por 30 dias e então é apagado. Dados de cobrança e fiscais (nome, CPF/CNPJ e faturas) são guardados por 5 anos, como exige a lei. O domínio continua sendo seu.'
 export const fraseEncerramento = (v) => `Até ${v.encerraEm} tudo segue funcionando. ${DEPOIS_DA_DATA}`
 // Data já passada no envio (CIT-289): "o dia do seu pedido" só quando é mesmo o dia do pedido.
 export const fraseVigencia = (v) => v.encerraNoPedido
@@ -27,7 +28,7 @@ export const fraseVigencia = (v) => v.encerraNoPedido
   : `Seu cancelamento vale a partir de ${v.encerraEm}. ${DEPOIS_DA_DATA}`
 const fraseDaDataCalculada = (v) => (v.encerraPassada ? fraseVigencia(v) : fraseEncerramento(v))
 export const fraseDominios = (v) => `A assinatura dos domínios segue até ${v.dominiosEncerraEm}.`
-export const fraseDataPendente = () => 'A data de encerramento será informada por e-mail. Até lá, tudo segue funcionando. Depois dessa data, o conteúdo das caixas fica disponível para exportação pelo prazo previsto nos Termos de Uso e então é apagado. O domínio continua sendo seu.'
+export const fraseDataPendente = () => 'A data de encerramento será informada por e-mail. Até lá, tudo segue funcionando. Depois dessa data, o conteúdo das caixas fica disponível para exportação por 30 dias e então é apagado. Dados de cobrança e fiscais (nome, CPF/CNPJ e faturas) são guardados por 5 anos, como exige a lei. O domínio continua sendo seu.'
 const fraseDoEncerramento = (v) => (v.encerraEm ? fraseDaDataCalculada(v) : fraseDataPendente())
 export const ASSUNTO_CANCELAMENTO_DATA = 'A data de encerramento do seu CITMail'
 export const fraseDataCalculada = (v) => `Calculamos a data de encerramento do seu pedido de cancelamento do CITMail. Protocolo: ${v.protocolo}.`
@@ -66,7 +67,7 @@ const variaveisDe = (linha) => ({
 })
 
 export const cancelamentoSolicitado = {
-  versao: 2,
+  versao: 3,
   // Qualquer `estado` envia (inclusive `efetivada`): o pedido foi recebido. Sem data, a frase
   // da data pendente (CIT-289).
   async carregar(pool, refs, contexto = {}) {
@@ -120,7 +121,7 @@ export class ErroRegistroPendente extends Error {
 }
 
 export const cancelamentoDataCalculada = {
-  versao: 1,
+  versao: 2,
   // Sem data no banco → `SEM_DATA`. E-mail do registro `pendente` (pode ter sido montado sem a
   // data e estar no SMTP ou em retentativa) → `ErroRegistroPendente` (nova tentativa). Registro
   // enviado depois do cálculo mais a margem → `DATA_NO_REGISTRO` (ele já levou a data). Registro

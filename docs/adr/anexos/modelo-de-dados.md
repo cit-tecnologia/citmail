@@ -29,6 +29,7 @@ erDiagram
   CONTA_DO_TITULAR ||--o{ SOLICITACAO_SENHA : "pede (tabela auxiliar)"
   CONTA_DO_TITULAR ||--o{ SOLICITACAO_CANCELAMENTO : "pede (tabela auxiliar)"
   SOLICITACAO_CANCELAMENTO ||--o{ ASSINATURA : "encerra"
+  CONTA_DO_TITULAR ||--o{ SOLICITACAO_EXCLUSAO : "pede (tabela auxiliar)"
 ```
 
 | Relação | Cardinalidade | Origem |
@@ -44,6 +45,7 @@ erDiagram
 | conta do titular → solicitação de senha | 1 : N | E5-H2, E7-H3 (tabela auxiliar) |
 | conta do titular → solicitação de cancelamento | 1 : N (no máximo 1 aberta) | E5-H10 (tabela auxiliar, CIT-88) |
 | solicitação de cancelamento → assinatura | 1 : N (do mesmo cliente) | E5-H10 (CIT-88) |
+| conta do titular → solicitação de exclusão de dados | 1 : N (no máximo 1 viva) | E6-H3 (tabela auxiliar, CIT-101) |
 
 ## Entidade: cliente
 
@@ -130,6 +132,17 @@ Pedido de cancelamento do serviço feito pelo titular no painel (E5-H10; CIT-88,
 - **Dado pessoal:** `comentario` é texto livre do titular e fica só aqui (nunca em log, evento, alerta, auditoria nem resposta). **Entra na anonimização da E6-H3**: apagado (trocado por `null`) junto dos dados do cliente; motivo, datas e protocolo ficam.
 - **Grants:** o papel `<banco>_aplicacao` tem `SELECT` e `INSERT` só em `conta_titular_id`, `cliente_id`, `protocolo`, `motivo`, `comentario` e `encerra_em`; sem `DELETE`. `UPDATE` só em `encerra_em`, `data_tentada_em`, `data_falha`, `data_alertada_em` e `data_geracao` (CIT-289; o compare-and-set fica no `WHERE` do serviço); `UPDATE` também em `estado`, `efetivada_em`, `efetivacao_tentada_em`, `efetivacao_falha`, `efetivacao_falhas`, `efetivacao_alertada_em` e `efetivacao_geracao` (CIT-290; `estado` limitado pelo trigger); `motivo`, `comentario` e `protocolo` continuam sem `UPDATE`. O down da migração da CIT-88 é recusado se houver solicitação, assinatura em `cancelamento_solicitado` ou auditoria `cancelamento_solicitado`; o da CIT-289 (`1796000000000_cancelamento-data-pendente`), se houver solicitação sem data, assinatura em `cancelamento_solicitado` sem data ou auditoria `cancelamento_data_calculada` (P0001). O da CIT-290 (`1796100000000_efetivacao-cancelamento`) é recusado com solicitação `efetivada` ou assinatura com `asaas_encerrada_em` (P0001).
 
+### Tabela auxiliar: solicitação de exclusão de dados
+
+Pedido de exclusão dos dados pessoais feito pelo titular no painel (E6-H3, só o pedido; CIT-101, [ADR 0013](../0013-seguranca-transversal-e-observabilidade.md)), na tabela `solicitacao_exclusao` (migração `1796800000000_solicitacao-exclusao`). Dá o `solicitacaoId` do evento `exclusao_dados_solicitada`. Aprovação e rotina de anonimização ficam para a #382.
+
+- **Chave:** `id` UUID (é o `solicitacaoId`). Único: `protocolo`.
+- **Atributos:** `conta_titular_id` (FK), `cliente_id` (FK; gravado por `INSERT ... SELECT id, cliente_id FROM conta_titular`, nunca da sessão), `protocolo` (`EXC-AAAAMMDD-XXXXXXXX`, CHECK com o alfabeto Crockford), `solicitado_em` (`now()`), `estado` (`aberta` ou `recusada`, padrão `aberta`), `decidido_em` e `decidido_por` (apelido do operador da CLI, `^[a-z][a-z0-9_.-]{1,31}$`). `CHECK`: em `aberta`, decisão nula; fora dela, `decidido_em` e `decidido_por` preenchidos juntos.
+- **Transição:** só `aberta → recusada` (CLI da equipe, `--motivo recusa|desistencia`): o trigger `solicitacao_exclusao_transicao` (`BEFORE UPDATE OF estado, decidido_em, decidido_por`) lança `P0001` em qualquer outra mudança dessas colunas, inclusive na decisão de uma solicitação já recusada.
+- **Índice:** único parcial `solicitacao_exclusao_viva_idx` em `conta_titular_id` `WHERE estado <> 'recusada'` (uma viva por conta; estados futuros, como `aprovada`, continuam bloqueando sem recriar o índice). Depois de recusada, novo pedido é aceito.
+- **Dado pessoal:** nenhum na tabela além das chaves; o e-mail da conta e o nome do cliente só aparecem no `mostrar` da CLI, auditado como `dados_titular_consultados`.
+- **Grants:** o papel `<banco>_aplicacao` tem `SELECT`, `INSERT` só em `conta_titular_id`, `cliente_id` e `protocolo` e `UPDATE` só em `estado`, `decidido_em` e `decidido_por` (a CLI usa o mesmo papel; `estado` limitado pelo trigger); sem `DELETE`. O down é recusado (P0001) com qualquer solicitação ou auditoria `exclusao_solicitada`/`exclusao_recusada`.
+
 ## Entidade: conta do titular
 
 Login do painel. Nasce sem senha no pagamento (E3-H4).
@@ -195,10 +208,10 @@ Marca, por consumidor, o evento já tratado (consumidor idempotente, ADR 0005; C
 Trilha das ações críticas (E6-H7, ADR 0013). Tabela só de inclusão: o papel da aplicação (`<banco>_aplicacao`) tem só `INSERT` (sem `id` e `ocorrido_em`) e `SELECT`, e um trigger bloqueia `UPDATE`, `DELETE` e `TRUNCATE` (exceção: o papel `<banco>_retencao` altera só `ip`).
 
 - **Chave:** `id` sequencial (ordem de gravação).
-- **Atributos:** `ocorrido_em` (`clock_timestamp()`, instante do registro), `autor_tipo` (`cliente`, `sistema`, `equipe`), `autor_id` (chave interna, nunca e-mail), `acao` (`login`, `login_falhou`, `conta_bloqueada`, `caixa_criada`, `caixa_excluida`, `senha_trocada`, `cadastro_alterado`, `assinatura_cancelada`, `dados_excluidos`, `conta_suspensa`, `conta_reativada`, `dominio_registrado_manualmente`, `dados_titular_consultados`, `cancelamento_solicitado`), `alvo_tipo` (`conta`, `caixa`, `cliente`, `pedido`, `assinatura`, `dominio`), `alvo_id`, `ip` (`inet`), `resultado` (`sucesso` ou `falha`), `request_id`, `detalhes` (JSON objeto, até 2048 bytes, sem senha nem token; chave proibida é recusada).
+- **Atributos:** `ocorrido_em` (`clock_timestamp()`, instante do registro), `autor_tipo` (`cliente`, `sistema`, `equipe`), `autor_id` (chave interna, nunca e-mail), `acao` (`login`, `login_falhou`, `conta_bloqueada`, `caixa_criada`, `caixa_excluida`, `senha_trocada`, `cadastro_alterado`, `assinatura_cancelada`, `dados_excluidos`, `conta_suspensa`, `conta_reativada`, `dominio_registrado_manualmente`, `dados_titular_consultados`, `cancelamento_solicitado`, `assinatura_alterada`, `cancelamento_data_calculada`, `pedido_expirado`, `exclusao_solicitada`, `exclusao_recusada`), `alvo_tipo` (`conta`, `caixa`, `cliente`, `pedido`, `assinatura`, `dominio`), `alvo_id`, `ip` (`inet`), `resultado` (`sucesso` ou `falha`), `request_id`, `detalhes` (JSON objeto, até 2048 bytes, sem senha nem token; chave proibida é recusada).
 - **Relações:** referencia conta do titular, caixa, cliente, pedido, assinatura ou domínio por `alvo_tipo` + `alvo_id`, sem chave estrangeira (o registro sobrevive à anonimização).
 - **Retenção (proposta, a confirmar):** `ip` em claro por 6 meses, depois pseudonimizado por truncamento (ex.: `/24`), não apagado; registro por 5 anos (ADR 0013). A exclusão de dados (E6-H3) não apaga a auditoria.
-- **Ações a mais:** registro e renovação manual de domínio pela equipe (E4-H4), `dominio_registrado_manualmente` (alvo `dominio`, o `pedido_dominio.id`); leitura dos dados do titular pela CLI (`npm run dominio -- mostrar`, CIT-77), `dados_titular_consultados` (alvo `cliente`). Pela CLI, autor `equipe` com o apelido do operador, IP fixo `127.0.0.1` e `usuarioSistema` (conta Unix) em `detalhes`. Solicitação de cancelamento pelo painel (CIT-88), `cancelamento_solicitado` (autor `cliente` e alvo `conta`, com o id da conta; `detalhes: { protocolo, motivo }`, nunca o comentário). Data de encerramento calculada pela varredura do worker (CIT-289), `cancelamento_data_calculada` (autor `sistema` sem id, alvo `conta`; `detalhes: { protocolo, encerra_em }`). Expiração do pedido não pago (CIT-291), `pedido_expirado` (autor `sistema`, alvo `pedido`, `detalhes: { vencimento, assinaturas, cobrancasRemovidas }`).
+- **Ações a mais:** registro e renovação manual de domínio pela equipe (E4-H4), `dominio_registrado_manualmente` (alvo `dominio`, o `pedido_dominio.id`); leitura dos dados do titular pela CLI (`npm run dominio -- mostrar`, CIT-77), `dados_titular_consultados` (alvo `cliente`). Pela CLI, autor `equipe` com o apelido do operador, IP fixo `127.0.0.1` e `usuarioSistema` (conta Unix) em `detalhes`. Solicitação de cancelamento pelo painel (CIT-88), `cancelamento_solicitado` (autor `cliente` e alvo `conta`, com o id da conta; `detalhes: { protocolo, motivo }`, nunca o comentário). Data de encerramento calculada pela varredura do worker (CIT-289), `cancelamento_data_calculada` (autor `sistema` sem id, alvo `conta`; `detalhes: { protocolo, encerra_em }`). Expiração do pedido não pago (CIT-291), `pedido_expirado` (autor `sistema`, alvo `pedido`, `detalhes: { vencimento, assinaturas, cobrancasRemovidas }`). Pedido de exclusão de dados (CIT-101): `exclusao_solicitada` (autor `cliente`, alvo `conta`, `detalhes: { protocolo }`) e `exclusao_recusada` (autor `equipe` pela CLI, alvo `conta`, `detalhes: { protocolo, motivo, usuarioSistema }`).
 - **Nulos:** `autor_id` nulo só com autor `sistema` ou ação `login_falhou`; `alvo_id` nulo só em `login_falhou` (e-mail inexistente, sem identificar a conta); `ip` nulo só com autor `sistema`. Conferido por `CHECK` no banco.
 
 ## Estados do pedido
@@ -293,5 +306,6 @@ Transições:
 | 2026-12-08 | Efetivação do cancelamento: colunas de controle em `solicitacao_cancelamento` (`efetivada_em`, `efetivacao_*`) com `CHECK`s e trigger de transição do `estado`; `asaas_encerrada_em`, `asaas_encerramento`, `pendencia_codigos`, `pendencia_alertada_em` e `asaas_put_recusado_em` em `assinatura`; `UPDATE` por coluna para o papel da aplicação, inclusive `estado` da solicitação. | CIT-290 |
 | 2026-12-08 | Expiração do pedido (CIT-291): estado `expirado`; colunas `expiracao_*` em `pedido` e `expiracao_cobrancas`/`expiracao_cobrancas_confirmadas` em `assinatura` (`CHECK`s, índice parcial e `UPDATE` por coluna para o papel da aplicação); ação de auditoria `pedido_expirado`; down recusado com pedido expirado, corte gravado ou ids guardadas. | CIT-291 |
 | 2026-12-13 | Suspensão por inadimplência (CIT-79): GRANT em `suspensa_em`/`motivo_suspensao`, CHECK `conta_titular_suspensao_coerente`, tabelas `inadimplencia_cobranca` e `inadimplencia_conta`; transições `→ suspensa` e `suspensa →` implementadas. | CIT-79 |
+| 2026-12-14 | Tabela auxiliar `solicitacao_exclusao` (pedido de exclusão de dados: CHECKs, trigger `aberta → recusada`, índice parcial `solicitacao_exclusao_viva_idx`, `INSERT`/`UPDATE` por coluna para o papel da aplicação); ações de auditoria `exclusao_solicitada` e `exclusao_recusada`; lista de ações da auditoria completada. | CIT-101 |
 | 2026-12-13 | Item `NS` no array jsonb `pedido_dominio.dns_verificacao_registros` (sem migração), lido pelo `nsStatus` do painel. | CIT-345 |
 | a definir | Revisão prevista pela #48 (PoC Skymail): campos da caixa marcados "provisório (#48)", lista de add-ons do pedido. | #48 |

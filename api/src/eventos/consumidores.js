@@ -10,11 +10,13 @@ import { emailCancelamentoSolicitado } from '../email/consumidor-cancelamento-so
 import { emailCompraConfirmada } from '../email/consumidor-compra-confirmada.js'
 import { emailDnsInstrucoes, emailDominioVerificado } from '../email/consumidor-dns.js'
 import { emailDefinicaoSenha } from '../email/consumidor-definicao-senha.js'
+import { emailExclusaoSolicitada } from '../email/consumidor-exclusao-solicitada.js'
 import { emailContaReativada, emailContaSuspensa } from '../email/consumidor-inadimplencia.js'
 import { handlersPadrao } from '../fila/worker.js'
 import { criarConsumidoresDns } from '../dns/consumidor.js'
 import { criarConsumidoresInadimplencia } from '../inadimplencia/consumidor.js'
 import { criarAlertaCancelamento } from '../painel/consumidor-alerta-cancelamento.js'
+import { criarAlertaExclusao } from '../painel/consumidor-alerta-exclusao.js'
 import { criarConsumidoresProvisionamento } from '../provisionamento/consumidor.js'
 import { senhaPrimeiroAcesso } from '../senhas/consumidor-primeiro-acesso.js'
 import { buscarEvento, marcarProcessado } from './repositorio.js'
@@ -42,9 +44,10 @@ export const consumidoresPadrao = Object.freeze({
  * `email_definicao_senha` (CIT-72), que pede o e-mail do link a cada
  * `definicao_senha_solicitada`, e `email_cancelamento_solicitado` (CIT-89), que pede o
  * e-mail ao titular a cada `cancelamento_solicitado`, e `email_cancelamento_data` (CIT-289), que
- * pede o e-mail da data calculada a cada `cancelamento_data_calculada` (os dois não usam fila
+ * pede o e-mail da data calculada a cada `cancelamento_data_calculada`, e `email_exclusao_solicitada` (CIT-101), que
+ * pede o e-mail de recebimento a cada `exclusao_dados_solicitada` (os três não usam fila
  * própria: independem de `filas`); com a flag **e** `filas` (as do publicador), `alerta_cancelamento` (CIT-88), que
- * avisa a equipe a cada `cancelamento_solicitado`. Desligada, nenhum deles. Com
+ * avisa a equipe a cada `cancelamento_solicitado`, e `alerta_exclusao` (CIT-101), a cada `exclusao_dados_solicitada`. Desligada, nenhum deles. Com
  * `servicoEmailHabilitado` (`CITMAIL_SERVICO_EMAIL_HABILITADO`) **e** `filas`, `provisionamento_conta` e
  * `provisionamento_titular` (CIT-68), que enfileiram o provisionamento na Skymail; com ela, `dnsHabilitado`
  * (`CITMAIL_DNS_HABILITADO`) **e** `filas`, `dns_dominio` (CIT-333), que enfileira o DNS e o DKIM do domínio a
@@ -73,7 +76,10 @@ export function consumidoresDoAmbiente({
         email_definicao_senha: emailDefinicaoSenha,
         email_cancelamento_solicitado: emailCancelamentoSolicitado,
         email_cancelamento_data: emailCancelamentoData,
-        ...(filas ? { alerta_cancelamento: criarAlertaCancelamento({ filas }) } : {})
+        email_exclusao_solicitada: emailExclusaoSolicitada,
+        ...(filas
+          ? { alerta_cancelamento: criarAlertaCancelamento({ filas }), alerta_exclusao: criarAlertaExclusao({ filas }) }
+          : {})
       }
       : {}),
     ...(servicoEmailHabilitado && filas ? criarConsumidoresProvisionamento({ filas }) : {}),

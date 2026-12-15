@@ -27,7 +27,7 @@ const EMAIL = 'titular@exemplo.com.br';
 const COMENTARIO = 'Comentario-ficticio-do-titular';
 const PROTOCOLO = 'CAN-20261201-7K3M9QX2';
 const CONSUMIDOR = 'email_cancelamento_solicitado';
-const DEPOIS_DA_DATA = 'Depois dessa data, o conteúdo das caixas fica disponível para exportação pelo prazo previsto nos Termos de Uso e então é apagado. O domínio continua sendo seu.';
+const DEPOIS_DA_DATA = 'Depois dessa data, o conteúdo das caixas fica disponível para exportação por 30 dias e então é apagado. Dados de cobrança e fiscais (nome, CPF/CNPJ e faturas) são guardados por 5 anos, como exige a lei. O domínio continua sendo seu.';
 let FRASE_ENCERRAMENTO;
 const FRASE_REVER = 'Para rever o pedido, fale com comercial@citmail.com.br.';
 const FRASE_NAO_FEZ = 'Se você não fez este pedido, escreva para comercial@citmail.com.br.';
@@ -185,7 +185,7 @@ test('CIT-89 CA1/CA3: o evento gera 1 e-mail ao titular com protocolo, data, des
     for (const frase of ['Olá.', FRASE_RECEBIDO, PROTOCOLO, FRASE_ENCERRAMENTO, FRASE_REVER, FRASE_NAO_FEZ, 'Equipe CITMail']) {
       assert.ok(corpo.includes(frase), `${nome}: ${frase}`);
     }
-    for (const proibido of ['A assinatura dos domínios', 'fiscais', 'cobrança']) assert.ok(!corpo.includes(proibido), `${nome}: ${proibido}`);
+    for (const proibido of ['A assinatura dos domínios']) assert.ok(!corpo.includes(proibido), `${nome}: ${proibido}`);
   }
   semDadoPrivado(m);
   assert.ok(!captura.texto().includes(COMENTARIO), 'log sem o comentário');
@@ -379,15 +379,15 @@ async function pedirEmailData(semeado) {
 }
 
 test('CIT-289 CA7: o modelo cancelamento_solicitado está na versão 2', TAG289, () => {
-  assert.equal(modelosPadrao.cancelamento_solicitado.versao, 2);
-  assert.equal(cancelamentoSolicitado.versao, 2);
+  assert.equal(modelosPadrao.cancelamento_solicitado.versao, 3);
+  assert.equal(cancelamentoSolicitado.versao, 3);
 });
 
 test('CIT-289 CA7: solicitação sem data → e-mail com "A data de encerramento será informada por e-mail.", sem "null" nem data', TAG289, async () => {
   const stub = await novoStub();
   const { linha } = await pedirEmailSemData();
   assert.equal(linha.modelo, 'cancelamento_solicitado');
-  assert.equal(linha.versao_modelo, 2);
+  assert.equal(linha.versao_modelo, 3);
   await enviar(linha.id, stub);
   assert.equal(stub.mensagens.length, 1);
   assert.equal((await envios())[0].estado, 'enviado');
@@ -430,7 +430,7 @@ test('CIT-289 CA2: o evento cancelamento_data_calculada gera 1 e-mail novo com a
   const semeado = await semearSolicitacao({ encerraEm: datas.mais9 });
   const { linha, eventoId } = await pedirEmailData(semeado);
   assert.equal(linha.modelo, 'cancelamento_data_calculada');
-  assert.equal(linha.versao_modelo, 1);
+  assert.equal(linha.versao_modelo, 2);
   assert.equal(linha.chave_idempotencia, `cancelamento_data_calculada-${semeado.solicitacaoId}`);
   assert.equal(linha.evento_id, eventoId);
   assert.deepStrictEqual(linha.refs, { solicitacaoId: semeado.solicitacaoId, contaId: semeado.contaId });

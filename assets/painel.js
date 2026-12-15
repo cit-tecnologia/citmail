@@ -40,6 +40,7 @@ const SECTION_TITLES = {
   dados: 'Dados cadastrais',
   cancelamento: 'Cancelamento',
   dns: 'DNS',
+  configuracoes: 'Configurações',
 };
 const secaoValida = id => typeof id === 'string' && Object.prototype.hasOwnProperty.call(SECTION_TITLES, id);
 
@@ -91,6 +92,7 @@ function navigate(id) {
   if (id === 'dns' && !dnsCarregado) carregarDns();
   if (id === 'dados') abrirDados();
   if (id === 'cancelamento') abrirCancelamento();
+  if (id === 'configuracoes') carregarExclusao();
   closeSidebar();
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
@@ -186,6 +188,13 @@ function ocultarPainel() {
   limparCancelamentoAberto();
   // Mesma regra dos dados: formulário preenchido fica (a volta do bfcache não o apaga); vazio, a seção é apagada.
   if (!cancelamentoSujo()) limparCancelamento();
+  geracaoExclusao++;
+  consultandoExclusao = false;
+  enviandoExclusao = false;
+  fecharDialogoExclusao(null);
+  document.getElementById('exclusao-tentar').disabled = false;
+  ['exclusao-carregando', 'exclusao-indisponivel'].forEach(id => { document.getElementById(id).hidden = true; });
+  limparExclusao();
   geracaoDns++;
   consultandoDns = false;
   dnsCarregado = false;
@@ -274,6 +283,7 @@ async function carregarSessao() {
     if (document.getElementById('sec-financeiro').classList.contains('active') && !faturasCarregadas) carregarFaturas();
     if (document.getElementById('sec-dados').classList.contains('active')) abrirDados();
     if (document.getElementById('sec-cancelamento').classList.contains('active')) abrirCancelamento();
+    if (document.getElementById('sec-configuracoes').classList.contains('active')) carregarExclusao();
     return;
   }
   if (status === 401) {
@@ -1435,6 +1445,206 @@ async function confirmarCancelamento() {
   avisoCancelamento(MSG_SOLICITAR_FALHA, true);
 }
 
+/* ── EXCLUSÃO DE DADOS (CIT-101) ── */
+const MSG_EXCLUSAO_FALHA = 'Não foi possível registrar o pedido agora. Tente de novo ou escreva para';
+const ESTADOS_EXCLUSAO = ['exclusao-servico-ativo', 'exclusao-pedido-em-aberto', 'exclusao-pedir', 'exclusao-aberto'];
+
+let geracaoExclusao = 0;
+let consultandoExclusao = false;
+let enviandoExclusao = false;
+
+// Mostra um estado do cartão (id de ESTADOS_EXCLUSAO) e esconde os outros; null esconde o cartão.
+function estadoExclusao(id) {
+  ESTADOS_EXCLUSAO.forEach(e => { document.getElementById(e).hidden = e !== id; });
+  document.getElementById('exclusao').hidden = id === null;
+}
+
+// Apaga protocolo e data e esconde o cartão: a cópia do bfcache não guarda dados do cliente.
+function limparExclusao() {
+  document.getElementById('exclusao-protocolo').textContent = '';
+  document.getElementById('exclusao-data').textContent = '';
+  estadoExclusao(null);
+}
+
+// { aberta: true, protocolo, solicitado_em } do GET, do 201 ou do 409; fora do formato → false (nada pintado).
+function pintarExclusaoAberta(d) {
+  if (!d || typeof d !== 'object' || typeof d.protocolo !== 'string' || d.protocolo === '') return false;
+  document.getElementById('exclusao-protocolo').textContent = d.protocolo;
+  document.getElementById('exclusao-data').textContent = formatarDataCaixa(d.solicitado_em);
+  estadoExclusao('exclusao-aberto');
+  return true;
+}
+
+// Corpo 200 do GET → estado; fora do formato → false.
+function pintarExclusao(d) {
+  if (!d || typeof d !== 'object') return false;
+  if (d.aberta === true) return pintarExclusaoAberta(d);
+  if (d.aberta !== false) return false;
+  if (d.servico_ativo === true) estadoExclusao('exclusao-servico-ativo');
+  else if (d.pedido_em_aberto === true) estadoExclusao('exclusao-pedido-em-aberto');
+  else estadoExclusao('exclusao-pedir');
+  return true;
+}
+
+// GET /api/painel/exclusao a cada abertura da seção: 200 mostra o estado; 401 volta ao login; demais respostas e rede,
+// #exclusao-indisponivel. Resposta de geração antiga é descartada.
+async function carregarExclusao() {
+  if (consultandoExclusao || enviandoExclusao) return;
+  consultandoExclusao = true;
+  const geracao = ++geracaoExclusao;
+  const btn = document.getElementById('exclusao-tentar');
+  const erro = document.getElementById('exclusao-indisponivel');
+  btn.disabled = true;
+  limparExclusao();
+  document.getElementById('exclusao-carregando').hidden = !erro.hidden;
+  const { status, dados } = await chamarApi('/api/painel/exclusao', { method: 'GET' });
+  if (geracao !== geracaoExclusao) return;
+  consultandoExclusao = false;
+  btn.disabled = false;
+  document.getElementById('exclusao-carregando').hidden = true;
+  if (status === 200 && pintarExclusao(dados)) {
+    erro.hidden = true;
+    return;
+  }
+  limparExclusao();
+  if (contaSuspensa(status, dados)) return;
+  if (status === 401) {
+    ocultarPainel();
+    irParaLogin();
+    return;
+  }
+  erro.hidden = false;
+}
+
+/* Diálogo de confirmação: foco no título, Tab preso nos controles visíveis, resto da página inerte. */
+function dialogoExclusaoAberto() {
+  return !document.getElementById('exclusao-fundo').hidden;
+}
+
+function controlesDialogoExclusao() {
+  return [...document.getElementById('exclusao-dialogo').querySelectorAll('input, button, a[href]')]
+    .filter(el => !el.disabled && el.getClientRects().length > 0);
+}
+
+// Aviso dentro do diálogo; o foco (perdido quando "Confirmar exclusão" ficou desabilitado no envio) volta a ele.
+function avisoExclusao(texto, comSuporte) {
+  document.getElementById('exclusao-aviso-texto').textContent = texto;
+  document.getElementById('exclusao-aviso-suporte').hidden = !comSuporte;
+  document.getElementById('exclusao-aviso').hidden = false;
+  document.getElementById('exclusao-confirmar').focus();
+}
+
+// Elementos marcados `inert` ao abrir o diálogo; só eles são liberados ao fechar.
+let elementosInertesExclusao = [];
+
+function abrirDialogoExclusao() {
+  document.getElementById('exclusao-ciente').checked = false;
+  document.getElementById('exclusao-confirmar').disabled = true;
+  document.getElementById('exclusao-aviso').hidden = true;
+  elementosInertesExclusao = [...document.querySelectorAll('body > *:not(#exclusao-fundo):not(script)')];
+  elementosInertesExclusao.forEach(el => { el.inert = true; });
+  document.getElementById('exclusao-fundo').hidden = false;
+  document.getElementById('exclusao-dialogo-titulo').focus();
+}
+
+// Fecha sem POST (Cancelar, Esc, clique fora) ou depois da resposta; `foco` recebe o foco (null: nenhum).
+function fecharDialogoExclusao(foco) {
+  if (!dialogoExclusaoAberto()) return;
+  document.getElementById('exclusao-fundo').hidden = true;
+  elementosInertesExclusao.forEach(el => { el.inert = false; });
+  elementosInertesExclusao = [];
+  if (foco && foco.getClientRects().length > 0) foco.focus();
+}
+
+function cancelarDialogoExclusao() {
+  if (enviandoExclusao) return;
+  fecharDialogoExclusao(document.getElementById('exclusao-solicitar'));
+}
+
+function teclaDialogoExclusao(e) {
+  if (e.key === 'Escape') {
+    e.preventDefault();
+    cancelarDialogoExclusao();
+    return;
+  }
+  if (e.key !== 'Tab') return;
+  const controles = controlesDialogoExclusao();
+  if (controles.length === 0) {
+    e.preventDefault();
+    return;
+  }
+  const primeiro = controles[0];
+  const ultimo = controles[controles.length - 1];
+  const atual = document.activeElement;
+  const fora = !controles.includes(atual);
+  if (e.shiftKey && (atual === primeiro || fora)) {
+    e.preventDefault();
+    ultimo.focus();
+  } else if (!e.shiftKey && (atual === ultimo || fora)) {
+    e.preventDefault();
+    primeiro.focus();
+  }
+}
+
+// POST /api/painel/exclusao com { confirmacao: true }. Em falha o diálogo fica aberto com a caixa marcada.
+async function confirmarExclusao() {
+  if (enviandoExclusao || !document.getElementById('exclusao-ciente').checked) return;
+  enviandoExclusao = true;
+  const geracao = ++geracaoExclusao;
+  consultandoExclusao = false;
+  const btn = document.getElementById('exclusao-confirmar');
+  btn.disabled = true;
+  document.getElementById('exclusao-aviso').hidden = true;
+  const { status, dados } = await chamarApi('/api/painel/exclusao', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ confirmacao: true }),
+  });
+  // Envio tardio (depois do pagehide ou de outra carga) não altera a tela.
+  if (geracao !== geracaoExclusao) return;
+  enviandoExclusao = false;
+  btn.disabled = !document.getElementById('exclusao-ciente').checked;
+  const codigo = dados && typeof dados.erro === 'string' ? dados.erro : '';
+  if (status === 201 || (status === 409 && codigo === 'exclusao_ja_solicitada')) {
+    fecharDialogoExclusao(null);
+    // Corpo fora do formato: o pedido existe; o GET o mostra.
+    if (!pintarExclusaoAberta(dados)) {
+      carregarExclusao();
+      return;
+    }
+    document.getElementById('exclusao-aberto-titulo').focus();
+    if (status === 201) showToast(`Pedido de exclusão registrado. Protocolo ${dados.protocolo}.`, 'success');
+    return;
+  }
+  if (status === 409 && codigo === 'servico_ativo') {
+    fecharDialogoExclusao(null);
+    estadoExclusao('exclusao-servico-ativo');
+    document.getElementById('exclusao-ir-cancelamento').focus();
+    return;
+  }
+  if (status === 409 && codigo === 'pedido_em_aberto') {
+    fecharDialogoExclusao(null);
+    estadoExclusao('exclusao-pedido-em-aberto');
+    document.getElementById('exclusao-pedido-em-aberto').focus();
+    return;
+  }
+  if (contaSuspensa(status, dados)) {
+    fecharDialogoExclusao(null);
+    return;
+  }
+  if (status === 401) {
+    fecharDialogoExclusao(null);
+    ocultarPainel();
+    irParaLogin();
+    return;
+  }
+  if (status === 429) {
+    avisoExclusao(mensagemLimite(dados?.esperaSegundos), false);
+    return;
+  }
+  avisoExclusao(MSG_EXCLUSAO_FALHA, true);
+}
+
 /* ── CONTA SUSPENSA (CIT-355) ── */
 const ROTULOS_TIPO_SUSPENSAO = Object.freeze({ contas: 'Contas de e-mail', dominios: 'Domínio' });
 const MAX_FATURAS_SUSPENSAO = 10;
@@ -1460,9 +1670,11 @@ function entrarModoRestrito() {
   geracaoFaturas++;
   geracaoDados++;
   geracaoCancelamento++;
+  geracaoExclusao++;
   geracaoDns++;
-  consultandoResumo = consultandoCaixas = consultandoFaturas = consultandoDados = consultandoCancelamento = consultandoDns = false;
-  enviandoDados = enviandoCancelamento = false;
+  consultandoResumo = consultandoCaixas = consultandoFaturas = consultandoDados = consultandoCancelamento = consultandoExclusao = consultandoDns = false;
+  enviandoDados = enviandoCancelamento = enviandoExclusao = false;
+  fecharDialogoExclusao(null);
   // O hash fica na URL (reload depois da reativação abre a seção, CA3), mas o irParaLogin não o grava como destino.
   hashDoRestrito = true;
   document.querySelectorAll('.sidebar-nav .nav-item').forEach(n => {
@@ -1613,6 +1825,21 @@ document.getElementById('cancelamento-form').addEventListener('submit', e => {
 document.getElementById('cancelamento-voltar').addEventListener('click', () => voltarCancelamento());
 document.getElementById('cancelamento-confirmar').addEventListener('click', () => confirmarCancelamento());
 document.getElementById('btnSuspensaoTentar').addEventListener('click', () => carregarSuspensao());
+document.getElementById('exclusao-tentar').addEventListener('click', () => carregarExclusao());
+document.getElementById('exclusao-ir-cancelamento').addEventListener('click', () => navigate('cancelamento'));
+document.getElementById('exclusao-solicitar').addEventListener('click', () => abrirDialogoExclusao());
+document.getElementById('exclusao-ciente').addEventListener('change', e => {
+  document.getElementById('exclusao-confirmar').disabled = enviandoExclusao || !e.target.checked;
+});
+document.getElementById('exclusao-cancelar').addEventListener('click', () => cancelarDialogoExclusao());
+document.getElementById('exclusao-confirmar').addEventListener('click', () => confirmarExclusao());
+// No documento (e não no diálogo): o foco pode cair no body quando o botão focado é desabilitado durante o envio.
+document.addEventListener('keydown', e => {
+  if (dialogoExclusaoAberto()) teclaDialogoExclusao(e);
+});
+document.getElementById('exclusao-fundo').addEventListener('click', e => {
+  if (e.target === e.currentTarget) cancelarDialogoExclusao();
+});
 
 if (origem) {
   carregarSessao();

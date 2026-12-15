@@ -483,10 +483,10 @@ test.describe('CIT-86 painel: Financeiro (faturas)', { tag: '@CIT-86' }, () => {
       expect(html).toContain('id="sec-financeiro"');
     });
 
-    test('CA6 painel.html referencia painel.js?v=16 e painel.css?v=10', () => {
+    test('CA6 painel.html referencia painel.js?v=18 e painel.css?v=11', () => {
       const html = ler('painel.html');
-      expect(html).toContain('assets/painel.js?v=16"');
-      expect(html).toContain('assets/painel.css?v=10"');
+      expect(html).toContain('assets/painel.js?v=18"');
+      expect(html).toContain('assets/painel.css?v=11"');
     });
 
     // Paridade de HOSTS_FATURA e urlFaturaSegura (painel.js, checkout.js, pedido.js e a API): api/test/fatura-paridade.test.js.

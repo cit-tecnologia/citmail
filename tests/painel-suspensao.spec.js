@@ -75,7 +75,7 @@ test.describe('CIT-355 painel: modo restrito da conta suspensa', { tag: '@CIT-35
       await abrirRestrito(page);
       await expect(page.locator('body')).toHaveClass(/modo-restrito/);
       const itens = page.locator('.sidebar-nav .nav-item');
-      await expect(itens).toHaveCount(6);
+      await expect(itens).toHaveCount(7);
       for (const item of await itens.all()) await expect(item).toBeHidden();
       await expect(page.locator('#sec-dashboard')).toBeHidden();
       await expect(page.locator('#topbarTitle')).toHaveText('Conta suspensa');
@@ -436,7 +436,7 @@ test.describe('CIT-355 painel: modo restrito da conta suspensa', { tag: '@CIT-35
       await expect(page.locator('body')).not.toHaveClass(/modo-restrito/);
       await abrirMenuSeMobile(page);
       const itens = page.locator('.sidebar-nav .nav-item');
-      await expect(itens).toHaveCount(6);
+      await expect(itens).toHaveCount(7);
       for (const item of await itens.all()) await expect(item).toBeVisible();
       await expect.poll(() => chamadas(estado, 'resumo')).toBe(1);
       descartarPainel(erros);

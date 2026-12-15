@@ -12,6 +12,7 @@ import {
 } from './cancelamento.js'
 import { lerCaixasDoPainel, TETO_CAIXAS } from './caixas.js'
 import { alterarDados, DADOS_TIMEOUT_MS, lerDados } from './dados.js'
+import { lerExclusao, solicitarExclusao } from './exclusao.js'
 import { ESTADOS_DNS, NS_STATUS, SITUACOES_DNS, lerDnsDoPainel, solicitarVerificacaoDns } from './dns.js'
 import { DESCRICOES_FATURA, ESTADOS_FATURA, montarFaturas } from './faturas.js'
 import { consumirNaRota, consumirPorConta, EMAIL_ASCII, LIMITES, responderLimite, resposta429 } from '../limite/limitador.js'
@@ -165,6 +166,40 @@ const resposta400Cancelamento = objetoFechado({
     }
   }
 }, ['erro'])
+
+// Exclusão de dados (CIT-101): corpo fechado, só a confirmação explícita.
+const corpoExclusao = objetoFechado({ confirmacao: { type: 'boolean', const: true } })
+const camposAbertaExclusao = {
+  aberta: { type: 'boolean', const: true },
+  protocolo: { type: 'string' },
+  solicitado_em: { type: 'string' },
+  // CIT-382 precisa ampliar o enum quando entrar o estado `aprovada`.
+  estado: { type: 'string', enum: ['aberta'] }
+}
+// GET: o pedido vivo ou `{ aberta: false, servico_ativo, pedido_em_aberto }`. 409
+// `exclusao_ja_solicitada` leva o corpo do pedido vivo; `servico_ativo` e `pedido_em_aberto`, só `erro`.
+const respostaExclusao = {
+  oneOf: [
+    objetoFechado(camposAbertaExclusao),
+    objetoFechado({
+      aberta: { type: 'boolean', const: false },
+      servico_ativo: { type: 'boolean' },
+      pedido_em_aberto: { type: 'boolean' }
+    })
+  ]
+}
+const resposta409Exclusao = {
+  oneOf: [
+    objetoFechado({ erro: { type: 'string', const: 'exclusao_ja_solicitada' }, ...camposAbertaExclusao }),
+    objetoFechado({ erro: { type: 'string', enum: ['servico_ativo', 'pedido_em_aberto'] } })
+  ]
+}
+// 400: só o do schema (`erros.js`; `json_invalido` sem `campos`).
+const resposta400Exclusao = objetoFechado({
+  erro: { type: 'string' },
+  campos: { type: 'array', items: objetoFechado({ campo: { type: 'string' }, mensagem: { type: 'string' } }) }
+}, ['erro'])
+const resposta201Exclusao = objetoFechado({ protocolo: { type: 'string' }, solicitado_em: { type: 'string' } })
 
 // DNS do domínio (CIT-74): contrato fixado, schema fechado em todos os níveis; `prioridade` só em MX e `ns` só
 // quando as instruções o trazem.
@@ -617,6 +652,56 @@ export default async function rotasPainel(app, {
       requestId: request.id,
       log: request.log,
       timeoutMs: cancelamentoTimeoutMs,
+      gerarSufixo
+    })
+    return reply.code(status).send(corpo)
+  })
+
+  // CIT-101: pedido de exclusão de dados vivo da conta da sessão, ou os bloqueios (D4). Sem parâmetro
+  // (query → 400) e sem limitador (só banco, como `/cancelamento`); banco fora → 503.
+  app.get('/painel/exclusao', {
+    preHandler: exigirSessao,
+    schema: {
+      querystring: { type: 'object', additionalProperties: false, properties: {} },
+      response: { 200: respostaExclusao, 401: respostaErro, 403: respostaErro, 503: respostaErro }
+    }
+  }, async (request, reply) => {
+    try {
+      return await lerExclusao({ banco: app.banco, conta: request.sessaoPainel.conta })
+    } catch (erro) {
+      request.log.error({ codigo: erro.code ?? erro.name }, 'falha ao ler o pedido de exclusão')
+      return reply.code(503).send({ erro: 'exclusao_indisponivel' })
+    }
+  })
+
+  // CIT-101: pedido de exclusão de dados. Ordem: `Origin` (403 antes do corpo) → schema
+  // (`{ confirmacao: true }`) → sessão → limite por conta (`LIMITES.exclusao`; 429 sem banco) →
+  // `solicitarExclusao` (transação curta com bloqueios, INSERT, evento e auditoria).
+  app.post('/painel/exclusao', {
+    onRequest: exigirOrigem,
+    preHandler: exigirSessao,
+    schema: {
+      body: corpoExclusao,
+      response: {
+        201: resposta201Exclusao,
+        400: resposta400Exclusao,
+        401: respostaErro,
+        403: respostaErro,
+        409: resposta409Exclusao,
+        429: resposta429,
+        503: respostaErro
+      }
+    }
+  }, async (request, reply) => {
+    const { conta } = request.sessaoPainel
+    if (!(await consumirPorConta({ limitador, request, reply, rota: 'exclusao', contaId: conta.id }))) return reply
+    const { status, corpo } = await solicitarExclusao({
+      banco: app.banco,
+      auditoria: auditoriaTransacional,
+      conta,
+      ip: request.ip,
+      requestId: request.id,
+      log: request.log,
       gerarSufixo
     })
     return reply.code(status).send(corpo)
