@@ -19,7 +19,7 @@ export default defineConfig({
   },
   projects: [
     { name: 'desktop', use: { ...devices['Desktop Chrome'] } },
-    { name: 'mobile', use: { ...devices['Pixel 7'] } },
+    { name: 'mobile', use: { ...devices['Pixel 7'] }, testIgnore: /csp-cabecalho\.spec\.js/ },
   ],
   // mesmo servidor do desenvolvimento (vite.config.js)
   webServer: baseExterna ? undefined : {
