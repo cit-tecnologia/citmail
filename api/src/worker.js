@@ -66,6 +66,12 @@ const filas = criarFilas({ conexao, ...opcoesFilas })
 const conexaoProdutor = criarConexaoProdutor(config.redisUrl)
 const filasPublicador = criarFilas({ conexao: conexaoProdutor, ...opcoesFilas })
 
+// Add-ons (CIT-76): sem a flag, `conta_ativada` é marcado como publicado sem o consumidor `addons_conta` e o
+// estado dos add-ons não é registrado; recuperável com `npm run addons -- sync`.
+if (config.skymailHabilitado && !config.addonsHabilitado) {
+  log.warn('CITMAIL_ADDONS_HABILITADO desligada com a Skymail ligada: add-ons de contas ativadas agora não serão registrados; ligue a flag e rode `npm run addons -- sync`')
+}
+
 // O publicador e os handlers usam o mesmo registro: consumidor sem handler iria a `failed`.
 // O alerta do cancelamento (CIT-88) enfileira pelas filas do publicador (falha rápida).
 // Provisionamento (CIT-68): consumidores só com `CITMAIL_SERVICO_EMAIL_HABILITADO`, enfileirando pelas
@@ -75,6 +81,7 @@ const consumidores = consumidoresDoAmbiente({
   filas: filasPublicador,
   servicoEmailHabilitado: config.skymailHabilitado,
   dnsHabilitado: config.dnsHabilitado,
+  addonsHabilitado: config.addonsHabilitado,
   inadimplenciaHabilitado: config.inadimplenciaHabilitado
 })
 const handlersConsumidores = criarHandlersDeConsumidores({ pool, consumidores })

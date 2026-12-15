@@ -40,6 +40,9 @@ const protocoloSeguro = (protocolo) => typeof protocolo === 'string' && PROTOCOL
 const PROTOCOLO_EXCLUSAO = /^EXC-[0-9]{8}-[0-9A-HJKMNP-TV-Z]{8}$/
 const protocoloExclusaoSeguro = (protocolo) =>
   typeof protocolo === 'string' && PROTOCOLO_EXCLUSAO.test(protocolo) ? protocolo : '-'
+// Chave do add-on (CIT-76), com maiúsculas (`grupoEmail`); fora do formato vira `-`.
+const CHAVE_ADDON = /^[a-zA-Z][a-zA-Z0-9]{1,31}$/
+export const chaveAddonSegura = (chave) => typeof chave === 'string' && CHAVE_ADDON.test(chave) ? chave : '-'
 const dataSegura = (data) => data === 'pendente' || (typeof data === 'string' && DATA.test(data)) ? data : '-'
 
 // Códigos do alerta de tarefa de domínio (CIT-77); outro vira `-`.
@@ -188,6 +191,11 @@ export function montarTextoAlerta(dados = {}) {
     return `Exclusão de dados solicitada: protocolo=${protocoloExclusaoSeguro(dados.protocolo)} ` +
       `solicitacao=${pedidoSeguro(dados.solicitacaoId)} conta=${pedidoSeguro(dados.contaId)}`
   }
+  // `{ tipo: 'addon', pedidoId, chave, quantidade }` (CIT-76): add-on a ativar pela equipe no portal da Skymail.
+  if (dados.tipo === 'addon') {
+    return `Add-on para ativar: pedido=${pedidoSeguro(dados.pedidoId)} chave=${chaveAddonSegura(dados.chave)} ` +
+      `quantidade=${contagemSegura(dados.quantidade)}`
+  }
   if (dados.tipo === 'cancelamento') {
     return `Cancelamento solicitado: protocolo=${protocoloSeguro(dados.protocolo)} ` +
       `solicitacao=${pedidoSeguro(dados.solicitacaoId)} conta=${pedidoSeguro(dados.contaId)} ` +
@@ -285,6 +293,9 @@ function camposDoLog(dados) {
       solicitacao: pedidoSeguro(dados.solicitacaoId),
       conta: pedidoSeguro(dados.contaId)
     }
+  }
+  if (dados.tipo === 'addon') {
+    return { tipo: 'addon', pedido: pedidoSeguro(dados.pedidoId), chave: chaveAddonSegura(dados.chave), quantidade: contagemSegura(dados.quantidade) }
   }
   if (dados.tipo === 'cancelamento') {
     return {

@@ -114,6 +114,7 @@ Resposta esperada: status `200`, cabeçalho `x-request-id` e corpo `{"status":"o
 | `npm run dominio -- <subcomando>` | Tarefas manuais de registro e renovação de domínio novo (CIT-77): `listar`, `mostrar`, `registrado`, `renovado` (ver "Tarefas de domínio"). Lê `api/.env` se existir; só `DATABASE_URL`, `NODE_ENV` e `LOG_LEVEL`. Sai 0 ok, 1 uso, entrada inválida, tarefa inexistente ou falha (nada gravado) e 2 estado que não permite (tarefa concluída, pedido cancelado, tipo de tarefa diferente). |
 | `npm run email-teste -- <destinatário>` | Envio avulso pelo transporte SMTP do worker (CIT-405), com as variáveis do ambiente (`SMTP_*`, `EMAIL_*`): confere o SMTP de produção sem ligar o painel. Imprime só o resultado (nunca a senha nem o endereço). Código 0 enviado, 1 uso, configuração ou falha. |
 | `npm run exclusao -- <subcomando>` | Pedidos de exclusão de dados pessoais (CIT-101): `listar`, `mostrar`, `recusar` (ver "Pedidos de exclusão de dados"). Lê `api/.env` se existir; só `DATABASE_URL`, `NODE_ENV` e `LOG_LEVEL`. Sai 0 ok, 1 uso, entrada inválida, protocolo inexistente ou falha (nada gravado) e 2 pedido já recusado. |
+| `npm run addons -- <subcomando>` | Add-ons contratados (CIT-76): `listar`, `concluir`, `reabrir` e `sync` (ver "Add-ons contratados"). Lê `api/.env` se existir; `DATABASE_URL`, `NODE_ENV` e `LOG_LEVEL` (o `sync` também o Redis). Sai 0 ok e 1 uso, entrada inválida, add-on inexistente, fora do estado esperado, domínio divergente, pedido cancelado ou falha (nada gravado). |
 | `npm run lint` | Roda o ESLint (regras recomendadas, `eslint.config.js`) sem tolerar aviso (`--max-warnings=0`). |
 | `npm test` | Roda a suíte `node:test` sem acesso à rede externa (ver "Como rodar os testes"). |
 
@@ -625,6 +626,7 @@ DNS e DKIM do domínio principal provisionado (CIT-333, a 68b; [ADR 0017](../doc
 | Variável | Uso | Padrão |
 |---|---|---|
 | `CITMAIL_DNS_HABILITADO` | Liga o consumidor `dns_dominio` e o job `configurar_dns` (CIT-333) e os consumidores dos e-mails `email_dns_instrucoes` e `email_dominio_verificado` (CIT-75). Exige `CITMAIL_SERVICO_EMAIL_HABILITADO=true`. Só depois do CA12. | `false` |
+| `CITMAIL_ADDONS_HABILITADO` | Liga o consumidor `addons_conta` (CIT-76), que registra o estado dos add-ons a cada `conta_ativada` e alerta a equipe. Exige `CITMAIL_SERVICO_EMAIL_HABILITADO=true`. Ao ligar, rodar `npm run addons -- sync` (ver "Add-ons contratados"). | `false` |
 | `CITMAIL_DNS_VERIFICACAO_HABILITADO` | Worker: liga o job `verificar_dns` e o laço da verificação (CIT-74); exige `CITMAIL_DNS_HABILITADO=true`. API: registra `GET /api/painel/dns` e `POST /api/painel/dns/verificar` (com `PAINEL_HABILITADO`). Usar o mesmo valor nos dois processos. | `false` |
 | `DNS_VERIFICACAO_INTERVALO_MS` | Worker: intervalo entre ciclos do laço da verificação, em ms (inteiro de 60000 a 3600000). | `300000` |
 | `CITMAIL_INADIMPLENCIA_HABILITADO` | Só o worker: liga os consumidores `inadimplencia_vencida`/`inadimplencia_paga`, o job `ajustar_inadimplencia` e a varredura (CIT-79); exige `CITMAIL_SERVICO_EMAIL_HABILITADO=true`, `WEBHOOK_ASAAS_HABILITADO=true` e `ASAAS_API_KEY`. Ver [Inadimplência](#inadimplência). | `false` |
@@ -746,3 +748,20 @@ Fora do escopo desta história (CIT-53), documentados aqui como referência:
 - [0014 — Criação do pedido no Asaas](../docs/adr/0014-criacao-do-pedido-no-asaas.md)
 - [0015 — Webhook do Asaas](../docs/adr/0015-webhook-do-asaas.md)
 - [0016 — Status do pedido por token](../docs/adr/0016-status-do-pedido-por-token.md)
+
+## Add-ons contratados (CIT-76)
+
+Com `CITMAIL_ADDONS_HABILITADO=true` (exige `CITMAIL_SERVICO_EMAIL_HABILITADO=true`), o consumidor `addons_conta` grava, a cada `conta_ativada`, uma linha em `pedido_addon` por add-on do pedido: `grupoEmail` fica `pendente_manual` e gera o alerta `Add-on para ativar: pedido=<uuid> chave=grupoEmail quantidade=<n>` (sem dado pessoal); `talk` fica `incluso`; `backup90`, `backup365` e `skybox` ficam `nao_suportado` (só a linha, sem alerta). Nenhuma chamada à Skymail.
+
+Item de add-on de chave desconhecida vira `pendente_manual` com alerta e aviso no log; item sem `quantidade` inteira positiva só gera o alerta (com o `pedidoId`), sem linha, e não afeta os demais itens do pedido.
+
+**Ordem de ativação.** Conta ativada com `CITMAIL_ADDONS_HABILITADO` desligada perde o registro: o publicador marca o `conta_ativada` como publicado sem o consumidor (o worker avisa com `warn` na partida quando a Skymail está ligada e a flag desligada). Para ligar: (1) ligar `CITMAIL_ADDONS_HABILITADO` e reiniciar o worker; (2) rodar `npm run addons -- sync`, que registra, com o código do consumidor, os pedidos `ativo` com add-on e sem nenhuma linha (idempotente: repetir não duplica linha nem alerta; precisa do Redis, pelos alertas).
+
+Roteiro da equipe ao receber o alerta:
+
+1. No portal da Skymail, ativar o Grupo de E-mail, na quantidade do alerta, para o domínio do pedido.
+2. No servidor, `npm run addons -- listar` mostra os pendentes: pedido, domínio principal, chave, quantidade e estado do pedido (sem consultar o banco).
+3. Depois de ativado, `npm run addons -- concluir <pedido> <chave> --dominio <dominio> --operador <apelido>`: confere que o domínio é o principal do pedido e que o pedido não está cancelado; `pendente_manual` passa a `ativo`, a saída diz o que foi concluído e a auditoria `addon_ativado` (autor `equipe`, detalhes `operacao`, `chave`, `quantidade` e `usuarioSistema`) é gravada. Outro estado sai com código 1.
+4. Se concluir por engano, `npm run addons -- reabrir <pedido> <chave> --dominio <dominio> --operador <apelido>` devolve `ativo` a `pendente_manual`, com a mesma ação de auditoria `addon_ativado` e `operacao: reabrir`.
+
+Limite: pedido com domínio novo só chega ao `conta_ativada` depois da #77 (registro de domínio); até lá os add-ons desses pedidos ficam sem linha. Domínio extra fica fora (história própria).

@@ -18,6 +18,7 @@
     "worker": "node --env-file-if-exists=.env src/worker.js",
     "reprocessar": "node --env-file-if-exists=.env src/cli/reprocessar.js",
     "dominio": "node --env-file-if-exists=.env src/cli/dominio.js",
+    "addons": "node --env-file-if-exists=.env src/cli/addons.js",
     "exclusao": "node --env-file-if-exists=.env src/cli/exclusao.js",
     "email-teste": "node --env-file-if-exists=.env src/cli/email-teste.js",
     "carga": "node carga/carga.js",

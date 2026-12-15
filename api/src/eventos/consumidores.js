@@ -15,6 +15,7 @@ import { emailExclusaoSolicitada } from '../email/consumidor-exclusao-solicitada
 import { emailContaReativada, emailContaSuspensa } from '../email/consumidor-inadimplencia.js'
 import { handlersPadrao } from '../fila/worker.js'
 import { criarConsumidoresDns } from '../dns/consumidor.js'
+import { criarConsumidoresAddons } from '../addons/consumidor.js'
 import { criarConsumidoresInadimplencia } from '../inadimplencia/consumidor.js'
 import { criarAlertaCancelamento } from '../painel/consumidor-alerta-cancelamento.js'
 import { criarAlertaExclusao } from '../painel/consumidor-alerta-exclusao.js'
@@ -65,12 +66,14 @@ export const consumidoresPadrao = Object.freeze({
  * (CIT-80): sem fila própria e sem depender do painel, pela mesma regra. Com `servicoEmailHabilitado`, mesmo sem
  * `filas`, `email_conta_ativada` (`conta_ativada`) (CIT-227): a flag é a que produz o evento (o job do provisionamento),
  * senão o publicador o marcaria como publicado sem linha em `email_envio`.
+ * Com `addonsHabilitado` (`CITMAIL_ADDONS_HABILITADO`) **e** `filas`, `addons_conta` (CIT-76), que registra o estado dos add-ons a cada `conta_ativada`.
  */
 export function consumidoresDoAmbiente({
-  painelHabilitado, filas, servicoEmailHabilitado = false, dnsHabilitado = false, inadimplenciaHabilitado = false
+  painelHabilitado, filas, servicoEmailHabilitado = false, dnsHabilitado = false, inadimplenciaHabilitado = false,
+  addonsHabilitado = false
 }) {
   const comInadimplencia = inadimplenciaHabilitado && Boolean(filas)
-  if (!painelHabilitado && !dnsHabilitado && !inadimplenciaHabilitado && !servicoEmailHabilitado) return consumidoresPadrao
+  if (!painelHabilitado && !dnsHabilitado && !inadimplenciaHabilitado && !addonsHabilitado && !servicoEmailHabilitado) return consumidoresPadrao
   return Object.freeze({
     ...consumidoresPadrao,
     ...(painelHabilitado
@@ -89,6 +92,7 @@ export function consumidoresDoAmbiente({
     ...(servicoEmailHabilitado && filas ? criarConsumidoresProvisionamento({ filas }) : {}),
     ...(servicoEmailHabilitado && dnsHabilitado && filas ? criarConsumidoresDns({ filas }) : {}),
     ...(dnsHabilitado ? { email_dns_instrucoes: emailDnsInstrucoes, email_dominio_verificado: emailDominioVerificado } : {}),
+    ...(addonsHabilitado && filas ? criarConsumidoresAddons({ filas }) : {}),
     ...(comInadimplencia ? criarConsumidoresInadimplencia({ filas }) : {}),
     ...(inadimplenciaHabilitado ? { email_conta_suspensa: emailContaSuspensa, email_conta_reativada: emailContaReativada } : {})
   })

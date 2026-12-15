@@ -609,6 +609,11 @@ export function carregarConfigWorker(env = process.env) {
   if (dnsVerificacaoHabilitado && !dnsHabilitado) {
     throw new Error('CITMAIL_DNS_VERIFICACAO_HABILITADO inválida: exige CITMAIL_DNS_HABILITADO=true')
   }
+  // Estado dos add-ons contratados (CIT-76): flag própria, desligada por padrão; o `conta_ativada` só existe com a da 68.
+  const addonsHabilitado = lerBooleano(env, 'CITMAIL_ADDONS_HABILITADO', false)
+  if (addonsHabilitado && !skymailHabilitado) {
+    throw new Error('CITMAIL_ADDONS_HABILITADO inválida: exige CITMAIL_SERVICO_EMAIL_HABILITADO=true')
+  }
   const dnsVerificacaoIntervaloMs = lerInteiro(env, 'DNS_VERIFICACAO_INTERVALO_MS', 300000, 60000, 3600000)
   return {
     ...lerInadimplencia(env, { skymailHabilitado, webhookAsaasHabilitado, asaasApiKey: asaas.asaasApiKey }),
@@ -619,6 +624,7 @@ export function carregarConfigWorker(env = process.env) {
     expiracaoHabilitada,
     skymailHabilitado,
     dnsHabilitado,
+    addonsHabilitado,
     dnsVerificacaoHabilitado,
     dnsVerificacaoIntervaloMs,
     ...(skymailHabilitado ? lerSkymail(env, config.nodeEnv === 'production') : {}),

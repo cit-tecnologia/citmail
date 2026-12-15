@@ -1418,6 +1418,21 @@ test('CA10: criarAdaptadorSkymail com a flag ligada e sem pool lança erro na mo
   assert.throws(() => criarAdaptadorSkymail(config, {}), /pool/);
 });
 
+// CIT-76 CA6: CITMAIL_ADDONS_HABILITADO exige CITMAIL_SERVICO_EMAIL_HABILITADO.
+const TAG_76 = { tag: '@CIT-76' };
+
+test('CIT-76 CA6: CITMAIL_ADDONS_HABILITADO sem a flag do serviço de e-mail falha na carga, citando a variável', TAG_76, () => {
+  assert.throws(
+    () => carregarConfigWorker({ ...AMBIENTE_WORKER_DEV, CITMAIL_ADDONS_HABILITADO: 'true' }),
+    (erro) => erro.message.includes('CITMAIL_ADDONS_HABILITADO') && erro.message.includes('CITMAIL_SERVICO_EMAIL_HABILITADO'),
+  );
+});
+
+test('CIT-76 CA6: CITMAIL_ADDONS_HABILITADO desligada carrega normalmente e vale false', TAG_76, () => {
+  assert.equal(carregarConfigWorker(AMBIENTE_WORKER_DEV).addonsHabilitado, false);
+  assert.equal(carregarConfigWorker({ ...AMBIENTE_WORKER_DEV, CITMAIL_ADDONS_HABILITADO: 'false' }).addonsHabilitado, false);
+});
+
 // CIT-102 (CA5): a varredura de faturas novas, atrás de CITMAIL_AVISO_FATURA_HABILITADO (padrão false, também em
 // produção). Ligada, exige o e-mail (CITMAIL_SERVICO_EMAIL_HABILITADO) e ASAAS_API_KEY; não exige o webhook.
 const TAG_102 = { tag: '@CIT-102' };
