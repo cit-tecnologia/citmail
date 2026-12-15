@@ -250,6 +250,7 @@ const respostaCaixas = objetoFechado({
 // `incerto`: a troca pode ter sido aplicada na Skymail.
 const corpoSenhaCaixa = objetoFechado({
   endereco: { type: 'string', minLength: 3, maxLength: 254 },
+  senhaAtual: { type: 'string', minLength: 1, maxLength: 1024 },
   senha: { type: 'string', maxLength: 1024 }
 })
 const respostaErroSkymail = objetoFechado({ erro: { type: 'string' }, incerto: { type: 'boolean', const: true } }, ['erro'])
@@ -741,7 +742,8 @@ export default async function rotasPainel(app, {
   })
 
   // CIT-82: troca da senha de uma caixa da conta. Ordem: `Origin` (403 antes do corpo) → schema → sessão → limite por conta
-  // (`LIMITES.senhaCaixa`; 429 sem banco) → política → posse → Skymail (fora de transação) → auditoria. A senha não vai a
+  // (`LIMITES.senhaCaixa`; 429 sem banco) → política → flag → senha do painel (403 `reautenticacao`; 5 falhas por janela) →
+  // posse → trava por conta (409) → auditoria da intenção → Skymail (fora de transação) → auditoria do resultado. A senha não vai a
   // log, resposta nem auditoria. Flag da Skymail desligada → 503 `troca_senha_indisponivel`.
   app.post('/painel/caixas/senha', {
     onRequest: exigirOrigem,
@@ -765,6 +767,10 @@ export default async function rotasPainel(app, {
     if (!(await consumirPorConta({ limitador, request, reply, rota: 'senhaCaixa', contaId: conta.id }))) return reply
     const { status, corpo, esperaMs } = await trocarSenhaDaCaixa({
       banco: app.banco,
+      trava,
+      verificarSenha: hash.verificar,
+      consumirFalha: () => consumirPorConta({ limitador, request, reply, rota: 'senhaCaixaReautenticacao', contaId: conta.id }),
+      zerarFalhas: () => limitador.limpar('senhaCaixaReautenticacao', 'conta', conta.id),
       skymail,
       hmacDaCaixa,
       auditoria: registrar,
@@ -775,6 +781,8 @@ export default async function rotasPainel(app, {
       requestId: request.id,
       log: request.log
     })
+    // O 429 ou o 503 da contagem de falhas já respondeu.
+    if (status === undefined) return reply
     if (esperaMs !== undefined) reply.header('retry-after', String(segundosDeEspera(esperaMs)))
     return reply.code(status).send(corpo)
   })

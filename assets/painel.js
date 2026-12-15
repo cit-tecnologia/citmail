@@ -214,9 +214,9 @@ async function chamarApi(caminho, opcoes, prazoMs = SESSAO_TIMEOUT_MS) {
   try {
     const r = await fetch(`${origem}${caminho}`, { ...opcoes, credentials: 'include', cache: 'no-store', signal: controlador.signal });
     status = r.status;
-    // O corpo só é lido no 200 e no 201, no 400, no 403, no 409 e no 502 (código do erro) e no 429 (espera do limite). 403 ou
+    // O corpo só é lido no 200 e no 201, no 400, no 403, no 404, no 409 e no 502 (código do erro) e no 429 (espera do limite). 403 ou
     // 502 de proxy com HTML vira null (não é conta suspensa).
-    dados = [200, 201, 400, 403, 409, 429, 502].includes(status) ? await r.json().catch(() => null) : null;
+    dados = [200, 201, 400, 403, 404, 409, 429, 502].includes(status) ? await r.json().catch(() => null) : null;
   } catch {
     status = 0;
   } finally {
@@ -570,8 +570,9 @@ function criarItemCaixa(c) {
     campoCaixa('Tamanho', 'tamanho', tamanhoConhecido ? ROTULOS_TAMANHO_CAIXA[c.tamanho] : '—'),
     estado,
     campoCaixa('Criada em', 'criadaEm', formatarDataCaixa(c.criadaEm)),
-    botaoTrocarSenha(c.endereco),
   );
+  // CIT-82: só caixa ativa (ou sem o campo, API antiga) troca a senha.
+  if (c.estado === undefined || c.estado === 'ativa') li.append(botaoTrocarSenha(c.endereco));
   return li;
 }
 
@@ -627,8 +628,15 @@ const MSG_SENHA_IGUAL = 'A senha não pode ser o próprio endereço.';
 const MSG_SENHA_DIFERENTE = 'As senhas não conferem.';
 const MSG_SENHA_RECUSADA = 'O serviço de e-mail recusou esta senha. Escolha outra.';
 const MSG_SENHA_NAO_PRONTA = 'Esta caixa ainda não está pronta. Tente mais tarde.';
+const MSG_SENHA_NAO_ATIVA = 'Esta caixa não está ativa, e a senha dela não pode ser trocada agora.';
+const MSG_SENHA_EM_ANDAMENTO = 'Outra troca de senha está em andamento. Aguarde alguns segundos e tente de novo.';
+const MSG_SENHA_SEM_CAIXA = 'Esta caixa não está mais na sua conta. A lista foi atualizada.';
+const MSG_SENHA_ATUAL_VAZIA = 'Informe a sua senha do painel.';
+const MSG_SENHA_ATUAL_ERRADA = 'A senha do painel não confere. Use a senha com que você entra aqui, não a da caixa.';
 const MSG_SENHA_FALHA = 'Não foi possível trocar a senha agora. Tente de novo em alguns minutos.';
 const MSG_SENHA_INCERTA = 'A troca pode ter sido aplicada; teste a nova senha antes de tentar de novo.';
+
+const CAMPOS_SENHA_CAIXA = ['senha-caixa-nova', 'senha-caixa-confirmacao', 'senha-caixa-atual'];
 
 let geracaoSenhaCaixa = 0;
 let enviandoSenhaCaixa = false;
@@ -647,7 +655,7 @@ function travarSenhaCaixa(enviando) {
 function erroSenhaCaixa(texto, campo = 'senha-caixa-nova') {
   document.getElementById('senha-caixa-erro').textContent = texto;
   document.getElementById('senha-caixa-aviso').hidden = texto === '';
-  ['senha-caixa-nova', 'senha-caixa-confirmacao'].forEach(id => { document.getElementById(id).removeAttribute('aria-invalid'); });
+  CAMPOS_SENHA_CAIXA.forEach(id => { document.getElementById(id).removeAttribute('aria-invalid'); });
   if (texto === '') return;
   document.getElementById(campo).focus();
 }
@@ -659,7 +667,7 @@ function avisoCaixas(texto) {
 
 // As senhas nunca ficam nos campos com o diálogo fechado.
 function limparSenhaCaixa() {
-  ['senha-caixa-nova', 'senha-caixa-confirmacao'].forEach(id => { document.getElementById(id).value = ''; });
+  CAMPOS_SENHA_CAIXA.forEach(id => { document.getElementById(id).value = ''; });
   document.getElementById('senha-caixa-endereco').textContent = '';
   erroSenhaCaixa('');
 }
@@ -683,7 +691,8 @@ function fecharSenhaCaixa(devolverFoco) {
   document.getElementById('senha-caixa-fundo').hidden = true;
   inertesSenhaCaixa.forEach(el => { el.inert = false; });
   inertesSenhaCaixa = [];
-  if (devolverFoco && origemSenhaCaixa?.isConnected) origemSenhaCaixa.focus();
+  // O botão some quando a lista recarrega (404): o foco vai ao título da seção.
+  if (devolverFoco) (origemSenhaCaixa?.isConnected ? origemSenhaCaixa : document.getElementById('emailsTitulo')).focus();
   origemSenhaCaixa = null;
 }
 
@@ -707,11 +716,12 @@ function teclaSenhaCaixa(e) {
 }
 
 // Mesma regra da API (code points); a API confere de novo.
-function validarSenhaCaixa(endereco, senha, confirmacao) {
+function validarSenhaCaixa(endereco, senha, confirmacao, senhaAtual) {
   const tamanho = Array.from(senha).length;
   if (senha.trim().toLowerCase() === endereco.toLowerCase()) return { texto: MSG_SENHA_IGUAL, campo: 'senha-caixa-nova' };
   if (tamanho < 12 || tamanho > 128) return { texto: MSG_SENHA_TAMANHO, campo: 'senha-caixa-nova' };
   if (senha !== confirmacao) return { texto: MSG_SENHA_DIFERENTE, campo: 'senha-caixa-confirmacao' };
+  if (senhaAtual === '') return { texto: MSG_SENHA_ATUAL_VAZIA, campo: 'senha-caixa-atual' };
   return null;
 }
 
@@ -720,8 +730,11 @@ function textoErroSenhaCaixa(status, dados) {
   if (status === 400 && dados?.erro === 'senha_recusada') return MSG_SENHA_RECUSADA;
   if (status === 400 && dados?.erro === 'senha_invalida') return MSG_SENHA_TAMANHO;
   if (status === 409 && dados?.erro === 'caixa_nao_provisionada') return MSG_SENHA_NAO_PRONTA;
-  // Sem resposta (rede ou prazo do navegador), a troca também pode ter sido aplicada.
-  return dados?.incerto === true || status === 0 ? `${MSG_SENHA_FALHA} ${MSG_SENHA_INCERTA}` : MSG_SENHA_FALHA;
+  if (status === 409 && dados?.erro === 'caixa_nao_ativa') return MSG_SENHA_NAO_ATIVA;
+  if (status === 409 && dados?.erro === 'troca_em_andamento') return MSG_SENHA_EM_ANDAMENTO;
+  // Sem resposta (rede ou prazo do navegador), com 500 ou com 502 e 504 do proxy, a troca também pode ter sido aplicada.
+  const semRespostaDaApi = [0, 500, 504].includes(status) || (status === 502 && dados?.erro !== 'skymail_indisponivel');
+  return dados?.incerto === true || semRespostaDaApi ? `${MSG_SENHA_FALHA} ${MSG_SENHA_INCERTA}` : MSG_SENHA_FALHA;
 }
 
 // POST /api/painel/caixas/senha: 204 fecha o diálogo e avisa; falha fica no diálogo, com os campos preenchidos.
@@ -729,7 +742,8 @@ async function confirmarSenhaCaixa() {
   if (enviandoSenhaCaixa || !senhaCaixaAberta()) return;
   const endereco = document.getElementById('senha-caixa-endereco').textContent;
   const senha = document.getElementById('senha-caixa-nova').value;
-  const invalida = validarSenhaCaixa(endereco, senha, document.getElementById('senha-caixa-confirmacao').value);
+  const senhaAtual = document.getElementById('senha-caixa-atual').value;
+  const invalida = validarSenhaCaixa(endereco, senha, document.getElementById('senha-caixa-confirmacao').value, senhaAtual);
   if (invalida) {
     erroSenhaCaixa(invalida.texto, invalida.campo);
     document.getElementById(invalida.campo).setAttribute('aria-invalid', 'true');
@@ -741,7 +755,7 @@ async function confirmarSenhaCaixa() {
   const { status, dados } = await chamarApi('/api/painel/caixas/senha', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ endereco, senha }),
+    body: JSON.stringify({ endereco, senha, senhaAtual }),
   }, SENHA_CAIXA_TIMEOUT_MS);
   if (geracao !== geracaoSenhaCaixa) return;
   travarSenhaCaixa(false);
@@ -754,6 +768,17 @@ async function confirmarSenhaCaixa() {
   if (status === 401) {
     ocultarPainel();
     irParaLogin();
+    return;
+  }
+  if (status === 403 && dados?.erro === 'reautenticacao') {
+    document.getElementById('senha-caixa-atual').value = '';
+    erroSenhaCaixa(MSG_SENHA_ATUAL_ERRADA, 'senha-caixa-atual');
+    document.getElementById('senha-caixa-atual').setAttribute('aria-invalid', 'true');
+    return;
+  }
+  if (status === 404 && dados?.erro === 'caixa_nao_encontrada') {
+    erroSenhaCaixa(MSG_SENHA_SEM_CAIXA);
+    carregarCaixas();
     return;
   }
   erroSenhaCaixa(textoErroSenhaCaixa(status, dados));

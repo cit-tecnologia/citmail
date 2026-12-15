@@ -308,7 +308,7 @@ const CORPO_VALIDO = new Map([
   ['POST /api/painel/cancelamento', { motivo: 'preco' }],
   ['POST /api/painel/dns/verificar', {}],
   ['GET /api/painel/exclusao', undefined], ['POST /api/painel/exclusao', { confirmacao: true }],
-  ['POST /api/painel/caixas/senha', { endereco: 'contato@exemplo.com.br', senha: 'Senha-ficticia-123' }],
+  ['POST /api/painel/caixas/senha', { endereco: 'contato@exemplo.com.br', senha: 'Senha-ficticia-123', senhaAtual: 'Senha-do-painel-1' }],
 ]);
 // Fora do inventário (CIT-92): saúde e rotas de exemplo, pelos nomes exatos (`/exemplos/job` só existe com fila).
 const ROTAS_FORA_DO_ESCOPO = new Set(['GET /api/health', 'POST /api/exemplos', 'POST /api/exemplos/job']);

@@ -307,8 +307,9 @@ function lerSkymail(env, producao) {
     }
     // `url.search`/`url.hash` ficam vazios com `?` ou `#` sozinho no fim: a origem descarta os dois.
     skymailBaseUrl = url.origin
-  } else if (!['https:', 'http:'].includes(url.protocol)) {
-    throw new Error('CITMAIL_SERVICO_EMAIL_BASE_URL inválida: use http:// ou https://')
+  } else if (url.protocol !== 'https:' && !(url.protocol === 'http:' && hostLoopback(url.hostname))) {
+    // A credencial da revenda nunca sai em claro pela rede, nem fora de produção (CIT-82).
+    throw new Error('CITMAIL_SERVICO_EMAIL_BASE_URL inválida: use https:// (http:// só no loopback)')
   }
   const skymailUsuario = obrigatoria('CITMAIL_ADMIN_USERNAME')
   const skymailSenha = obrigatoria('CITMAIL_ADMIN_PASSWORD')
@@ -318,7 +319,7 @@ function lerSkymail(env, producao) {
     throw new Error('CITMAIL_PRIVATE_KEY inválida: use base64')
   }
   const skymailTimeoutMs = lerInteiro(env, 'CITMAIL_SERVICO_EMAIL_TIMEOUT_MS', 10000, 1000, 30000)
-  const skymailIntervaloMs = lerInteiro(env, 'CITMAIL_SERVICO_EMAIL_INTERVALO_MS', 1000, 1000, 10000)
+  const skymailIntervaloMs = lerInteiro(env, 'CITMAIL_SERVICO_EMAIL_INTERVALO_MS', 1100, 1100, 10000)
   const segredoTexto = obrigatoria('CITMAIL_SERVICO_EMAIL_LOG_SEGREDO')
   const skymailLogSegredo = /^[A-Za-z0-9_-]+$/.test(segredoTexto) ? Buffer.from(segredoTexto, 'base64url') : null
   if (!skymailLogSegredo || skymailLogSegredo.length < 32) {

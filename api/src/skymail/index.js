@@ -49,6 +49,6 @@ export function criarFachadaTrocaSenha(config, { prazoMs = PRAZO_TROCA_SENHA_MS,
   const prazo = Math.min(prazoMs, PRAZO_TROCA_SENHA_MS)
   return Object.freeze({
     trocarSenha: ({ endereco, senha }, contexto) =>
-      adaptador.trocarSenha({ endereco, senha }, contexto, { repetir: false, sinal: AbortSignal.timeout(prazo) })
+      adaptador.trocarSenha({ endereco, senha }, contexto, { repetir: false, sinal: AbortSignal.timeout(prazo), prazoMs: prazo })
   })
 }

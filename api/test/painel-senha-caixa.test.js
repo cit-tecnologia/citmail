@@ -7,6 +7,7 @@ import { construirApp } from '../src/app.js';
 import { carregarConfig, carregarConfigWorker } from '../src/config.js';
 import { LIMITES } from '../src/limite/limitador.js';
 import { criarFachadaTrocaSenha, PRAZO_TROCA_SENHA_MS } from '../src/skymail/index.js';
+import { trocarSenhaDaCaixa } from '../src/painel/senha-caixa.js';
 import { hmacCaixa } from '../src/skymail/registro.js';
 import { construirAppTeste, criarConfigTeste, criarSessoesTeste, semearContaPainel, semearPedidoPainel } from './auxiliares.js';
 import {
@@ -58,18 +59,21 @@ async function titular({ alvo = teste, naSkymail = true } = {}) {
   return { ...conta, cookie: COOKIE.exec(login.headers['set-cookie'])[1], endereco };
 }
 
-const trocar = (conta, { alvo = teste, origem = ORIGEM, cookie = conta.cookie, endereco = conta.endereco, senha = NOVA } = {}) =>
+const trocar = (conta, { alvo = teste, origem = ORIGEM, cookie = conta.cookie, endereco = conta.endereco, senha = NOVA, senhaAtual = SENHA_PAINEL } = {}) =>
   alvo.app.inject({
     method: 'POST',
     url: '/api/painel/caixas/senha',
     headers: origem ? { origin: origem } : {},
     ...(cookie ? { cookies: { '__Host-citmail_sessao': cookie } } : {}),
-    payload: { endereco, senha },
+    payload: { endereco, senha, senhaAtual },
   });
 
-const trilha = async (conta, pool = teste.pool) => (await pool.query(
+// Linhas de resultado; as de intenção (gravadas antes do PUT) ficam em `intencoes`.
+const trilha = async (conta, pool) => (await trilhaInteira(conta, pool)).filter((l) => l.detalhes.etapa !== 'intencao');
+const intencoes = async (conta, pool) => (await trilhaInteira(conta, pool)).filter((l) => l.detalhes.etapa === 'intencao');
+const trilhaInteira = async (conta, pool = teste.pool) => (await pool.query(
   `SELECT autor_tipo, autor_id, acao, alvo_tipo, alvo_id, resultado, detalhes, request_id
-     FROM auditoria WHERE autor_id = $1 AND alvo_tipo = 'caixa'`, [conta.clienteId],
+     FROM auditoria WHERE autor_id = $1 AND alvo_tipo = 'caixa' ORDER BY id`, [conta.clienteId],
 )).rows;
 
 async function esperarErro(conta, status, corpo, erroTipo) {
@@ -81,7 +85,8 @@ async function esperarErro(conta, status, corpo, erroTipo) {
   const linhas = await trilha(conta);
   assert.equal(linhas.length, 1);
   assert.equal(linhas[0].resultado, 'falha');
-  assert.deepEqual(linhas[0].detalhes, { erro_tipo: erroTipo });
+  assert.deepEqual(linhas[0].detalhes, { erro_tipo: erroTipo, ...(corpo.incerto ? { incerto: true } : {}) });
+  assert.equal((await intencoes(conta)).length, 1);
   assert.equal(linhas[0].alvo_id, hmacCaixa(conta.endereco, SEGREDO_LOG_BYTES));
   return resposta;
 }
@@ -147,6 +152,10 @@ test('CIT-82 CA3: caixa de outra conta ou inexistente → 404 caixa_nao_encontra
     const resposta = await trocar(a, { endereco });
     assert.equal(resposta.statusCode, 404);
     assert.deepEqual(resposta.json(), { erro: 'caixa_nao_encontrada' });
+    const reqId = resposta.headers['x-request-id'];
+    const aviso = teste.captura.linhas().find((l) => l.reqId === reqId && l.msg === 'troca de senha pedida para caixa fora da conta');
+    assert.equal(aviso.contaId, a.contaId);
+    assert.ok(!teste.captura.texto().includes(endereco), 'endereço no log');
   }
   assert.equal(stub.chamadas.length, 0);
 });
@@ -188,6 +197,24 @@ test('CIT-82 CA4: http_4xx → 400 senha_recusada', TAG, async () => {
   const conta = await titular();
   stub.definir(PUT, { status: 422 });
   await esperarErro(conta, 400, { erro: 'senha_recusada' }, 'http_4xx');
+});
+
+test('CIT-82 CA4: 400 da Skymail → 400 senha_recusada', TAG, async () => {
+  const conta = await titular();
+  stub.definir(PUT, { status: 400 });
+  await esperarErro(conta, 400, { erro: 'senha_recusada' }, 'http_4xx');
+});
+
+test('CIT-82 CA4: outro 4xx (403) não fala da senha → 502', TAG, async () => {
+  const conta = await titular();
+  stub.definir(PUT, { status: 403 });
+  await esperarErro(conta, 502, { erro: 'skymail_indisponivel' }, 'http_4xx');
+});
+
+test('CIT-82 CA4: 2xx com success false → 502 incerto, nunca 204', TAG, async () => {
+  const conta = await titular();
+  stub.definir(PUT, { status: 200, corpo: { success: false, message: MARCADOR_CORPO } });
+  await esperarErro(conta, 502, { erro: 'skymail_indisponivel', incerto: true }, 'resposta_invalida');
 });
 
 test('CIT-82 CA4: nao_encontrado → 409 caixa_nao_provisionada', TAG, async () => {
@@ -239,22 +266,99 @@ test('CIT-82 CA4: login da revenda recusado (4xx) → 502 sem incerto, nunca sen
   assert.deepEqual(resposta.json(), { erro: 'skymail_indisponivel' });
 });
 
+test('CIT-82: senha do painel errada → 403 reautenticacao sem Skymail; 5 falhas bloqueiam; o acerto zera', TAG, async () => {
+  const conta = await titular();
+  const errar = () => trocar(conta, { senhaAtual: 'Senha-errada-456' });
+  for (let n = 0; n < 4; n += 1) {
+    const resposta = await errar();
+    assert.equal(resposta.statusCode, 403);
+    assert.deepEqual(resposta.json(), { erro: 'reautenticacao' });
+  }
+  assert.equal(stub.chamadas.length, 0);
+  assert.deepEqual(await trilhaInteira(conta), []);
+  assert.equal((await trocar(conta)).statusCode, 204, 'a 5ª tentativa, certa, passa e zera a contagem');
+  await ctx.limitador.limpar('senhaCaixa', 'conta', conta.contaId);
+  for (let n = 0; n < 5; n += 1) assert.equal((await errar()).statusCode, 403);
+  const bloqueada = await trocar(conta);
+  assert.equal(bloqueada.statusCode, 429, 'bloqueada até com a senha certa');
+  assert.equal(bloqueada.headers['retry-after'], String(bloqueada.json().esperaSegundos));
+  assert.equal(stub.chamadasDe(PUT).length, 1);
+  const sem = await teste.app.inject({
+    method: 'POST', url: '/api/painel/caixas/senha', headers: { origin: ORIGEM },
+    cookies: { '__Host-citmail_sessao': conta.cookie }, payload: { endereco: conta.endereco, senha: NOVA },
+  });
+  assert.equal(sem.statusCode, 400);
+});
+
+test('CIT-82: duas trocas simultâneas da mesma conta → uma 204 e a outra 409 troca_em_andamento', TAG, async () => {
+  const conta = await titular();
+  stub.definir(PUT, { atrasoMs: 200 });
+  const primeira = trocar(conta).then((r) => r);
+  await stub.esperarChamada(PUT);
+  const segunda = await trocar(conta);
+  assert.equal(segunda.statusCode, 409);
+  assert.deepEqual(segunda.json(), { erro: 'troca_em_andamento' });
+  assert.equal((await primeira).statusCode, 204);
+  assert.equal((await trocar(conta)).statusCode, 204, 'a trava foi liberada');
+  assert.equal(stub.chamadasDe(PUT).length, 2);
+});
+
+test('CIT-82: a intenção é auditada antes do PUT; sem ela, nada é enviado', TAG, async (t) => {
+  const conta = await titular();
+  stub.definir(PUT, { atrasoMs: 200 });
+  const pedido = trocar(conta).then((r) => r);
+  await stub.esperarChamada(PUT);
+  const durante = await trilhaInteira(conta);
+  assert.deepEqual(durante.map((l) => [l.resultado, l.detalhes, l.alvo_id]), [
+    ['falha', { etapa: 'intencao', incerto: true }, hmacCaixa(conta.endereco, SEGREDO_LOG_BYTES)],
+  ]);
+  assert.equal((await pedido).statusCode, 204);
+
+  const original = teste.pool.query;
+  teste.pool.query = function (texto, ...resto) {
+    if (typeof texto === 'string' && texto.includes('INSERT INTO auditoria')) return Promise.reject(new Error('banco fora'));
+    return original.call(this, texto, ...resto);
+  };
+  t.after(() => { teste.pool.query = original; });
+  const resposta = await trocar(conta);
+  assert.equal(resposta.statusCode, 503);
+  assert.deepEqual(resposta.json(), { erro: 'troca_senha_indisponivel' });
+  assert.equal(stub.chamadasDe(PUT).length, 1);
+});
+
+test('CIT-82: caixa que não está ativa → 409 caixa_nao_ativa, sem Skymail', TAG, async () => {
+  const conta = await titular();
+  // A rota barra a conta suspensa antes; o serviço direto prova a regra do estado da caixa.
+  await teste.pool.query("UPDATE conta_titular SET estado = 'suspensa' WHERE id = $1", [conta.contaId]);
+  const { rows: [linha] } = await teste.pool.query('SELECT id, cliente_id, email FROM conta_titular WHERE id = $1', [conta.contaId]);
+  const resultado = await trocarSenhaDaCaixa({
+    banco: teste.pool, conta: linha, agora: Date.now(), log: contexto().log,
+    corpo: { endereco: conta.endereco, senha: NOVA, senhaAtual: SENHA_PAINEL },
+    skymail: { trocarSenha: () => assert.fail('não deveria chamar a Skymail') },
+    verificarSenha: async () => true, consumirFalha: async () => ({}), zerarFalhas: async () => {},
+  });
+  assert.deepEqual(resultado, { status: 409, corpo: { erro: 'caixa_nao_ativa' } });
+});
+
 test('CIT-82 CA5: a senha não aparece no log, em skymail_chamada nem na auditoria', TAG, async () => {
   const conta = await titular();
   assert.equal((await trocar(conta)).statusCode, 204);
   stub.definir(PUT, { status: 500 });
   assert.equal((await trocar(conta)).statusCode, 502);
   assert.equal((await trocar(conta, { senha: 'MARCA-CIT82' })).statusCode, 400);
+  assert.equal((await trocar(conta, { senhaAtual: 'MARCA-CIT82-do-painel' })).statusCode, 403);
   assert.equal(stub.chamadasDe(PUT).filter((c) => c.corpo.password === NOVA).length, 2, 'a senha saiu mesmo no PUT');
 
   const linhas = teste.captura.linhas();
   assert.ok(linhas.some((l) => l.msg === 'falha ao trocar a senha da caixa'), 'o log foi capturado');
   assert.ok(!teste.captura.texto().includes('MARCA-CIT82'), 'senha no log');
+  assert.ok(!teste.captura.texto().includes(SENHA_PAINEL), 'senha do painel no log');
   assert.ok(!teste.captura.texto().includes(conta.endereco), 'endereço no log');
   for (const tabela of ['skymail_chamada', 'auditoria']) {
     const { rows } = await teste.pool.query(`SELECT * FROM ${tabela}`);
     assert.ok(rows.length > 0);
     assert.ok(!JSON.stringify(rows).includes('MARCA-CIT82'), `senha em ${tabela}`);
+    assert.ok(!JSON.stringify(rows).includes(SENHA_PAINEL), `senha do painel em ${tabela}`);
     assert.ok(!JSON.stringify(rows).includes(conta.endereco), `endereço em ${tabela}`);
   }
 });
@@ -312,6 +416,22 @@ test('CIT-82: prazo vencido na fila não envia o PUT (sem incerto); durante o en
   assert.ok(Date.now() - inicio < 1400, 'o prazo total vence antes do timeout da requisição');
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(stub.chamadasDe(PUT).length, 1, 'a 2ª nunca saiu');
+});
+
+test('CIT-82: fila segurada por um 429 além do prazo → limite na hora, sem envio', TAG, async () => {
+  const { cliente, registros } = criarTransporteDeTeste(stub);
+  stub.semearCaixa({ endereco: 'contato@fila.com.br' });
+  stub.definir(PUT, ({ n }) => (n === 1 ? { status: 429, limiteReset: 30 } : undefined));
+  const pedir = (prazoMs) => cliente.requisitar('PUT', '/mailbox/contato@fila.com.br', {
+    corpo: { password: NOVA }, repetir: false, sinal: AbortSignal.timeout(5000), prazoMs,
+  });
+  assert.equal((await erroDe(pedir(15_000))).esperaMs, 30_000);
+  const linhas = registros.length;
+  const erro = await erroDe(pedir(15_000));
+  assert.deepEqual([erro.tipo, erro.esperaMs, erro.efeitoIncerto], ['limite', 30_000, false]);
+  assert.equal(stub.chamadasDe(PUT).length, 1);
+  assert.equal(registros.length, linhas, 'sem linha no log de chamadas');
+  assert.equal((await pedir(40_000)).status, 200, 'com prazo maior que a espera, aguarda e envia');
 });
 
 test('CIT-82: carregarConfig lê a Skymail só com o painel e a flag ligados', TAG, () => {

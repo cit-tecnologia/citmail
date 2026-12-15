@@ -20,12 +20,14 @@ import { SELETOR_DKIM } from './vocabulario.js'
 // - `timeoutMs` por requisição (padrão: o do construtor; teto `TETO_TIMEOUT_MS`).
 // - `sinal` (CIT-82, só a API): prazo total da chamada, da espera na fila à leitura da resposta. Vencido antes do envio,
 //   nada sai (`timeout` sem efeito incerto e sem linha no log); durante o envio, ele é cancelado. Com `sinal`, o 429 do
-//   login também não se repete. O erro 429 leva `esperaMs`, e o da fase de login, `fase: 'login'`.
+//   login também não se repete. Com `prazoMs` (a duração do `sinal`), fila segurada por um 429 além dele falha na hora
+//   com `limite`, sem envio. O erro 429 leva `esperaMs`, e o da fase de login, `fase: 'login'`.
 // - `registrar` roda por requisição HTTP depois de liberar a vez da fila; falha ao gravar não
 //   derruba a chamada.
 
 export const TIMEOUT_PADRAO_MS = 10_000
-export const INTERVALO_PADRAO_MS = 1000
+// O limite da Skymail é de 120 por minuto somando API e worker: cada processo fica abaixo de 60 (CIT-82).
+export const INTERVALO_PADRAO_MS = 1100
 export const MAX_TENTATIVAS_429 = 3
 export const TETO_ESPERA_429_MS = 60_000
 export const LIMITE_CORPO_BYTES = 1024 * 1024
@@ -45,6 +47,7 @@ const ROTAS_DNS_PERMITIDAS = [
 
 // Termina antes da hora se o `sinal` abortar.
 function dormirReal(ms, sinal) {
+  if (sinal?.aborted) return Promise.resolve()
   return new Promise((resolve) => {
     const timer = setTimeout(resolve, ms)
     sinal?.addEventListener('abort', () => {
@@ -176,9 +179,19 @@ export function criarClienteSkymail({
     return resultado
   }
 
+  // Fila segurada por um 429 além do prazo da chamada: nada sai e o erro leva quanto falta. Senão, null.
+  function filaSegurada(venceEm = Infinity) {
+    if (liberadoEm <= venceEm) return null
+    const erro = new ErroSkymail('limite')
+    erro.esperaMs = liberadoEm - relogio()
+    return { erro, semEnvio: true }
+  }
+
   // Um envio HTTP. Nunca rejeita: devolve `{ status, corpo, cabecalhos }` ou `{ erro }`, com a
   // duração e o status para o log. Corpo de erro nunca é lido.
-  async function enviar(metodo, caminho, { corpo, autenticado, limiteMs = timeoutMs, sinal: prazo }) {
+  async function enviar(metodo, caminho, { corpo, autenticado, limiteMs = timeoutMs, sinal: prazo, venceEm }) {
+    const segurada = filaSegurada(venceEm)
+    if (segurada) return segurada
     const espera = Math.max(ultimoEnvio + intervaloMs, liberadoEm) - relogio()
     if (espera > 0) await dormir(espera, prazo)
     if (prazo?.aborted) return prazoSemEnvio()
@@ -237,8 +250,8 @@ export function criarClienteSkymail({
   }
 
   // Login dentro da vez de quem precisou dele. Devolve o envio (com `erro` se falhou).
-  async function login(linhas, correlacaoId, sinal) {
-    const envio = await enviar('POST', '/auth/login', { corpo: { username: usuario ?? '', password: senha ?? '' }, autenticado: false, sinal })
+  async function login(linhas, correlacaoId, sinal, venceEm) {
+    const envio = await enviar('POST', '/auth/login', { corpo: { username: usuario ?? '', password: senha ?? '' }, autenticado: false, sinal, venceEm })
     if (envio.semEnvio) return envio
     const jti = envio.erro ? null : envio.corpo?.data?.jti
     if (!envio.erro && (typeof jti !== 'string' || jti === '')) {
@@ -277,8 +290,9 @@ export function criarClienteSkymail({
    * @param {string} caminho rota com query, já validada pelo chamador
    * @param {{ corpo?: object, repetir?: boolean, operacao?: string, recursoTipo?: string,
    *   recursoRef?: string | null, endereco?: string, correlacaoId?: string, log?: object,
-   *   timeoutMs?: number, sinal?: AbortSignal }} [opcoes] `timeoutMs`: só desta requisição (inteiro positivo, até
-   *   `TETO_TIMEOUT_MS`); `sinal`: prazo total da chamada, com a espera na fila
+   *   timeoutMs?: number, sinal?: AbortSignal, prazoMs?: number }} [opcoes] `timeoutMs`: só desta requisição (inteiro positivo, até
+   *   `TETO_TIMEOUT_MS`); `sinal`: prazo total da chamada, com a espera na fila; `prazoMs`: a
+   *   duração dele
    */
   async function requisitar(metodo, caminho, opcoes = {}) {
     const { corpo, repetir = true, operacao, recursoTipo, recursoRef = null, endereco, correlacaoId, log, sinal } = opcoes
@@ -291,9 +305,12 @@ export function criarClienteSkymail({
     let tentativa = 0
     let recusas401 = 0
     let respostas429 = 0
+    const venceEm = opcoes.prazoMs === undefined ? undefined : relogio() + opcoes.prazoMs
 
     for (;;) {
       if (sinal?.aborted) throw prazoSemEnvio().erro
+      const segurada = filaSegurada(venceEm)
+      if (segurada) throw segurada.erro
       tentativa += 1
       let comecou = false
       const linhas = []
@@ -309,7 +326,7 @@ export function criarClienteSkymail({
         if (sinal?.aborted) return prazoSemEnvio()
         comecou = true
         if (!token) {
-          const entrada = await login(linhas, correlacaoId, sinal)
+          const entrada = await login(linhas, correlacaoId, sinal, venceEm)
           // Login falhou: o pedido nem saiu, então não há efeito incerto.
           if (entrada.erro) {
             entrada.erro.efeitoIncerto = false
@@ -318,7 +335,7 @@ export function criarClienteSkymail({
           }
         }
         const geracaoUsada = geracao
-        const saida = await enviar(metodo, caminho, { corpo, autenticado: true, limiteMs, sinal })
+        const saida = await enviar(metodo, caminho, { corpo, autenticado: true, limiteMs, sinal, venceEm })
         if (saida.semEnvio) return saida
         linhas.push(linhaDe(saida, { ...dados, tentativa }))
         // Só o 401 com o token vigente o invalida; o próximo da fila faz o login. Hoje a fila serial

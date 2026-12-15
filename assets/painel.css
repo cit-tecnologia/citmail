@@ -717,7 +717,7 @@ body.modo-restrito .sidebar-nav { display: none; }
 .dialogo-ciente input:focus-visible { outline: 2px solid var(--cit-focus); outline-offset: 2px; box-shadow: var(--cit-focus-ring); }
 .dialogo-acoes { justify-content: flex-end; }
 /* CIT-82: troca da senha da caixa. */
-.senha-caixa-form { display: flex; flex-direction: column; gap: var(--cit-space-4); }
+.senha-caixa-form { display: flex; flex-direction: column; gap: var(--cit-space-3); }
 .senha-caixa-endereco { font-size: var(--cit-text-body); font-weight: 600; color: var(--cit-text-primary); overflow-wrap: anywhere; }
 .senha-caixa-dica { font-size: var(--cit-text-small); color: var(--cit-text-secondary); }
 @media(max-width:768px) {

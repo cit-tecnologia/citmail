@@ -1227,11 +1227,11 @@ for (const nome of ['CITMAIL_SERVICO_EMAIL_BASE_URL', 'CITMAIL_ADMIN_USERNAME', 
   });
 }
 
-test('CA10: em produção a flag ligada com o conjunto completo é aceita, com timeout 10000 e intervalo 1000 por padrão', TAG_67, () => {
+test('CA10: em produção a flag ligada com o conjunto completo é aceita, com timeout 10000 e intervalo 1100 por padrão', TAG_67, () => {
   const config = carregarConfigWorker({ ...AMBIENTE_WORKER_PRODUCAO, ...SKYMAIL_COMPLETO });
   assert.equal(config.skymailHabilitado, true);
   assert.equal(config.skymailTimeoutMs, 10000);
-  assert.equal(config.skymailIntervaloMs, 1000);
+  assert.equal(config.skymailIntervaloMs, 1100);
   assert.ok(criarAdaptadorSkymail(config, { pool: poolFalsoSkymail }));
 });
 
@@ -1246,7 +1246,7 @@ const INVALIDOS_EM_PRODUCAO = [
   ['segredo do log de 31 bytes', { CITMAIL_SERVICO_EMAIL_LOG_SEGREDO: Buffer.alloc(31, 7).toString('base64url') }, /CITMAIL_SERVICO_EMAIL_LOG_SEGREDO/],
   ['timeout acima de 30000', { CITMAIL_SERVICO_EMAIL_TIMEOUT_MS: '31000' }, /CITMAIL_SERVICO_EMAIL_TIMEOUT_MS/],
   ['timeout abaixo de 1000', { CITMAIL_SERVICO_EMAIL_TIMEOUT_MS: '999' }, /CITMAIL_SERVICO_EMAIL_TIMEOUT_MS/],
-  ['intervalo abaixo de 1000', { CITMAIL_SERVICO_EMAIL_INTERVALO_MS: '500' }, /CITMAIL_SERVICO_EMAIL_INTERVALO_MS/],
+  ['intervalo abaixo de 1100', { CITMAIL_SERVICO_EMAIL_INTERVALO_MS: '1099' }, /CITMAIL_SERVICO_EMAIL_INTERVALO_MS/],
   ['intervalo acima de 10000', { CITMAIL_SERVICO_EMAIL_INTERVALO_MS: '10001' }, /CITMAIL_SERVICO_EMAIL_INTERVALO_MS/],
 ];
 
@@ -1264,8 +1264,8 @@ for (const [rotulo, sobrescrita, citacao] of INVALIDOS_EM_PRODUCAO) {
   });
 }
 
-test('CA10: os limites de timeout (1000 e 30000) e de intervalo (1000 e 10000) são aceitos', TAG_67, () => {
-  for (const [nome, valor] of [['CITMAIL_SERVICO_EMAIL_TIMEOUT_MS', '1000'], ['CITMAIL_SERVICO_EMAIL_TIMEOUT_MS', '30000'], ['CITMAIL_SERVICO_EMAIL_INTERVALO_MS', '1000'], ['CITMAIL_SERVICO_EMAIL_INTERVALO_MS', '10000']]) {
+test('CA10: os limites de timeout (1000 e 30000) e de intervalo (1100 e 10000) são aceitos', TAG_67, () => {
+  for (const [nome, valor] of [['CITMAIL_SERVICO_EMAIL_TIMEOUT_MS', '1000'], ['CITMAIL_SERVICO_EMAIL_TIMEOUT_MS', '30000'], ['CITMAIL_SERVICO_EMAIL_INTERVALO_MS', '1100'], ['CITMAIL_SERVICO_EMAIL_INTERVALO_MS', '10000']]) {
     assert.doesNotThrow(() => carregarConfigWorker({ ...AMBIENTE_WORKER_PRODUCAO, ...SKYMAIL_COMPLETO, [nome]: valor }), `${nome}=${valor}`);
   }
 });
@@ -1276,6 +1276,14 @@ test('CA10: fora de produção a flag ligada aceita base http://127.0.0.1 com po
 });
 
 // CIT-82 (ADR 0017, item 11): a API lê as variáveis só com o painel e a flag ligados (casos em painel-senha-caixa.test.js).
+test('CIT-82: fora de produção, http:// só no loopback', { tag: '@CIT-82' }, () => {
+  const comBase = (base) => () => carregarConfigWorker({ ...AMBIENTE_WORKER_DEV, ...SKYMAIL_COMPLETO, CITMAIL_SERVICO_EMAIL_BASE_URL: base });
+  for (const base of ['http://api.skymail.net.br', 'http://10.0.0.5:8080', 'ftp://127.0.0.1']) {
+    assert.throws(comBase(base), /CITMAIL_SERVICO_EMAIL_BASE_URL inválida/, base);
+  }
+  for (const base of ['http://localhost:4321', 'http://[::1]:4321', 'https://api.skymail.net.br']) assert.doesNotThrow(comBase(base), base);
+});
+
 test('CA10: carregarConfig da API não lê as variáveis da Skymail com o painel desligado', TAG_67, () => {
   const semPainel = { ...AMBIENTE_BASE, PAINEL_HABILITADO: 'false' };
   assert.doesNotThrow(() => carregarConfig({ ...semPainel, CITMAIL_SERVICO_EMAIL_HABILITADO: 'sim' }));

@@ -210,23 +210,25 @@ As chaves da sessão usam o prefixo `FILA_PREFIXO` (`<prefixo>:sessao:<sha256 do
   - Uma caixa por pedido `ativo` do cliente, na ordem de criação do pedido, até 20: `endereco` = `contato@` + domínio principal normalizado (`normalizarDominio`, o mesmo do provisionamento); `tamanho` (`5gb`, `25gb` ou `50gb`) = `detalhes.plano` da auditoria `caixa_criada` com sucesso do pedido (a cota gravada na Skymail; mudar `assinatura_quantidade` depois não o altera), ou `planoDoPedido` sem auditoria (dado legado) ou com auditoria sem `detalhes.plano` válido; `criadaEm` = `ocorrido_em` dessa auditoria, ou `null` sem ela; `estado` = `suspensa` com a conta do titular `suspensa`, senão `ativa`. Linha fora do formato (domínio vazio, plano inválido na auditoria e no pedido) é descartada, nunca um 500, com um warn `caixa_descartada` no log (`pedidoId` e `causa`: `dominio_invalido` ou `plano_invalido`; sem o endereço). Sem pedido `ativo` (ainda em provisionamento): `caixas: []`.
   - 401 `sem_sessao` e 503 `sessao_indisponivel` como em `GET /api/painel/sessao` (conta suspensa por inadimplência dá 403 `conta_suspensa`, #355; outra `suspensa` ou `cancelada`, 401); falha do banco → 503 `caixas_indisponiveis`. Log só com o código do erro, nunca o endereço.
   - Limite por conta da sessão (ADR 0013, item 4; `LIMITES.caixas`): 120 cargas por janela de 15 min; a 121ª responde 429 (`muitas_tentativas`, `esperaSegundos`, `Retry-After`), sem banco; limitador fora → 503 `sessao_indisponivel`.
-- `POST /api/painel/caixas/senha` (CIT-82; [ADR 0017](../docs/adr/0017-log-de-chamadas-da-skymail.md), item 11): troca a senha de uma caixa da conta. Corpo fechado `{ endereco, senha }`; sucesso 204. Ordem: `Origin` (403 `origem_recusada`) → schema → sessão → limite por conta (`LIMITES.senhaCaixa`: 10 por janela de 15 min; 429) → política → posse → Skymail → auditoria.
-  - Política: 12 a 128 code points e diferente do endereço; senão 400 `senha_invalida`. Endereço fora de `GET /api/painel/caixas`: 404 `caixa_nao_encontrada`. Nenhum dos dois chama a Skymail.
+- `POST /api/painel/caixas/senha` (CIT-82; [ADR 0017](../docs/adr/0017-log-de-chamadas-da-skymail.md), item 11): troca a senha de uma caixa da conta. Corpo fechado `{ endereco, senha, senhaAtual }` (`senhaAtual` é a senha do painel); sucesso 204. Ordem: `Origin` (403 `origem_recusada`) → schema → sessão → limite por conta (`LIMITES.senhaCaixa`: 10 por janela de 15 min; 429) → política → flag → senha do painel → posse → trava por conta → auditoria da intenção → Skymail → auditoria do resultado.
+  - Política: 12 a 128 code points e diferente do endereço; senão 400 `senha_invalida`. Endereço fora de `GET /api/painel/caixas`: 404 `caixa_nao_encontrada`, com `warn` no log (id da conta, sem o endereço). Caixa com `estado` diferente de `ativa`: 409 `caixa_nao_ativa`. Nenhum deles chama a Skymail.
+  - Senha do painel: errada dá 403 `reautenticacao`. Cada tentativa conta ao entrar (`LIMITES.senhaCaixaReautenticacao`: 5 por conta a cada 15 min; depois, 429 até com a senha certa) e o acerto zera a contagem.
+  - Uma troca por conta por vez (trava `senha_caixa` no Redis): a segunda recebe 409 `troca_em_andamento`.
   - Skymail: um `PUT /mailbox/{m}`, sem repetição em 429 e com prazo total de 15 s. Com `incerto: true`, a troca pode ter sido aplicada.
 
     | Erro do adaptador | Resposta |
     |---|---|
-    | `http_4xx` | 400 `senha_recusada` |
+    | status 400 ou 422 | 400 `senha_recusada` |
     | `nao_encontrado` | 409 `caixa_nao_provisionada` |
-    | `timeout`, `http_5xx`, `rede` e os demais, inclusive falha no login da revenda | 502 `skymail_indisponivel` |
-    | `limite` (429) | 503 `skymail_ocupada` com `Retry-After` |
+    | `timeout`, `http_5xx`, `rede`, 2xx com `success: false` e os demais, inclusive outro 4xx e falha no login da revenda | 502 `skymail_indisponivel` |
+    | `limite` (429), ou fila segurada por um 429 além do prazo | 503 `skymail_ocupada` com `Retry-After` |
     | flag desligada | 503 `troca_senha_indisponivel` |
 
-  - Auditoria `senha_trocada` com alvo `caixa` e `alvo_id` igual ao `caixa_hmac` de `skymail_chamada`; na falha, `detalhes.erro_tipo`. A senha não vai a log, resposta nem auditoria.
-  - Configuração: com `PAINEL_HABILITADO` e `CITMAIL_SERVICO_EMAIL_HABILITADO` ligados, a API exige as mesmas variáveis da Skymail do worker (arquivo de ambiente com `chmod 600`). Faltando uma, ela não sobe.
+  - Auditoria `senha_trocada` com alvo `caixa` e `alvo_id` igual ao `caixa_hmac` de `skymail_chamada`; na falha, `detalhes.erro_tipo` e, se o `PUT` pode ter valido, `incerto: true`. Antes do `PUT`, grava-se a intenção: `resultado = 'falha'` com `detalhes = { etapa: 'intencao', incerto: true }`. Intenção sem linha de resultado com o mesmo `request_id` é troca incerta; ao contar falhas, descartar as linhas com `etapa`. Sem conseguir gravar a intenção, a API responde 503 `troca_senha_indisponivel` e não chama a Skymail. A senha não vai a log, resposta nem auditoria.
+  - Configuração: com `PAINEL_HABILITADO` e `CITMAIL_SERVICO_EMAIL_HABILITADO` ligados, a API exige as mesmas variáveis da Skymail do worker (arquivo de ambiente com `chmod 600`). Faltando uma, ela não sobe. `CITMAIL_SERVICO_EMAIL_BASE_URL` só aceita `http://` no loopback, e `CITMAIL_SERVICO_EMAIL_INTERVALO_MS` vai de 1100 a 10000 (padrão 1100), na API e no worker.
   - Roteiro de homologação (CA7, responsável), com uma caixa de teste:
     1. Conferir as variáveis da Skymail no arquivo de ambiente, ligar as duas flags e reiniciar API e worker.
-    2. No painel, abrir E-mails, clicar em "Trocar senha", informar a nova senha e conferir o aviso "Senha de <endereço> trocada.".
+    2. No painel, abrir E-mails, clicar em "Trocar senha", informar a nova senha e a senha do painel e conferir o aviso "Senha de <endereço> trocada.".
     3. Entrar no webmail com a nova senha e confirmar que a antiga é recusada.
     4. Em `skymail_chamada`, conferir a linha `trocarSenha` com sucesso. Com o worker em uso, procurar logins repetidos (`operacao = 'login'`): indicam sessão única por credencial na Skymail.
 - Dados cadastrais (CIT-87, ADR 0008; ADR 0014, emenda da decisão 4). O dono é sempre o `cliente_id` da conta da sessão (banco), nunca o corpo; 200 do GET e do POST com o mesmo corpo, schema fechado: `{ nome, telefone, email, documento, tipo_pessoa }` (`email` da conta; `documento` mascarado: CPF `***.456.789-**`, CNPJ inteiro `11.222.333/0001-81`).

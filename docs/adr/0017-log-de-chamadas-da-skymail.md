@@ -66,13 +66,16 @@ Proposto (CIT-67), na posição conservadora; validar a posteriori com o respons
    - Domínio existente sem `clientId` na resposta → `resposta_invalida` (não `conflito`): o dono não se confirma, e o formato da resposta é risco de contrato (ver Riscos abertos).
 9. **Exclusão repetível:** `excluirCaixa` com 404 no `DELETE /mailbox/{m}` consulta `/mailbox/deleted/{m}`; presente → segue (e, com `{ definitiva: true }`, remove dali); ausente → `{ jaRemovida: true }`. 404 no `DELETE /mailbox/deleted/{m}` → `{ jaRemovida: true }`. A exclusão definitiva libera a licença; quando usá-la é decisão da #68 e da #85.
 10. **Compra recusada no código:** `POST /client/{id}/product` e qualquer corpo com `confirm_purchase` viram `ErroSkymail('recusado')`, sem envio.
-11. **Config no worker, atrás de `CITMAIL_SERVICO_EMAIL_HABILITADO`** (desligada por padrão, em todos os ambientes, produção inclusive). Desligada, nenhuma variável da Skymail é lida e `criarAdaptadorSkymail` devolve `undefined`. Ligada, todas são obrigatórias e, em produção, a base só pode ser `https://api.skymail.net.br`. Só o worker chamava a Skymail na CIT-67; intervalo padrão de 1000 ms.
+11. **Config no worker, atrás de `CITMAIL_SERVICO_EMAIL_HABILITADO`** (desligada por padrão, em todos os ambientes, produção inclusive). Desligada, nenhuma variável da Skymail é lida e `criarAdaptadorSkymail` devolve `undefined`. Ligada, todas são obrigatórias e, em produção, a base só pode ser `https://api.skymail.net.br`. Só o worker chamava a Skymail na CIT-67; intervalo padrão de 1000 ms (1100 ms, mínimo e padrão, desde a CIT-82).
 
     **Emenda (CIT-82): a API também chama, só para trocar a senha de uma caixa.**
     - A API monta o adaptador com a mesma flag e as mesmas variáveis do worker, lidas só com `PAINEL_HABILITADO`. A rota recebe uma fachada congelada que só tem `trocarSenha` (`criarFachadaTrocaSenha`); as outras operações, o adaptador e o segredo do HMAC não chegam a ela.
     - A chamada é síncrona, porque a fila deixaria a senha no Redis. Vai com `repetir: false` e prazo total de até 15 s (espera na fila do processo, login e `PUT`). Prazo vencido antes do envio não envia nada; durante o envio, o efeito é incerto.
     - **Custo:** o processo da API, exposto à internet, passa a guardar a credencial da revenda. A superfície de ataque cresce e a credencial é a mesma do worker. A fachada limita o código da rota, não um invasor com execução no processo.
-    - **Sem `travaSkymail`:** duas trocas simultâneas da mesma caixa terminam com a última senha valendo. O risco é aceito; `LIMITES.senhaCaixa` (10 por conta a cada 15 min) o reduz.
+    - **Reautenticação:** a rota exige a senha do painel, para uma sessão roubada não bastar. São até 5 falhas por conta a cada 15 min.
+    - **Concorrência:** uma troca por conta por vez (trava `senha_caixa`). Continua sem `travaSkymail`: um job do worker pode alterar a mesma caixa ao mesmo tempo, mas nenhum deles troca a senha.
+    - **Intenção na auditoria:** grava-se antes do `PUT` uma linha `senha_trocada` com `resultado = 'falha'` e `detalhes = { etapa: 'intencao', incerto: true }`. Uma ação própria exigiria trocar o CHECK da `auditoria`, que outras histórias em andamento também alteram.
+    - **Melhoria futura: processo separado para a credencial da revenda.** Um serviço local, sem porta pública, guardaria a credencial e aceitaria só a troca de senha. A API deixaria de ter a credencial, e um invasor com execução nela não alcançaria as outras operações.
     - **Sessão própria:** a API faz o próprio login e não divide token com o worker. Se a Skymail mantiver uma só sessão por credencial, um derruba o token do outro e o 401 provoca novo login. Validar em homologação.
 
 ### Requisitos para a #68
@@ -95,7 +98,7 @@ O adaptador **não é seguro sob concorrência no mesmo recurso**: a fila serial
 
 - Cada chamada à Skymail deixa linhas em `skymail_chamada`; a tabela cresce sem expurgo até haver história de retenção.
 - Trocar `CITMAIL_SERVICO_EMAIL_LOG_SEGREDO` quebra a correlação dos endereços com as linhas antigas.
-- A fila serial bloqueia todas as chamadas do processo durante a espera de um 429 (até 60 s) ou de um timeout. No worker, isso é aceitável. Na API (CIT-82), cada troca de senha desiste no prazo de 15 s. O intervalo entre envios vale por processo, então API e worker somam até 2 envios por intervalo.
+- A fila serial bloqueia todas as chamadas do processo durante a espera de um 429 (até 60 s) ou de um timeout. No worker, isso é aceitável. Na API (CIT-82), cada troca de senha desiste no prazo de 15 s. O intervalo entre envios vale por processo. O limite da Skymail é de 120 por minuto para os dois juntos; com pelo menos 1100 ms, cada um fica em até 54 por minuto. Se um 429 segurar a fila além do prazo, a API responde 503 na hora.
 - Os nomes `CITMAIL_ADMIN_USERNAME`, `CITMAIL_ADMIN_PASSWORD` e `CITMAIL_PRIVATE_KEY` destoam dos `ASAAS_*`; ficam assim para reaproveitar o cofre da PoC.
 - Não há rota HTTP, consumidor de fila nem instância do adaptador nesta história; a #68 liga a flag e instancia.
 
@@ -112,4 +115,4 @@ O adaptador **não é seguro sob concorrência no mesmo recurso**: a fila serial
 
 - 2026-12-10: criação (CIT-67).
 - 2026-12-10: revisão da CIT-67 — tabela do item 6 (`resposta_invalida` com efeito incerto em escrita; 409 seguido de 404), 4xx no `POST` de criação refaz a consulta, dono ausente vira `resposta_invalida`, e requisito 5 ampliado.
-- 2026-12-15: item 11 (CIT-82): a API troca a senha da caixa por uma fachada só com `trocarSenha`; custo da credencial na API, ausência de `travaSkymail` e limitador global pendente registrados.
+- 2026-12-15: item 11 (CIT-82): a API troca a senha da caixa por uma fachada só com `trocarSenha`; custo da credencial na API, ausência de `travaSkymail` e limitador global pendente registrados. Revisão: senha do painel, trava por conta, intenção na auditoria, intervalo de 1100 ms e processo separado como melhoria futura.

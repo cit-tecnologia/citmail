@@ -53,6 +53,8 @@ export const LIMITES = {
   // CIT-82: trocas de senha de caixa por conta da sessão. Cada uma faz 1 PUT na Skymail (e o login, se preciso), na fila
   // serial do processo (ADR 0017, item 11).
   senhaCaixa: { conta: 10 },
+  // Falhas da senha do painel pedida nessa troca: a tentativa conta ao entrar e o acerto zera, como no login.
+  senhaCaixaReautenticacao: { conta: 5 },
   // #355: cargas das faturas da conta suspensa (`GET /api/painel/suspensao`) por conta da sessão. Cada carga faz
   // até 10 chamadas ao Asaas (um `GET /payments/{id}` por pendência, sem cache): no máximo 100 chamadas por
   // janela por conta (ADR 0013, item 4; ADR 0018).
