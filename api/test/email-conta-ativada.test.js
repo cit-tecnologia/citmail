@@ -1,6 +1,7 @@
 // CIT-227, e-mail de conta ativada (`conta_ativada`): evento `conta_ativada` -> consumidor `email_conta_ativada`
 // (`processarEvento`) -> handler `email_enviar` com `modelosPadrao` e transporte SMTP real apontado ao stub.
 // Banco temporário migrado, papel da aplicação. Só dados fictícios; o corpo chega em quoted-printable e é decodificado.
+import { execFile } from 'node:child_process';
 import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -9,6 +10,8 @@ import { consumidoresDoAmbiente, processarEvento } from '../src/eventos/consumid
 import { criarHandlerEmail } from '../src/email/servico.js';
 import { criarTransporte } from '../src/email/transporte.js';
 import { ASSUNTO_CONTA_ATIVADA } from '../src/email/modelos/conta-ativada.js';
+import { dominioVerificado } from '../src/email/modelos/dns.js';
+import { nomeNaSaudacao } from '../src/email/nome-saudacao.js';
 import { modelosPadrao, validarModelos } from '../src/email/modelos/index.js';
 import { criarCapturaDeLog } from './auxiliares.js';
 import { ENDERECO, linhaDe, REMETENTE, SENHA_SMTP } from './email-fixtures.js';
@@ -187,7 +190,7 @@ test('CIT-227 CA2: 3 contas de 25 GB listam 1 caixa de 25 GB e 2 licenças a nom
   for (const corpo of [html, texto]) {
     assert.ok(corpo.includes('(25 GB)'));
     assert.doesNotMatch(corpo, /Conta 25 GB/);
-    assert.match(corpo, /Você ainda tem 2 licenças a nomear no painel\./);
+    assert.match(corpo, /Você ainda tem 2 licenças a nomear\. Para criar as caixas, fale com o nosso suporte\./);
   }
 });
 
@@ -195,6 +198,14 @@ test('CIT-227 CA2: com 1 conta, não aparece a frase das licenças a nomear', TA
   const { stub } = await fluxo({ contas: 1 });
   const { html, texto } = lerMensagem(stub.mensagens[0]);
   assert.doesNotMatch(html + texto, /licenças? a nomear/);
+});
+
+test('CIT-227 CA2: com 2 contas, a frase das licenças vai ao singular', TAG, async () => {
+  const { stub } = await fluxo({ contas: 2 });
+  const { html, texto } = lerMensagem(stub.mensagens[0]);
+  for (const corpo of [html, texto]) {
+    assert.match(corpo, /Você ainda tem 1 licença a nomear\. Para criar as caixas, fale com o nosso suporte\./);
+  }
 });
 
 test('CIT-227 CA2: sem auditoria, o tamanho vem do plano do pedido', TAG, async () => {
@@ -300,6 +311,10 @@ test('CIT-227 CA5: sem domínio principal fica nao_enviado com SEM_DOMINIO', TAG
   erro: 'SEM_DOMINIO', opcoes: { dominio: null }
 }));
 
+test('CIT-227 CA5: sem plano contratado nem auditoria fica nao_enviado com SEM_PLANO', TAG, () => semEnvio({
+  erro: 'SEM_PLANO', opcoes: { contas: 0, auditar: false }
+}));
+
 test('CIT-227 CA5: pedido inexistente nos refs fica nao_enviado com SEM_PEDIDO', TAG, () => semEnvio({
   erro: 'SEM_PEDIDO',
   ajuste: () => banco.admin.query('UPDATE email_envio SET refs = $1::jsonb', [JSON.stringify({ pedidoId: randomUUID() })])
@@ -327,6 +342,9 @@ test('CIT-227 CA5: sem painelUrlBase o e-mail sai sem o link e sem a frase do pa
     assert.doesNotMatch(corpo, /painel\.html/);
     assert.ok(!corpo.includes(FRASE_PAINEL));
     assert.ok(corpo.includes(WEBMAIL));
+    // A frase das licenças não cita o painel (nomear caixas por lá ainda não existe).
+    assert.match(corpo, /Você ainda tem 2 licenças a nomear\. Para criar as caixas, fale com o nosso suporte\./);
+    assert.doesNotMatch(corpo, /no painel/);
   }
 });
 
@@ -355,4 +373,34 @@ test('CIT-227 CA7: nome hostil sai escapado, sem invisíveis, e o href só leva 
   assert.ok(html.includes(`contato@${DOMINIO}`));
   const hrefs = [...html.matchAll(/href="([^"]*)"/g)].map((m) => m[1]);
   assert.deepEqual(hrefs.sort(), [LINK, WEBMAIL].sort());
+});
+
+// --- Módulo: sem ciclo de importação, nome na saudação ---------------------
+
+test('CIT-227: importar o modelo primeiro, em processo separado, não falha por ciclo de importação', TAG, async () => {
+  const { stdout } = await new Promise((resolve, reject) => {
+    execFile(process.execPath, [
+      '--import', './test/sem-rede.js', '--input-type=module',
+      '-e', "const m = await import('./src/email/modelos/conta-ativada.js'); console.log(typeof m.contaAtivada.carregar)"
+    ], { cwd: new URL('..', import.meta.url) }, (erro, saida) => (erro ? reject(erro) : resolve({ stdout: saida })));
+  });
+  assert.equal(stdout.trim(), 'function');
+});
+
+test('CIT-227: nome que parece endereço vira "cliente" na saudação; nomes com ponto ficam', TAG, async () => {
+  for (const nome of ['https://exemplo.com.br', 'www.exemplo.com.br', 'exemplo.com.br', 'Fulano exemplo.com.br', 'fulano@exemplo.com.br']) {
+    assert.equal(nomeNaSaudacao(nome), 'cliente', nome);
+  }
+  for (const nome of ['J. Silva', 'Ana P. Souza', 'Maria S.', 'Fulano Ficticio', 'Dr. Souza Jr.']) {
+    assert.equal(nomeNaSaudacao(nome), nome, nome);
+  }
+  assert.equal(nomeNaSaudacao('Fu\u200Blano'), 'Fulano');
+  assert.equal(nomeNaSaudacao(null), '');
+  const { stub } = await fluxo({ nome: 'www.exemplo.com.br' });
+  assert.match(lerMensagem(stub.mensagens[0]).texto, /^Olá, cliente\.$/m);
+  const { stub: stub2 } = await fluxo({ nome: 'Ana P. Souza', email: 'ana@exemplo.test' });
+  assert.match(lerMensagem(stub2.mensagens[0]).texto, /^Olá, Ana P\. Souza\.$/m);
+  // O helper vale também para os e-mails de DNS (dns.js).
+  assert.match(dominioVerificado.texto({ nome: 'www.exemplo.com.br', dominio: DOMINIO, link: null }), /^Olá, cliente\.$/m);
+  assert.match(dominioVerificado.texto({ nome: 'J. Silva', dominio: DOMINIO, link: null }), /^Olá, J\. Silva\.$/m);
 });

@@ -1,5 +1,6 @@
 import { destinatarioValido, html, texto } from '../html.js'
-import { LOCAL_TITULAR, normalizarDominio, planoDoPedido, TIPOS_CONTA } from '../../provisionamento/job.js'
+import { nomeNaSaudacao } from '../nome-saudacao.js'
+import { LOCAL_TITULAR, normalizarDominio, planoDoPedido, TIPOS_CONTA } from '../../provisionamento/constantes.js'
 
 // E-mail de conta ativada (CIT-227), do consumidor `email_conta_ativada` (`conta_ativada`): webmail, caixa
 // criada, licenças ainda a nomear e link do painel. Tudo é lido no envio. O e-mail não leva senha, token nem link
@@ -24,11 +25,12 @@ function semInvisiveis(valor) {
 
 const linkDoPainel = (painelUrlBase) => (painelUrlBase ? new URL(PAGINA, painelUrlBase).href : null)
 
-const frasePendentes = (n) => `Você ainda tem ${n} ${n === 1 ? 'licença a nomear' : 'licenças a nomear'} no painel.`
+// Sem citar o painel: nomear caixas por lá ainda não existe, e o painel pode estar desligado.
+const frasePendentes = (n) => `Você ainda tem ${n} ${n === 1 ? 'licença a nomear' : 'licenças a nomear'}. Para criar as caixas, fale com o nosso suporte.`
 
 function limparVariaveis(v) {
   return {
-    nome: semInvisiveis(v.nome),
+    nome: nomeNaSaudacao(v.nome),
     webmailUrl: v.webmailUrl,
     link: v.link,
     caixas: (v.caixas ?? []).map((c) => ({ endereco: semInvisiveis(c.endereco), tamanho: c.tamanho })),
@@ -64,7 +66,7 @@ export const contaAtivada = {
     if (dominio.length === 0 || /[\s@]/.test(dominio)) return { semEnvio: 'SEM_DOMINIO' }
     const plano = planoDoPedido({ quantidades: linha.quantidades, itens: linha.itens })
     const tamanho = TIPOS_CONTA.includes(linha.plano_auditado) ? linha.plano_auditado : plano?.plano
-    if (!TIPOS_CONTA.includes(tamanho)) return { semEnvio: 'SEM_DOMINIO' }
+    if (!TIPOS_CONTA.includes(tamanho)) return { semEnvio: 'SEM_PLANO' }
     if (!contexto.webmailUrl) return { semEnvio: 'SEM_URL_WEBMAIL' }
     if (!destinatarioValido(linha.contato_email)) return null
 

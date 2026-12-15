@@ -297,7 +297,8 @@ export function lerWebmailUrl(env, nodeEnv) {
     throw new Error('CITMAIL_WEBMAIL_URL não definida')
   }
   const invalida = new Error(
-    'CITMAIL_WEBMAIL_URL inválida: use URL https absoluta com / no fim, sem query, fragmento nem credenciais'
+    'CITMAIL_WEBMAIL_URL inválida: use URL https absoluta com / no fim, sem query, fragmento nem credenciais (fora de development e test, ' +
+    'sem loopback nem .invalid)'
   )
   let url
   try {
@@ -307,6 +308,13 @@ export function lerWebmailUrl(env, nodeEnv) {
   }
   if (url.protocol !== 'https:' || url.username || url.password || !url.pathname.endsWith('/') ||
       valor.includes('?') || valor.includes('#')) {
+    throw invalida
+  }
+  // Fora de development e test o e-mail iria a clientes: sem loopback nem `.invalid` (o padrão de dev).
+  const host = url.hostname.replace(/^\[|\]$/g, '')
+  if (!(nodeEnv === 'development' || nodeEnv === 'test') &&
+      (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.invalid') || host === '::1' ||
+       host === '0.0.0.0' || /^127\./.test(host))) {
     throw invalida
   }
   return url.href

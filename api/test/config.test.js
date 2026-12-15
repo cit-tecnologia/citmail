@@ -1171,7 +1171,7 @@ const SKYMAIL_COMPLETO = {
   CITMAIL_SERVICO_EMAIL_ACCOUNTTYPE_25GB: '102',
   CITMAIL_SERVICO_EMAIL_ACCOUNTTYPE_50GB: '103',
   // CIT-227: obrigatória com a flag fora de development e test.
-  CITMAIL_WEBMAIL_URL: 'https://webmail.exemplo.invalid/',
+  CITMAIL_WEBMAIL_URL: 'https://webmail.exemplo.test/',
 };
 const AMBIENTE_WORKER_DEV = { ...AMBIENTE_WORKER, NODE_ENV: 'development' };
 const poolFalsoSkymail = { async query() { return { rows: [] }; }, on() {} };
@@ -1319,9 +1319,19 @@ test('CIT-227 CA6: lerWebmailUrl recusa http, sem / no fim, query, fragmento, cr
   }
 });
 
+test('CIT-227 CA6: lerWebmailUrl recusa loopback e .invalid fora de development e test, e os aceita lá', TAG_227, () => {
+  for (const valor of [
+    'https://localhost/', 'https://127.0.0.1/', 'https://127.1.2.3/webmail/', 'https://[::1]/', 'https://0.0.0.0/',
+    'https://webmail.localhost/', 'https://webmail.exemplo.invalid/', 'https://WEBMAIL.EXEMPLO.INVALID/',
+  ]) {
+    assert.throws(() => lerWebmailUrl({ CITMAIL_WEBMAIL_URL: valor }, 'production'), /^Error: CITMAIL_WEBMAIL_URL inválida/, valor);
+    assert.doesNotThrow(() => lerWebmailUrl({ CITMAIL_WEBMAIL_URL: valor }, 'development'), valor);
+  }
+});
+
 test('CIT-227 CA6: carregarConfigWorker lê CITMAIL_WEBMAIL_URL só com a flag; ligada em produção sem ela, não sobe', TAG_227, () => {
   const ligada = carregarConfigWorker({ ...AMBIENTE_WORKER_DEV, ...SKYMAIL_COMPLETO });
-  assert.equal(ligada.webmailUrl, WEBMAIL_PRODUCAO);
+  assert.equal(ligada.webmailUrl, 'https://webmail.exemplo.test/');
   const desligada = carregarConfigWorker({ ...AMBIENTE_WORKER_PRODUCAO, CITMAIL_WEBMAIL_URL: 'invalida' });
   assert.ok(!Object.hasOwn(desligada, 'webmailUrl'));
   const { CITMAIL_WEBMAIL_URL: _descartada, ...semWebmail } = SKYMAIL_COMPLETO;
