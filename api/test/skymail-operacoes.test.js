@@ -339,8 +339,8 @@ test('CIT-333 P2: criarEntradasPadrao acrescenta as entradas sem sobrescrever o 
 
 test('CIT-333 P2: criarEntradasPadrao com timeout rejeita timeout com efeito incerto, sem repetir o POST', TAG_333, async () => {
   stub.semearZona({ dominio: DOMINIO });
-  stub.definir('POST /dns/{d}/entry/default-entries', { respostaTardiaMs: 600 });
-  const { adaptador } = criarAdaptadorDeTeste(stub, { extras: { timeoutEntradasPadraoMs: 200 } });
+  stub.definir('POST /dns/{d}/entry/default-entries', TARDIA);
+  const { adaptador } = criarAdaptadorDeTeste(stub, { extras: { timeoutEntradasPadraoMs: 1000 } });
   const erro = await erroDe(adaptador.criarEntradasPadrao({ dominio: DOMINIO }, contexto()));
   assert.equal(erro.tipo, 'timeout');
   assert.equal(erro.efeitoIncerto, true);
