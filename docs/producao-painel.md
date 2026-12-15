@@ -82,21 +82,23 @@ curl -s -o /dev/null -w '%{http_code}\n' -b "$jar" -H "Origin: $origem" "$api/ap
 # f. senha errada
 printf '{"email":"%s","senha":"errada-errada-errada"}' "$email" | chamar --data @- "$api/api/painel/login"  # esperado: 401
 # g. logout e limpeza
-curl -s -o /dev/null -w '%{http_code}\n' -b "$jar" -c "$jar" -X POST -H "Origin: $origem" "$api/api/painel/logout"   # esperado: 204
+curl -s -o /dev/null -w '%{http_code}\n' -b "$jar" -c "$jar" -X POST -H "Origin: $origem" -H 'Content-Type: application/json' --data '{}' "$api/api/painel/logout"   # esperado: 204
 rm -f "$jar"; unset senha token email
 ```
 
-Respostas fora do esperado: `404` em (a) = painel desligado (flag não aplicada ou API não reiniciada); `503` = Redis fora; `403` em (c) a (g) = `PAINEL_ORIGENS` sem a origem. O "esqueci" também passa pelo SMTP: sem e-mail na caixa, `journalctl --namespace=citmail-homolog -u citmail-homolog-worker -n 50 --no-pager`.
+Respostas fora do esperado: `404` em (a) = painel desligado (flag não aplicada ou API não reiniciada); `503` = Redis fora; `403` nos passos com `POST` de (c) em diante = `PAINEL_ORIGENS` sem a origem. O "esqueci" também passa pelo SMTP: sem e-mail na caixa, `journalctl --namespace=citmail-homolog -u citmail-homolog-worker -n 50 --no-pager`.
 
 **6. Volta atrás.** `sudo cp -p /etc/citmail-homolog/app.env.antes-405 /etc/citmail-homolog/app.env`, reiniciar worker e API (nessa ordem) e conferir `is-active`. Apagar a cópia quando o ensaio fechar. Com o ensaio aprovado, o mapeamento `novo` → `apihomol` pode seguir.
 
 ## (b) Conferência do papel de banco (em cada ambiente)
 
+O `app.env` da produção é `600 root`: quem o lê é o systemd, e por isso o comando roda por `systemd-run`, como `citmail`, e não por `sudo -u citmail`.
+
 Executar **com a conexão da própria aplicação** (`DATABASE_URL` do `app.env`), não como `postgres`: a consulta usa `current_user`, então confere exatamente o login que a API e o worker usam. O papel `<banco>_aplicacao` é `current_database() || '_aplicacao'` (ADR 0013, item 7). A consulta confere, nesta ordem: o papel existe (antes de `pg_has_role`, que dá erro 42704 com papel inexistente); o login não é superusuário; o login é membro do papel; o login não é dono de tabela do schema `public`, nem direta nem por papel (`pg_has_role(current_user, tableowner, 'MEMBER')`).
 
 ```sh
-cd /srv/citmail/current        # homologação: /srv/citmail-homolog/current
-sudo -u citmail /usr/bin/node --env-file=/etc/citmail/app.env --input-type=module - <<'EOF'
+# homologação: trocar citmail por citmail-homolog no usuário e nos dois caminhos
+sudo systemd-run --quiet --pipe --wait --uid=citmail -p EnvironmentFile=/etc/citmail/app.env -p WorkingDirectory=/srv/citmail/current /usr/bin/node --input-type=module - <<'EOF'
 import pg from 'pg'
 const SQL = `
 SELECT CASE
@@ -117,19 +119,19 @@ await cliente.end()
 EOF
 ```
 
-Esperado: `OK`. Qualquer `FALHA:` bloqueia a liberação naquele ambiente. Na homologação, trocar `citmail` por `citmail-homolog` (usuário, `app.env` e pasta). Correção: o login da app deve receber `GRANT <banco>_aplicacao TO <login-app>`, sem `SUPERUSER` e sem ser dono de tabela (o dono é `<login-migracao>`; o item 6 de `homologacao-api.md` traz o SQL). Atenção: a tabela de segredos da #93 diz "usar o login dono do schema" para o `DATABASE_URL`; com esse login a consulta dá `FALHA: login e dono de tabela`. Trocar o login antes de liberar. Volta atrás: nada a desfazer (só leitura).
+Esperado: `OK`. Qualquer `FALHA:` bloqueia a liberação naquele ambiente. Na homologação, trocar `citmail` por `citmail-homolog` (usuário, `app.env` e pasta). Correção: o login da app deve receber `GRANT <banco>_aplicacao TO <login-app>`, sem `SUPERUSER` e sem ser dono de tabela (o dono é `<login-migracao>`; o item 6 de `homologacao-api.md` traz o SQL). A tabela de segredos de `docs/producao-api.md` também proíbe o login dono do schema no `DATABASE_URL` da app. Volta atrás: nada a desfazer (só leitura).
 
 ## (c) SMTP de produção, sem ligar o painel
 
-O comando `npm run email-teste -- <destinatário>` (CIT-405) envia uma mensagem fixa pelo mesmo transporte do worker, lendo `SMTP_*` e `EMAIL_*` do `app.env`. A senha não aparece na linha de comando (o `--env-file` recebe só o caminho), no histórico nem no log; a saída traz só a contagem de aceitos ou o `code` do erro.
+O comando `npm run email-teste -- <destinatário>` (CIT-405) envia uma mensagem fixa pelo mesmo transporte do worker, lendo `SMTP_*` e `EMAIL_*` do `app.env`. A senha não aparece na linha de comando (o systemd lê o `app.env`), no histórico nem no log; a saída traz só a contagem de aceitos ou o `code` do erro.
 
 ```sh
-cd /srv/citmail/current        # homologação: /srv/citmail-homolog/current
-sudo -u citmail /usr/bin/node --env-file=/etc/citmail/app.env src/cli/email-teste.js <caixa-de-teste>
+# homologação: trocar citmail por citmail-homolog no usuário e nos dois caminhos
+sudo systemd-run --quiet --pipe --wait --uid=citmail -p EnvironmentFile=/etc/citmail/app.env -p WorkingDirectory=/srv/citmail/current /usr/bin/node src/cli/email-teste.js <caixa-de-teste>
 echo $?
 ```
 
-Esperado: `enviado: aceito por 1 destinatário(s)`, código `0`, e a mensagem "CITMail: teste de envio SMTP" na caixa em minutos (conferir também o spam e o remetente). Falhas: `falha no envio: EAUTH (SMTP 535)` = usuário ou senha; `ECONNECTION` ou `ETIMEDOUT` = host, porta ou firewall; `Configuração inválida: ...` = variável faltando ou host de loopback; `transporte desligado` = `EMAIL_TRANSPORTE` diferente de `smtp`. Na produção, o `app.env` precisa antes ter `EMAIL_TRANSPORTE=smtp` e as `SMTP_*`; o worker em execução não precisa reiniciar para este teste. Volta atrás: nada (só envia um e-mail).
+Esperado: `enviado: aceito por 1 destinatário(s)`, código `0`, e a mensagem "CITMail: teste de envio SMTP" na caixa em minutos (conferir também o spam e o remetente). Falhas: `falha no envio: EAUTH (SMTP 535)` = usuário ou senha; `EDNS` = host que não resolve; `ECONNECTION` ou `ETIMEDOUT` = host, porta ou firewall; `Configuração inválida: ...` = variável faltando ou host de loopback; `transporte desligado` = `EMAIL_TRANSPORTE` diferente de `smtp`. Na produção, o `app.env` precisa antes ter `EMAIL_TRANSPORTE=smtp` e as `SMTP_*`; o worker em execução não precisa reiniciar para este teste. Volta atrás: nada (só envia um e-mail).
 
 ## (d) Liberação na produção
 
@@ -192,9 +194,9 @@ Falha de partida: `journalctl --namespace=citmail -u <unidade> -n 20 --no-pager`
    ```sh
    read -r -s -p 'senha do Redis: ' REDISCLI_AUTH; export REDISCLI_AUTH; echo
    for padrao in 'citmail:sessao:*' 'citmail:sessoes:conta:*'; do
-     redis-cli --scan --pattern "$padrao" | xargs -r -n 100 redis-cli unlink
+     redis-cli -p <porta> --scan --pattern "$padrao" | xargs -r -n 100 redis-cli -p <porta> unlink
    done
-   redis-cli --scan --pattern 'citmail:sess*' | wc -l          # esperado: 0
+   redis-cli -p <porta> --scan --pattern 'citmail:sess*' | wc -l          # esperado: 0
    unset REDISCLI_AUTH
    ```
    Com outro `FILA_PREFIXO`, trocar `citmail`. Os cookies que ficarem no navegador deixam de valer.
