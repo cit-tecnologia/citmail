@@ -20,7 +20,7 @@ const BASE_SITE = "default-src 'self'; script-src 'self'; style-src 'self'; font
 const FINAL_SITE = "object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 const POLITICA_SITE = `${BASE_SITE}; connect-src 'self' {args[0]}; ${FINAL_SITE}`;
 const POLITICA_CHECKOUT = `${BASE_SITE}; connect-src 'self' https://viacep.com.br {args[0]}; ${FINAL_SITE}`;
-const POLITICA_API = "default-src 'none'; frame-ancestors 'none'";
+const POLITICA_API = "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
 const lerArquivo = caminho => readFileSync(new URL(caminho, RAIZ), 'utf8');
 
@@ -44,13 +44,13 @@ test.describe('CSP por cabeçalho — config', { tag: '@CIT-94' }, () => {
 
   test('CA2 snippets: a política do site (todo caminho exceto o checkout) é a esperada', () => {
     const fonte = lerArquivo(SNIPPETS);
-    expect(corpoDoSnippet(fonte, 'csp_site')).toMatch(/@demais\s+not\s+path\s+\/checkout\.html/);
+    expect(corpoDoSnippet(fonte, 'csp_site')).toMatch(/@demais\s+not\s+path\s+\/checkout\s+\/checkout\.html\s*\n/);
     expect(lerPoliticasDosSnippets('{args[0]}').site).toBe(POLITICA_SITE);
   });
 
   test('CA2 snippets: a política do checkout inclui o ViaCEP e a origem da API', () => {
     const fonte = lerArquivo(SNIPPETS);
-    expect(corpoDoSnippet(fonte, 'csp_site')).toMatch(/@checkout\s+path\s+\/checkout\.html/);
+    expect(corpoDoSnippet(fonte, 'csp_site')).toMatch(/@checkout\s+path\s+\/checkout\s+\/checkout\.html\s*\n/);
     expect(lerPoliticasDosSnippets('{args[0]}').checkout).toBe(POLITICA_CHECKOUT);
   });
 
@@ -58,10 +58,9 @@ test.describe('CSP por cabeçalho — config', { tag: '@CIT-94' }, () => {
     expect(lerPoliticasDosSnippets().api).toBe(POLITICA_API);
   });
 
-  test('CA2 snippets: o cabeçalho usa defer em cada header (dois no site, um na API)', () => {
+  test('CA2 snippets: nenhum header usa defer (o CSP tem de sair também no 404 do file_server e no 502 do proxy)', () => {
     const fonte = lerArquivo(SNIPPETS);
-    expect(corpoDoSnippet(fonte, 'csp_site').match(/\bdefer\b/g) ?? []).toHaveLength(2);
-    expect(corpoDoSnippet(fonte, 'csp_api').match(/\bdefer\b/g) ?? []).toHaveLength(1);
+    for (const nome of ['csp_site', 'csp_api']) expect(corpoDoSnippet(fonte, nome), `(${nome})`).not.toMatch(/\bdefer\b/);
   });
 
   test('CA2 snippets: nenhuma política tem unsafe-*, curinga ou data:', () => {
@@ -155,6 +154,10 @@ async function semHmrDoVite(page) {
   await page.route('**/@vite/client', route => route.fulfill({ contentType: 'text/javascript', body: '' }));
 }
 
+// Limite do smoke: a origem da API injetada é a própria origem do Vite (localhost:4200), não a real. O smoke prova que a
+// política carrega sem violação com o `connect-src` de uma origem de API, mas não que a origem real
+// (https://apihomol.citmail.com.br) cabe nele; isso fica para a #57 (origem publicada da API).
+
 /** Mocka o ViaCEP com um endereço fictício (sem rede externa). */
 async function mockarViaCep(page) {
   await page.route('https://viacep.com.br/**', route => route.fulfill({
@@ -239,6 +242,9 @@ test.describe('CSP por cabeçalho — clickjacking', { tag: '@CIT-94' }, () => {
       await aplicarCspPorCabecalho(page, ORIGEM_API_TESTE);
       const { frame } = await abrirEmMoldura(page, `${BASE_API}${alvo.pagina}`);
       await expect(frame.locator(alvo.seletor)).toHaveCount(0);
+      // quadro recusado = página de erro do navegador; o controle abaixo prova que a mesma URL carrega sem o cabeçalho,
+      // então a recusa vem do frame-ancestors (única diferença entre os dois testes) e não de outra falha de carga
+      expect(frame.url(), 'URL do quadro recusado').toMatch(/^chrome-error:/);
     });
 
     testSemErros(`CA6 controle: ${alvo.nome} carrega no iframe sem o cabeçalho`, async ({ page }) => {

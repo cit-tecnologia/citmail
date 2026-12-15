@@ -2,29 +2,28 @@
 # Só snippets, nenhum bloco de site. Copiar para /etc/caddy/ e importar uma única vez, no topo de /etc/caddy/Caddyfile,
 # antes de qualquer bloco que use os snippets: um snippet declarado duas vezes derruba o Caddy.
 # Cada bloco de site só faz `import csp_site <origem da API>` ou `import csp_api`.
-# Exige Caddy >= 2.7 ({args[0]}); em versão mais antiga, trocar por {args.0} ou atualizar o Caddy.
+# Exige Caddy >= 2.7 ({args[0]}). Em versão anterior, o `caddy validate` passa, mas o cabeçalho sai com `{args[0]}` literal
+# (sem a origem da API): conferir a versão com `caddy version` e, no deploy, que nenhum cabeçalho tem `{args`.
+# Sem `defer`: o cabeçalho vale também nas respostas de erro do file_server (404) e do proxy (502).
 # Cada política fica numa linha só, entre aspas duplas: os testes (tests/csp-cabecalho.spec.js) leem estas linhas.
 # A CSP por <meta> das páginas continua valendo; o navegador aplica a interseção das duas.
 # Matchers exclusivos (@demais e @checkout): nunca saem dois cabeçalhos CSP, que endureceriam demais a política.
 
 # Site (landing, checkout, login, painel e demais páginas). Uso: import csp_site https://<origem da API>
 (csp_site) {
-	@demais not path /checkout.html
+	@demais not path /checkout /checkout.html
 	header @demais {
 		Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; connect-src 'self' {args[0]}; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
-		defer
 	}
-	@checkout path /checkout.html
+	@checkout path /checkout /checkout.html
 	header @checkout {
 		Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; connect-src 'self' https://viacep.com.br {args[0]}; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
-		defer
 	}
 }
 
 # API (respostas JSON, sem conteúdo ativo). Uso: import csp_api
 (csp_api) {
 	header {
-		Content-Security-Policy "default-src 'none'; frame-ancestors 'none'"
-		defer
+		Content-Security-Policy "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 	}
 }
