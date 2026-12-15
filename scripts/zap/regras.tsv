@@ -1,0 +1,2 @@
+10049	IGNORE	Non-Storable Content: informativo, respostas dinâmicas e da API não devem ser cacheadas (docs/seguranca/zap-CIT-98.md)
+10096	IGNORE	Timestamp Disclosure: informativo, números que parecem datas em arquivos estáticos (docs/seguranca/zap-CIT-98.md)

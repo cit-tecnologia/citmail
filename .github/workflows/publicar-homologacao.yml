@@ -223,3 +223,31 @@ jobs:
           name: smoke-homologacao
           path: test-results/
           retention-days: 1
+
+  # CIT-98: varredura passiva (baseline) do OWASP ZAP contra a homologação. Não desfaz a publicação.
+  # O verde ou vermelho vem do JSON (scripts/zap/resumo.mjs: falha só com alerta High), não do código de saída do ZAP.
+  # Repositório público: sem artefato nem environment, só o resumo (id, nome, risco, contagem) no step summary.
+  zap:
+    needs: smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Baseline passivo do ZAP
+        run: |
+          mkdir zap-wrk
+          cp scripts/zap/regras.tsv zap-wrk/
+          chmod 777 zap-wrk
+          docker run --rm -v "$PWD/zap-wrk:/zap/wrk:rw" ghcr.io/zaproxy/zaproxy@sha256:d0fa70b1d435b883ed66ab97f8b50a5406dc75e9fbaeef80a8884293c8f9437c zap-baseline.py -t "$HOMOLOGACAO_URL" -m 2 -c regras.tsv -J zap.json || true
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+
+      - name: Classificar o resultado
+        run: node scripts/zap/resumo.mjs zap-wrk/zap.json

@@ -1,6 +1,8 @@
 # Cabeçalhos HTTP compartilhados pelos ambientes (CIT-94; ADR 0013, item 5; #93 e #98 reaproveitam este arquivo).
 # Só snippets, nenhum bloco de site. Copiar para /etc/caddy/ e importar uma única vez, no topo de /etc/caddy/Caddyfile,
 # antes de qualquer bloco que use os snippets: um snippet declarado duas vezes derruba o Caddy.
+# CIT-98: cada snippet tem ainda um bloco `header` próprio, sem matcher, com HSTS, nosniff, Referrer-Policy e a diretiva `header -Server`, todos sem `defer` (com `defer` ou `-Server` no mesmo bloco, as respostas de erro do Caddy saem sem os cabeçalhos).
+# HSTS provisório de 1 dia (max-age=86400, sem includeSubDomains nem preload) até a virada de DNS estabilizar; depois, 31536000 (ADR 0013, item 5).
 # Cada bloco de site só faz `import csp_site <origem da API>` ou `import csp_api`.
 # Exige Caddy >= 2.7 ({args[0]}); em versão mais antiga, trocar por {args.0} ou atualizar o Caddy.
 # Cada política fica numa linha só, entre aspas duplas: os testes (tests/csp-cabecalho.spec.js) leem estas linhas.
@@ -19,6 +21,12 @@
 		Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; connect-src 'self' https://viacep.com.br {args[0]}; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 		defer
 	}
+	header {
+		Strict-Transport-Security "max-age=86400"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "no-referrer"
+	}
+	header -Server
 }
 
 # API (respostas JSON, sem conteúdo ativo). Uso: import csp_api
@@ -27,4 +35,10 @@
 		Content-Security-Policy "default-src 'none'; frame-ancestors 'none'"
 		defer
 	}
+	header {
+		Strict-Transport-Security "max-age=86400"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "no-referrer"
+	}
+	header -Server
 }

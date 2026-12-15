@@ -179,3 +179,30 @@ test('CIT-57 CA3: rsync da API preserva modos com -rtp e --chmod=D755,F644', () 
   assert.match(rsync, /rsync -rtp\b/);
   assert.ok(textoRunsApi.includes('--chmod=D755,F644'));
 });
+
+// CIT-98: job `zap` (baseline passivo do OWASP ZAP contra a homologação)
+const jobZap = blocoDoJob('zap');
+const textoZap = jobZap.join('\n');
+const textoRunsZap = blocosRun(jobZap).join('\n');
+
+test('CIT-98 CA1: zap depende do smoke, tem timeout 20 e imagem fixada por digest', () => {
+  assert.match(textoZap, /^ {4}needs: smoke\s*$/m);
+  assert.match(textoZap, /^ {4}timeout-minutes: 20\s*$/m);
+  assert.match(textoRunsZap, /ghcr\.io\/zaproxy\/zaproxy@sha256:[0-9a-f]{64}\s/);
+});
+
+test('CIT-98 CA1: baseline passivo com -m 2, -c regras.tsv e -J; decisão por resumo.mjs, não pelo código do ZAP', () => {
+  const linha = textoRunsZap.split('\n').find((l) => l.includes('zap-baseline.py'));
+  assert.ok(linha);
+  assert.ok(linha.includes('-m 2') && linha.includes('-c regras.tsv') && linha.includes('-J zap.json'));
+  assert.match(linha, /\|\| true\s*$/);
+  assert.ok(!textoRunsZap.includes('zap-full-scan') && !textoRunsZap.includes('zap-api-scan'));
+  assert.ok(textoRunsZap.includes('node scripts/zap/resumo.mjs zap-wrk/zap.json'));
+});
+
+test('CIT-98 CA3: zap sem environment, secrets nem upload-artifact, com permissions contents: read', () => {
+  assert.ok(!/^\s*environment:/m.test(textoZap));
+  assert.ok(!textoZap.includes('secrets.'));
+  assert.ok(!textoZap.includes('upload-artifact'));
+  assert.match(textoZap, /^ {4}permissions:\n {6}contents: read\s*$/m);
+});

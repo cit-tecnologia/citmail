@@ -6,3 +6,6 @@ playwright-report/
 .env.*
 .envrc
 !.env.example
+zap-relatorios/
+zap-wrk/
+zap.json
