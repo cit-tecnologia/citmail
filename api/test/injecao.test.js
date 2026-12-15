@@ -1,4 +1,5 @@
-// CIT-92 (CA1 e CA2), com as 6 rotas do épico #42 acrescentadas na CIT-288 (suspensão, exclusão, caixas, DNS): suíte enxuta de injeção nas 23 rotas /api/* do MVP. Cada campo de texto (body ou
+// CIT-92 (CA1 e CA2), com as 6 rotas do épico #42 acrescentadas na CIT-288 (suspensão, exclusão, caixas, DNS):
+// suíte enxuta de injeção nas 23 rotas /api/* do MVP. Cada campo de texto (body ou
 // querystring) recebe, um por vez e com os demais válidos, 6 payloads (caractere de controle, SQL e script).
 // Aceito: 2xx ou 4xx no formato de `erros.js`, nunca 5xx; nenhum log `level >= 50`; 2xx volta como veio.
 // Cada rota tem um caso controle (mesma requisição sem payload) que precisa dar o 2xx esperado, e o estado
@@ -31,6 +32,7 @@ const EMAIL_PAINEL = 'titular@exemplo.com.br';
 const NOME_COOKIE = '__Host-citmail_sessao';
 const CPF_PAINEL = '12345678909';
 const TAG = { tag: '@CIT-92' };
+const TAG_288 = { tag: ['@CIT-92', '@CIT-288'] };
 const DOMINIO_DNS = 'dns-ficticio.com.br';
 
 // Catálogo fixo (CA1): controle, dois SQLi, dois XSS e o caractere de controle que não é NUL.
@@ -350,13 +352,16 @@ const ROTAS = [
   },
   {
     id: 'GET /api/painel/suspensao',
+    tag: TAG_288,
     soRecusa: 'sem parâmetros: só recusa',
     controle: 200,
+    conferirControle: (r) => (JSON.stringify(r.json().faturas) === '[]' ? [] : [`suspensão: faturas esperado [], veio ${JSON.stringify(r.json().faturas)}`]),
     montar: async () => ({ method: 'GET', url: '/api/painel/suspensao', ...painel() }),
     campos: [{ nome: 'parametro', onde: 'query', recusado: true }],
   },
   {
     id: 'GET /api/painel/exclusao',
+    tag: TAG_288,
     soRecusa: 'sem parâmetros: só recusa',
     controle: 200,
     montar: async () => ({ method: 'GET', url: '/api/painel/exclusao', ...painel() }),
@@ -364,6 +369,7 @@ const ROTAS = [
   },
   {
     id: 'POST /api/painel/exclusao',
+    tag: TAG_288,
     soRecusa: 'só `confirmacao: true`: sem campo de texto, só recusa de campo extra',
     controle: 201,
     montar: async () => {
@@ -377,8 +383,10 @@ const ROTAS = [
   },
   {
     id: 'GET /api/painel/caixas',
+    tag: TAG_288,
     soRecusa: 'sem parâmetros: só recusa',
     controle: 200,
+    conferirControle: (r) => (r.json().caixas?.length >= 1 ? [] : ['caixas: esperado ao menos 1 caixa no controle']),
     montar: async () => ({
       method: 'GET', url: '/api/painel/caixas', headers: { origin: ORIGEM_PAINEL }, cookies: { [NOME_COOKIE]: cookieCaixasDns },
     }),
@@ -386,8 +394,10 @@ const ROTAS = [
   },
   {
     id: 'GET /api/painel/dns',
+    tag: TAG_288,
     soRecusa: 'sem parâmetros: só recusa',
     controle: 200,
+    conferirControle: (r) => (r.json().dominio === DOMINIO_DNS && r.json().estado !== 'sem_dominio' ? [] : [`dns: esperado domínio ${DOMINIO_DNS} com estado diferente de sem_dominio, veio ${r.json().dominio}/${r.json().estado}`]),
     montar: async () => ({
       method: 'GET', url: '/api/painel/dns', headers: { origin: ORIGEM_PAINEL }, cookies: { [NOME_COOKIE]: cookieCaixasDns },
     }),
@@ -395,6 +405,7 @@ const ROTAS = [
   },
   {
     id: 'POST /api/painel/dns/verificar',
+    tag: TAG_288,
     soRecusa: 'corpo vazio: sem campo de texto, só recusa de campo extra',
     controle: 202,
     montar: async () => {
@@ -500,7 +511,7 @@ async function conferirLeitura(resposta, campo, valor) {
 }
 
 for (const rota of ROTAS) {
-  test(`CA1 ${rota.id}: controle ${rota.controle} e ${rota.campos.length} campo(s) × ${PAYLOADS.length} payloads sem 5xx`, TAG, async () => {
+  test(`CA1 ${rota.id}: controle ${rota.controle} e ${rota.campos.length} campo(s) × ${PAYLOADS.length} payloads sem 5xx`, rota.tag ?? TAG, async () => {
     const falhas = [];
     logsGraves();
 
@@ -509,6 +520,7 @@ for (const rota of ROTAS) {
     if (controle.statusCode !== rota.controle) {
       falhas.push(`CONTROLE esperado ${rota.controle}, veio ${controle.statusCode}: ${controle.body}`);
     }
+    if (rota.conferirControle && controle.statusCode === rota.controle) falhas.push(...rota.conferirControle(controle));
     falhas.push(...logsGraves().map((f) => `controle: ${f}`));
     assert.deepEqual(falhas, [], 'o caso controle precisa dar o 2xx esperado antes de injetar');
 
