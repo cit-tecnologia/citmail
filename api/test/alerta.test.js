@@ -671,3 +671,17 @@ test('CIT-68: código desconhecido e pedidoId inválido no alerta de provisionam
   );
   assert.equal(montarTextoAlerta({ tipo: 'provisionamento' }), 'Provisionamento parado: pedido=- codigo=-');
 });
+
+test('CIT-95 CA6: montarTextoAlerta do tipo backup devolve o texto exato, sem host, caminho nem banco', () => {
+  assert.equal(
+    montarTextoAlerta({ tipo: 'backup' }),
+    'Backup do banco falhou: unidade=citmail-homolog-backup.service',
+  );
+});
+
+test('CIT-95 CA6: montarTextoAlerta do tipo backup ignora campos extras (caminho, banco, host)', () => {
+  const texto = montarTextoAlerta({
+    tipo: 'backup', banco: 'banco_ficticio', caminho: '/var/backups/ficticio', host: 'host-ficticio.exemplo.com.br',
+  });
+  assert.equal(texto, 'Backup do banco falhou: unidade=citmail-homolog-backup.service');
+});
