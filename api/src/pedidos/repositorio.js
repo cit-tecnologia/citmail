@@ -8,7 +8,7 @@
 export async function buscarPedidoPorChave(executor, chave, prazoCriandoMs) {
   const resultado = await executor.query(
     `SELECT p.id, p.estado, p.corpo_hash, p.contato_nome, p.contato_email, p.contato_telefone,
-            p.falha_motivo, p.fatura_retida, c.documento,
+            p.falha_motivo, p.fatura_retida, (p.cupom_id IS NOT NULL) AS com_cupom, c.documento,
             (p.criando_desde < now() - $2 * interval '1 millisecond') AS criacao_vencida
        FROM pedido p JOIN cliente c ON c.id = p.cliente_id
       WHERE p.chave_idempotencia = $1`,
@@ -164,11 +164,12 @@ export async function retomarPedido(executor, pedidoId, prazoCriandoMs) {
 
 export async function inserirAssinatura(executor, assinatura) {
   await executor.query(
-    `INSERT INTO assinatura (pedido_id, cliente_id, tipo, ciclo, valor_centavos, asaas_assinatura_id, url_primeira_fatura)
-     VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+    `INSERT INTO assinatura (pedido_id, cliente_id, tipo, ciclo, valor_centavos, asaas_assinatura_id, url_primeira_fatura,
+                             cobranca_com_cupom_id)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
     [
       assinatura.pedidoId, assinatura.clienteId, assinatura.tipo, assinatura.ciclo, assinatura.valorCentavos,
-      assinatura.asaasAssinaturaId, assinatura.url
+      assinatura.asaasAssinaturaId, assinatura.url, assinatura.cobrancaComCupomId ?? null
     ]
   )
 }

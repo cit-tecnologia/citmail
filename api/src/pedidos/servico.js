@@ -9,6 +9,7 @@
 // as assinaturas do pedido achadas pelo `externalReference` (compensação) e grava
 // `falhou_na_criacao`. Logs só com ids e códigos (D7); erro de banco só com `code` e `routine`.
 import { createHash } from 'node:crypto'
+import { setTimeout as esperar } from 'node:timers/promises'
 import { ErroAsaas } from '../asaas/cliente.js'
 import { buscarSituacaoCupom, calcularCupom, normalizarCupom } from '../precos/cupom.js'
 import { calcularOrcamento, validarLimites } from '../precos/servico.js'
@@ -26,6 +27,9 @@ import { gerarToken, hashDoToken } from './token.js'
 
 // Prazo global das chamadas de criação ao Asaas numa requisição (D1, passo 0).
 export const PRAZO_PEDIDO_MS = 45000
+// Esperas entre as consultas da 1ª cobrança da assinatura com cupom: ela pode nascer depois da resposta do
+// POST. Dentro do prazo global do pedido.
+const ESPERAS_COBRANCA_MS = [500, 1000, 2000, 4000]
 const FUSO = 'America/Sao_Paulo'
 const DIAS_ATE_VENCIMENTO = 3
 const INVALIDO = 'valor inválido'
@@ -256,7 +260,8 @@ export function criarServicoPedidos({
   versaoTermos = VERSAO_TERMOS,
   versaoPrivacidade = VERSAO_PRIVACIDADE,
   prazoPedidoMs = PRAZO_PEDIDO_MS,
-  prazoCriandoMs
+  prazoCriandoMs,
+  esperasCobrancaMs = ESPERAS_COBRANCA_MS
 }) {
   const prazoRetomadaMs = prazoCriandoMs ?? prazoDeRetomadaMs(asaasTimeoutMs, prazoPedidoMs)
 
@@ -299,7 +304,9 @@ export function criarServicoPedidos({
     return { status: 201, corpo: corpoCriado(pedidoId, estado, faturas, faturaRetida, token) }
   }
 
-  async function falhar({ pedidoId, posse, motivo, tipos = TIPOS_ASSINATURA, obtidas, erro, log, requestId }) {
+  // `comCupom`: compensação incompleta deixa o pedido em `criando` (409 `pedido_em_criacao`), para a retomada ou a
+  // varredura `criacao-abandonada`; encerrá-lo esqueceria no Asaas uma assinatura com o valor do cupom.
+  async function falhar({ pedidoId, posse, motivo, comCupom, tipos = TIPOS_ASSINATURA, obtidas, erro, log, requestId }) {
     if (erro instanceof ErroBanco) logarErroBanco(log, pedidoId, erro)
     log.warn(
       { pedidoId, falhaMotivo: motivo, operacao: erro?.operacao, statusAsaas: erro?.status },
@@ -315,7 +322,11 @@ export function criarServicoPedidos({
       return respostaFalha('banco', requestId)
     }
     if (!comPosse) return possePerdida(pedidoId, log)
-    await compensarPedido({ asaas, asaasTimeoutMs, pedidoId, tipos, obtidas, log })
+    const completa = await compensarPedido({ asaas, asaasTimeoutMs, pedidoId, tipos, obtidas, log })
+    if (comCupom && !completa) {
+      log.warn({ pedidoId, codigo: 'compensacao_incompleta' }, 'pedido com cupom mantido em criação')
+      return EM_CRIACAO
+    }
     try {
       if (!(await repositorio.marcarFalha(pool, pedidoId, posse, motivo))) return possePerdida(pedidoId, log)
     } catch (erroBanco) {
@@ -394,8 +405,31 @@ export function criarServicoPedidos({
     return { id, achada: false }
   }
 
-  // Cupom (CIT-100): a assinatura nasce com o valor da 1ª fatura e passa em seguida ao cheio, sem mexer
-  // na cobrança já gerada (P13). A achada na retomada só é atualizada se ainda não estiver no cheio.
+  // Id da única cobrança da assinatura, com o valor do cupom. Sem cobrança ainda, espera e consulta de novo;
+  // outra quantidade, outro valor ou o fim das esperas é falha: sem essa prova, o PUT poderia levar a 1ª
+  // cobrança ao valor cheio ou deixar o desconto em mais de uma.
+  async function confirmarCobrancaComCupom(id, valorCentavos, sinal) {
+    for (let tentativa = 0; ; tentativa += 1) {
+      const { itens, temMais } = await chamar('listar_cobrancas', () => asaas.listarFaturas(id, { signal: sinal }))
+      if (itens.length > 0 || temMais) {
+        const [cobranca] = itens
+        if (itens.length === 1 && !temMais && cobranca.valorCentavos === valorCentavos && cobranca.subscription === id) {
+          return cobranca.id
+        }
+        break
+      }
+      if (tentativa >= esperasCobrancaMs.length) break
+      await chamar('listar_cobrancas', () => esperar(esperasCobrancaMs[tentativa], undefined, { signal: sinal }).catch(() => {
+        throw new ErroAsaas('timeout')
+      }))
+    }
+    const erro = new ErroAsaas('cobranca_nao_confirmada')
+    erro.operacao = 'listar_cobrancas'
+    throw erro
+  }
+
+  // Cupom (CIT-100): a assinatura nasce com o valor da 1ª fatura e, confirmada a cobrança, passa ao cheio, sem
+  // mexer na cobrança já gerada (P13). A achada na retomada só é atualizada se ainda não estiver no cheio.
   // Falha aqui segue a compensação: a assinatura com desconto não pode ficar como recorrente.
   async function aplicarValorCheio({ id, achada }, valorCentavos, sinal) {
     if (achada) {
@@ -416,7 +450,7 @@ export function criarServicoPedidos({
   }
 
   // Passos 3 a 5, com a posse do fluxo (criação nova ou retomada).
-  async function executarCriacao(pedidoId, posse, log, requestId) {
+  async function executarCriacao(pedidoId, posse, comCupom, log, requestId) {
     const sinal = AbortSignal.timeout(prazoPedidoMs)
     const vencimento = calcularVencimento(agora())
     const obtidas = []
@@ -436,16 +470,19 @@ export function criarServicoPedidos({
         const asaasAssinaturaId = obtida.id
         const assinatura = { ...plano, clienteId: dados.cliente_id, asaasAssinaturaId, url: null }
         obtidas.push(assinatura)
-        if (plano.valorPrimeiraCentavos !== undefined) await aplicarValorCheio(obtida, plano.valorCentavos, sinal)
+        if (plano.valorPrimeiraCentavos !== undefined) {
+          assinatura.cobrancaComCupomId = await confirmarCobrancaComCupom(asaasAssinaturaId, plano.valorPrimeiraCentavos, sinal)
+          await aplicarValorCheio(obtida, plano.valorCentavos, sinal)
+        }
         // Fatura retida: a URL (que mostra o nome do cadastro) não é buscada nem gravada.
         if (!faturaRetida) assinatura.url = await urlDaFatura(pedidoId, asaasAssinaturaId, sinal, log)
       }
     } catch (erro) {
       if (erro instanceof ErroAsaas) {
-        return falhar({ pedidoId, posse, motivo: `asaas_${erro.tipo}`, tipos, obtidas, erro, log, requestId })
+        return falhar({ pedidoId, posse, motivo: `asaas_${erro.tipo}`, comCupom, tipos, obtidas, erro, log, requestId })
       }
       if (erro instanceof ErroBanco) {
-        return falhar({ pedidoId, posse, motivo: 'banco', tipos, obtidas, erro, log, requestId })
+        return falhar({ pedidoId, posse, motivo: 'banco', comCupom, tipos, obtidas, erro, log, requestId })
       }
       throw erro
     }
@@ -464,13 +501,14 @@ export function criarServicoPedidos({
             ciclo: assinatura.ciclo,
             valorCentavos: assinatura.valorCentavos,
             asaasAssinaturaId: assinatura.asaasAssinaturaId,
-            url: assinatura.url
+            url: assinatura.url,
+            cobrancaComCupomId: assinatura.cobrancaComCupomId
           })
         }
         return true
       })
     } catch (erro) {
-      return falhar({ pedidoId, posse, motivo: 'banco', tipos, obtidas, erro: new ErroBanco(erro), log, requestId })
+      return falhar({ pedidoId, posse, motivo: 'banco', comCupom, tipos, obtidas, erro: new ErroBanco(erro), log, requestId })
     }
     if (!concluido) return possePerdida(pedidoId, log)
 
@@ -506,7 +544,7 @@ export function criarServicoPedidos({
     const posse = await noBanco(() => repositorio.retomarPedido(pool, existente.id, prazoRetomadaMs))
     if (!posse) return EM_CRIACAO
     log.info({ pedidoId: existente.id, estado: 'criando' }, 'pedido retomado')
-    return executarCriacao(existente.id, posse, log, requestId)
+    return executarCriacao(existente.id, posse, existente.com_cupom, log, requestId)
   }
 
   async function fluxo(corpo, log, requestId, ip) {
@@ -548,23 +586,32 @@ export function criarServicoPedidos({
       return respostaFalha('ip_invalido', requestId)
     }
 
-    // Cupom revalidado na transação, com a trava do limite de usos antes da contagem (CIT-100). Recusado:
-    // ROLLBACK, nada gravado. Não vantajoso: segue sem cupom e sem consumir uso.
-    let cupomRecusado = null
+    // Cupom revalidado na transação, com a trava do cupom antes das contagens (CIT-100). Recusado, ou com a 1ª
+    // fatura exibida diferente da calculada: ROLLBACK, nada gravado. Não vantajoso: segue sem cupom e sem consumir uso.
+    let recusa = null
+    let comCupom = false
     const criado = await noBanco(() => emTransacao(async (conexao) => {
       let cupomId = null
       let primeiraFaturaCentavos = null
       if (corpo.cupom !== undefined) {
-        const situacao = await buscarSituacaoCupom(conexao, normalizarCupom(corpo.cupom), { travar: true })
+        const situacao = await buscarSituacaoCupom(conexao, normalizarCupom(corpo.cupom), {
+          travar: true, documento: cliente.documento
+        })
         if (situacao.motivo) {
-          cupomRecusado = situacao.motivo
+          recusa = { status: 409, corpo: { erro: 'cupom_invalido', motivo: situacao.motivo } }
           return null
         }
         const calculo = calcularCupom(situacao.cupom, orcamento)
         if (calculo.situacao === 'aplicado') {
           cupomId = situacao.cupom.id
           primeiraFaturaCentavos = calculo.primeira_fatura_centavos
+          comCupom = true
         }
+      }
+      if (corpo.primeira_fatura_exibida_centavos !== undefined &&
+          corpo.primeira_fatura_exibida_centavos !== primeiraFaturaCentavos) {
+        recusa = { status: 409, corpo: { erro: 'primeira_fatura_divergente' } }
+        return null
       }
       const clienteId = await repositorio.inserirOuBuscarCliente(conexao, { ...cliente, tipoPessoa: tipo })
       const pedido = await repositorio.inserirPedido(conexao, {
@@ -594,9 +641,9 @@ export function criarServicoPedidos({
       const atual = await noBanco(() => repositorio.buscarPedidoPorChave(pool, corpo.chave_idempotencia, prazoRetomadaMs))
       // A chave vem antes do cupom: num reenvio concorrente, o uso contado é o do próprio pedido.
       if (atual) return responderExistente(atual, corpoHash, cliente, log, requestId)
-      return cupomRecusado ? { status: 409, corpo: { erro: 'cupom_invalido', motivo: cupomRecusado } } : EM_CRIACAO
+      return recusa ?? EM_CRIACAO
     }
-    return executarCriacao(criado.id, criado.posse, log, requestId)
+    return executarCriacao(criado.id, criado.posse, comCupom, log, requestId)
   }
 
   return {

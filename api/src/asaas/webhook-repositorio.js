@@ -94,11 +94,12 @@ export async function marcarAlertadoPendente(executor, ids) {
   await executor.query('UPDATE asaas_webhook_evento SET alertado_pendente_em = now() WHERE id = ANY($1)', [ids])
 }
 
-// Assinatura local pelo id do Asaas, com o estado do pedido (leitura sem trava).
+// Assinatura local pelo id do Asaas, com o estado do pedido (leitura sem trava) e, com cupom (CIT-100), o valor da
+// 1ª fatura e o id da única cobrança em que ele vale.
 export async function buscarAssinaturaPorAsaasId(executor, asaasAssinaturaId) {
   const resultado = await executor.query(
     `SELECT a.id, a.pedido_id, a.cliente_id, a.tipo, a.ciclo, a.valor_centavos, a.asaas_assinatura_id,
-            p.estado AS pedido_estado
+            a.cobranca_com_cupom_id, p.primeira_fatura_contas_centavos, p.estado AS pedido_estado
        FROM assinatura a JOIN pedido p ON p.id = a.pedido_id
       WHERE a.asaas_assinatura_id = $1`,
     [asaasAssinaturaId]
@@ -110,15 +111,9 @@ export async function buscarAssinaturaPorAsaasId(executor, asaasAssinaturaId) {
 // anteriores das `aplicada` concluídas na janela de um ciclo (35 dias no mensal, 370 no anual) e
 // o retrato do pedido (`ciclo`, `itens`, `total_centavos`, para `planosDeAssinatura`), com
 // `tem_aplicada` (com alguma `aplicada`, o retrato deixa de valer: o anterior dela já o cobre).
-// Cupom (CIT-100): `primeira_fatura_contas_centavos` e `tem_pagamento_anterior` (outro pagamento, que não
-// `pagamentoId`, já processado como pago na assinatura; o bruto guarda o id do Asaas).
-export async function buscarValoresDaAssinatura(executor, assinaturaId, pagamentoId) {
+export async function buscarValoresDaAssinatura(executor, assinaturaId) {
   const resultado = await executor.query(
-    `SELECT p.ciclo, p.itens, p.total_centavos, p.primeira_fatura_contas_centavos,
-            EXISTS (SELECT 1 FROM asaas_webhook_evento e
-                     WHERE e.assinatura_id = a.asaas_assinatura_id AND e.situacao = 'processado'
-                       AND e.evento IN ('PAYMENT_CONFIRMED', 'PAYMENT_RECEIVED')
-                       AND e.pagamento_id <> $2) AS tem_pagamento_anterior,
+    `SELECT p.ciclo, p.itens, p.total_centavos,
             ARRAY(SELECT x.valor_novo_centavos FROM assinatura_alteracao x
                    WHERE x.assinatura_id = a.id AND x.estado = 'pendente') AS pendentes,
             ARRAY(SELECT x.valor_anterior_centavos FROM assinatura_alteracao x
@@ -129,7 +124,7 @@ export async function buscarValoresDaAssinatura(executor, assinaturaId, pagament
               AS tem_aplicada
        FROM assinatura a JOIN pedido p ON p.id = a.pedido_id
       WHERE a.id = $1`,
-    [assinaturaId, pagamentoId]
+    [assinaturaId]
   )
   return resultado.rows[0] ?? null
 }

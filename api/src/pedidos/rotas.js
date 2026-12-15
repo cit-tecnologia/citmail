@@ -58,7 +58,12 @@ export const corpoPedido = {
 
 export const corpoPedidoComCupom = {
   ...corpoPedido,
-  properties: { ...corpoPedido.properties, cupom: criarCorpoOrcamento({ pedido: true, cupom: true }).properties.cupom }
+  properties: {
+    ...corpoPedido.properties,
+    cupom: criarCorpoOrcamento({ pedido: true, cupom: true }).properties.cupom,
+    // 1ª fatura das contas mostrada na tela: só para comparar com a do servidor (409 se divergir).
+    primeira_fatura_exibida_centavos: { type: 'integer', minimum: 0, maximum: 1000000000 }
+  }
 }
 
 const tipoTexto = { type: 'string' }
@@ -81,7 +86,7 @@ const respostas = {
   }, ['pedidoId', 'estado', 'faturas', 'token']),
   409: objetoFechado({
     erro: tipoTexto,
-    motivo: { type: 'string', enum: ['inexistente', 'expirado', 'esgotado'] },
+    motivo: { type: 'string', enum: ['inexistente', 'expirado', 'esgotado', 'nao_permitido'] },
     total_centavos: { type: 'integer' },
     versao_tabela: tipoTexto,
     versao_termos: tipoTexto,
@@ -154,12 +159,13 @@ export default async function rotasPedidos(app, opcoes) {
 
   const {
     asaas, asaasTimeoutMs, agora, versaoTabela, versaoTermos, versaoPrivacidade, prazoPedidoMs, prazoCriandoMs,
-    limitador, cupomHabilitado = false
+    limitador, cupomHabilitado = false, esperasCobrancaMs
   } = opcoes
   // Sem adaptador (fora de produção, sem chave): 503 sem tocar no banco.
   const servico = asaas
     ? criarServicoPedidos({
-      pool: app.banco, asaas, asaasTimeoutMs, agora, versaoTabela, versaoTermos, versaoPrivacidade, prazoPedidoMs, prazoCriandoMs
+      pool: app.banco, asaas, asaasTimeoutMs, agora, versaoTabela, versaoTermos, versaoPrivacidade, prazoPedidoMs, prazoCriandoMs,
+      esperasCobrancaMs
     })
     : null
 

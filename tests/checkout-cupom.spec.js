@@ -5,8 +5,8 @@ import { criarCorpoOrcamento } from '../api/src/precos/rotas.js';
 
 // CIT-100: cupom de desconto na 1ª fatura no checkout (`#fCupom`, `#btnCupom`, `#btnCupomRemover`, `#cupomMsg`,
 // `#sumCupom`, `#sumPrimeiraFatura`). A API é sempre mockada com page.route (Cenário M = 2× 5 GB mensal: normal R$ 20,00,
-// tabela R$ 23,52); os códigos são fictícios: PROMO30 (aplicado, 1ª fatura R$ 16,46), PROMO10 (não vantajoso),
-// NAOEXISTE, VENCIDO, ESGOTADO e INDISP (inexistente, expirado, esgotado e indisponível). O servidor é quem decide: o
+// tabela R$ 23,52); os códigos são fictícios: PROMO030 (aplicado, 1ª fatura R$ 16,46), PROMO010 (não vantajoso),
+// NAOEXISTE, VENCIDO1, ESGOTADO e INDISPON (inexistente, expirado, esgotado e indisponível). O servidor é quem decide: o
 // mock devolve a situação pelo código, nunca pelo valor. Modo API = origem http://localhost:4200; modo local = 127.0.0.1.
 // Contrato assumido do front (plano CIT-100, passo 5): o código sai em caixa alta no corpo do orçamento; formato fora de
 // ^[A-Za-z0-9_-]{3,32}$ não é enviado; `montarCorpoPedido` leva `cupom` só se o último orçamento confirmado o trouxe como
@@ -17,8 +17,8 @@ const CPF = '52998224725';
 const FATURA = 'https://sandbox.asaas.com/i/abc';
 
 const MSG = {
-  aplicado: 'Cupom PROMO30 aplicado na 1ª fatura.',
-  naoVantajoso: 'Os descontos atuais já são maiores que o do cupom PROMO10; vale o maior.',
+  aplicado: 'Cupom PROMO030 aplicado na 1ª fatura.',
+  naoVantajoso: 'Os descontos atuais já são maiores que o do cupom PROMO010; vale o maior.',
   inexistente: 'Cupom não encontrado.',
   expirado: 'Este cupom expirou.',
   esgotado: 'Este cupom esgotou.',
@@ -67,10 +67,10 @@ const problemasDoCorpo = (/** @type {any} */ corpo) => validar(schemaCorpo, corp
 /** Bloco `cupom` da resposta pelo código (a decisão é do servidor; o front só mostra). */
 function blocoCupom(/** @type {string} */ codigo) {
   switch (codigo) {
-    case 'PROMO30': return { codigo, situacao: 'aplicado', desconto_centavos: 354, primeira_fatura_centavos: 1646 };
-    case 'PROMO10': return { codigo, situacao: 'nao_vantajoso' };
+    case 'PROMO030': return { codigo, situacao: 'aplicado', desconto_centavos: 354, primeira_fatura_centavos: 1646 };
+    case 'PROMO010': return { codigo, situacao: 'nao_vantajoso' };
     case 'NAOEXISTE': return { codigo, situacao: 'invalido', motivo: 'inexistente' };
-    case 'VENCIDO': return { codigo, situacao: 'invalido', motivo: 'expirado' };
+    case 'VENCIDO1': return { codigo, situacao: 'invalido', motivo: 'expirado' };
     case 'ESGOTADO': return { codigo, situacao: 'invalido', motivo: 'esgotado' };
     default: return { codigo, situacao: 'invalido', motivo: 'indisponivel' };
   }
@@ -198,7 +198,7 @@ test.describe('checkout-cupom — CA0: 400 no campo cupom (flag desligada no ser
 
   test('CA0 o 400 em cupom mostra "Cupom indisponível no momento.", reenvia uma vez sem cupom e confirma o total de sem cupom', async ({ page, erros }) => {
     const { orcamentos } = await abrir(page, {
-      query: 'qty5=2&cupom=promo30',
+      query: 'qty5=2&cupom=promo030',
       orcamento: (route, corpo) => corpo.cupom !== undefined
         ? json(route, 400, { erro: 'validacao', campos: [{ campo: 'cupom', mensagem: 'campo não permitido' }] })
         : json(route, 200, orcamento(corpo)),
@@ -211,7 +211,7 @@ test.describe('checkout-cupom — CA0: 400 no campo cupom (flag desligada no ser
     await expect(page.locator('#sumPrimeiraFatura')).toBeHidden();
     await page.waitForTimeout(800);
     expect(orcamentos.length, 'o orçamento com cupom e uma única nova tentativa sem cupom').toBe(2);
-    expect(orcamentos[0].cupom).toBe('PROMO30');
+    expect(orcamentos[0].cupom).toBe('PROMO030');
     expect(orcamentos[1]).not.toHaveProperty('cupom');
     descartarApi(erros);
   });
@@ -222,19 +222,19 @@ test.describe('checkout-cupom — CA0: 400 no campo cupom (flag desligada no ser
 test.describe('checkout-cupom — CA1: cupom válido aplicado', { tag: '@CIT-100' }, () => {
   test.use(ORIGEM_API);
 
-  test('CA1 aplicar PROMO30 envia o código em caixa alta, com corpo válido no schema real, e mostra as linhas do cupom', async ({ page, erros }) => {
+  test('CA1 aplicar PROMO030 envia o código em caixa alta, com corpo válido no schema real, e mostra as linhas do cupom', async ({ page, erros }) => {
     const { orcamentos } = await abrir(page);
-    await aplicar(page, 'promo30');
+    await aplicar(page, 'promo030');
     await esperarAplicado(page);
 
     const comCupom = orcamentos.filter(c => c.cupom !== undefined);
     expect(comCupom.length).toBeGreaterThanOrEqual(1);
-    expect(comCupom[comCupom.length - 1].cupom).toBe('PROMO30');
+    expect(comCupom[comCupom.length - 1].cupom).toBe('PROMO030');
     expect(problemasDoCorpo(comCupom[comCupom.length - 1])).toEqual([]);
 
-    await expect(page.locator('#sumCupom')).toContainText('Cupom PROMO30 · 1ª fatura');
+    await expect(page.locator('#sumCupom')).toContainText('Cupom PROMO030 · 1ª fatura');
     await expect(page.locator('#sumCupom')).toContainText('−R$ 3,54');
-    await expect(page.locator('#sumPrimeiraFatura')).toContainText('1ª fatura');
+    await expect(page.locator('#sumPrimeiraFatura')).toContainText('1ª fatura das contas');
     await expect(page.locator('#sumPrimeiraFatura')).toContainText('R$ 16,46');
     await expect(page.locator('#fCupom')).not.toHaveAttribute('aria-invalid', 'true');
     await expect(page.locator('#btnCupomRemover')).toBeVisible();
@@ -243,7 +243,7 @@ test.describe('checkout-cupom — CA1: cupom válido aplicado', { tag: '@CIT-100
 
   test('CA1 o total recorrente continua o de sem cupom (R$ 20,00): o cupom só vale na 1ª fatura', async ({ page, erros }) => {
     await abrir(page);
-    await aplicar(page, 'PROMO30');
+    await aplicar(page, 'PROMO030');
     await esperarAplicado(page);
     await expect(page.locator('#sumTotal')).toHaveText('R$ 20,00');
     await expect(page.locator('#orderSummary')).toHaveAttribute('data-total-confirmado', '2000');
@@ -252,7 +252,7 @@ test.describe('checkout-cupom — CA1: cupom válido aplicado', { tag: '@CIT-100
 
   test('CA1 remover o cupom volta o orçamento a sem cupom: linhas ocultas, campo vazio e novo POST sem cupom', async ({ page, erros }) => {
     const { orcamentos } = await abrir(page);
-    await aplicar(page, 'PROMO30');
+    await aplicar(page, 'PROMO030');
     await esperarAplicado(page);
 
     await page.locator('#btnCupomRemover').click();
@@ -272,14 +272,14 @@ test.describe('checkout-cupom — CA2: cupom recusado com motivo', { tag: '@CIT-
   test.use(ORIGEM_API);
 
   for (const [codigo, mensagem] of /** @type {[string, string][]} */ ([
-    ['NAOEXISTE', MSG.inexistente], ['VENCIDO', MSG.expirado], ['ESGOTADO', MSG.esgotado], ['INDISP', MSG.indisponivel],
+    ['NAOEXISTE', MSG.inexistente], ['VENCIDO1', MSG.expirado], ['ESGOTADO', MSG.esgotado], ['INDISPON', MSG.indisponivel],
   ])) {
     test(`CA2 ${codigo}: "${mensagem}", aria-invalid, linhas do cupom ocultas e total igual ao de sem cupom`, async ({ page, erros }) => {
       await abrir(page);
       await aplicar(page, codigo);
       await expect(page.locator('#cupomMsg')).toHaveText(mensagem);
       // `indisponivel` não é erro do código digitado: sem aria-invalid
-      if (codigo === 'INDISP') await expect(page.locator('#fCupom')).not.toHaveAttribute('aria-invalid', 'true');
+      if (codigo === 'INDISPON') await expect(page.locator('#fCupom')).not.toHaveAttribute('aria-invalid', 'true');
       else await expect(page.locator('#fCupom')).toHaveAttribute('aria-invalid', 'true');
       await expect(page.locator('#sumCupom')).toBeHidden();
       await expect(page.locator('#sumPrimeiraFatura')).toBeHidden();
@@ -303,11 +303,26 @@ test.describe('checkout-cupom — CA2: cupom recusado com motivo', { tag: '@CIT-
     });
   }
 
+  for (const [segundos, texto] of /** @type {[number, string][]} */ ([[840, '14 minutos'], [45, '1 minuto']])) {
+    test(`CA2 o 429 do cupom diz quanto esperar (${texto}) e refaz o orçamento sem cupom, sem travar a compra`, async ({ page, erros }) => {
+      const { orcamentos } = await abrir(page, {
+        orcamento: (route, corpo) => corpo.cupom !== undefined
+          ? json(route, 429, { erro: 'muitas_tentativas', esperaSegundos: segundos })
+          : json(route, 200, orcamento(corpo)),
+      });
+      await aplicar(page, 'PROMO030');
+      await expect(page.locator('#cupomMsg')).toHaveText(`Muitas tentativas de cupom. Aplique de novo em ${texto}.`);
+      await expect(page.locator('#orderSummary')).toHaveAttribute('data-total-confirmado', '2000');
+      expect(orcamentos[orcamentos.length - 1]).not.toHaveProperty('cupom');
+      descartarApi(erros);
+    });
+  }
+
   test('CA2 corrigir o código depois de um erro limpa o aria-invalid e aplica o cupom', async ({ page, erros }) => {
     await abrir(page);
     await aplicar(page, 'NAOEXISTE');
     await expect(page.locator('#fCupom')).toHaveAttribute('aria-invalid', 'true');
-    await aplicar(page, 'PROMO30');
+    await aplicar(page, 'PROMO030');
     await esperarAplicado(page);
     await expect(page.locator('#fCupom')).not.toHaveAttribute('aria-invalid', 'true');
     descartarApi(erros);
@@ -320,23 +335,23 @@ test.describe('checkout-cupom — CA4: cupom pela URL', { tag: '@CIT-100' }, () 
   test.describe('modo API', () => {
     test.use(ORIGEM_API);
 
-    test('CA4 ?qty5=2&cupom=promo30 abre com #fCupom = PROMO30, o 1º POST já leva o cupom e a tela chega ao estado do CA1 sem clique', async ({ page, erros }) => {
-      const { orcamentos } = await abrir(page, { query: 'qty5=2&cupom=promo30' });
+    test('CA4 ?qty5=2&cupom=promo030 abre com #fCupom = PROMO030, o 1º POST já leva o cupom e a tela chega ao estado do CA1 sem clique', async ({ page, erros }) => {
+      const { orcamentos } = await abrir(page, { query: 'qty5=2&cupom=promo030' });
       await esperarAplicado(page);
-      await expect(page.locator('#fCupom')).toHaveValue('PROMO30');
+      await expect(page.locator('#fCupom')).toHaveValue('PROMO030');
       expect(orcamentos.length).toBeGreaterThanOrEqual(1);
-      expect(orcamentos[0].cupom, 'o 1º POST já leva o cupom').toBe('PROMO30');
+      expect(orcamentos[0].cupom, 'o 1º POST já leva o cupom').toBe('PROMO030');
       expect(problemasDoCorpo(orcamentos[0])).toEqual([]);
       await expect(page.locator('#sumCupom')).toContainText('−R$ 3,54');
       await expect(page.locator('#sumPrimeiraFatura')).toContainText('R$ 16,46');
       descartarApi(erros);
     });
 
-    test('CA4 o cupom da URL convive com ciclo e quantidades (qty5=2&cycle=annual&cupom=promo30)', async ({ page, erros }) => {
-      const { orcamentos } = await abrir(page, { query: 'qty5=2&cycle=annual&cupom=promo30' });
-      await expect(page.locator('#fCupom')).toHaveValue('PROMO30');
+    test('CA4 o cupom da URL convive com ciclo e quantidades (qty5=2&cycle=annual&cupom=promo030)', async ({ page, erros }) => {
+      const { orcamentos } = await abrir(page, { query: 'qty5=2&cycle=annual&cupom=promo030' });
+      await expect(page.locator('#fCupom')).toHaveValue('PROMO030');
       await expect.poll(() => orcamentos.length).toBeGreaterThanOrEqual(1);
-      expect(orcamentos[0]).toMatchObject({ ciclo: 'anual', cupom: 'PROMO30' });
+      expect(orcamentos[0]).toMatchObject({ ciclo: 'anual', cupom: 'PROMO030' });
       expect(orcamentos[0].contas['5gb']).toBe(2);
       descartarApi(erros);
     });
@@ -351,8 +366,8 @@ test.describe('checkout-cupom — CA4: cupom pela URL', { tag: '@CIT-100' }, () 
 
   test.describe('modo local (127.0.0.1)', () => {
     test('CA4 no modo local o #fCupom aparece preenchido e desabilitado, com "O cupom será validado na contratação." e sem requisição à API', async ({ page, erros }) => {
-      const { apis } = await abrir(page, { query: 'qty5=2&cupom=promo30' });
-      await expect(page.locator('#fCupom')).toHaveValue('PROMO30');
+      const { apis } = await abrir(page, { query: 'qty5=2&cupom=promo030' });
+      await expect(page.locator('#fCupom')).toHaveValue('PROMO030');
       await expect(page.locator('#fCupom')).toBeDisabled();
       await expect(page.locator('#cupomMsg')).toHaveText(MSG.local);
       await expect(page.locator('#sumCupom')).toBeHidden();
@@ -369,9 +384,9 @@ test.describe('checkout-cupom — CA4: cupom pela URL', { tag: '@CIT-100' }, () 
 test.describe('checkout-cupom — CA6: só o maior desconto, só na 1ª fatura', { tag: '@CIT-100' }, () => {
   test.use(ORIGEM_API);
 
-  test('CA6 PROMO10 (não vantajoso) mostra "vale o maior" e esconde as linhas do cupom', async ({ page, erros }) => {
+  test('CA6 PROMO010 (não vantajoso) mostra "vale o maior" e esconde as linhas do cupom', async ({ page, erros }) => {
     await abrir(page);
-    await aplicar(page, 'PROMO10');
+    await aplicar(page, 'PROMO010');
     await expect(page.locator('#cupomMsg')).toHaveText(MSG.naoVantajoso);
     await expect(page.locator('#sumCupom')).toBeHidden();
     await expect(page.locator('#sumPrimeiraFatura')).toBeHidden();
@@ -379,31 +394,33 @@ test.describe('checkout-cupom — CA6: só o maior desconto, só na 1ª fatura',
     descartarApi(erros);
   });
 
-  test('CA6 o pedido leva o cupom aplicado (PROMO30) e a revisão (`#revisaoCupom`) mostra "Cupom" e "PROMO30: 1ª fatura R$ 16,46"', async ({ page, erros }) => {
+  test('CA6 o pedido leva o cupom aplicado (PROMO030) e a revisão (`#revisaoCupom`) mostra "Cupom" e "PROMO030: 1ª fatura das contas R$ 16,46"', async ({ page, erros }) => {
     const { pedidos } = await abrir(page);
-    await aplicar(page, 'PROMO30');
+    await aplicar(page, 'PROMO030');
     await esperarAplicado(page);
     await chegarRevisao(page);
     await expect(page.locator('#revisaoCupom')).toContainText('Cupom');
-    await expect(page.locator('#revisaoCupom')).toContainText('PROMO30: 1ª fatura R$ 16,46');
+    await expect(page.locator('#revisaoCupom')).toContainText('PROMO030: 1ª fatura das contas R$ 16,46');
     await expect(page.locator('#orderSummary')).toHaveAttribute('data-total-confirmado', '2000');
 
     await page.locator('#btnIrPagamento').click();
     await expect.poll(() => pedidos.length).toBe(1);
-    expect(pedidos[0].cupom).toBe('PROMO30');
+    expect(pedidos[0].cupom).toBe('PROMO030');
+    expect(pedidos[0].primeira_fatura_exibida_centavos, 'só para o servidor comparar').toBe(1646);
     expect(pedidos[0].total_exibido_centavos, 'o total exibido é o de sem cupom').toBe(2000);
     for (const chave of ['desconto_centavos', 'primeira_fatura_centavos']) expect(pedidos[0]).not.toHaveProperty(chave);
     descartarApi(erros);
   });
 
-  test('CA6 o pedido leva também o cupom não vantajoso (PROMO10); o servidor segue sem cupom', async ({ page, erros }) => {
+  test('CA6 o pedido leva também o cupom não vantajoso (PROMO010); o servidor segue sem cupom', async ({ page, erros }) => {
     const { pedidos } = await abrir(page);
-    await aplicar(page, 'PROMO10');
+    await aplicar(page, 'PROMO010');
     await expect(page.locator('#cupomMsg')).toHaveText(MSG.naoVantajoso);
     await chegarRevisao(page);
     await page.locator('#btnIrPagamento').click();
     await expect.poll(() => pedidos.length).toBe(1);
-    expect(pedidos[0].cupom).toBe('PROMO10');
+    expect(pedidos[0].cupom).toBe('PROMO010');
+    expect(pedidos[0]).not.toHaveProperty('primeira_fatura_exibida_centavos');
     descartarApi(erros);
   });
 
@@ -418,11 +435,57 @@ test.describe('checkout-cupom — CA6: só o maior desconto, só na 1ª fatura',
     descartarApi(erros);
   });
 
+  test('CA6 com domínio novo, a fatura do domínio aparece à parte no resumo e na revisão; sem cupom, a linha some', async ({ page, erros }) => {
+    await abrir(page, {
+      orcamento: (route, corpo) => {
+        const r = orcamento(corpo);
+        r.avulsos = [{ tipo: 'dominio_extra', quantidade: 1, periodo: 'ano', unit_centavos: 7900, subtotal_centavos: 7900 }];
+        r.totais.avulso_centavos = 7900;
+        return json(route, 200, r);
+      },
+    });
+    await expect(page.locator('#orderSummary')).toHaveAttribute('data-total-confirmado', '9900');
+    await expect(page.locator('#sumFaturaDominio')).toBeHidden();
+    await aplicar(page, 'PROMO030');
+    await esperarAplicado(page);
+    await expect(page.locator('#sumFaturaDominio')).toContainText('Fatura do domínio (à parte)');
+    await expect(page.locator('#sumFaturaDominio')).toContainText('R$ 79,00');
+    await chegarRevisao(page);
+    await expect(page.locator('#revisaoCupom')).toContainText('1ª fatura das contas R$ 16,46; fatura do domínio, à parte, R$ 79,00');
+    await page.locator('#btnCupomRemover').click();
+    await expect(page.locator('#sumFaturaDominio')).toBeHidden();
+    descartarApi(erros);
+  });
+
+  test('CA6 o 409 primeira_fatura_divergente refaz o orçamento com o cupom e pede nova conferência', async ({ page, erros }) => {
+    const { orcamentos } = await abrir(page, { pedido: route => json(route, 409, { erro: 'primeira_fatura_divergente' }) });
+    await aplicar(page, 'PROMO030');
+    await esperarAplicado(page);
+    await chegarRevisao(page);
+    const antes = orcamentos.length;
+    await page.locator('#btnIrPagamento').click();
+    await expect(page.locator('#pedidoErroTexto')).toContainText('O valor foi atualizado');
+    await expect.poll(() => orcamentos.length).toBe(antes + 1);
+    expect(orcamentos[antes].cupom).toBe('PROMO030');
+    await esperarAplicado(page);
+    descartarApi(erros);
+  });
+
+  test('CA6 o 409 cupom_invalido com motivo nao_permitido mostra o texto genérico', async ({ page, erros }) => {
+    await abrir(page, { pedido: route => json(route, 409, { erro: 'cupom_invalido', motivo: 'nao_permitido' }) });
+    await aplicar(page, 'PROMO030');
+    await esperarAplicado(page);
+    await chegarRevisao(page);
+    await page.locator('#btnIrPagamento').click();
+    await expect(page.locator('#cupomMsg')).toHaveText('Este cupom não pode ser usado neste pedido.');
+    descartarApi(erros);
+  });
+
   test('CA6 o 409 cupom_invalido do pedido mostra a mensagem do motivo, tira o cupom dos próximos orçamentos e pede novo orçamento sem cupom', async ({ page, erros }) => {
     const { orcamentos } = await abrir(page, {
       pedido: route => json(route, 409, { erro: 'cupom_invalido', motivo: 'esgotado' }),
     });
-    await aplicar(page, 'PROMO30');
+    await aplicar(page, 'PROMO030');
     await esperarAplicado(page);
     await chegarRevisao(page);
     await page.locator('#btnIrPagamento').click();
@@ -446,7 +509,7 @@ test.describe('checkout-cupom — CA5: mobile (320 e 375 px)', { tag: '@CIT-100'
     test(`CA5 em ${largura} px as linhas do cupom ocupam uma linha cada, o campo e o botão são clicáveis e não há rolagem horizontal`, async ({ page, erros }, testInfo) => {
       await page.setViewportSize({ width: largura, height: 740 });
       await abrir(page);
-      await aplicar(page, 'PROMO30');
+      await aplicar(page, 'PROMO030');
       await esperarAplicado(page);
 
       for (const id of ['#sumCupom', '#sumPrimeiraFatura']) {
@@ -474,7 +537,7 @@ test.describe('checkout-cupom — CA5: mobile (320 e 375 px)', { tag: '@CIT-100'
   test('CA5 em 320 px a mensagem de erro do cupom cabe na tela, sem rolagem horizontal', async ({ page, erros }) => {
     await page.setViewportSize({ width: 320, height: 740 });
     await abrir(page);
-    await aplicar(page, 'INDISP');
+    await aplicar(page, 'INDISPON');
     await expect(page.locator('#cupomMsg')).toHaveText(MSG.indisponivel);
     const caixa = await page.locator('#cupomMsg').boundingBox();
     expect(caixa).not.toBeNull();

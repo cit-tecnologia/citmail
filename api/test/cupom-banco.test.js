@@ -51,7 +51,7 @@ function proximo() {
 }
 
 async function inserirCupom({ codigo, tipo = 'percentual', valor = 30, validoAte = null, limite = null, ativo = true } = {}) {
-  const cod = codigo ?? `TESTE${proximo()}`;
+  const cod = codigo ?? `TESTE-${String(proximo()).padStart(4, '0')}`;
   const { rows } = await admin.query(
     `INSERT INTO cupom (codigo, tipo, valor, valido_ate, limite_usos, ativo)
      VALUES ($1, $2, $3, $4, $5, $6) RETURNING id, codigo`,
@@ -70,17 +70,17 @@ async function inserirCliente() {
 }
 
 // Pedido com cupom (ou sem); estado e `criando_desde` combinam.
-async function inserirPedido({ cupomId = null, primeira = null, estado = 'aguardando_pagamento' } = {}) {
+async function inserirPedido({ cupomId = null, primeira = null, estado = 'aguardando_pagamento', dias = 0 } = {}) {
   const clienteId = await inserirCliente();
   const { rows } = await admin.query(
     `INSERT INTO pedido (cliente_id, chave_idempotencia, corpo_hash, estado, criando_desde, falha_motivo, ciclo, itens,
                          total_centavos, versao_tabela_precos, contato_nome, contato_email, contato_telefone,
-                         aceite_em, versao_termos, versao_privacidade, ip_aceite, cupom_id, primeira_fatura_contas_centavos)
+                         aceite_em, versao_termos, versao_privacidade, ip_aceite, cupom_id, primeira_fatura_contas_centavos, criado_em)
      VALUES ($1, $2, repeat('a', 64), $3, CASE WHEN $3 = 'criando' THEN now() END,
              CASE WHEN $3 = 'falhou_na_criacao' THEN 'motivo_ficticio' END, 'mensal', '{}'::jsonb, 2000, '2026-12-15.1',
-             'Fulana de Teste', 'fulana@exemplo.test', '11999990000', now(), '0.1', 'p1', '127.0.0.1', $4, $5)
+             'Fulana de Teste', 'fulana@exemplo.test', '11999990000', now(), '0.1', 'p1', '127.0.0.1', $4, $5, now() - $6 * interval '1 day')
      RETURNING id`,
-    [clienteId, randomUUID(), estado, cupomId, primeira]
+    [clienteId, randomUUID(), estado, cupomId, primeira, dias]
   );
   return rows[0].id;
 }
@@ -137,6 +137,76 @@ for (const estado of ['criando', 'aguardando_pagamento', 'pago', 'ativo', 'cance
     assert.deepEqual(await situacao(codigo), { motivo: 'esgotado' });
   });
 }
+
+test('uso: aguardando_pagamento há mais de 7 dias não segura o uso; há 6 dias, ou já pago, segura', TAG, async () => {
+  for (const [estado, dias, esperado] of [
+    ['aguardando_pagamento', 8, undefined], ['aguardando_pagamento', 6, 'esgotado'], ['pago', 8, 'esgotado'], ['criando', 8, 'esgotado'],
+  ]) {
+    const { id, codigo } = await inserirCupom({ limite: 1 });
+    await inserirPedido({ cupomId: id, primeira: 1646, estado, dias });
+    assert.equal((await situacao(codigo)).motivo, esperado, `${estado} há ${dias} dias`);
+  }
+});
+
+test('uso por cliente: com documento, o 2º uso do mesmo cliente é nao_permitido; outro documento passa', TAG, async () => {
+  const { id, codigo } = await inserirCupom();
+  for (const [estado, motivo] of [['falhou_na_criacao', undefined], ['expirado', undefined], ['cancelado', 'nao_permitido']]) {
+    const pedidoId = await inserirPedido({ cupomId: id, primeira: 1646, estado });
+    const { rows: [{ documento }] } = await admin.query(
+      'SELECT c.documento FROM cliente c JOIN pedido p ON p.cliente_id = c.id WHERE p.id = $1', [pedidoId]
+    );
+    assert.equal((await situacao(codigo, { documento })).motivo, motivo, estado);
+  }
+  assert.equal((await situacao(codigo, { documento: '39999999999' })).cupom?.id, id);
+});
+
+test('CA3: a trava é tomada também no cupom sem limite de usos', TAG, async () => {
+  const { codigo } = await inserirCupom();
+  const cliente = await app.connect();
+  try {
+    await cliente.query('BEGIN');
+    await buscarSituacaoCupom(cliente, codigo, { travar: true });
+    const { rows } = await cliente.query("SELECT count(*)::int AS n FROM pg_locks WHERE locktype = 'advisory' AND granted AND pid = pg_backend_pid()");
+    assert.equal(rows[0].n, 1);
+  } finally {
+    await cliente.query('ROLLBACK');
+    cliente.release();
+  }
+});
+
+test('migração: o down é recusado (P0001) com pedido que usou cupom e passa sem ele', TAG, async () => {
+  const temporario = await criarBancoTemporario();
+  const pool = new Pool({ connectionString: temporario.url, max: 1 });
+  try {
+    await aplicarMigracoes(temporario.url);
+    const { rows: [cupom] } = await pool.query("INSERT INTO cupom (codigo, tipo, valor) VALUES ('TESTE-DOWN', 'fixo', 500) RETURNING id");
+    const { rows: [cliente] } = await pool.query(
+      `INSERT INTO cliente (tipo_pessoa, documento, nome, email, telefone)
+       VALUES ('fisica', '30000000000', 'Fulana de Teste', 'fulana@exemplo.test', '11999990000') RETURNING id`
+    );
+    await pool.query(
+      `INSERT INTO pedido (cliente_id, chave_idempotencia, corpo_hash, estado, ciclo, itens, total_centavos, versao_tabela_precos,
+                           contato_nome, contato_email, contato_telefone, aceite_em, versao_termos, versao_privacidade, ip_aceite,
+                           cupom_id, primeira_fatura_contas_centavos)
+       VALUES ($1, $2, repeat('a', 64), 'pago', 'mensal', '{}'::jsonb, 2000, 'v', 'Fulana de Teste', 'fulana@exemplo.test',
+               '11999990000', now(), '0.1', 'p1', '127.0.0.1', $3, 1646)`,
+      [cliente.id, randomUUID(), cupom.id]
+    );
+    await assert.rejects(aplicarMigracoes(temporario.url, 'down', 1), (erro) => erro.code === 'P0001' || /down recusado/.test(erro.message));
+    assert.equal((await pool.query("SELECT to_regclass('cupom')::text AS t")).rows[0].t, 'cupom');
+    await pool.query('DELETE FROM pedido');
+    await aplicarMigracoes(temporario.url, 'down', 1);
+    const { rows } = await pool.query(
+      `SELECT to_regclass('cupom')::text AS t,
+              (SELECT count(*)::int FROM information_schema.columns
+                WHERE column_name IN ('cupom_id', 'primeira_fatura_contas_centavos', 'cobranca_com_cupom_id')) AS colunas`
+    );
+    assert.deepEqual(rows[0], { t: null, colunas: 0 });
+  } finally {
+    await pool.end();
+    await removerBancoTemporario(temporario.nomeBanco);
+  }
+});
 
 test('CA2: o expirado vale antes do esgotado quando os dois ocorrem', TAG, async () => {
   const { id, codigo } = await inserirCupom({ limite: 1, validoAte: new Date(Date.now() - 60_000) });
@@ -204,8 +274,8 @@ test('CA3: a 2ª transação com travar espera a 1ª terminar e vê o uso já gr
 // D2: CHECKs e privilégios
 // ---------------------------------------------------------------------------
 
-test('CA0: código fora de ^[A-Z0-9_-]{3,32}$ é recusado pelo CHECK (23514)', TAG, async () => {
-  for (const codigo of ['minusculo', 'AB', 'A'.repeat(33), 'COM ESPACO']) {
+test('CA0: código fora de ^[A-Z0-9_-]{8,32}$ é recusado pelo CHECK (23514)', TAG, async () => {
+  for (const codigo of ['minusculo', 'CURTO-7', 'A'.repeat(33), 'COM ESPACO']) {
     assert.equal(await codigoDeErro(inserirCupom({ codigo })), '23514', codigo);
   }
 });
@@ -275,7 +345,7 @@ test('CA3: o papel <banco>_aplicacao insere as 2 colunas novas do pedido, mas n�
 
 test('CA3: o papel <banco>_aplicacao não consegue cadastrar cupom (42501)', TAG, async () => {
   assert.equal(
-    await codigoDeErro(app.query("INSERT INTO cupom (codigo, tipo, valor) VALUES ('INVASOR', 'fixo', 500)")),
+    await codigoDeErro(app.query("INSERT INTO cupom (codigo, tipo, valor) VALUES ('INVASOR1', 'fixo', 500)")),
     '42501'
   );
 });

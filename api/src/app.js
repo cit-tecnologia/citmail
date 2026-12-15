@@ -43,7 +43,7 @@ function construirValidador(externos, opcoesAjv) {
 // `asaas`: adaptador injetado (testes), com prioridade sobre o criado pela chave; usado
 // pelos pedidos, pelo resumo (CIT-73) e pelas faturas (CIT-86) do painel.
 // `pedidos`: opções do serviço de pedidos para os testes (`agora`, `versaoTabela`,
-// `versaoTermos`, `versaoPrivacidade`, `prazoPedidoMs`, `prazoCriandoMs`).
+// `versaoTermos`, `versaoPrivacidade`, `prazoPedidoMs`, `prazoCriandoMs`, `esperasCobrancaMs`).
 // `painel` (CIT-70, testes): `sessoes` (de `criarSessoes`, de quem a criou), `limitador`
 // (CIT-78, de `criarLimitador`, de quem o criou), `agora`, `faturaTimeoutMs` (CIT-73,
 // prazo comum das consultas ao Asaas do resumo e das faturas, CIT-86; padrão 5000),

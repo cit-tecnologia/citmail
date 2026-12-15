@@ -313,7 +313,9 @@ const COLUNAS = {
   assinatura: [
     'id', 'pedido_id', 'cliente_id', 'tipo', 'ciclo', 'valor_centavos', 'estado', 'asaas_assinatura_id',
     'url_primeira_fatura', 'criado_em', 'atualizado_em', 'solicitacao_cancelamento_id', 'encerra_em',
-    'asaas_encerrada_em', 'asaas_encerramento', 'pendencia_codigos', 'pendencia_alertada_em', 'asaas_put_recusado_em', 'expiracao_cobrancas', 'expiracao_cobrancas_confirmadas'
+    'asaas_encerrada_em', 'asaas_encerramento', 'pendencia_codigos', 'pendencia_alertada_em', 'asaas_put_recusado_em', 'expiracao_cobrancas', 'expiracao_cobrancas_confirmadas',
+    // CIT-100: cobrança que nasceu com o valor do cupom.
+    'cobranca_com_cupom_id'
   ]
 };
 
@@ -342,7 +344,7 @@ const INSERIVEIS = {
     'aceite_em', 'versao_termos', 'versao_privacidade', 'ip_aceite', 'cupom_id', 'primeira_fatura_contas_centavos'
   ],
   pedido_dominio: ['pedido_id', 'nome', 'tipo', 'papel'],
-  assinatura: ['pedido_id', 'cliente_id', 'tipo', 'ciclo', 'valor_centavos', 'asaas_assinatura_id', 'url_primeira_fatura']
+  assinatura: ['pedido_id', 'cliente_id', 'tipo', 'ciclo', 'valor_centavos', 'asaas_assinatura_id', 'url_primeira_fatura', 'cobranca_com_cupom_id']
 };
 
 test('CA7: o papel <banco>_aplicacao insere exatamente as colunas que o serviço grava', async () => {
