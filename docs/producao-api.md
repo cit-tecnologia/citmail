@@ -17,7 +17,7 @@ Este documento tem quatro partes: a **release para a `main`**, que vem antes de 
 | Release em uso | `/srv/citmail/current` (symlink relativo para `releases/<sha>`) |
 | Marcador da poda | `releases/<sha>/.implantado-em` (data da implantação, em segundos) |
 | Logs das implantações | `/srv/citmail/implantacoes/<sha>-<data>.log` (pasta `700`, arquivos `600`, dono root) |
-| Ambiente da API e do worker | `/etc/citmail/app.env` (`600`, dono `citmail`); modelo em `api/deploy/producao/app.env.modelo` |
+| Ambiente da API e do worker | `/etc/citmail/app.env` (`600`, dono root: o systemd o lê como root e passa as variáveis ao processo); modelo em `api/deploy/producao/app.env.modelo` |
 | Login de migração | `/etc/citmail/migracao.env` (`600`, dono `citmail`); modelo em `api/deploy/producao/migracao.env.modelo` |
 | Instalador | `/usr/local/lib/citmail/implantar` (dono root, `755`), cópia de `api/deploy/producao/implantar.sh` da tag |
 | Unidades | `api/deploy/producao/citmail-api.service` e `citmail-worker.service` |
@@ -48,7 +48,7 @@ A `main` só tem a `v1.0.0`, sem o workflow nem o instalador. A tag que dispara 
 3. `npm test` verde (e o job `api` local, se possível).
 4. PR `release/1.1.0` → `main` e PR de volta `release/1.1.0` → `develop`.
 5. Merge dos dois pelo responsável.
-6. Tag `v1.1.0` na `main`, criada **só depois do item 18** do roteiro (antes dele, o push da tag dispara o workflow com a publicação desligada, e a tag fica gasta sem implantação).
+6. Tag `v1.1.0` na `main`, criada **só depois do item 18** do roteiro (antes dele, o push da tag dispara o workflow com a publicação desligada: ele termina verde sem implantar; depois de ligar a variable, "Run workflow" com a tag reimplanta, então a tag não se perde). A tag precisa cair no mesmo commit da `main` usado nos itens 8 a 15 do roteiro: conferir com `git rev-parse origin/main` antes de criá-la, e o **ruleset de tag `v*` (item 17 do roteiro) precisa estar ativo antes da primeira publicação**.
 
 ## Roteiro da VPS
 
@@ -77,25 +77,28 @@ A VPS real pode divergir deste roteiro (servidor web, caminho do `node`, nome da
    O repositório `/var/lib/citmail/git` é criado pelo instalador na 1ª execução.
 6. **Banco.** Banco próprio da produção, com o SQL de [`homologacao-api.md`](homologacao-api.md) (item 6) e os nomes de produção (`<banco>` com no máximo 53 bytes, `<login-migracao>`, `<login-app>`, `<banco>_aplicacao`). PostgreSQL só no loopback. Conferir, depois da 1ª implantação, que o login da app não é dono de nenhuma tabela.
 7. **Redis próprio.** Instância só da produção, no loopback e com senha: `bind 127.0.0.1 -::1`, `protected-mode yes`, `requirepass <senha-redis-producao>`, `appendonly yes` e `maxmemory-policy noeviction`. Se a unidade não se chamar `redis-server.service`, ajustar `After=` e `Wants=` das duas unidades e devolver o ajuste ao repositório.
-8. **Arquivos de implantação, do sha da tag.** Os itens 9 a 15 instalam arquivos de `api/deploy/` **do commit da tag que será implantada**, nunca de outra branch:
+8. **Arquivos de implantação, do commit que receberá a tag.** A tag `v1.1.0` só nasce no item 18, então os itens 9 a 15 usam o commit da `main` que vai recebê-la (a `main` já com a release mergeada), nunca outra branch:
    ```sh
    git clone --no-checkout https://github.com/cit-tecnologia/citmail.git citmail-deploy
-   git -C citmail-deploy checkout v1.1.0
    cd citmail-deploy
-   git rev-parse HEAD    # = sha da tag
+   git fetch origin main
+   SHA_TAG=$(git rev-parse origin/main)
+   git checkout "$SHA_TAG"
+   git rev-parse HEAD    # = SHA_TAG: o commit da tag do item 18
    ```
+   Se a `main` avançar antes do item 18, repetir os itens 8 a 15 com o novo commit.
 9. **Namespace do journald.** `sudo install -m 644 api/deploy/journald-namespace.conf /etc/systemd/journald@citmail.conf`.
 10. **Arquivos de ambiente, só com os valores do dia 18.** Sem chave do Asaas nem da Skymail (o bloco "go-live (#99)" do modelo fica fora):
     ```sh
-    sudo install -o citmail -g citmail -m 600 /dev/null /etc/citmail/app.env
+    sudo install -o root -g root -m 600 /dev/null /etc/citmail/app.env
     sudo install -o citmail -g citmail -m 600 /dev/null /etc/citmail/migracao.env
     sudo -e /etc/citmail/app.env        # conteúdo ativo de app.env.modelo, com os <...> trocados
     sudo -e /etc/citmail/migracao.env   # conteúdo de migracao.env.modelo
-    stat -c '%a %U' /etc/citmail/*.env  # 600 citmail
+    stat -c '%a %U' /etc/citmail/app.env /etc/citmail/migracao.env  # 600 root; 600 citmail
     ```
     `DATABASE_URL` do `app.env` usa `<login-app>`; a do `migracao.env`, `<login-migracao>`. `PAINEL_LIMITE_SEGREDO`: `openssl rand -base64 32 | tr '+/' '-_' | tr -d '='`, gerado na VPS. Sem aspas nem comentário na mesma linha.
 11. **Telegram.** Bot e chat **próprios da produção**, nunca os da equipe nem os da homologação (o worker em produção não sobe sem eles).
-12. **Instalador.** `sudo install -o root -g root -m 755 api/deploy/producao/implantar.sh /usr/local/lib/citmail/implantar`, sempre a partir do sha da tag. Com o código 9 (deriva), reinstalar a partir da nova tag e rodar de novo.
+12. **Instalador.** `sudo install -o root -g root -m 755 api/deploy/producao/implantar.sh /usr/local/lib/citmail/implantar`, sempre do commit da tag (o do item 8). Com o código 9 (deriva), reinstalar a partir da nova tag e rodar de novo.
 13. **sudoers.**
     ```sh
     USUARIO_DEPLOY=<usuario-de-deploy-producao>
@@ -108,23 +111,23 @@ A VPS real pode divergir deste roteiro (servidor web, caminho do `node`, nome da
     O arquivo preenchido nunca volta ao repositório.
 14. **Unidades systemd.** Copiar as duas unidades para `/etc/systemd/system/`, `sudo systemd-analyze verify /etc/systemd/system/citmail-api.service /etc/systemd/system/citmail-worker.service` (sem erro), `sudo systemctl daemon-reload` e `sudo systemctl enable citmail-api.service citmail-worker.service`. Não iniciar ainda: o `current` só existe depois da 1ª implantação.
 15. **Caddy.** Conferir que o `cabecalhos.caddy` da #94 é importado uma única vez no topo do Caddyfile global: `grep -c 'import .*cabecalhos' /etc/caddy/Caddyfile` = 1. Se a #94 não estiver aplicada, tirar a linha `import csp_api` do bloco. Copiar só o bloco `api.citmail.com.br` de `api/deploy/producao/Caddyfile` para `/etc/caddy/Caddyfile` e rodar **`caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile` = 0 antes de `sudo systemctl reload caddy`**. Nunca recarregar sem validar: o Caddy é compartilhado com a homologação e o site. Sem `tls internal`: o certificado é do Let's Encrypt.
-16. **Environment `producao`** (Settings → Environments): deployment branches e tags só `main` e `v*.*.*`; **um único aprovador** (o responsável), sem "prevent self-review"; secrets `SSH_HOST`, `USER_PASSWORD` e `SSH_KNOWN_HOSTS` (`ssh-keyscan -p <porta-ssh> <mesmo valor de SSH_HOST>`, impressão digital conferida na VPS); variables `SSH_PORT` e `SSH_USER` (= `<usuario-de-deploy-producao>`). Senha mais `sshpass` no dia 18; chave com `command=` forçado como follow-up.
-17. **Ruleset de tag.** Ruleset do repositório para tags `v*`: criação, atualização e exclusão só por administradores.
-18. **Ligar a implantação (por último).** Criar a variable `API_PRODUCAO_HABILITADA=true` no environment `producao`, criar a tag `v1.1.0` na `main` (item 6 da release) e acompanhar a 1ª implantação: aprovar o deployment, conferir as linhas `etapa:` e o `resultado: 0`, e o smoke de health e CORS. Antes deste item, o job entra no environment, pula os steps e termina verde com aviso no resumo. Se a execução falhar, pôr a variable em `false` até corrigir.
+16. **Environment `producao`** (Settings → Environments). **Criar o environment, com o aprovador e a restrição de tag, antes de cadastrar qualquer secret.** Deployment branches e tags só `main` e `v*.*.*`; **um único aprovador** (o responsável), sem "prevent self-review"; secrets `SSH_HOST`, `SSH_PORT`, `SSH_USER` (= `<usuario-de-deploy-producao>`), `USER_PASSWORD` e `SSH_KNOWN_HOSTS` (`ssh-keyscan -p <porta-ssh> <mesmo valor de SSH_HOST>`, impressão digital conferida na VPS); nenhum desses valores vai em variable, porque o log do Actions (público) mostra o valor das variables. Senha mais `sshpass` no dia 18; chave com `command=` forçado como follow-up.
+17. **Ruleset de tag (obrigatório antes da primeira publicação, isto é, antes do item 18).** Ruleset do repositório para tags `v*`: criação, atualização e exclusão só por administradores. Sem ele, quem escreve no repositório cria a tag que dispara o workflow.
+18. **Ligar a implantação (por último).** Criar a variable `API_PRODUCAO_HABILITADA=true` no environment `producao`, criar a tag `v1.1.0` na `main` (item 6 da release; `git rev-parse v1.1.0^{commit}` = `SHA_TAG` do item 8) e acompanhar a 1ª implantação: aprovar o deployment, conferir as linhas `etapa:` e o `resultado: 0`, e o smoke de health e CORS. Antes deste item, o job entra no environment, pula os steps e termina verde com aviso no resumo. Se a execução falhar, pôr a variable em `false` até corrigir.
 
 ### Checklist dos itens [roteiro]
 
 - [ ] Pré-mortem 1 a 4 registrado (versões, `git ls-remote`, `fs.protected_hardlinks`, porta 3200, usuários, DNS).
 - [ ] CA7: release `1.1.0` mergeada na `main` e de volta na `develop`; tag `v1.1.0` na `main`.
-- [ ] CA7: environment `producao` só com `main` e `v*.*.*`, um único aprovador, secrets e variables criados, usuário de deploy diferente do da homologação (print sem valores).
-- [ ] CA7: ruleset de tag `v*` só para administradores; um `workflow_dispatch` em outra branch fica barrado.
+- [ ] CA7: environment `producao` só com `main` e `v*.*.*`, um único aprovador, secrets criados (inclusive `SSH_PORT` e `SSH_USER`), usuário de deploy diferente do da homologação (print sem valores).
+- [ ] CA7: ruleset de tag `v*` só para administradores, ativo antes da primeira publicação; um `workflow_dispatch` em outra branch fica barrado.
 - [ ] CA8: `curl -fsS https://api.citmail.com.br/api/health` traz `"status":"ok"` e `"banco":"ok"`.
 - [ ] CA8: `curl -vI https://api.citmail.com.br/api/health` com certificado Let's Encrypt válido para o host.
 - [ ] CA8: o smoke de CORS do workflow passou (`https://citmail.com.br` com `access-control-allow-origin` exato; `https://novo.citmail.com.br` sem).
 - [ ] CA9: `sudo -u citmail-homolog cat /etc/citmail/app.env` falha.
 - [ ] CA9: o usuário de deploy da homologação não tem nenhuma linha de `citmail` em `sudo -l`; `sudo -l -U <usuario-de-deploy-producao>` só com a linha do instalador.
 - [ ] CA9: `sudo -u <usuario-de-deploy-producao> touch /srv/citmail/releases/x` falha.
-- [ ] `stat -c '%a %U' /etc/citmail/*.env` = `600 citmail`; `visudo -cf` = 0; `systemd-analyze verify` sem erro; `caddy validate` = 0.
+- [ ] `stat -c '%a %U'` de `/etc/citmail/app.env` = `600 root` e de `/etc/citmail/migracao.env` = `600 citmail`; `visudo -cf` = 0; `systemd-analyze verify` sem erro; `caddy validate` = 0.
 - [ ] Depois da 1ª implantação: `systemctl is-active citmail-api.service citmail-worker.service` = `active` duas vezes; `stat -c '%U %a' /srv/citmail/current/` = `root 755`; `sudo -u citmail test -r /srv/citmail/current/node_modules/node-pg-migrate/package.json` = 0.
 - [ ] Proxy sobrescreve o IP: `curl -s -o /dev/null -w '%{http_code}' -H 'X-Forwarded-For: 203.0.113.9' https://api.citmail.com.br/api/x-forwarded-for-teste` = `404`, e a linha `request completed` em `journalctl --namespace=citmail` tem o IP real de quem chamou.
 - [ ] Retenção de logs (comentário de 2026-09-27), 5 itens: `/etc/systemd/journald@citmail.conf` instalado; `journalctl --namespace=citmail -u citmail-api -n 5` mostra o log da API; o do worker também; `Storage=persistent` com `MaxRetentionSec=29day`; sem encaminhamento ao syslog (`ForwardToSyslog=no`).
@@ -148,7 +151,7 @@ Nenhum valor abaixo entra no repositório, em PR, no Taiga ou no log do Actions.
 | `REDIS_URL` | `/etc/citmail/app.env` | API e worker (`citmail`) | apontar para o Redis da homologação | CIT-93 |
 | `TELEGRAM_BOT_TOKEN` | `/etc/citmail/app.env` | worker (`citmail`) | usar o bot da equipe ou da homologação | CIT-93 |
 | `TELEGRAM_CHAT_ID` | `/etc/citmail/app.env` | worker (`citmail`) | usar o chat da equipe ou da homologação | CIT-93 |
-| Secrets SSH do environment `producao` (`SSH_HOST`, `USER_PASSWORD`, `SSH_KNOWN_HOSTS`) | environment `producao` do GitHub | os jobs `publicar-api` e `publicar-site` de `publicar-producao.yml` | criar no nível do repositório; reaproveitar o usuário de deploy da homologação | CIT-93 |
+| Secrets SSH do environment `producao` (`SSH_HOST`, `SSH_PORT`, `SSH_USER`, `USER_PASSWORD`, `SSH_KNOWN_HOSTS`) | environment `producao` do GitHub | os jobs `publicar-api` e `publicar-site` de `publicar-producao.yml` | criar no nível do repositório; reaproveitar o usuário de deploy da homologação | CIT-93 |
 
 Agentes não leem nenhum desses arquivos (`.env*`, `/etc/citmail/*`). Achado de segredo no repositório não se corrige com allowlist: vira issue com rotação da credencial.
 
@@ -159,15 +162,16 @@ O job `publicar-api` mostra só as linhas `etapa: ...` e `resultado: <código>` 
 | Código | Significado | O que fazer |
 |---|---|---|
 | 0 | Implantado e verificado | — |
-| 1 | Erro inesperado | Ver o log; `current` só muda na etapa `troca de current`. |
-| 2 | Argumento inválido (tag ou sha fora do formato) ou release existente inválido | Conferir a tag; rodar de novo por "Run workflow" na `main`. |
+| 1 | Erro inesperado, ou release existente inválido (`releases/<sha>` que não é pasta, ou é link) | Ver o log; `current` só muda na etapa `troca de current`. Release inválido: um administrador remove o caminho (`sudo rm -rf /srv/citmail/releases/<sha>`, conferindo antes que não é o alvo de `readlink /srv/citmail/current`) e roda de novo por "Run workflow". |
+| 2 | Argumento inválido (tag ou sha fora do formato) | Conferir a tag; rodar de novo por "Run workflow" na `main`. |
 | 3 | Tag abaixo de `v1.1.0`, tag que não resolve para o sha, commit fora da `main` ou falha no `git fetch` | Conferir a tag na `main` e a saída da VPS para o GitHub (`git ls-remote`). GitHub fora do ar: nada foi implantado, a versão no ar continua. |
 | 4 | `npm ci` falhou | Ver o log (registro npm fora, disco cheio); rodar de novo. `current` não mudou. |
 | 5 | Migração falhou | Ver o log; corrigir a migração num PR e numa nova tag. `current` não mudou e nenhum serviço foi reiniciado. |
 | 6 | Restart falhou | `current` já aponta para o release novo: ver Rollback. |
 | 7 | Health local sem `"status":"ok"` e `"banco":"ok"` | `current` já aponta para o release novo: ver Rollback. |
-| 8 | Worker não ficou `active` (ou reiniciou durante a verificação) | `current` já aponta para o release novo: ver Rollback. |
+| 8 | Worker não ficou `active` (ou já tinha reiniciado antes da verificação, ou reiniciou durante ela) | `current` já aponta para o release novo: ver Rollback. |
 | 9 | Deriva: instalador desatualizado | Reinstalar o instalador a partir da tag (item 12) e rodar de novo. Nada mudou: sem `npm ci`, migração nem restart. |
+| 10 | Já há outra implantação em curso (trava `flock`) | Esperar o fim da outra e rodar de novo. Nada mudou. |
 
 **Timeout** (`timeout-minutes: 15`): a sessão SSH cai e o instalador pode morrer no meio. Antes da troca de `current`, nada mudou para os serviços; rodar de novo (o release do sha, se já montado, é reaproveitado). Depois da troca, rodar de novo: o instalador refaz a migração (sem efeito, já aplicada), reinicia e verifica.
 

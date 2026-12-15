@@ -244,6 +244,10 @@ As chaves da sessão usam o prefixo `FILA_PREFIXO` (`<prefixo>:sessao:<sha256 do
   - O token do link só existe no envio (`emitirToken`, da #72); o banco guarda o SHA-256.
 - Toda resposta de `/api/painel/*` leva `Cache-Control: no-store`. Ordem no login: `Origin` (403) → schema (400) → Redis pronto, sessões e limitador (503) → limite por IP e por e-mail (429) → conta → Argon2id → sessão. Um `definir` bem-sucedido apaga o bloqueio do login do e-mail da conta.
 
+## Teste de carga do painel
+
+Roteiro local de 100 usuários virtuais (login, sessão, resumo, caixas e faturas) com o Asaas num stub, fora do CI (CIT-97). Passo a passo e leitura dos números em [`carga/README.md`](carga/README.md); resultado de referência em [`carga/linha-de-base.md`](carga/linha-de-base.md).
+
 ## Disponibilidade de domínio
 
 - `GET /api/dominios/disponibilidade?nome=` (ADR 0009; CIT-90; só com `DOMINIOS_HABILITADO`; pública, CORS público sem credenciais, `Cache-Control: no-store`). Querystring fechada com `nome` de 1 a 253 caracteres (sem `nome`, repetido ou com outro campo: 400). `nome` é o rótulo (`meunegocio`) ou `meunegocio.com.br`, pelas regras de `pedidos/dominio.js`. 200 `{ dominio: '<rótulo>.com.br', situacao: 'disponivel' | 'ocupado' | 'indisponivel' }`; 400 `{ erro: 'tld_nao_suportado' }` para domínio válido fora de `.com.br`; 400 `{ erro: 'validacao', campos: [{ campo: 'nome', mensagem: 'valor inválido' }] }` para nome inválido; 429 `{ erro: 'muitas_tentativas', esperaSegundos }` com `Retry-After` a partir da 11ª consulta do IP em 60 s ou da 301ª somados todos os IPs (teto global; mesmo corpo); 503 `{ erro: 'consulta_indisponivel' }` com o limitador ausente ou fora. `indisponivel` é o RDAP com falha, lento (mais de 5 s), com redirecionamento ou com resposta acima de 64 KiB; nunca vai ao cache.

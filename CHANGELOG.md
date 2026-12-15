@@ -8,6 +8,7 @@ Ambiente de desenvolvimento e processo: história CIT-12 no Taiga.
 
 ### Adicionado
 - Publicação do site em `https://citmail.com.br` (CIT-404): jobs `publicar-site` e `smoke-site` em `publicar-producao.yml` (atrás da variable `SITE_PRODUCAO_HABILITADA`, depois da API), bloco do Caddy e roteiro em `docs/producao-site.md`. O site vai no modo local; a ligação à API de produção fica com a CIT-99.
+- Teste de carga local do painel com 100 usuários (`api/carga/`), com stub do Asaas, teste rápido das funções puras e linha de base em `api/carga/linha-de-base.md` (CIT-97).
 - Vite como servidor de desenvolvimento (`npm run dev`), no mesmo subcaminho `/citmail/` do GitHub Pages.
 - Testes E2E com Playwright (`npm test`), em desktop e mobile: páginas sem erros, ícones do sprite existentes e recursos locais com caminho relativo.
 - Workflow de CI que roda os testes em PRs para `develop` e `main`.

@@ -5,8 +5,8 @@ name: Publicar produção
 # dono root na VPS (sudo -n /usr/local/lib/citmail/implantar <tag> <sha>), que busca a tag no GitHub,
 # confere que o commit pertence à main e monta o release como root.
 # Environment "producao" (deployment branches: só main e as tags v*.*.*; um único aprovador): secrets
-# SSH_HOST, USER_PASSWORD, SSH_KNOWN_HOSTS; variables SSH_PORT, SSH_USER (usuário de deploy próprio da produção).
-# O publicar-site lê SSH_PORT e SSH_USER como secrets (o repositório é público e o Actions mostra variables no log).
+# SSH_HOST, SSH_PORT, SSH_USER (usuário de deploy próprio da produção), USER_PASSWORD, SSH_KNOWN_HOSTS. Porta e usuário são
+# secrets, e não variables, porque o repositório é público e o Actions mostra variables no log.
 # Só implanta com a variable API_PRODUCAO_HABILITADA=true no environment (ligada no fim do roteiro); sem ela,
 # o job entra no environment (registra um deployment), pula os steps e termina verde com aviso no resumo.
 # Para reimplantar uma tag, use "Run workflow" na main com o input tag.
@@ -85,8 +85,8 @@ jobs:
           SSH_HOST: ${{ secrets.SSH_HOST }}
           SSHPASS: ${{ secrets.USER_PASSWORD }}
           SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
-          SSH_PORT: ${{ vars.SSH_PORT }}
-          SSH_USER: ${{ vars.SSH_USER }}
+          SSH_PORT: ${{ secrets.SSH_PORT }}
+          SSH_USER: ${{ secrets.SSH_USER }}
         run: |
           # tag vX.Y.Z com piso v1.1.0 (a v1.0.0 não tem o instalador); o instalador repete as conferências
           if [[ ! "$TAG" =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
@@ -119,16 +119,16 @@ jobs:
           [ -n "$SSH_HOST" ] || faltando+=("secret SSH_HOST")
           [ -n "$SSHPASS" ] || faltando+=("secret USER_PASSWORD")
           [ -n "$SSH_KNOWN_HOSTS" ] || faltando+=("secret SSH_KNOWN_HOSTS")
-          [ -n "$SSH_PORT" ] || faltando+=("variable SSH_PORT")
-          [ -n "$SSH_USER" ] || faltando+=("variable SSH_USER")
+          [ -n "$SSH_PORT" ] || faltando+=("secret SSH_PORT")
+          [ -n "$SSH_USER" ] || faltando+=("secret SSH_USER")
           if [ ${#faltando[@]} -gt 0 ]; then
             echo "::error::Environment producao incompleto: ${faltando[*]}"
             exit 1
           fi
 
           # os valores entram no comando do ssh: só formatos esperados (evita injetar opções como -o ProxyCommand)
-          [[ "$SSH_PORT" =~ ^[0-9]{1,5}$ ]] || { echo "::error::variable SSH_PORT inválida"; exit 1; }
-          [[ "$SSH_USER" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || { echo "::error::variable SSH_USER inválida"; exit 1; }
+          [[ "$SSH_PORT" =~ ^[0-9]{1,5}$ ]] || { echo "::error::secret SSH_PORT inválida"; exit 1; }
+          [[ "$SSH_USER" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || { echo "::error::secret SSH_USER inválida"; exit 1; }
           [[ "$SSH_HOST" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ ]] || { echo "::error::secret SSH_HOST inválido"; exit 1; }
 
           # chave do host conferida por fora; sem ela o ssh recusa a conexão

@@ -7,10 +7,10 @@
 //
 // Overrides de ambiente que o instalador deve aceitar só sem SUDO_USER (padrão de `migrar.sh` da
 // homologação), todos com o prefixo CITMAIL_PROD_: RAIZ, GIT, ORIGEM, ENV_MIGRACAO, NODE,
-// SAUDE_TENTATIVAS, SAUDE_INTERVALO e WORKER_INTERVALO.
+// SAUDE_TENTATIVAS, SAUDE_INTERVALO, WORKER_INTERVALO e TRAVA.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import {
   chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync,
   realpathSync, rmSync, symlinkSync, writeFileSync, appendFileSync,
@@ -76,6 +76,7 @@ case "$usuario" in
   *) exit 65;;
 esac`),
   chown: SCRIPT_STUB('chown', 'exit 0'),
+  pkill: SCRIPT_STUB('pkill', 'exit 0'),
   mv: `#!/bin/bash\necho "mv $*" >> "$STUB_CHAMADAS"\nexec ${BIN_REAL('mv')} "$@"\n`,
   curl: SCRIPT_STUB('curl', `echo usuario-ficticio >&2
 if [ "\${STUB_CURL_SAIDA:-0}" != "0" ]; then exit "$STUB_CURL_SAIDA"; fi
@@ -120,7 +121,7 @@ escrever(origem, 'index.html', '<!doctype html>\n');
 git(origem, 'add', '-A');
 git(origem, 'commit', '-q', '-m', 'A');
 const SHA_A = git(origem, 'rev-parse', 'HEAD');
-for (const tag of ['v1.1.0', 'v1.0.0', 'v1.10.0', 'v0.99.0']) git(origem, 'tag', tag);
+for (const tag of ['v1.1.0', 'v1.0.0', 'v1.0.9', 'v1.10.0', 'v2.0.0', 'v0.99.0']) git(origem, 'tag', tag);
 git(origem, 'checkout', '-q', '-b', 'fora');
 escrever(origem, 'api/src/app.js', 'export const fora = true;\n');
 git(origem, 'commit', '-q', '-am', 'B');
@@ -185,6 +186,7 @@ function ambiente(ctx, extra = {}) {
     CITMAIL_PROD_GIT: ctx.repoGit,
     CITMAIL_PROD_ORIGEM: origem,
     CITMAIL_PROD_ENV_MIGRACAO: ctx.envMigracao,
+    CITMAIL_PROD_TRAVA: join(ctx.tmp, 'trava.lock'),
     CITMAIL_PROD_NODE: process.execPath,
     CITMAIL_PROD_SAUDE_TENTATIVAS: '3',
     CITMAIL_PROD_SAUDE_INTERVALO: '0',
@@ -243,10 +245,96 @@ test('CIT-93 CA2: o release só tem src, migrations, deploy, package.json, packa
   assert.ok(existsSync(join(ctx.dirReleases, SHA_A, '.implantado-em')));
 });
 
-test('CIT-93 CA2: aceita tag de minor numericamente maior (v1.10.0 acima do piso v1.1.0)', () => {
+for (const tag of ['v1.10.0', 'v2.0.0']) {
+  test(`CIT-93 CA2: aceita ${tag} (acima do piso v1.1.0, comparado como número)`, () => {
+    const ctx = montar();
+    const r = implantar(ctx, { args: [tag, SHA_A] });
+    assert.equal(r.status, 0, r.stderr);
+  });
+}
+
+test('CIT-93 CA2: republicação do mesmo sha reaproveita o release existente e sai com 0, sem podar', () => {
   const ctx = montar();
-  const r = implantar(ctx, { args: ['v1.10.0', SHA_A] });
+  const primeira = implantar(ctx);
+  assert.equal(primeira.status, 0, primeira.stderr);
+  const release = join(ctx.dirReleases, SHA_A);
+  writeFileSync(join(release, 'sentinela'), 'x');
+  const segunda = implantar(ctx);
+  assert.equal(segunda.status, 0, segunda.stderr);
+  assert.ok(existsSync(join(release, 'sentinela')), 'o release existente deveria ser reaproveitado, não remontado');
+  assert.equal(alvoCurrent(ctx), caminhoRelease(ctx, SHA_A));
+  assert.deepEqual(readdirSync(ctx.dirReleases).sort(), [ANTERIOR, SHA_A].sort());
+  assert.ok(!readdirSync(ctx.dirReleases).some((n) => n.startsWith('.preparo-')));
+});
+
+test('CIT-93 CA2: release existente que não é pasta sai com 1 (não com 2) e current fica intacto', () => {
+  const ctx = montar();
+  writeFileSync(join(ctx.dirReleases, SHA_A), 'arquivo no lugar do release');
+  const r = implantar(ctx);
+  assert.equal(r.status, 1, r.stderr);
+  assert.match(r.stderr, /release existente inválido/);
+  assert.equal(alvoCurrent(ctx), caminhoRelease(ctx, ANTERIOR));
+  assert.deepEqual(comandos(log(ctx), 'systemctl'), []);
+});
+
+test('CIT-93 CA2: poda mantém os 5 mais recentes, o atual e o anterior; remove .preparo-* órfão e release sem marcador, sem tocar em pasta alheia', () => {
+  const ctx = montar();
+  const antigos = ['c', 'd', 'e', 'f', 'a1', 'a2'].map((c, i) => [c.padEnd(40, c[0]).slice(0, 40), (i + 1) * 10]);
+  for (const [sha, marcador] of antigos) {
+    mkdirSync(join(ctx.dirReleases, sha));
+    writeFileSync(join(ctx.dirReleases, sha, '.implantado-em'), `${marcador}\n`);
+  }
+  const semMarcador = '9'.repeat(40);
+  mkdirSync(join(ctx.dirReleases, semMarcador));
+  mkdirSync(join(ctx.dirReleases, '.preparo-orfao-1'));
+  mkdirSync(join(ctx.dirReleases, 'pasta-alheia'));
+  const r = implantar(ctx);
   assert.equal(r.status, 0, r.stderr);
+  const restantes = readdirSync(ctx.dirReleases).sort();
+  // marcadores: novo (agora) > 60 > 50 > 40 > 30 mantidos; 20 e 10 podados; o anterior (marcador 1) fica
+  const esperados = [SHA_A, ANTERIOR, 'pasta-alheia', ...antigos.slice(2).map(([sha]) => sha)].sort();
+  assert.deepEqual(restantes, esperados);
+  assert.equal(alvoCurrent(ctx), caminhoRelease(ctx, SHA_A));
+});
+
+test('CIT-93 CA2: processos do citmail-build são encerrados (pkill por usuário) antes do chown -R root:root', () => {
+  const ctx = montar();
+  const r = implantar(ctx);
+  assert.equal(r.status, 0, r.stderr);
+  const linhas = log(ctx);
+  const iNpm = linhas.findIndex((l) => l === 'npm ci --omit=dev --ignore-scripts');
+  const iPkill = linhas.findIndex((l) => l === 'pkill -KILL -u citmail-build');
+  const iChown = linhas.findIndex((l) => /^chown -R root:root /.test(l));
+  assert.ok(iPkill !== -1, `faltou pkill -KILL -u citmail-build:\n${linhas.join('\n')}`);
+  assert.ok(iPkill > iNpm && iPkill < iChown, 'o pkill deve ficar entre o npm ci e o chown -R root:root');
+});
+
+test('CIT-93 CA2: trava de execução simultânea: com a trava ocupada sai com 10, sem efeito algum e com mensagem clara', async () => {
+  const ctx = montar();
+  const trava = join(ctx.tmp, 'trava.lock');
+  const segurando = spawn('flock', ['-x', trava, 'sleep', '30'], { stdio: 'ignore', detached: true });
+  try {
+    const inicio = Date.now();
+    while (spawnSync('flock', ['-n', trava, 'true']).status === 0) {
+      assert.ok(Date.now() - inicio < 10000, 'o flock do teste não pegou a trava');
+      await new Promise((resolver) => setTimeout(resolver, 50));
+    }
+    const r = implantar(ctx);
+    assert.equal(r.status, 10, r.stderr);
+    assert.match(r.stderr, /implantação em curso/);
+    assert.equal(readFileSync(ctx.chamadas, 'utf8'), '');
+    assert.equal(alvoCurrent(ctx), caminhoRelease(ctx, ANTERIOR));
+    assert.ok(!existsSync(join(ctx.raiz, 'implantacoes')), 'nem o log da execução barrada deve ser criado');
+  } finally {
+    process.kill(-segurando.pid, 'SIGKILL');
+  }
+  // solta a trava: a próxima execução passa
+  const inicio = Date.now();
+  while (spawnSync('flock', ['-n', trava, 'true']).status !== 0 && Date.now() - inicio < 5000) {
+    await new Promise((resolver) => setTimeout(resolver, 50));
+  }
+  const livre = implantar(ctx);
+  assert.equal(livre.status, 0, livre.stderr);
 });
 
 test('CIT-93 CA2: npm ci roda como citmail-build, depois do chown -R citmail-build, com HOME e cache numa pasta temporária fora de /root e da raiz', () => {
@@ -356,7 +444,7 @@ test('CIT-93 CA2: tag inexistente no repositório sai com 3', () => {
   SEM_EFEITO(ctx);
 });
 
-for (const tag of ['v1.0.0', 'v0.99.0']) {
+for (const tag of ['v1.0.0', 'v1.0.9', 'v0.99.0']) {
   test(`CIT-93 CA2: tag ${tag} abaixo do piso v1.1.0 sai com 3, mesmo sendo da main`, () => {
     const ctx = montar();
     const r = implantar(ctx, { args: [tag, SHA_A] });
@@ -388,6 +476,9 @@ test('CIT-93 CA2: instalador diferente do implantar.sh da tag sai com 9, sem npm
 const ARGUMENTOS_INVALIDOS = [
   ['tag sem v', ['1.2.3', SHA_A]],
   ['tag incompleta', ['v1.2', SHA_A]],
+  ['maior com 10 dígitos', ['v1234567890.1.0', SHA_A]],
+  ['menor com 10 dígitos', ['v1.1234567890.0', SHA_A]],
+  ['patch com 10 dígitos', ['v1.1.1234567890', SHA_A]],
   ['sha com 39 caracteres', ['v1.1.0', SHA_A.slice(0, 39)]],
   ['sha em maiúsculas', ['v1.1.0', SHA_A.toUpperCase()]],
   ['tag com injeção', ['v1.2.3;id', SHA_A]],
@@ -456,9 +547,16 @@ test('CIT-93 CA2: NRestarts do worker crescendo durante a verificação sai com 
   assert.equal(r.status, 8, r.stderr);
 });
 
-test('CIT-93 CA2: NRestarts estável com worker active passa', () => {
+test('CIT-93 CA2: NRestarts já maior que 0 na leitura antes sai com 8, mesmo estável', () => {
   const ctx = montar();
   const r = implantar(ctx, { env: { STUB_NRESTARTS_1: '2', STUB_NRESTARTS_2: '2' } });
+  assert.equal(r.status, 8, r.stderr);
+  assert.match(r.stderr, /Rollback/);
+});
+
+test('CIT-93 CA2: NRestarts 0 estável com worker active passa', () => {
+  const ctx = montar();
+  const r = implantar(ctx, { env: { STUB_NRESTARTS_1: '0', STUB_NRESTARTS_2: '0' } });
   assert.equal(r.status, 0, r.stderr);
 });
 
@@ -522,5 +620,6 @@ test('CIT-93 CA2: instalador com origem fixa, git archive, caminhos fixos e sem 
   assert.doesNotMatch(codigo, /\beval\b|\bset -[a-z]*x/);
   assert.ok(codigo.includes('--ignore-scripts'));
   assert.ok(codigo.includes('merge-base --is-ancestor'));
+  assert.match(codigo, /flock -n 9/);
   assert.match(codigo, /chmod -R go-w/);
 });
