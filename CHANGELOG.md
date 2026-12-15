@@ -118,8 +118,10 @@ Ambiente de desenvolvimento e processo: história CIT-12 no Taiga.
 - Documentação, comentários e workflow deixam de tratar o GitHub Pages como produção: o serviço não será usado. Homologação em `https://novo.citmail.com.br` (API em `https://apihomol.citmail.com.br`); produção será só `https://citmail.com.br`. ADRs 0007 e 0013 revisados: sai a origem `github.io` da allow-list de CORS proposta e os limites ligados a ela (CIT-314).
 
 - Painel: o alerta de conta suspensa do Dashboard (inalcançável pela API) perde o link para o comercial e passa a mostrar "Recarregue a página para ver as faturas." (CIT-355).
+- Tabela de preços na versão `2026-12-15.1` (CIT-60): `LIMITES.addonsAVenda` (`['grupoEmail']`) passa a valer na entrada nova de `POST /api/orcamento` e `POST /api/pedidos`, e `LIMITES.skybox` sai porque só o schema o usava. Os preços de `talk`, `backup90`, `backup365` e `skybox` ficam congelados na tabela, só para recalcular assinaturas antigas (ADR 0012, item 7).
 ### Removido
 - Trava do CI que reprovava PR para `main` (release e hotfix) enquanto `termos.html` tivesse marcadores pendentes, `noindex` ou aviso de minuta; os marcadores continuam pendentes do jurídico (CIT-292, decisão do responsável).
+- Checkout: Talk, Skybox e Backup 90/365 dias deixam de ser vendidos; o Talk passa a constar como incluso em toda caixa. `POST /api/orcamento` e `POST /api/pedidos` respondem 400 `campo não permitido` para `addons.talk`, `addons.backup90`, `addons.backup365` e `addons.skybox`. Assinaturas e pedidos antigos com esses add-ons seguem sendo lidos, exibidos e recalculados (CIT-60).
 - `serve.py`, substituído pelo Vite.
 - Landing: seção de depoimentos (volta com depoimentos reais e autorizados); recursos ainda não confirmados com a Skymail (backup automático, IA na conta de 50 GB, agenda, calendário, apelidos e os add-ons de backup, armazenamento em nuvem e Talk); chat de suporte e "500+ clientes"; links sem destino do rodapé (Sobre nós, Blog, Parceiros, redes sociais, e Política de Privacidade e Termos de Uso até as páginas existirem) (CIT-50).
 - Prazo de ativação de 5 minutos dos textos da landing e do checkout (CIT-15).

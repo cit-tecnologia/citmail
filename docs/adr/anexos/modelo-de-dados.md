@@ -63,7 +63,7 @@ Uma compra feita no checkout. Guarda o total calculado pelo servidor (ADR 0012).
 - **Chave:** `id`. Únicos: `token_hash` (SHA-256 em hex do token do link da página de status; o token em claro nunca é gravado; nulável nos pedidos anteriores; E3-H5, [ADR 0016](../0016-status-do-pedido-por-token.md)) e `chave_idempotencia` (enviada pelo checkout, E3-H2).
 - **Atributos:**
   - `cliente_id`, `estado` (ver "Estados do pedido"), `ciclo` (`mensal` ou `anual`).
-  - Itens: contas por tipo (`5gb`, `25gb`, `50gb`) com quantidade, add-ons com quantidade (hoje `talk`, `backup90`, `backup365`, `grupoEmail`, `skybox` 50 GB, 100 GB ou 1 TB, conforme `assets/precos.js`; lista final provisória (#48), E3-H8), domínio principal (`existente` ou `novo`) e domínios extras. Tabela filha ou coluna JSON: decisão da #53.
+  - Itens: contas por tipo (`5gb`, `25gb`, `50gb`) com quantidade, add-ons com quantidade (hoje `talk`, `backup90`, `backup365`, `grupoEmail`, `skybox` 50 GB, 100 GB ou 1 TB, conforme `assets/precos.js`; lista final provisória (#48), E3-H8; à venda: `grupoEmail`; legados só em pedidos antigos: `talk`, `backup90`, `backup365`, `skybox`), domínio principal (`existente` ou `novo`) e domínios extras. Tabela filha ou coluna JSON: decisão da #53.
   - `total_centavos`, `segmentos_desconto` (contratação, anual ou volume) e `versao_tabela_precos` (ADR 0012).
   - Aceite: `aceite_em`, `versao_termos`, `versao_privacidade`, `ip_aceite` (E6-H2).
   - Domínios: cada domínio do pedido (principal e extras) é um item com `id` UUID próprio (o `dominioItemId` dos eventos), `nome`, `tipo` (`existente` ou `novo`) e `verificado_em` (E4-H3). Domínio não é entidade própria nem agregado de evento: eventos de domínio usam o pedido como agregado. Pode virar entidade depois da #48.
