@@ -7,12 +7,12 @@
 // Skymail, CIT-68, com o id do pedido) e `provisionamento_licenca` (consulta e consumo da licença de um
 // produto da Skymail, CIT-68, com o `accounttype`) e `dns` (DNS e DKIM do domínio do pedido, CIT-333, com o
 // id do pedido) e `inadimplencia` (suspensão e reativação da conta do titular por inadimplência, CIT-79, com o
-// id da conta), independentes. Chave `<prefixo>:trava:<escopo>:<clienteId>` (fora de
+// id da conta; `senha_caixa`, CIT-82, também o id da conta), independentes. Chave `<prefixo>:trava:<escopo>:<clienteId>` (fora de
 // `limite:*`), `SET NX PX` com token aleatório; a liberação só apaga a chave se o valor for o
 // token de quem a adquiriu.
 import { randomBytes } from 'node:crypto'
 
-const ESCOPOS = new Set(['dados', 'cancelamento', 'expiracao', 'provisionamento', 'provisionamento_licenca', 'dns', 'inadimplencia'])
+const ESCOPOS = new Set(['dados', 'cancelamento', 'expiracao', 'provisionamento', 'provisionamento_licenca', 'dns', 'inadimplencia', 'senha_caixa'])
 
 // KEYS[1]: a chave da trava; ARGV[1]: o token. 1 se apagou, 0 se a trava é de outro (ou venceu).
 const SCRIPT_LIBERAR = `

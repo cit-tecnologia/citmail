@@ -320,7 +320,7 @@ export function lerWebmailUrl(env, nodeEnv) {
   return url.href
 }
 
-// Adaptador da Skymail (CIT-67; só o worker a usa). Só com `CITMAIL_SERVICO_EMAIL_HABILITADO` lê e valida as
+// Adaptador da Skymail (CIT-67; worker e, desde a CIT-82, a API com o painel ligado). Só com `CITMAIL_SERVICO_EMAIL_HABILITADO` lê e valida as
 // variáveis, todas obrigatórias. Em produção a base é só `https://api.skymail.net.br` (sem `/v1`).
 const HOST_SKYMAIL = 'api.skymail.net.br'
 
@@ -344,8 +344,9 @@ function lerSkymail(env, producao) {
     }
     // `url.search`/`url.hash` ficam vazios com `?` ou `#` sozinho no fim: a origem descarta os dois.
     skymailBaseUrl = url.origin
-  } else if (!['https:', 'http:'].includes(url.protocol)) {
-    throw new Error('CITMAIL_SERVICO_EMAIL_BASE_URL inválida: use http:// ou https://')
+  } else if (url.protocol !== 'https:' && !(url.protocol === 'http:' && hostLoopback(url.hostname))) {
+    // A credencial da revenda nunca sai em claro pela rede, nem fora de produção (CIT-82).
+    throw new Error('CITMAIL_SERVICO_EMAIL_BASE_URL inválida: use https:// (http:// só no loopback)')
   }
   const skymailUsuario = obrigatoria('CITMAIL_ADMIN_USERNAME')
   const skymailSenha = obrigatoria('CITMAIL_ADMIN_PASSWORD')
@@ -355,7 +356,7 @@ function lerSkymail(env, producao) {
     throw new Error('CITMAIL_PRIVATE_KEY inválida: use base64')
   }
   const skymailTimeoutMs = lerInteiro(env, 'CITMAIL_SERVICO_EMAIL_TIMEOUT_MS', 10000, 1000, 30000)
-  const skymailIntervaloMs = lerInteiro(env, 'CITMAIL_SERVICO_EMAIL_INTERVALO_MS', 1000, 1000, 10000)
+  const skymailIntervaloMs = lerInteiro(env, 'CITMAIL_SERVICO_EMAIL_INTERVALO_MS', 1100, 1100, 10000)
   const segredoTexto = obrigatoria('CITMAIL_SERVICO_EMAIL_LOG_SEGREDO')
   const skymailLogSegredo = /^[A-Za-z0-9_-]+$/.test(segredoTexto) ? Buffer.from(segredoTexto, 'base64url') : null
   if (!skymailLogSegredo || skymailLogSegredo.length < 32) {
@@ -459,6 +460,10 @@ export function carregarConfig(
   const fila = lerFila(env)
   const dominios = lerDominios(env, nodeEnv, fila.redisUrl)
   const asaas = lerAsaas(env, nodeEnv, termosMinuta, privacidadeProvisoria)
+  const painel = lerPainel(env, nodeEnv, corsOrigens, dominios.dominiosHabilitado || asaas.pedidosHabilitado)
+  // CIT-82 (ADR 0017, item 11): troca da senha da caixa. Mesma flag e variáveis do worker, lidas só com o painel ligado
+  // (menor privilégio: sem ele, a API não guarda a credencial da revenda).
+  const skymailHabilitado = painel.painelHabilitado && lerBooleano(env, 'CITMAIL_SERVICO_EMAIL_HABILITADO', false)
   // CIT-233: a criação de pedido usa o limitador (Redis e segredo), como os domínios.
   if (asaas.pedidosHabilitado && nodeEnv === 'production' && !fila.redisUrl) {
     throw new Error('REDIS_URL não definida')
@@ -475,7 +480,9 @@ export function carregarConfig(
     ...asaas,
     ...lerWebhook(env, nodeEnv),
     ...dominios,
-    ...lerPainel(env, nodeEnv, corsOrigens, dominios.dominiosHabilitado || asaas.pedidosHabilitado),
+    ...painel,
+    skymailHabilitado,
+    ...(skymailHabilitado ? lerSkymail(env, nodeEnv === 'production') : {}),
     // Rotas de DNS do painel (CIT-74): só com `PAINEL_HABILITADO` também; desligada por padrão.
     dnsVerificacaoHabilitado: lerBooleano(env, 'CITMAIL_DNS_VERIFICACAO_HABILITADO', false)
   }
