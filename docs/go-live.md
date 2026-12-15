@@ -242,7 +242,7 @@ caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile && sudo systemc
 
 **O que fazer.** Roteiro da API, "Roteiro da VPS", nesta ordem: itens 2, 3, 5, 6, 7, 9, 10, 11, 12, 13 e 14. (1 e 4 foram feitos no B0; 8, no B1.)
 
-O roteiro cria o usuário de deploy sem senha, mas o GitHub entra por senha. Logo depois do item 3:
+O GitHub entra por senha. Logo depois do item 3, conferir que ela foi definida e que o SSH a aceita:
 
 ```sh
 sudo passwd <usuario-de-deploy-producao>

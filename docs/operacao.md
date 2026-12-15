@@ -164,7 +164,7 @@ Ver "Pedidos de exclusão de dados".
    | `tarefa já concluída: nada gravado` | Outra pessoa já deu baixa |
    | `--expira-em inválida` | A data precisa ficar entre 300 dias e 10 anos a partir de hoje |
 
-6. **Avisar o desenvolvimento, com o número do pedido.** Hoje a criação automática da conta só atende domínio que o cliente já tinha. Com domínio novo, a conta **não** é ativada sozinha depois da baixa.
+6. **Avisar o desenvolvimento, com o número do pedido.** Hoje a criação automática da conta só atende domínio que o cliente já tinha. Com domínio novo, a conta **não** é ativada sozinha depois da baixa (issue CIT-472).
 
 **O domínio já foi registrado por outra pessoa:** não dar baixa. Falar com o cliente e chamar o desenvolvimento.
 
@@ -377,5 +377,5 @@ Ler cada alerta e dizer o que fazer, sem consultar o guia. Depois, conferir em "
 - Contatos marcados como **PENDENTE**, e quem terá acesso ao servidor.
 - Backup de produção e ensaio de restauração.
 - Local e dono do registro de exclusões de dados.
-- Ativação da conta em pedido com domínio novo, hoje sem automação.
+- Ativação da conta em pedido com domínio novo, hoje sem automação (issue CIT-472). **Resolver, ou tirar o domínio novo do checkout, antes de abrir a venda.**
 - Regra de reembolso e de cobrança de dívida depois do cancelamento (CIT-103).

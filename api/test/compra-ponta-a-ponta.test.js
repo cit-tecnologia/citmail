@@ -53,7 +53,8 @@ const LIMITE_SEGUNDOS_SIMULADO = 30;
 const EMAILS_ESPERADOS = [
   { modelo: 'compra_confirmada', assunto: ASSUNTO_COMPRA_CONFIRMADA },
   // O painel faz parte da venda aberta (a mesma tag liga venda e painel): o titular recebe o link de senha.
-  { modelo: 'senha_primeiro_acesso', assunto: ASSUNTO_PRIMEIRO_ACESSO }
+  { modelo: 'senha_primeiro_acesso', assunto: ASSUNTO_PRIMEIRO_ACESSO },
+  { modelo: 'conta_ativada', assunto: 'Sua conta CITMail está ativa' }
 ];
 
 let banco;
