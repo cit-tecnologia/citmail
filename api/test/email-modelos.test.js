@@ -113,8 +113,8 @@ describe('registro de modelos', () => {
   };
 
   test('o registro de produção tem o compra_confirmada, os de senha (CIT-72) e o cancelamento_solicitado (CIT-89), o cancelamento_data_calculada (CIT-289) e os de DNS (CIT-75); o de fora de produção acrescenta o teste_exemplo', () => {
-    assert.deepEqual(Object.keys(modelosPadrao), ['compra_confirmada', 'senha_primeiro_acesso', 'senha_redefinicao', 'cancelamento_solicitado', 'cancelamento_data_calculada', 'dns_instrucoes', 'dominio_verificado', 'conta_suspensa', 'conta_reativada']);
-    assert.deepEqual(Object.keys(modelosForaDeProducao), ['compra_confirmada', 'senha_primeiro_acesso', 'senha_redefinicao', 'cancelamento_solicitado', 'cancelamento_data_calculada', 'dns_instrucoes', 'dominio_verificado', 'conta_suspensa', 'conta_reativada', 'teste_exemplo']);
+    assert.deepEqual(Object.keys(modelosPadrao), ['compra_confirmada', 'senha_primeiro_acesso', 'senha_redefinicao', 'cancelamento_solicitado', 'cancelamento_data_calculada', 'dns_instrucoes', 'dominio_verificado', 'conta_suspensa', 'conta_reativada', 'exclusao_solicitada']);
+    assert.deepEqual(Object.keys(modelosForaDeProducao), ['compra_confirmada', 'senha_primeiro_acesso', 'senha_redefinicao', 'cancelamento_solicitado', 'cancelamento_data_calculada', 'dns_instrucoes', 'dominio_verificado', 'conta_suspensa', 'conta_reativada', 'exclusao_solicitada', 'teste_exemplo']);
   });
 
   test('NODE_ENV ausente ou production usa o registro de produção; test e development, o completo', () => {

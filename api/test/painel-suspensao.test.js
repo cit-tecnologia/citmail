@@ -307,6 +307,7 @@ const CORPO_VALIDO = new Map([
   ['POST /api/painel/dados', { nome: 'Titular Ficticio', telefone: '11999990000' }],
   ['POST /api/painel/cancelamento', { motivo: 'preco' }],
   ['POST /api/painel/dns/verificar', {}],
+  ['GET /api/painel/exclusao', undefined], ['POST /api/painel/exclusao', { confirmacao: true }],
 ]);
 // Fora do inventário (CIT-92): saúde e rotas de exemplo, pelos nomes exatos (`/exemplos/job` só existe com fila).
 const ROTAS_FORA_DO_ESCOPO = new Set(['GET /api/health', 'POST /api/exemplos', 'POST /api/exemplos/job']);
@@ -320,7 +321,7 @@ test('CIT-355 CA4: enumeração das rotas /api/*: PUBLICAS e ALLOWLIST exatas; a
   for (const r of [...PUBLICAS, ...ALLOWLIST]) assert.ok(todas.includes(r), `${r} registrada`);
   const bloqueadas = todas.filter((r) => !PUBLICAS.includes(r) && !ALLOWLIST.includes(r));
   assert.deepEqual(bloqueadas, [...CORPO_VALIDO.keys()].sort());
-  assert.equal(bloqueadas.length, 9);
+  assert.equal(bloqueadas.length, 11);
 
   const conta = await novaConta();
   const id = await entrar(conta.email);

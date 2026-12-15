@@ -5,6 +5,7 @@
 // transação. A auditoria vai no mesmo Client: falhou, nada fica gravado.
 import { randomUUID } from 'node:crypto'
 import { mudarEstadoDoPedido, travarPedido } from '../asaas/webhook-repositorio.js'
+import { autorEquipe, IP_CLI } from '../auditoria/equipe.js'
 import { registrarAuditoria } from '../auditoria/servico.js'
 import { registrarEvento } from '../eventos/servico.js'
 import {
@@ -12,14 +13,7 @@ import {
   marcarDominioRenovado, marcarPedidoDominioRegistrado, travarTarefa
 } from './repositorio.js'
 
-// Origem CLI no servidor: a auditoria exige IP para autor `equipe` (decisão 5).
-export const IP_CLI = '127.0.0.1'
-
 const TIPO_DA_OPERACAO = { registro: 'registro', renovacao: 'renovacao' }
-
-function autorEquipe(operador) {
-  return { tipo: 'equipe', id: operador }
-}
 
 // Conclui a tarefa de `operacao` (`registro` ou `renovacao`); ver `marcarRegistrado`.
 async function concluirTarefaDominio({

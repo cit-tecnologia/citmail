@@ -5,9 +5,11 @@
 // domínios novos do pedido registrados pela equipe, sem consumidor até a #68. `dns_processado` (CIT-333):
 // primeiro desfecho do DNS do domínio principal; consumidor `email_dns_instrucoes` (CIT-75). `dominio_verificado`
 // (CIT-74): produzido pelo job `verificar_dns` no primeiro "verificado" do domínio principal; consumidor
-// `email_dominio_verificado` (CIT-75).
+// `email_dominio_verificado` (CIT-75). `exclusao_dados_solicitada` (CIT-101): pedido de exclusão de dados do titular;
+// consumidores `alerta_exclusao` e `email_exclusao_solicitada`.
 export const NOMES_EVENTOS = Object.freeze([
   'pedido_pago', 'dominio_pago', 'dominio_registrado', 'conta_titular_criada', 'cobranca_vencida', 'cobranca_paga',
   'definicao_senha_solicitada', 'conta_ativada', 'dominio_verificado', 'conta_suspensa', 'conta_reativada',
-  'cancelamento_solicitado', 'assinatura_cancelada', 'cancelamento_data_calculada', 'dns_processado'
+  'cancelamento_solicitado', 'assinatura_cancelada', 'cancelamento_data_calculada', 'dns_processado',
+  'exclusao_dados_solicitada'
 ])

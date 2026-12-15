@@ -32,6 +32,8 @@ export const LIMITES = {
   // Asaas: 8 × 2 na 1ª rodada (OVERDUE e PENDING por assinatura) + 8 × 1 na 2ª (`GET
   // /subscriptions/{id}`), com até 8 assinaturas (ADR 0013, item 4).
   cancelamento: { conta: 5 },
+  // CIT-101: pedidos de exclusão de dados por conta da sessão. Sem Asaas: só banco (ADR 0008).
+  exclusao: { conta: 5 },
   // CIT-90: consultas públicas de disponibilidade de domínio por IP e, somadas todas, um teto
   // global que protege a cota do RDAP de muitos IPs ao mesmo tempo; janela de 1 minuto
   // (ADR 0009 e ADR 0013, item 4).
@@ -223,7 +225,7 @@ export async function consumirPorIp({ limitador, request, reply, rota, erro503 }
 }
 
 /**
- * Consome a vaga da conta da sessão na `rota` (resumo, faturas, dados e cancelamento do painel). Limitador
+ * Consome a vaga da conta da sessão na `rota` (resumo, faturas, dados, cancelamento e exclusão do painel). Limitador
  * ausente ou fora → 503 `sessao_indisponivel` (fail closed; erro com log só do código);
  * estouro → 429 e log `warn`. Devolve null quando já respondeu; senão o resultado de
  * `consumir`.

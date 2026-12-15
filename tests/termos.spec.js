@@ -48,12 +48,24 @@ test.describe('termos — CIT-51: conteúdo', { tag: '@CIT-51' }, () => {
     await expect(page.locator('main h2')).toHaveText(H2);
   });
 
-  test('CA1 há 10 marcadores pendentes e todos no formato [PREENCHER ...] ou [a definir]', async ({ page, erros }) => {
+  test('CA1 há 9 marcadores pendentes e todos no formato [PREENCHER ...] ou [a definir]', async ({ page, erros }) => {
     await page.goto('termos.html');
     const marcadores = page.locator('.termos-pendente');
-    await expect(marcadores).toHaveCount(10);
+    await expect(marcadores).toHaveCount(9);
     const textos = (await marcadores.allTextContents()).map(t => t.trim());
     for (const t of textos) expect(t).toMatch(/^\[(PREENCHER( [a-zà-ú ]+)?|a definir)\]$/);
+  });
+
+  test('CA8 item 9 diz que o conteúdo das caixas fica 30 dias para exportação e então é apagado', { tag: '@CIT-101' }, async ({ page, erros }) => {
+    await page.goto('termos.html');
+    await expect(page.locator('main')).toContainText('o conteúdo das caixas fica disponível para exportação por 30 dias e então é apagado.');
+  });
+
+  test('CA8 item 10 traz a retenção de 5 anos e o canal do pedido de exclusão', { tag: '@CIT-101' }, async ({ page, erros }) => {
+    await page.goto('termos.html');
+    const item10 = page.locator('main');
+    await expect(item10).toContainText('Dados de cobrança e fiscais (nome, CPF/CNPJ e faturas) são guardados por 5 anos, como exige a lei; os demais dados de contato, o IP e os registros de acesso são anonimizados 30 dias após o encerramento.');
+    await expect(item10).toContainText('O titular pode pedir a exclusão dos seus dados pelo painel, em Configurações, ou por e-mail para comercial@citmail.com.br.');
   });
 
   test('CA1 o fonte não tem notas internas, style, atributos on* nem script', async ({ erros }) => {
