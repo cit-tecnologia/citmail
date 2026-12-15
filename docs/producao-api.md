@@ -63,6 +63,7 @@ A VPS real pode divergir deste roteiro (servidor web, caminho do `node`, nome da
    sudo useradd --system --no-create-home --shell /usr/sbin/nologin citmail
    sudo useradd --system --no-create-home --shell /usr/sbin/nologin citmail-build
    sudo useradd --create-home --shell /bin/bash <usuario-de-deploy-producao>
+   sudo passwd <usuario-de-deploy-producao>   # o workflow entra por senha (secret USER_PASSWORD); testar o SSH antes de criar a tag
    id <usuario-de-deploy-producao>    # sem sudo, adm e wheel
    ```
 4. **DNS propagado.** Registro de `api.citmail.com.br` apontando para `<host-da-vps>`; `dig +short api.citmail.com.br` = endereço da VPS **antes** do item 15, senão o Caddy não emite o certificado.
