@@ -14,8 +14,10 @@ const addonQtys   = { grupoEmail: 0, extraDom: 0 };
 
 /* ---- DOMAIN STEP ---- */
 const DOMAIN_OPTS = { 'new-br':'doptBr', 'existing':'doptExist' };
+let aplicandoDominioUrl = false;   // true só enquanto o init aplica ?dominio= (a seleção não conta como troca do usuário)
 function selectDomainOpt(choice) {
   if (!Object.keys(DOMAIN_OPTS).includes(choice)) return;
+  if (choice !== domainChoice && !aplicandoDominioUrl) soltarDominioDaUrl();
   domainChoice = choice;
   Object.values(DOMAIN_OPTS).forEach(id => document.getElementById(id).classList.remove('selected'));
   document.getElementById(DOMAIN_OPTS[choice]).classList.add('selected');
@@ -569,6 +571,7 @@ function updateStepBar(n) {
     const sl = document.getElementById('sl' + i);
     if (!sc) continue;
     sc.className = 'step-circle' + (i < n ? ' done' : i === n ? ' active' : '');
+    if (i === n) sc.setAttribute('aria-current', 'step'); else sc.removeAttribute('aria-current');
     if (i < n) sc.innerHTML = '<svg class="icon icon--step-check" aria-hidden="true"><use href="assets/icons.svg#check"></use></svg>';
     else sc.textContent = i;
     if (sl) sl.className = 'step-label' + (i < n ? ' done' : i === n ? ' active' : '');
@@ -1594,6 +1597,18 @@ document.querySelectorAll('button[data-addon]').forEach(el => {
   document.getElementById(id).addEventListener('input', e => e.currentTarget.removeAttribute('aria-invalid'));
 });
 
+// O usuário trocou a opção ou editou o domínio: some o aviso do domínio vindo da URL e a URL deixa de carregá-lo (recarregar não o traz de volta).
+function soltarDominioDaUrl() {
+  document.getElementById('avisoDominioUrl').hidden = true;
+  document.getElementById('fDomExist').setAttribute('aria-describedby', 'err-dom-exist');
+  const url = new URL(window.location.href);
+  if (!url.searchParams.has('dominio') && !url.searchParams.has('dominioTipo')) return;
+  url.searchParams.delete('dominio');
+  url.searchParams.delete('dominioTipo');
+  history.replaceState(history.state, '', url);
+}
+['fDomNew', 'fDomExist'].forEach(id => document.getElementById(id).addEventListener('input', soltarDominioDaUrl));
+
 // ?dominio= e ?dominioTipo= da URL: entrada não confiável, valida pelas mesmas regras do passo 2 e só vira valor de campo.
 function lerDominioDaUrl(params) {
   const bruto = params.get('dominio');
@@ -1646,12 +1661,21 @@ function lerDominioDaUrl(params) {
   updateStepBar(1);
   // ?dominio= da landing (CIT-91): preenche só o campo (consulta continua no "Continuar") e abre no passo 2 se há contas.
   if (dominioUrl) {
+    aplicandoDominioUrl = true;
     selectDomainOpt(dominioUrl.escolha);
+    aplicandoDominioUrl = false;
     document.getElementById(dominioUrl.campo).value = dominioUrl.nome;
-    if (totalAccounts() > 0) goStep(2);
+    if (dominioUrl.escolha === 'existing') {
+      document.getElementById('avisoDominioUrl').hidden = false;
+      document.getElementById('fDomExist').setAttribute('aria-describedby', 'err-dom-exist avisoDominioUrl');
+    }
+    if (totalAccounts() > 0) {
+      goStep(2);
+      document.getElementById('step2Titulo').focus({ preventScroll: true });
+    }
   }
   // Modo local (homologação, 127.0.0.1): contratação online em breve, sem envio do pedido.
   const modoLocal = !origemApi();
-  ['avisoEmBreve', 'avisoEmBreveCadastro', 'revisaoEmBreve'].forEach(id => { document.getElementById(id).hidden = !modoLocal; });
+  ['avisoEmBreve', 'avisoEmBreveDominio', 'avisoEmBreveCadastro', 'revisaoEmBreve'].forEach(id => { document.getElementById(id).hidden = !modoLocal; });
   atualizarBotaoPedido();
 })();

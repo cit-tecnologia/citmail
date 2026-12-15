@@ -242,7 +242,7 @@ const SELETORES_TIPO_BODY_PASSO3 = ['.addon-name', '.addon-sub-val', '.addon-sec
 // Exceções documentadas: alertas com explicação longa usam o corpo de leitura (16px), ver checkout.html.
 // `#pedidoAmbiguoAviso` é um span dentro de `#pedidoErro` e herda a tipografia dele.
 const EXCECOES_TIPO_BODY = [
-  '#domainExistPanel .alert-box', '#avisoDominioNovo', '#revisaoAvisoDominio', '#avisoEmBreve', '#avisoEmBreveCadastro',
+  '#domainExistPanel .alert-box', '#avisoDominioNovo', '#revisaoAvisoDominio', '#avisoEmBreve', '#avisoEmBreveDominio', '#avisoEmBreveCadastro',
   '#revisaoEmBreve', '#pedidoErro', '#pedidoAviso',
 ];
 
@@ -2116,10 +2116,10 @@ test.describe('checkout — CIT-51: aceite', { tag: '@CIT-51' }, () => {
     expect(externas).toEqual([]);
   });
 
-  test('CA3 checkout referencia checkout.css?v=9 e checkout.js?v=15', async ({ erros }) => {
+  test('CA3 checkout referencia checkout.css?v=10 e checkout.js?v=16', async ({ erros }) => {
     const html = readFileSync(new URL('../checkout.html', import.meta.url), 'utf8');
-    expect(html).toContain('assets/checkout.css?v=9');
-    expect(html).toContain('assets/checkout.js?v=15');
+    expect(html).toContain('assets/checkout.css?v=10');
+    expect(html).toContain('assets/checkout.js?v=16');
   });
 });
 

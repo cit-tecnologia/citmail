@@ -337,7 +337,7 @@ async function checkDomain() {
     if (dados && dados.situacao === 'ocupado') {
       dominioConsultado = { nome: `${nome}.com.br`, tipo: 'existente' };
       atualizarCta();
-      mostrarEstadoDominio('domain-taken', 'x', [nomeForte(`${nome}.com.br`), ' já está registrado. Se ele é seu, escolha "Usar domínio existente" na contratação.']);
+      mostrarEstadoDominio('domain-taken', 'x', [nomeForte(`${nome}.com.br`), ' já está registrado. Se ele é seu, siga para a contratação: ele já vai como domínio existente.']);
     } else if (dados && dados.situacao === 'disponivel') {
       mostrarLivre(`${nome}.com.br`);
     } else {
@@ -350,6 +350,8 @@ async function checkDomain() {
   }
 }
 
+// O navegador pode restaurar o texto digitado ao recarregar; sem consulta guardada, o campo começa vazio.
+if (!dominioConsultado) document.getElementById('domainInput').value = '';
 document.getElementById('domainInput').addEventListener('keydown', e => {
   if (e.key === 'Enter') checkDomain();
 });

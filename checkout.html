@@ -11,7 +11,7 @@
   <link rel="stylesheet" href="assets/fonts.css" />
   <link rel="stylesheet" href="assets/tokens.css" />
 
-  <link rel="stylesheet" href="assets/checkout.css?v=9" />
+  <link rel="stylesheet" href="assets/checkout.css?v=10" />
 </head>
 
 <body>
@@ -162,7 +162,12 @@
 
       <!-- ========== STEP 2: DOMÍNIO ========== -->
       <div class="step-panel card" id="step2">
-        <h2 class="card-title"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#globe"></use></svg> Configuração de Domínio</h2>
+        <h2 class="card-title" id="step2Titulo" tabindex="-1"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#globe"></use></svg> Configuração de Domínio</h2>
+
+        <div class="alert-box alert-warn" id="avisoEmBreveDominio" hidden>
+          <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#info"></use></svg>
+          <span><strong>Contratação online em breve.</strong> Para contratar agora, fale com a nossa equipe em <a href="mailto:comercial@citmail.com.br">comercial@citmail.com.br</a>.</span>
+        </div>
         <p class="step-intro">
           O domínio é registrado anualmente e cobrado em fatura própria. Se já tiver um domínio, basta conectá-lo.
         </p>
@@ -225,6 +230,10 @@
             <label for="fDomExist">Seu domínio atual <span class="req">*</span></label>
             <input type="text" id="fDomExist" placeholder="minhaempresa.com.br" inputmode="url" autocapitalize="none" autocorrect="off" spellcheck="false" aria-describedby="err-dom-exist" />
             <span class="field-error" id="err-dom-exist"></span>
+          </div>
+          <div class="alert-box alert-warn" id="avisoDominioUrl" hidden>
+            <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#info"></use></svg>
+            <span>Continue só se este domínio já for seu. Se não for, escolha outro nome.</span>
           </div>
           <div class="alert-box alert-warn">
             <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#info"></use></svg>
@@ -642,7 +651,7 @@
   </div><!-- /checkout-wrapper -->
 
   <script src="assets/precos.js?v=27"></script>
-  <script src="assets/checkout.js?v=15"></script>
+  <script src="assets/checkout.js?v=16"></script>
 
 </body>
 </html>

@@ -295,7 +295,7 @@ input[type=radio], input[type=checkbox] { accent-color: var(--cit-primary); }
   font-size: var(--cit-text-small); line-height: 1.5;
 }
 /* Alertas com explicação mais longa usam o corpo de leitura (16px/1.6) */
-#domainExistPanel .alert-box, #avisoDominioNovo, #revisaoAvisoDominio, #avisoEmBreve, #avisoEmBreveCadastro, #revisaoEmBreve, #pedidoAmbiguoAviso, #pedidoErro, #pedidoAviso {
+#domainExistPanel .alert-box, #avisoDominioNovo, #revisaoAvisoDominio, #avisoEmBreve, #avisoEmBreveDominio, #avisoEmBreveCadastro, #revisaoEmBreve, #pedidoAmbiguoAviso, #pedidoErro, #pedidoAviso {
   font-size: 1rem; line-height: 1.6;
 }
 .alert-box > .icon { margin-top: 3px; flex-shrink: 0; }
@@ -694,3 +694,6 @@ s[data-preco-tabela], .sum-disc s { color: var(--cit-error); text-decoration-lin
 .self-end { align-self: flex-end; }
 .text-success { color: var(--cit-success); }
 .is-hidden { display: none; }
+
+/* Título do passo 2 recebe o foco ao abrir pelo link da landing (CIT-91); não é controle, então sem anel */
+#step2Titulo:focus { outline: none; }
