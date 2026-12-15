@@ -7,7 +7,11 @@
 // do alerta de cancelamento (CIT-88); com o adaptador do Asaas, a varredura de reconciliação das
 // alterações de assinatura pendentes (CIT-83); com `PAINEL_HABILITADO`, a varredura da data dos
 // cancelamentos registrados sem data (CIT-289: cálculo só com o adaptador, alerta sempre); com
-// `EXPIRACAO_HABILITADA` e o adaptador, a expiração do pedido não pago (CIT-291).
+// `EXPIRACAO_HABILITADA` e o adaptador, a expiração do pedido não pago (CIT-291); com
+// `CITMAIL_SERVICO_EMAIL_HABILITADO`, os consumidores e o job do provisionamento na Skymail (CIT-68) e, com
+// `CITMAIL_DNS_HABILITADO` também, o consumidor e o job do DNS e DKIM do domínio (CIT-333) e, com
+// `CITMAIL_DNS_VERIFICACAO_HABILITADO`, o job e o laço da verificação do DNS (CIT-74) e, com
+// `CITMAIL_INADIMPLENCIA_HABILITADO`, os consumidores, o job e a varredura da suspensão por inadimplência (CIT-79).
 // Sem CORS; o token do Telegram só existe aqui (menor privilégio).
 import { carregarConfigWorker } from './config.js'
 import { criarLogger } from './log.js'
@@ -31,6 +35,11 @@ import { iniciarReconciliacaoAssinaturas } from './assinaturas/reconciliacao.js'
 import { iniciarCalculoDatasCancelamento } from './painel/data-cancelamento.js'
 import { iniciarEfetivacaoCancelamentos } from './painel/efetivacao-cancelamento.js'
 import { iniciarExpiracaoPedidos } from './pedidos/expiracao.js'
+import { criarAdaptadorSkymail } from './skymail/index.js'
+import { criarHandlerProvisionamento, JOB_PROVISIONAMENTO } from './provisionamento/job.js'
+import { criarHandlerDns, JOB_DNS } from './dns/job.js'
+import { montarVerificacaoDns } from './dns/laco-verificacao.js'
+import { montarInadimplencia } from './inadimplencia/laco.js'
 
 let config
 try {
@@ -58,7 +67,15 @@ const filasPublicador = criarFilas({ conexao: conexaoProdutor, ...opcoesFilas })
 
 // O publicador e os handlers usam o mesmo registro: consumidor sem handler iria a `failed`.
 // O alerta do cancelamento (CIT-88) enfileira pelas filas do publicador (falha rápida).
-const consumidores = consumidoresDoAmbiente({ painelHabilitado: config.painelHabilitado, filas: filasPublicador })
+// Provisionamento (CIT-68): consumidores só com `CITMAIL_SERVICO_EMAIL_HABILITADO`, enfileirando pelas
+// filas do publicador.
+const consumidores = consumidoresDoAmbiente({
+  painelHabilitado: config.painelHabilitado,
+  filas: filasPublicador,
+  servicoEmailHabilitado: config.skymailHabilitado,
+  dnsHabilitado: config.dnsHabilitado,
+  inadimplenciaHabilitado: config.inadimplenciaHabilitado
+})
 const handlersConsumidores = criarHandlersDeConsumidores({ pool, consumidores })
 // "Esqueci a senha" (CIT-71): alerta da última tentativa pelas filas do publicador (falha rápida).
 const handlersSenha = criarHandlersSenha({ pool, filas: filasPublicador, painelHabilitado: config.painelHabilitado })
@@ -87,9 +104,47 @@ const handlersEmail = {
     responderPara: config.emailResponderPara,
     // Base do link de senha (CIT-72): só com `PAINEL_HABILITADO`; sem ela, `SEM_URL_PAINEL`.
     painelUrlBase: config.painelUrlBase,
+    // E-mails de inadimplência (CIT-80): valor e link da fatura lidos no Asaas no envio.
+    asaas,
+    asaasBaseUrl: config.asaasBaseUrl,
     log
   })
 }
+// Provisionamento na Skymail (CIT-68): só com a flag. Adaptador com o log de chamadas pelo pool, trava
+// `provisionamento`/`provisionamento_licenca` na conexão de produtor, alertas pelas filas do publicador.
+// DNS e DKIM (CIT-333): só com `CITMAIL_DNS_HABILITADO` (que exige a da 68), com o mesmo adaptador (a fila
+// serial do transporte é uma por processo) e a trava `dns`.
+const adaptadorSkymail = config.skymailHabilitado ? criarAdaptadorSkymail(config, { pool }) : undefined
+const travaSkymail = config.skymailHabilitado ? criarTrava({ redis: conexaoProdutor, prefixo: config.filaPrefixo }) : undefined
+const handlersProvisionamento = config.skymailHabilitado
+  ? {
+    [JOB_PROVISIONAMENTO]: criarHandlerProvisionamento({
+      pool,
+      adaptador: adaptadorSkymail,
+      trava: travaSkymail,
+      filas: filasPublicador,
+      config,
+      log
+    }),
+    ...(config.dnsHabilitado
+      ? {
+        [JOB_DNS]: criarHandlerDns({ pool, adaptador: adaptadorSkymail, trava: travaSkymail, filas: filasPublicador, config, log })
+      }
+      : {})
+  }
+  : {}
+// Verificação do DNS (CIT-74): handler `verificar_dns` e laço só com `CITMAIL_DNS_VERIFICACAO_HABILITADO` (que
+// exige a da 333), com o mesmo adaptador e a mesma trava `dns`; resolvedor do DNS público com servidores fixos.
+const verificacaoDns = montarVerificacaoDns({
+  config, pool, adaptador: adaptadorSkymail, trava: travaSkymail, filas: filasPublicador, log
+})
+Object.assign(handlersProvisionamento, verificacaoDns.handlers)
+// Inadimplência (CIT-79): handler `ajustar_inadimplencia` e varredura só com `CITMAIL_INADIMPLENCIA_HABILITADO` (que
+// exige a da 68, o webhook e `ASAAS_API_KEY`), com o mesmo adaptador e a trava na conexão de produtor.
+const inadimplencia = montarInadimplencia({
+  config, pool, adaptador: adaptadorSkymail, asaas, trava: travaSkymail, filas: filasPublicador, log
+})
+Object.assign(handlersProvisionamento, inadimplencia.handlers)
 const workers = criarWorkers({
   conexao,
   filas,
@@ -97,8 +152,11 @@ const workers = criarWorkers({
   log,
   nodeEnv: config.nodeEnv,
   handlers: config.nodeEnv === 'production'
-    ? { ...handlersConsumidores, ...handlersWebhook, ...handlersEmail, ...handlersSenha }
-    : { ...handlersPadrao, ...handlersConsumidores, ...handlersWebhook, ...handlersEmail, ...handlersSenha },
+    ? { ...handlersConsumidores, ...handlersWebhook, ...handlersEmail, ...handlersSenha, ...handlersProvisionamento }
+    : {
+      ...handlersPadrao, ...handlersConsumidores, ...handlersWebhook, ...handlersEmail, ...handlersSenha,
+      ...handlersProvisionamento
+    },
   enviarAlerta: criarEnvioTelegram({ token: config.telegramBotToken, chatId: config.telegramChatId, log })
 })
 log.info({ prefixo: config.filaPrefixo }, 'worker iniciado')
@@ -120,6 +178,8 @@ const enfileiradorEmail = iniciarEnfileiradorEmail({
   intervaloMs: config.outboxIntervaloMs,
   paradoHoras: config.emailParadoHoras
 })
+const lacoVerificacaoDns = verificacaoDns.iniciarLaco?.() ?? null
+const varreduraInadimplencia = inadimplencia.iniciarLaco?.() ?? null
 const tarefasDominio = iniciarTarefasDominio({
   pool,
   filas: filasPublicador,
@@ -192,6 +252,8 @@ for (const sinal of ['SIGTERM', 'SIGINT']) {
       await enfileiradorWebhook?.close()
       await enfileiradorEmail.close()
       await tarefasDominio.close()
+      await lacoVerificacaoDns?.close()
+      await varreduraInadimplencia?.close()
       await reconciliacaoAssinaturas?.close()
       await datasCancelamento?.close()
       await efetivacaoCancelamentos?.close()

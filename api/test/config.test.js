@@ -1165,6 +1165,11 @@ const SKYMAIL_COMPLETO = {
   CITMAIL_ADMIN_PASSWORD: 'SENHA-FICTICIA',
   CITMAIL_PRIVATE_KEY: Buffer.from('CHAVE-FICTICIA-32-bytes-de-teste!').toString('base64'),
   CITMAIL_SERVICO_EMAIL_LOG_SEGREDO: Buffer.alloc(32, 7).toString('base64url'),
+  // CIT-68: obrigatórias com a flag ligada.
+  CITMAIL_SERVICO_EMAIL_CLIENT_ID: '9001',
+  CITMAIL_SERVICO_EMAIL_ACCOUNTTYPE_5GB: '101',
+  CITMAIL_SERVICO_EMAIL_ACCOUNTTYPE_25GB: '102',
+  CITMAIL_SERVICO_EMAIL_ACCOUNTTYPE_50GB: '103',
 };
 const AMBIENTE_WORKER_DEV = { ...AMBIENTE_WORKER, NODE_ENV: 'development' };
 const poolFalsoSkymail = { async query() { return { rows: [] }; }, on() {} };

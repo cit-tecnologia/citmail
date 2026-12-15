@@ -42,7 +42,16 @@ export const LIMITES = {
   // a ~1800 por janela e exige ≥ 30 IPv4 ou /48 para bloquear as vendas. As respostas 409/422 do
   // serviço e os reenvios com a mesma chave também consomem a cota (o limitador fica antes do
   // banco) (ADR 0013, item 4; ADR 0014).
-  pedido: { ip: 10, ip48: 30, global: 300 }
+  pedido: { ip: 10, ip48: 30, global: 300 },
+  // CIT-74: leituras do DNS do domínio (`GET /api/painel/dns`) por conta da sessão. Só banco: o teto (8 por
+  // minuto) cobre a recarga da tela e um acompanhamento periódico do front sem deixar a rota ilimitada.
+  dns: { conta: 120 },
+  // CIT-81: leituras da lista de caixas (`GET /api/painel/caixas`) por conta da sessão. Só banco, como o DNS.
+  caixas: { conta: 120 },
+  // #355: cargas das faturas da conta suspensa (`GET /api/painel/suspensao`) por conta da sessão. Cada carga faz
+  // até 10 chamadas ao Asaas (um `GET /payments/{id}` por pendência, sem cache): no máximo 100 chamadas por
+  // janela por conta (ADR 0013, item 4; ADR 0018).
+  suspensao: { conta: 10 }
 }
 
 // Janela da regra: a dela (`janelaMs`), a da rota em `LIMITES` ou a padrão.

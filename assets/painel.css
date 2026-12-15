@@ -400,6 +400,135 @@ body.sessao-pendente .app { display: none; }
   .fatura-acao { min-height: 44px; flex: 1 1 auto; }
 }
 
+/* ── CIT-81: caixas de e-mail ── */
+/* Grade no desktop (cabeçalho visível, rótulos só para leitor de tela); cartões empilhados abaixo de 768 px, com rótulos. */
+.caixas-nota { font-size: .9375rem; color: var(--cit-text-secondary); margin-bottom: var(--cit-space-4); }
+.caixas-vazio { display: flex; flex-direction: column; align-items: flex-start; gap: var(--cit-space-3); }
+.caixas-vazio .caixas-nota { margin-bottom: 0; }
+.caixas-vazio .btn { min-height: 44px; }
+.caixas-vazio .btn:disabled { opacity: .55; cursor: not-allowed; }
+.caixas-lista { list-style: none; display: flex; flex-direction: column; gap: var(--cit-space-3); margin-bottom: var(--cit-space-4); }
+.caixas-cabecalho, .caixa-item {
+  display: grid;
+  grid-template-columns: minmax(0, 2.4fr) minmax(5rem, .8fr) minmax(6rem, .9fr) minmax(6rem, 1fr);
+  align-items: center; gap: var(--cit-space-3);
+}
+.caixas-cabecalho {
+  padding: 0 var(--cit-space-5) var(--cit-space-2);
+  font-size: .75rem; font-weight: 600; letter-spacing: var(--cit-tracking-eyebrow); text-transform: uppercase;
+  color: var(--cit-text-secondary);
+}
+.caixa-item {
+  background: var(--cit-bg-base);
+  border: 1px solid var(--cit-border-color); border-radius: var(--cit-radius-lg);
+  box-shadow: var(--cit-shadow-sm);
+  padding: var(--cit-space-4) var(--cit-space-5);
+  font-size: .9375rem; color: var(--cit-text-primary);
+}
+.caixa-campo { min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: var(--cit-space-1); overflow-wrap: anywhere; }
+/* Repete o .sr-only em vez de usar a classe: no mobile (abaixo) o rótulo vira visível, porque o cabeçalho some. */
+.caixa-rotulo {
+  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+  overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
+}
+.caixa-valor[data-campo="endereco"] { font-weight: 600; overflow-wrap: anywhere; }
+.caixa-estado {
+  display: inline-block; overflow-wrap: normal; padding: 2px 10px; border-radius: var(--cit-radius-full);
+  font-size: .8125rem; font-weight: 600;
+  background: var(--cit-success-subtle); color: var(--cit-success-strong);
+}
+.caixa-estado.is-suspensa { background: var(--cit-warning-subtle); color: var(--cit-warning-strong); }
+@media(max-width:768px) {
+  .caixas-cabecalho { display: none !important; }
+  .caixa-item { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--cit-space-3) var(--cit-space-4); padding: var(--cit-space-4); }
+  .caixa-rotulo {
+    position: static; width: auto; height: auto; margin: 0; overflow: visible; clip: auto; white-space: normal;
+    font-size: .75rem; font-weight: 600; color: var(--cit-text-secondary);
+  }
+  .caixa-campo:first-child { grid-column: 1 / -1; }
+}
+
+/* ── CIT-345: DNS ── */
+/* Grade no desktop (tipo, nome, valor, status, copiar); cartões empilhados abaixo de 768 px. O valor quebra em qualquer ponto. */
+.dns-nota { font-size: .9375rem; color: var(--cit-text-secondary); margin-bottom: var(--cit-space-4); }
+.dns-estado {
+  display: flex; align-items: flex-start; gap: var(--cit-space-3);
+  padding: var(--cit-space-3) var(--cit-space-4); margin-bottom: var(--cit-space-3);
+  background: var(--cit-bg-subtle); border: 1px solid var(--cit-border-color); border-radius: var(--cit-radius-md);
+  font-size: .9375rem; color: var(--cit-text-primary);
+}
+.dns-estado .icon { margin-top: 3px; flex-shrink: 0; color: var(--cit-text-secondary); }
+.dns-estado > span { min-width: 0; overflow-wrap: anywhere; }
+.dns-estado[data-estado="verificado"] { background: var(--cit-success-subtle); color: var(--cit-success-strong); border-color: var(--cit-success); }
+.dns-estado[data-estado="verificado"] .icon { color: var(--cit-success-strong); }
+.dns-estado[data-estado="falha"] { background: var(--cit-error-subtle); color: var(--cit-error-strong); border-color: var(--cit-error); }
+.dns-estado[data-estado="falha"] .icon { color: var(--cit-error-strong); }
+.dns-aviso { font-size: .875rem; color: var(--cit-text-secondary); margin-bottom: var(--cit-space-3); overflow-wrap: anywhere; }
+.dns-aviso.is-alerta { color: var(--cit-warning-strong); font-weight: 600; }
+.dns-acoes { margin-bottom: var(--cit-space-4); }
+.dns-acoes .btn { min-height: 44px; }
+.dns-acoes .btn:disabled { opacity: .55; cursor: not-allowed; }
+.dns-lista { list-style: none; display: flex; flex-direction: column; gap: var(--cit-space-3); margin-bottom: var(--cit-space-4); }
+.dns-cabecalho, .dns-item {
+  display: grid;
+  grid-template-columns: 4.5rem minmax(0, 1fr) minmax(0, 2.6fr) minmax(7rem, .9fr) 44px;
+  align-items: center; gap: var(--cit-space-3);
+}
+.dns-cabecalho {
+  padding: 0 var(--cit-space-5) var(--cit-space-2);
+  font-size: .75rem; font-weight: 600; letter-spacing: var(--cit-tracking-eyebrow); text-transform: uppercase;
+  color: var(--cit-text-secondary);
+}
+.dns-item {
+  background: var(--cit-bg-base);
+  border: 1px solid var(--cit-border-color); border-radius: var(--cit-radius-lg);
+  box-shadow: var(--cit-shadow-sm);
+  padding: var(--cit-space-4) var(--cit-space-5);
+  font-size: .9375rem; color: var(--cit-text-primary);
+}
+.dns-campo { min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: var(--cit-space-1); overflow-wrap: anywhere; }
+/* Repete o .sr-only: no mobile o rótulo vira visível, porque o cabeçalho some. */
+.dns-rotulo {
+  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+  overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
+}
+.dns-tipo { font-weight: 700; }
+.dns-nome { font-weight: 600; }
+.dns-valor {
+  display: block; max-width: 100%; min-width: 0;
+  font-family: var(--cit-font-mono); font-size: .8125rem; line-height: 1.5;
+  background: var(--cit-bg-subtle); border: 1px solid var(--cit-border-color); border-radius: var(--cit-radius-sm);
+  padding: var(--cit-space-2) var(--cit-space-3);
+  overflow-wrap: anywhere; word-break: break-all; white-space: normal; user-select: all;
+}
+.dns-status { display: inline-block; font-size: .8125rem; font-weight: 600; color: var(--cit-text-secondary); overflow-wrap: normal; }
+.dns-status.is-ok { color: var(--cit-success-strong); }
+.dns-status.is-alerta { color: var(--cit-warning-strong); }
+.dns-status.is-erro { color: var(--cit-error-strong); }
+.dns-copiar {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 44px; height: 44px; padding: 0; cursor: pointer;
+  background: var(--cit-bg-base); color: var(--cit-text-primary);
+  border: 1px solid var(--cit-border-color-strong); border-radius: var(--cit-radius-sm);
+}
+.dns-copiar:hover { background: var(--cit-bg-muted); }
+.dns-copiar:focus-visible { outline: 2px solid var(--cit-primary); outline-offset: 2px; }
+@media(max-width:768px) {
+  .dns-cabecalho { display: none !important; }
+  .dns-item { grid-template-columns: minmax(0, 1fr) auto; gap: var(--cit-space-3) var(--cit-space-4); padding: var(--cit-space-4); }
+  .dns-rotulo {
+    position: static; width: auto; height: auto; margin: 0; overflow: visible; clip: auto; white-space: normal;
+    font-size: .75rem; font-weight: 600; color: var(--cit-text-secondary);
+  }
+  .dns-item > .dns-campo { grid-column: 1 / -1; }
+  .dns-item > .dns-campo:nth-child(4) { grid-column: 1; }
+  .dns-item > .dns-copiar { grid-column: 2; grid-row: 4; justify-self: end; }
+}
+@media(max-width:420px) {
+  .toast-wrap { left: 12px; right: 12px; bottom: 12px; }
+  .toast { max-width: none; }
+}
+
 /* ── CIT-87: dados cadastrais ── */
 /* Campos de largura total, empilhados, em qualquer largura; cartão limitado no desktop. */
 .dados-nota { font-size: .9375rem; color: var(--cit-text-secondary); margin-bottom: var(--cit-space-4); }
@@ -483,4 +612,38 @@ body.sessao-pendente .app { display: none; }
   .cancelamento-card { max-width: none; padding: var(--cit-space-4); }
   .cancelamento-acoes { flex-direction: column-reverse; }
   .cancelamento-botao { width: 100%; white-space: normal; }
+}
+
+/* ── CIT-355: modo restrito (conta suspensa por inadimplência) ── */
+/* Só o essencial fica na tela: o menu some (o JS também marca os itens com `hidden`); o botão do menu no mobile e o #btnSair ficam. */
+body.modo-restrito .sidebar-nav { display: none; }
+#sec-suspensao { --painel-suspensao-max: var(--cit-container-narrow); }
+.suspensao-card { width: 100%; max-width: var(--painel-suspensao-max); margin: 0 auto; min-width: 0; }
+.suspensao-orientacao { font-size: var(--cit-text-body); color: var(--cit-text-primary); margin-bottom: var(--cit-space-5); overflow-wrap: anywhere; }
+.suspensao-nota { font-size: .9375rem; color: var(--cit-text-secondary); margin-bottom: var(--cit-space-4); overflow-wrap: anywhere; }
+.suspensao-lista { list-style: none; display: flex; flex-direction: column; gap: var(--cit-space-3); margin-bottom: var(--cit-space-4); }
+.suspensao-item {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--cit-space-3) var(--cit-space-4);
+  background: var(--cit-bg-base);
+  border: 1px solid var(--cit-border-color); border-radius: var(--cit-radius-lg);
+  box-shadow: var(--cit-shadow-sm);
+  padding: var(--cit-space-4) var(--cit-space-5);
+  font-size: .9375rem; color: var(--cit-text-primary);
+}
+.suspensao-dados { min-width: 0; display: flex; flex-direction: column; gap: var(--cit-space-1); overflow-wrap: anywhere; }
+.suspensao-tipo { font-weight: 600; }
+.suspensao-vencimento { font-size: .875rem; color: var(--cit-text-secondary); }
+.suspensao-valor { font-family: var(--font-title); font-weight: 600; font-size: 1.125rem; white-space: nowrap; }
+.suspensao-pagar, .suspensao-paga { grid-column: 2; grid-row: 1; justify-self: end; }
+.suspensao-pagar { min-height: 44px; height: auto; }
+.suspensao-paga { font-size: .8125rem; font-weight: 600; padding: 2px 10px; border-radius: var(--cit-radius-full); background: var(--cit-success-subtle); color: var(--cit-success-strong); }
+.suspensao-tentar { min-height: 44px; }
+.suspensao-tentar:focus-visible, .suspensao-pagar:focus-visible { outline: 2px solid var(--cit-primary); outline-offset: 2px; }
+@media(max-width:768px) {
+  .suspensao-item { grid-template-columns: minmax(0, 1fr); padding: var(--cit-space-4); }
+  .suspensao-pagar, .suspensao-paga { grid-column: 1; grid-row: auto; text-align: center; }
+  .suspensao-pagar { justify-self: stretch; }
+  .suspensao-paga { justify-self: start; }
+  .suspensao-pagar { white-space: normal; }
+  .suspensao-tentar { width: 100%; }
 }

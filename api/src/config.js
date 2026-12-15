@@ -324,11 +324,28 @@ function lerSkymail(env, producao) {
   if (!skymailLogSegredo || skymailLogSegredo.length < 32) {
     throw new Error('CITMAIL_SERVICO_EMAIL_LOG_SEGREDO inválida: use ao menos 32 bytes em base64url')
   }
+  // Provisionamento (CIT-68): `clientId` da revenda e o `accounttype` (id do produto) de cada cota,
+  // inteiros positivos (a mesma faixa aceita por `exigirId` do adaptador).
+  const idObrigatorio = (nome) => {
+    obrigatoria(nome)
+    return lerInteiro(env, nome, undefined, 1, Number.MAX_SAFE_INTEGER)
+  }
   return {
     skymailBaseUrl, skymailUsuario, skymailSenha, skymailChavePrivada: chave, skymailTimeoutMs,
-    skymailIntervaloMs, skymailLogSegredo
+    skymailIntervaloMs, skymailLogSegredo,
+    skymailClientId: idObrigatorio('CITMAIL_SERVICO_EMAIL_CLIENT_ID'),
+    skymailAccounttypes: Object.freeze({
+      '5gb': idObrigatorio('CITMAIL_SERVICO_EMAIL_ACCOUNTTYPE_5GB'),
+      '25gb': idObrigatorio('CITMAIL_SERVICO_EMAIL_ACCOUNTTYPE_25GB'),
+      '50gb': idObrigatorio('CITMAIL_SERVICO_EMAIL_ACCOUNTTYPE_50GB')
+    })
   }
 }
+
+// Atraso mínimo antes de recriar um recurso após erro com efeito incerto num POST (ADR 0017, requisitos
+// da #68): com a Skymail ligada, o backoff da fila não pode ser menor, para a próxima tentativa já cair
+// depois dele.
+export const ATRASO_INCERTO_MS = 30000
 
 /**
  * Segredo do HMAC das chaves do limitador de tentativas (CIT-78, ADR 0008; só a API lê, e
@@ -421,7 +438,9 @@ export function carregarConfig(
     ...asaas,
     ...lerWebhook(env, nodeEnv),
     ...dominios,
-    ...lerPainel(env, nodeEnv, corsOrigens, dominios.dominiosHabilitado || asaas.pedidosHabilitado)
+    ...lerPainel(env, nodeEnv, corsOrigens, dominios.dominiosHabilitado || asaas.pedidosHabilitado),
+    // Rotas de DNS do painel (CIT-74): só com `PAINEL_HABILITADO` também; desligada por padrão.
+    dnsVerificacaoHabilitado: lerBooleano(env, 'CITMAIL_DNS_VERIFICACAO_HABILITADO', false)
   }
 }
 
@@ -444,6 +463,26 @@ export function carregarConfigBanco(env = process.env) {
     throw new Error('DATABASE_URL não definida')
   }
   return { nodeEnv, logLevel: env.LOG_LEVEL || 'info', databaseUrl }
+}
+
+// Suspensão e reativação por inadimplência (CIT-79): flag própria, desligada por padrão. Desligada, nenhuma
+// outra variável da 79 é lida. Ligada, exige a Skymail (CIT-68: `FILA_BACKOFF_MS` ≥ 30 s vem com ela), o
+// webhook do Asaas (que produz `cobranca_vencida` e `cobranca_paga`) e `ASAAS_API_KEY` (releitura da cobrança).
+function lerInadimplencia(env, { skymailHabilitado, webhookAsaasHabilitado, asaasApiKey }) {
+  const inadimplenciaHabilitado = lerBooleano(env, 'CITMAIL_INADIMPLENCIA_HABILITADO', false)
+  if (!inadimplenciaHabilitado) return { inadimplenciaHabilitado }
+  if (!skymailHabilitado) {
+    throw new Error('CITMAIL_INADIMPLENCIA_HABILITADO inválida: exige CITMAIL_SERVICO_EMAIL_HABILITADO=true')
+  }
+  if (!webhookAsaasHabilitado) {
+    throw new Error('CITMAIL_INADIMPLENCIA_HABILITADO inválida: exige WEBHOOK_ASAAS_HABILITADO=true')
+  }
+  if (!asaasApiKey) throw new Error('CITMAIL_INADIMPLENCIA_HABILITADO inválida: exige ASAAS_API_KEY')
+  return {
+    inadimplenciaHabilitado,
+    inadimplenciaToleranciaDias: lerInteiro(env, 'CITMAIL_INADIMPLENCIA_TOLERANCIA_DIAS', 10, 1, 60),
+    inadimplenciaIntervaloMs: lerInteiro(env, 'INADIMPLENCIA_INTERVALO_MS', 3600000, 60000, 86400000)
+  }
 }
 
 // Configuração do worker: a da fila, o banco (outbox de eventos, CIT-166) e o Telegram
@@ -475,14 +514,34 @@ export function carregarConfigWorker(env = process.env) {
   // Expiração do pedido não pago (CIT-291): desligada por padrão em todos os ambientes; só roda com
   // o adaptador do Asaas (independe de `PAINEL_HABILITADO`).
   const expiracaoHabilitada = lerBooleano(env, 'EXPIRACAO_HABILITADA', false)
-  // Adaptador da Skymail (CIT-67): desligado por padrão em todos os ambientes até a #68.
+  // Adaptador da Skymail (CIT-67) e provisionamento (CIT-68): desligado por padrão em todos os ambientes.
   const skymailHabilitado = lerBooleano(env, 'CITMAIL_SERVICO_EMAIL_HABILITADO', false)
+  if (skymailHabilitado && config.filaBackoffMs < ATRASO_INCERTO_MS) {
+    throw new Error(`FILA_BACKOFF_MS inválida: com CITMAIL_SERVICO_EMAIL_HABILITADO, use ao menos ${ATRASO_INCERTO_MS}`)
+  }
+  // DNS e DKIM do domínio provisionado (CIT-333): flag própria, desligada por padrão, que exige a da 68 (o
+  // `default-entries` troca os NS da zona sem volta pela API). Só liga depois do CA12 em homologação.
+  const dnsHabilitado = lerBooleano(env, 'CITMAIL_DNS_HABILITADO', false)
+  if (dnsHabilitado && !skymailHabilitado) {
+    throw new Error('CITMAIL_DNS_HABILITADO inválida: exige CITMAIL_SERVICO_EMAIL_HABILITADO=true')
+  }
+  // Verificação do DNS (CIT-74): flag própria, desligada por padrão, que exige a da 333; o laço roda a cada
+  // `DNS_VERIFICACAO_INTERVALO_MS`.
+  const dnsVerificacaoHabilitado = lerBooleano(env, 'CITMAIL_DNS_VERIFICACAO_HABILITADO', false)
+  if (dnsVerificacaoHabilitado && !dnsHabilitado) {
+    throw new Error('CITMAIL_DNS_VERIFICACAO_HABILITADO inválida: exige CITMAIL_DNS_HABILITADO=true')
+  }
+  const dnsVerificacaoIntervaloMs = lerInteiro(env, 'DNS_VERIFICACAO_INTERVALO_MS', 300000, 60000, 3600000)
   return {
+    ...lerInadimplencia(env, { skymailHabilitado, webhookAsaasHabilitado, asaasApiKey: asaas.asaasApiKey }),
     ...config, databaseUrl, outboxIntervaloMs, dominioTarefasIntervaloMs, telegramBotToken, telegramChatId,
     webhookAsaasHabilitado, ...asaas,
     painelHabilitado,
     expiracaoHabilitada,
     skymailHabilitado,
+    dnsHabilitado,
+    dnsVerificacaoHabilitado,
+    dnsVerificacaoIntervaloMs,
     ...(skymailHabilitado ? lerSkymail(env, config.nodeEnv === 'production') : {}),
     ...(painelHabilitado ? { painelUrlBase: lerPainelUrlBase(env, config.nodeEnv) } : {}),
     ...lerEmail(env, config.nodeEnv)

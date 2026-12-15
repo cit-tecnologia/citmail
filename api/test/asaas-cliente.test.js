@@ -2,7 +2,7 @@
 // (`stub-asaas.js`), sem rede externa.
 import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { centavosParaReais, criarClienteAsaas, ErroAsaas, METODO_ATUALIZAR_ASSINATURA } from '../src/asaas/cliente.js';
+import { centavosParaReais, criarClienteAsaas, ErroAsaas, lerRetryAfterMs, METODO_ATUALIZAR_ASSINATURA } from '../src/asaas/cliente.js';
 import { criarStubAsaas, MARCADOR_CORPO } from './stub-asaas.js';
 
 const CHAVE = 'CHAVE-FICTICIA-ASAAS';
@@ -276,7 +276,8 @@ const PAGAMENTO = {
 test('CA9: buscarPagamento consulta GET /payments/{id} e devolve id, subscription, status, value em reais, dueDate e externalReference', async () => {
   stub.semearPagamento(PAGAMENTO);
   const pagamento = await adaptador().buscarPagamento('pay_1');
-  assert.deepEqual(pagamento, PAGAMENTO);
+  // CIT-80: `invoiceUrl` ausente → null.
+  assert.deepEqual(pagamento, { ...PAGAMENTO, invoiceUrl: null });
   assert.equal(Math.round(pagamento.value * 100), 4990);
   assert.deepEqual(stub.rotulos(), ['GET /payments/{id}']);
   assert.equal(stub.chamadas[0].caminho, '/payments/pay_1');
@@ -286,7 +287,7 @@ test('CA9: buscarPagamento consulta GET /payments/{id} e devolve id, subscriptio
 test('CA9: buscarPagamento devolve null nos campos opcionais ausentes (subscription, dueDate, externalReference)', async () => {
   stub.semearPagamento({ id: 'pay_1', status: 'PENDING', value: 10 });
   assert.deepEqual(await adaptador().buscarPagamento('pay_1'), {
-    id: 'pay_1', subscription: null, status: 'PENDING', value: 10, dueDate: null, externalReference: null
+    id: 'pay_1', subscription: null, status: 'PENDING', value: 10, dueDate: null, externalReference: null, invoiceUrl: null
   });
 });
 
@@ -837,4 +838,62 @@ test('CIT-291: removerAssinatura com 400 e 503 continua lançando http_4xx e htt
   assert.equal((await erroDe(adaptador().removerAssinatura('sub_ficticio_1'))).tipo, 'http_4xx');
   stub.definir('DELETE /subscriptions/{id}', { status: 503 });
   assert.equal((await erroDe(adaptador().removerAssinatura('sub_ficticio_1'))).tipo, 'http_5xx');
+});
+
+// CIT-79 CA13(g): o 429 traz `retryAfterMs` do `Retry-After`; os demais 4xx não leem cabeçalho.
+const TAG_79 = { tag: '@CIT-79' };
+
+async function criarServidorStatus(status, cabecalhos = {}) {
+  const { createServer } = await import('node:http');
+  const servidor = createServer((_request, res) => {
+    res.writeHead(status, { 'Content-Type': 'application/json', ...cabecalhos });
+    res.end('{}');
+  });
+  await new Promise((resolve) => servidor.listen(0, '127.0.0.1', resolve));
+  return {
+    baseUrl: `http://127.0.0.1:${servidor.address().port}`,
+    async fechar() {
+      servidor.closeAllConnections();
+      await new Promise((resolve) => servidor.close(resolve));
+    }
+  };
+}
+
+for (const [cabecalhos, esperado, caso] of [
+  [{ 'Retry-After': '5' }, 5000, 'segundos inteiros'],
+  [{}, undefined, 'sem cabeçalho'],
+  [{ 'Retry-After': 'abc' }, undefined, 'valor inválido'],
+]) {
+  test(`CIT-79 CA13(g): 429 com Retry-After (${caso}) → http_4xx 429 com retryAfterMs ${esperado}`, TAG_79, async () => {
+    const servidor = await criarServidorStatus(429, cabecalhos);
+    try {
+      const erro = await erroDe(adaptador({ baseUrl: servidor.baseUrl }).buscarPagamento('pay_000000000001'));
+      assert.ok(erro instanceof ErroAsaas);
+      assert.equal(erro.tipo, 'http_4xx');
+      assert.equal(erro.status, 429);
+      assert.equal(erro.retryAfterMs, esperado);
+    } finally {
+      await servidor.fechar();
+    }
+  });
+}
+
+test('CIT-79 CA13(g): 403 com Retry-After não lê o cabeçalho', TAG_79, async () => {
+  const servidor = await criarServidorStatus(403, { 'Retry-After': '5' });
+  try {
+    const erro = await erroDe(adaptador({ baseUrl: servidor.baseUrl }).buscarPagamento('pay_000000000001'));
+    assert.deepEqual([erro.tipo, erro.status, erro.retryAfterMs], ['http_4xx', 403, undefined]);
+  } finally {
+    await servidor.fechar();
+  }
+});
+
+test('CIT-79 CA13(g): lerRetryAfterMs aceita data HTTP (relativa ao agora) e recusa o resto', TAG_79, () => {
+  const agora = Date.parse('2026-11-30T03:00:00Z');
+  assert.equal(lerRetryAfterMs('Mon, 30 Nov 2026 03:00:07 GMT', agora), 7000);
+  assert.equal(lerRetryAfterMs('Mon, 30 Nov 2026 02:59:00 GMT', agora), 0);
+  assert.equal(lerRetryAfterMs('2026-11-30', agora), undefined);
+  assert.equal(lerRetryAfterMs('', agora), undefined);
+  assert.equal(lerRetryAfterMs(undefined, agora), undefined);
+  assert.equal(new ErroAsaas('http_4xx', 400).retryAfterMs, undefined);
 });

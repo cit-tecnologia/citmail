@@ -6,7 +6,8 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ErroSkymail } from '../src/skymail/erros.js';
-import { criarStubSkymail } from './stub-skymail.js';
+import { SELETOR_DKIM } from '../src/skymail/vocabulario.js';
+import { criarStubSkymail, DKIM_PRIVADA_STUB, DKIM_REGISTRO_STUB } from './stub-skymail.js';
 import {
   ACCOUNTTYPE, CHAVE_BASE64, CLIENT_ID, DOMINIO, ENDERECO, SENHA_CAIXA,
   contexto, criarAdaptadorDeTeste, erroDe,
@@ -230,4 +231,167 @@ test('CA12: api/src não importa de api/poc', TAG, () => {
     const texto = readFileSync(join(PASTA_API, 'src', nome), 'utf8');
     assert.doesNotMatch(texto, /poc\/skymail|from\s+['"][./]*poc\/|import\(\s*['"][./]*poc\//, `${nome} importa a PoC`);
   }
+});
+
+// CIT-68 (P2): consulta de licença -------------------------------------------------------------
+
+const LICENCA = { clientId: 9001, productId: 103 };
+
+test('CIT-68 P2: consultarLicenca devolve contratadas e emUso lidos de amount e count do produto', { tag: '@CIT-68' }, async () => {
+  stub.semearLicenca({ productId: 103, amount: 3, count: 2 });
+  const { adaptador } = criarAdaptadorDeTeste(stub);
+
+  const licenca = await adaptador.consultarLicenca(LICENCA, contexto());
+
+  assert.deepEqual(licenca, { contratadas: 3, emUso: 2 });
+  assert.equal(stub.chamadasDe('GET /client/{id}/product/{p}').length, 1);
+  assert.equal(stub.chamadasDe('GET /client/{id}/product/{p}')[0].caminho, '/client/9001/product/103');
+});
+
+for (const [rotulo, corpo] of [
+  ['amount não inteiro', { amount: 'três', count: 2 }],
+  ['count negativo', { amount: 3, count: -1 }],
+  ['count ausente', { amount: 3 }],
+  ['amount fracionário', { amount: 2.5, count: 1 }],
+]) {
+  test(`CIT-68 P2: consultarLicenca com ${rotulo} rejeita resposta_invalida`, { tag: '@CIT-68' }, async () => {
+    stub.definir('GET /client/{id}/product/{p}', { status: 200, corpo: { data: corpo } });
+    const { adaptador } = criarAdaptadorDeTeste(stub);
+
+    const erro = await erroDe(adaptador.consultarLicenca(LICENCA, contexto()));
+
+    assert.ok(erro instanceof ErroSkymail);
+    assert.equal(erro.tipo, 'resposta_invalida');
+  });
+}
+
+test('CIT-68 P2: consultarLicenca de produto inexistente (404) rejeita nao_encontrado', { tag: '@CIT-68' }, async () => {
+  const { adaptador } = criarAdaptadorDeTeste(stub);
+
+  const erro = await erroDe(adaptador.consultarLicenca(LICENCA, contexto()));
+
+  assert.ok(erro instanceof ErroSkymail);
+  assert.equal(erro.tipo, 'nao_encontrado');
+});
+
+test('CIT-68 P2: consultarLicenca com productId inválido rejeita invalido sem enviar requisição', { tag: '@CIT-68' }, async () => {
+  const { adaptador } = criarAdaptadorDeTeste(stub);
+
+  const erro = await erroDe(adaptador.consultarLicenca({ clientId: 9001, productId: '../x' }, contexto()));
+
+  assert.equal(erro.tipo, 'invalido');
+  assert.equal(stub.chamadas.length, 0);
+});
+
+// CIT-333 (P2): DNS e DKIM -------------------------------------------------------------------
+
+const TAG_333 = { tag: '@CIT-333' };
+const entradasFicticias = (n, inicio = 0) => Array.from({ length: n }, (_, i) => ({
+  id: (inicio + i + 1).toString(16).padStart(32, '0'), name: `h${inicio + i}.${DOMINIO}.`, type: 'cname', value: 'x.emailemnuvem.com.br', ttl: '300',
+}));
+
+test('CIT-333 P2: consultarEntradasDns pagina até count (2 páginas) e normaliza tipo, nome, ttl e prioridade', TAG_333, async () => {
+  stub.definir('GET /dns/{d}/entry', ({ query }) => ({
+    status: 200, corpo: { count: 600, data: query.page === '1' ? entradasFicticias(500) : entradasFicticias(100, 500) },
+  }));
+  const { adaptador } = criarAdaptadorDeTeste(stub);
+  const entradas = await adaptador.consultarEntradasDns({ dominio: DOMINIO }, contexto());
+  assert.equal(entradas.length, 600);
+  assert.deepEqual(entradas[0], { id: '1'.padStart(32, '0'), tipo: 'CNAME', nome: `h0.${DOMINIO}`, valor: 'x.emailemnuvem.com.br', ttl: 300, prioridade: null });
+  assert.deepEqual(stub.chamadasDe('GET /dns/{d}/entry').map((c) => c.query.page), ['1', '2']);
+});
+
+for (const [rotulo, comportamento] of [
+  ['count acima de 1000 (3 páginas)', () => ({ status: 200, corpo: { count: 1001, data: entradasFicticias(500) } })],
+  ['count ausente', () => ({ status: 200, corpo: { data: entradasFicticias(1) } })],
+  ['total que muda entre páginas', ({ query }) => ({ status: 200, corpo: { count: query.page === '1' ? 600 : 601, data: entradasFicticias(500) } })],
+  ['id repetido', () => ({ status: 200, corpo: { count: 2, data: [...entradasFicticias(1), ...entradasFicticias(1)] } })],
+  ['id fora do formato', () => ({ status: 200, corpo: { count: 1, data: [{ id: 'xyz', type: 'A', name: DOMINIO, value: '192.0.2.1' }] } })],
+  ['lista menor que o total', () => ({ status: 200, corpo: { count: 3, data: entradasFicticias(2) } })],
+]) {
+  test(`CIT-333 P2: consultarEntradasDns com ${rotulo} rejeita resposta_invalida`, TAG_333, async () => {
+    stub.definir('GET /dns/{d}/entry', comportamento);
+    const { adaptador } = criarAdaptadorDeTeste(stub);
+    const erro = await erroDe(adaptador.consultarEntradasDns({ dominio: DOMINIO }, contexto()));
+    assert.equal(erro.tipo, 'resposta_invalida');
+    assert.ok(stub.chamadasDe('GET /dns/{d}/entry').length <= 2);
+  });
+}
+
+test('CIT-333 P2: consultarEntradasDns sem zona (404) rejeita nao_encontrado', TAG_333, async () => {
+  const { adaptador } = criarAdaptadorDeTeste(stub);
+  assert.equal((await erroDe(adaptador.consultarEntradasDns({ dominio: DOMINIO }, contexto()))).tipo, 'nao_encontrado');
+});
+
+test('CIT-333 P2: criarEntradasPadrao acrescenta as entradas sem sobrescrever o MX existente e troca os NS', TAG_333, async () => {
+  stub.semearZona({ dominio: DOMINIO, entradas: [
+    { type: 'MX', name: DOMINIO, value: 'mx.outro-provedor.com.br', priority: 10 },
+    { type: 'NS', name: DOMINIO, value: 'ns1.skymail.net.br' },
+  ] });
+  const { adaptador } = criarAdaptadorDeTeste(stub);
+  await adaptador.criarEntradasPadrao({ dominio: DOMINIO }, contexto());
+  const entradas = await adaptador.consultarEntradasDns({ dominio: DOMINIO }, contexto());
+  assert.deepEqual(entradas.filter((e) => e.tipo === 'MX').map((e) => e.valor), ['mx.outro-provedor.com.br']);
+  assert.deepEqual(entradas.filter((e) => e.tipo === 'NS').map((e) => e.valor).sort(),
+    ['ns1.emailemnuvem.com.br', 'ns2.emailemnuvem.com.br', 'ns3.emailemnuvem.com.br']);
+  assert.equal(stub.chamadasDe('POST /dns/{d}/entry/default-entries').length, 1);
+});
+
+test('CIT-333 P2: criarEntradasPadrao com timeout rejeita timeout com efeito incerto, sem repetir o POST', TAG_333, async () => {
+  stub.semearZona({ dominio: DOMINIO });
+  stub.definir('POST /dns/{d}/entry/default-entries', { respostaTardiaMs: 600 });
+  const { adaptador } = criarAdaptadorDeTeste(stub, { extras: { timeoutEntradasPadraoMs: 200 } });
+  const erro = await erroDe(adaptador.criarEntradasPadrao({ dominio: DOMINIO }, contexto()));
+  assert.equal(erro.tipo, 'timeout');
+  assert.equal(erro.efeitoIncerto, true);
+  assert.equal(stub.chamadasDe('POST /dns/{d}/entry/default-entries').length, 1);
+});
+
+test('CIT-333 P2: criarEntradasPadrao usa timeout próprio maior que o padrão do transporte', TAG_333, async () => {
+  stub.semearZona({ dominio: DOMINIO });
+  stub.definir('POST /dns/{d}/entry/default-entries', { atrasoMs: 400 });
+  const { adaptador } = criarAdaptadorDeTeste(stub, { extras: { timeoutEntradasPadraoMs: 1500 } });
+  assert.deepEqual(await adaptador.criarEntradasPadrao({ dominio: DOMINIO }, contexto()), {});
+});
+
+test('CIT-333 P2: consultarDkim antes do POST é nao_encontrado; depois, configurado sem a chave privada', TAG_333, async () => {
+  const { adaptador } = criarAdaptadorDeTeste(stub);
+  assert.equal((await erroDe(adaptador.consultarDkim({ dominio: DOMINIO }, contexto()))).tipo, 'nao_encontrado');
+  const configurado = await adaptador.configurarDkim({ dominio: DOMINIO }, contexto());
+  const lido = await adaptador.consultarDkim({ dominio: DOMINIO }, contexto());
+  assert.deepEqual(configurado, {});
+  assert.deepEqual(lido, { configurado: true, seletor: SELETOR_DKIM, registro: DKIM_REGISTRO_STUB });
+  for (const retorno of [configurado, lido]) {
+    assert.ok(!JSON.stringify(retorno).includes(DKIM_PRIVADA_STUB));
+    assert.ok(!/priv|secret/i.test(JSON.stringify(retorno)));
+  }
+});
+
+test('CIT-333 P2: consultarDkim com 200 success:false devolve configurado false', TAG_333, async () => {
+  stub.semearDkim({ dominio: DOMINIO, aposPost: 'success_false' });
+  const { adaptador } = criarAdaptadorDeTeste(stub);
+  await adaptador.configurarDkim({ dominio: DOMINIO }, contexto());
+  assert.deepEqual(await adaptador.consultarDkim({ dominio: DOMINIO }, contexto()), { configurado: false, seletor: 'skymail', registro: null });
+});
+
+test('CIT-333 P2: consultarDkim com success:true sem registro devolve configurado false com semRegistro', TAG_333, async () => {
+  stub.definir('GET /smtp-out/dkim/{d}/skymail', { status: 200, corpo: { success: true, data: {} } });
+  const { adaptador } = criarAdaptadorDeTeste(stub);
+  assert.deepEqual(await adaptador.consultarDkim({ dominio: DOMINIO }, contexto()),
+    { configurado: false, seletor: 'skymail', registro: null, semRegistro: true });
+});
+
+test('CIT-333 P2: consultarDkim com success:true e registro vazio rejeita resposta_invalida', TAG_333, async () => {
+  stub.definir('GET /smtp-out/dkim/{d}/skymail', { status: 200, corpo: { success: true, data: { record: '' } } });
+  const { adaptador } = criarAdaptadorDeTeste(stub);
+  assert.equal((await erroDe(adaptador.consultarDkim({ dominio: DOMINIO }, contexto()))).tipo, 'resposta_invalida');
+});
+
+test('CIT-333 P2: a chave privada do DKIM não vai ao registro do log de chamadas', TAG_333, async () => {
+  const registros = [];
+  const { adaptador } = criarAdaptadorDeTeste(stub, { extras: { registrar: async (linha) => { registros.push(linha); } } });
+  await adaptador.configurarDkim({ dominio: DOMINIO }, contexto());
+  await adaptador.consultarDkim({ dominio: DOMINIO }, contexto());
+  assert.ok(registros.length >= 2);
+  assert.ok(!JSON.stringify(registros).includes(DKIM_PRIVADA_STUB));
 });

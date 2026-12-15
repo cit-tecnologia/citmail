@@ -54,7 +54,8 @@ function construirValidador(externos, opcoesAjv) {
 // (prazo único das chamadas ao Asaas; padrão 8000) e `auditoriaTransacional` (`(executor,
 // dados)`, no lugar de `registrarAuditoria` na transação); do cancelamento (CIT-88):
 // `cancelamentoTimeoutMs` (prazo total das consultas ao Asaas; padrão 8000) e
-// `gerarSufixoProtocolo` (no lugar do sufixo aleatório do protocolo).
+// `gerarSufixoProtocolo` (no lugar do sufixo aleatório do protocolo); do DNS (CIT-74): `agora` (ms) e
+// `resolvedor` (aceito e nunca usado: as rotas só enfileiram).
 // `dominios` (CIT-90, testes): `limitador` (de `criarLimitador`, de quem o criou; com ele o
 // app não cria conexão para os domínios), `rdap` (`{ consultar }`, no lugar de
 // `criarConsultaRdap`) e `cache` (`{ ler, gravar }`, no lugar de `criarCacheDisponibilidade`).
@@ -238,7 +239,13 @@ export function construirApp(config, { pool, logStream, filas, asaas, pedidos, p
       auditoriaTransacional: painel.auditoriaTransacional,
       dadosTimeoutMs: painel.dadosTimeoutMs,
       cancelamentoTimeoutMs: painel.cancelamentoTimeoutMs,
-      gerarSufixo: painel.gerarSufixoProtocolo
+      gerarSufixo: painel.gerarSufixoProtocolo,
+      // CIT-74: rotas de DNS só com a flag; `painel.resolvedor` (testes) não é repassado: o HTTP nunca resolve DNS.
+      dnsHabilitado: config.dnsVerificacaoHabilitado === true,
+      filas: filasPainel,
+      agora: painel.agora,
+      // #355: host da fatura por ambiente (`urlFaturaDoAmbiente`) nas faturas da conta suspensa.
+      asaasBaseUrl: config.asaasBaseUrl
     })
     app.register(rotasSenha, {
       prefix: '/api',

@@ -1,8 +1,8 @@
 // Stub HTTP local da API da Skymail (CIT-67), só para os testes: escuta em 127.0.0.1 (o
 // `sem-rede.js` libera o loopback). Registra cada requisição (método, rótulo da rota,
-// cabeçalhos, corpo decodificado), mantém o estado de domínios, propriedades e caixas e deixa
-// configurar, por rota, status, corpo, atraso, ausência de resposta, 3xx, 429 e "aceita e
-// responde tarde". Todo corpo de erro leva `MARCADOR_CORPO`, para provar que nenhum texto da
+// cabeçalhos, corpo decodificado), mantém o estado de domínios, propriedades, caixas e licenças
+// por produto (CIT-68), zonas DNS e DKIM por domínio (CIT-333) e deixa configurar, por rota, status, corpo, atraso, ausência de resposta,
+// 3xx, 429 e "aceita e responde tarde". Todo corpo de erro leva `MARCADOR_CORPO`, para provar que nenhum texto da
 // Skymail chega a erro, log ou resposta. O login emite um `jti` por geração
 // (`JTI-MARCADOR-0001`, `-0002`...) e as demais rotas conferem o JWT HS256 com a chave
 // decodificada de base64 (403 se não confere, como a Skymail real).
@@ -10,6 +10,11 @@ import http from 'node:http';
 import { createHmac, timingSafeEqual } from 'node:crypto';
 
 export const MARCADOR_CORPO = 'CORPO-DO-STUB-SKYMAIL';
+// DKIM (CIT-333): registro público e chave privada que o stub devolve (a privada nunca pode ser gravada).
+export const DKIM_REGISTRO_STUB = 'v=DKIM1; k=rsa; p=CHAVE-PUBLICA-STUB';
+export const DKIM_PRIVADA_STUB = 'CHAVE-PRIVADA-MARCADOR';
+export const ID_A_RAIZ_STUB = 'a1b2c3d4e5f60718293a4b5c6d7e8f90';
+const CNAMES_PADRAO = ['autoconfig', 'autodiscover', 'imap', 'mail', 'owa', 'painel', 'pop', 'pop3', 'smtp', 'webapp', 'webmail'];
 
 const PADRAO_JTI = /^JTI-MARCADOR-(\d{4})$/;
 
@@ -20,6 +25,16 @@ function rotuloDaRota(metodo, caminho) {
   if (/^\/mailbox\/deleted\/[^/]+$/.test(caminho)) return `${metodo} /mailbox/deleted/{m}`;
   if (/^\/mailbox\/[^/]+$/.test(caminho)) return `${metodo} /mailbox/{m}`;
   if (/^\/client\/[^/]+\/product$/.test(caminho)) return `${metodo} /client/{id}/product`;
+  if (/^\/client\/[^/]+\/product\/[^/]+$/.test(caminho)) return `${metodo} /client/{id}/product/{p}`;
+  if (/^\/dns\/[^/]+$/.test(caminho)) return `${metodo} /dns/{d}`;
+  if (/^\/dns\/[^/]+\/entry$/.test(caminho)) return `${metodo} /dns/{d}/entry`;
+  if (/^\/dns\/[^/]+\/entry\/default-entries$/.test(caminho)) return `${metodo} /dns/{d}/entry/default-entries`;
+  if (/^\/dns\/[^/]+\/entry\/[^/]+$/.test(caminho)) return `${metodo} /dns/{d}/entry/{id}`;
+  if (/^\/smtp-out\/dkim\/[^/]+\/[^/]+$/.test(caminho)) return `${metodo} /smtp-out/dkim/{d}/${caminho.split('/')[4]}`;
+  if (/^\/smtp-out\/dkim\/[^/]+\/[^/]+\/configuration$/.test(caminho)) {
+    return `${metodo} /smtp-out/dkim/{d}/${caminho.split('/')[4]}/configuration`;
+  }
+  if (/^\/smtp-out\/spf\/[^/]+$/.test(caminho)) return `${metodo} /smtp-out/spf/{d}`;
   return `${metodo} ${caminho}`;
 }
 
@@ -72,6 +87,13 @@ export async function criarStubSkymail({ chavePrivada } = {}) {
   let propriedades = new Map();
   let caixas = new Map();
   let excluidas = new Map();
+  // Licenças por produto (CIT-68): `{ amount, count }`; `POST /mailbox` com o `accounttype` soma 1 em `count`.
+  let licencas = new Map();
+  // Zonas DNS (CIT-333): `{ entradas: [{ id, type, name, value, ttl, priority }], mxPadrao }`.
+  let zonas = new Map();
+  // DKIM (CIT-333): `{ configurado, aposPost }`; `aposPost`: 'configurado' | 'success_false' | 'nao_encontrado'.
+  let dkims = new Map();
+  let proximoIdDns = 1;
   let geracao = 0;
   let recusarAteGeracao = 0;
   let aoReceber = null;
@@ -98,6 +120,33 @@ export async function criarStubSkymail({ chavePrivada } = {}) {
 
   function txtDe(dominio) {
     return `sky-domain-verification=TXT-STUB-${dominio}`;
+  }
+
+  function idDns() {
+    return (proximoIdDns++).toString(16).padStart(32, '0');
+  }
+
+  function entradaDns(type, name, value, extras = {}) {
+    return { id: idDns(), type, name, value, ttl: 3600, ...extras };
+  }
+
+  // As 18 entradas do `default-entries` (spike #48): MX, SPF, DMARC, 11 CNAME, SRV e 3 NS. Não sobrescreve
+  // MX nem TXT `v=spf1` existentes na raiz; troca os NS da raiz pelos da marca branca.
+  function aplicarEntradasPadrao(dominio, zona) {
+    const naRaiz = (e) => e.name === dominio;
+    const temMx = zona.entradas.some((e) => naRaiz(e) && e.type === 'MX');
+    const temSpf = zona.entradas.some((e) => naRaiz(e) && e.type === 'TXT' && /^v=spf1/i.test(e.value));
+    zona.entradas = zona.entradas.filter((e) => !(naRaiz(e) && e.type === 'NS'));
+    if (!temMx) zona.entradas.push(entradaDns('MX', dominio, zona.mxPadrao, { priority: 10 }));
+    if (!temSpf) zona.entradas.push(entradaDns('TXT', dominio, 'v=spf1 include:spf.emailemnuvem.com.br -all'));
+    zona.entradas.push(entradaDns('TXT', `_dmarc.${dominio}`, 'v=DMARC1; p=none;'));
+    for (const nome of CNAMES_PADRAO) zona.entradas.push(entradaDns('CNAME', `${nome}.${dominio}`, `${nome}.emailemnuvem.com.br`));
+    zona.entradas.push(entradaDns('SRV', `_caldavs._tcp.${dominio}`, '0 443 caldav.emailemnuvem.com.br', { priority: 0 }));
+    for (const n of [1, 2, 3]) zona.entradas.push(entradaDns('NS', dominio, `ns${n}.emailemnuvem.com.br`));
+  }
+
+  function corpoDkim() {
+    return { success: true, data: { selector: 'skymail', record: DKIM_REGISTRO_STUB, privateKey: DKIM_PRIVADA_STUB } };
   }
 
   // Efeito padrão de cada rota (a Skymail "funcionando").
@@ -153,7 +202,43 @@ export async function criarStubSkymail({ chavePrivada } = {}) {
     if (caminho === '/mailbox' && metodo === 'POST') {
       if (caixas.has(corpo?.mail) || excluidas.has(corpo?.mail)) return erro(409);
       caixas.set(corpo?.mail, { accounttype: corpo?.accounttype, accountstatus: corpo?.accountstatus ?? 'active' });
+      const licenca = licencas.get(String(corpo?.accounttype));
+      if (licenca) licenca.count += 1;
       return { status: 201, corpo: { data: { mail: corpo?.mail } } };
+    }
+    const entradas = caminho.match(/^\/dns\/([^/]+)\/entry$/);
+    if (entradas && metodo === 'GET') {
+      const zona = zonas.get(entradas[1]);
+      if (!zona) return erro(404);
+      const porPagina = Number(query.per_page ?? 500);
+      const pagina = Number(query.page ?? 1);
+      const data = zona.entradas.slice((pagina - 1) * porPagina, pagina * porPagina);
+      return { status: 200, corpo: { data, count: zona.entradas.length } };
+    }
+    const padrao = caminho.match(/^\/dns\/([^/]+)\/entry\/default-entries$/);
+    if (padrao && metodo === 'POST') {
+      const zona = zonas.get(padrao[1]);
+      if (!zona) return erro(404);
+      aplicarEntradasPadrao(padrao[1], zona);
+      return { status: 201, corpo: { success: true } };
+    }
+    const dkim = caminho.match(/^\/smtp-out\/dkim\/([^/]+)\/skymail(\/configuration)?$/);
+    if (dkim && metodo === 'GET' && !dkim[2]) {
+      const atual = dkims.get(dkim[1]);
+      if (!atual?.configurado) return erro(404);
+      if (atual.aposPost === 'success_false') return { status: 200, corpo: { success: false, message: 'DKIM configuration' } };
+      if (atual.aposPost === 'nao_encontrado') return erro(404);
+      return { status: 200, corpo: corpoDkim() };
+    }
+    if (dkim && metodo === 'POST' && dkim[2]) {
+      const atual = dkims.get(dkim[1]) ?? { aposPost: 'configurado' };
+      dkims.set(dkim[1], { ...atual, configurado: true });
+      return { status: 200, corpo: corpoDkim() };
+    }
+    const produto = caminho.match(/^\/client\/[^/]+\/product\/([^/]+)$/);
+    if (produto && metodo === 'GET') {
+      const licenca = licencas.get(produto[1]);
+      return licenca ? { status: 200, corpo: { data: { productId: Number(produto[1]), ...licenca } } } : erro(404);
     }
     return erro(404);
   }
@@ -259,6 +344,22 @@ export async function criarStubSkymail({ chavePrivada } = {}) {
     chamadasDe(rotulo) {
       return chamadas.filter((c) => c.rotulo === rotulo);
     },
+    /** Quantas requisições `metodo` à rota (rótulo sem o método, ex.: `requisicoes('GET', '/mailbox/{m}')`). */
+    requisicoes(metodo, rota) {
+      return chamadas.filter((c) => c.rotulo === `${metodo} ${rota}`).length;
+    },
+    /** Quantos POST à rota (ex.: `postsPor('/domain')`, `postsPor('/mailbox')`). */
+    postsPor(rota) {
+      return chamadas.filter((c) => c.rotulo === `POST ${rota}`).length;
+    },
+    /** Licenças do produto (`GET /client/{id}/product/{p}` → `{ amount, count }`); sem semear, 404. */
+    semearLicenca({ productId, amount, count }) {
+      licencas.set(String(productId), { amount, count });
+    },
+    /** Estado atual da licença do produto (`{ amount, count }`) ou undefined. */
+    licenca(productId) {
+      return licencas.get(String(productId));
+    },
     /** Quantos logins o stub emitiu (a geração atual do token). */
     logins() {
       return geracao;
@@ -292,6 +393,29 @@ export async function criarStubSkymail({ chavePrivada } = {}) {
     temDominio(dominio) {
       return dominios.has(dominio);
     },
+    /**
+     * Zona DNS do domínio (CIT-333). `entradas`: as da zona (padrão: 1 A na raiz, id `ID_A_RAIZ_STUB`);
+     * `mxPadrao`: o MX que o `default-entries` cria (padrão `mx-ha.emailemnuvem.com.br`). Sem zona, GET 404.
+     */
+    semearZona({ dominio, entradas, mxPadrao = 'mx-ha.emailemnuvem.com.br' }) {
+      const iniciais = entradas ?? [{ id: ID_A_RAIZ_STUB, type: 'A', name: dominio, value: '192.0.2.10', ttl: 3600 }];
+      zonas.set(dominio, { entradas: iniciais.map((e) => ({ ttl: 3600, ...e, id: e.id ?? idDns() })), mxPadrao });
+    },
+    /** Entradas atuais da zona (cópia) ou undefined. */
+    zona(dominio) {
+      return zonas.get(dominio)?.entradas.map((e) => ({ ...e }));
+    },
+    /**
+     * DKIM do domínio (CIT-333). `configurado`: já configurado antes do job (GET 200). `aposPost`: a resposta
+     * do GET depois do POST de configuração: 'configurado' (200 `success:true`), 'success_false' ou
+     * 'nao_encontrado' (404). Sem semear: 404 até o POST, depois 200 `success:true`.
+     */
+    semearDkim({ dominio, configurado = false, aposPost = 'configurado' }) {
+      dkims.set(dominio, { configurado, aposPost });
+    },
+    dkimConfigurado(dominio) {
+      return dkims.get(dominio)?.configurado === true;
+    },
     /** Resolve quando a `n`-ésima requisição à rota chegar ao stub (sem polling). */
     esperarChamada(rotulo, n = 1) {
       if ((contagemPorRota.get(rotulo) ?? 0) >= n) return Promise.resolve();
@@ -306,6 +430,10 @@ export async function criarStubSkymail({ chavePrivada } = {}) {
       propriedades = new Map();
       caixas = new Map();
       excluidas = new Map();
+      licencas = new Map();
+      zonas = new Map();
+      dkims = new Map();
+      proximoIdDns = 1;
       geracao = 0;
       recusarAteGeracao = 0;
       aoReceber = null;

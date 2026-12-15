@@ -84,6 +84,7 @@ Uma compra feita no checkout. Guarda o total calculado pelo servidor (ADR 0012).
   - A anonimização do contato (E6-H3) **não** apaga `aceite_em` nem as versões: são a prova do consentimento enquanto durar o contrato e o prazo prescricional.
 - **Implementado (CIT-64, [ADR 0015](../0015-webhook-do-asaas.md)):** `dominio_pago_em` (`timestamptz`, nulável), gravado no 1º pagamento da assinatura de domínios; o papel `<banco>_aplicacao` tem `UPDATE` nela.
 - **Implementado (CIT-77, E4-H4):** `pedido.dominio_registrado_em` (`timestamptz`, nulável), gravado quando o último domínio novo do pedido é registrado pela equipe; em `pedido_dominio`, `registrado_em` (`timestamptz`) e `registro_expira_em` (`date`, vencimento no Registro.br, informado pela equipe; índice parcial para a renovação D-30). O papel `<banco>_aplicacao` tem `UPDATE` só nessas três colunas (nunca em `pedido_dominio.nome`). A renovação muda só `registro_expira_em`.
+- **Verificação do DNS (CIT-74, CIT-345):** `pedido_dominio.dns_verificacao_registros` (jsonb, array) guarda `[{ tipo, nome, valor, status, obrigatorio }]` com o valor das instruções, nunca o lido do DNS. Desde a CIT-345, quando as instruções trazem `ns`, o array termina com o item da delegação `{ tipo: 'NS', nome: <domínio>, valor: <servidores esperados ordenados, separados por espaço>, status, obrigatorio: true }`, lido pelo `nsStatus` do `GET /api/painel/dns` (sem migração; linhas gravadas antes não têm o item).
 - **Relações:** pertence a 1 cliente; gera 1 ou 2 assinaturas; provisiona N caixas; origina N eventos.
 
 ### Tabela auxiliar: tarefa de domínio
@@ -136,6 +137,7 @@ Login do painel. Nasce sem senha no pagamento (E3-H4).
 - **Chave:** `id`. Únicos: `cliente_id` e `email` (login).
 - **Atributos:** `cliente_id`, `email` (do pedido), `senha_hash` (Argon2id; nulo em `sem_senha`), `senha_definida_em`, `estado` (ver "Estados da conta do titular"), `suspensa_em`, `motivo_suspensao` (`inadimplencia`).
 - **Solicitações de senha:** tabela auxiliar própria, abaixo.
+- **Implementado (CIT-79):** `UPDATE (suspensa_em, motivo_suspensao)` ao papel da aplicação; CHECK de um sentido `conta_titular_suspensao_coerente` (`estado = 'suspensa' OR (suspensa_em IS NULL AND motivo_suspensao IS NULL)`): `suspensa` sem data é aceita, data ou motivo fora de `suspensa` não (a transição `suspensa → cancelada` da #85 zera as duas colunas no mesmo UPDATE). Tabelas auxiliares `inadimplencia_cobranca` (uma pendência por cobrança vencida de pedido `ativo`: `cobranca_asaas_id` único, `assinatura_id`, `conta_titular_id`, `tipo`, `vencimento`, `situacao` `aberta`/`quitada`/`descartada`, `motivo_resolucao` `paga`/`removida`/`assinatura_cancelada`/`conta_cancelada`/`pedido_inativo`, `resolvida_em`, `conferida_em`; INSERT de 5 colunas, UPDATE da situação, do motivo, dos instantes e do vencimento relido) e `inadimplencia_conta` (estado operacional da Skymail por conta: `cobranca_suspensao`, marca `caixa_alvo` `disabled`/`active` com `put_enviado_em`, `incerto_em`, `tentada_em`, `conferida_em`, `falha_codigo`/`falha_em`; INSERT só da PK). Sem DELETE; down recusado com linha nas tabelas ou `suspensa_em` preenchido.
 - **Relações:** pertence a 1 cliente; administra N caixas; tem N solicitações de senha; aparece na auditoria como autor ou alvo.
 - **Implementado (CIT-64, [ADR 0015](../0015-webhook-do-asaas.md)):** tabela `conta_titular`, criada pelo webhook com o 1º pagamento das contas (`pedido_pago`), na mesma transação: `email = lower(trim(pedido.contato_email))` (CHECK `email = lower(email)`, 3 a 254 caracteres), `estado` `sem_senha` (CHECK `sem_senha|ativa|suspensa|cancelada`), `senha_hash` nulo, `motivo_suspensao` só `inadimplencia`, `criado_em`/`atualizado_em` com trigger. Pedido com `fatura_retida` não cria a conta (alerta `contato_divergente`); e-mail já em conta de outro cliente também não (alerta `conta_email_em_uso`). O papel `<banco>_aplicacao` tem `SELECT` e `INSERT` em `cliente_id`, `email` e `estado`, sem `UPDATE` nesta história. A CIT-71 deu ao papel `UPDATE` só em `senha_hash`, `senha_definida_em` e `estado` (habilita também o `SELECT ... FOR UPDATE`); o e-mail continua sem `UPDATE`.
 
@@ -161,6 +163,7 @@ Caixa de e-mail criada na Skymail.
   - `sincronizada_em` (última lista conhecida, E5-H4): provisório (#48).
 - **Relações:** pertence a 1 conta do titular; vem de 0 ou 1 pedido.
 - **Regras:** senha nunca gravada (E4-H2, E5-H7). Mínimo de 2 caixas de 5 GB se o tipo existir; última caixa não é excluída (E5-H6).
+- **Implementado em parte (CIT-81):** ainda sem tabela. `GET /api/painel/caixas` deriva a lista do banco local: uma caixa (`contato@<domínio principal>`) por pedido `ativo` do cliente; `tamanho` da auditoria `caixa_criada` (`detalhes.plano`, a cota gravada na Skymail), com o plano do pedido como fallback sem auditoria; `estado` da conta do titular (`ativa` ou `suspensa`); data de criação = `ocorrido_em` da auditoria. A resposta traz `fonte: 'local'` e `atualizadoEm` (instante da leitura, não `sincronizada_em`). A tabela e a sincronização com a Skymail ficam para história futura, com a criação de caixa (#84); o estado por caixa (por exemplo, `inadimplencia_conta.caixa_alvo`) também fica para a #84.
 
 ## Entidade: evento
 
@@ -269,7 +272,7 @@ stateDiagram-v2
 
 Transições:
 
-- Suspensão e reativação publicam `conta_suspensa` e `conta_reativada` e vão para a auditoria (E4-H5, E6-H7).
+- Suspensão e reativação publicam `conta_suspensa` e `conta_reativada` e vão para a auditoria (E4-H5, E6-H7). Implementadas na CIT-79 pelo job `ajustar_inadimplencia`, por CAS (`ativa|sem_senha → suspensa` com `suspensa_em` e `motivo_suspensao`; `suspensa → ativa|sem_senha` pela `senha_hash`, zerando as duas), só depois do `PUT accountstatus` de todas as caixas do titular.
 - A reativação volta ao estado anterior à suspensão: `ativa` se a senha já foi definida, senão `sem_senha`.
 - Redefinição de senha não muda o estado; revoga as sessões (ADR 0008).
 - Bloqueio por tentativas (E6-H4) não é estado da conta: é temporário e fica no Redis (ADR 0013).
@@ -289,4 +292,6 @@ Transições:
 | 2026-12-08 | `solicitacao_cancelamento.encerra_em` anulável e colunas de controle da varredura da data (`data_tentada_em`, `data_falha`, `data_alertada_em`, `data_geracao`); `assinatura_cancelamento_check` sem exigir a data e `assinatura_encerra_em_check`; `UPDATE` dessas colunas para o papel da aplicação; ação de auditoria `cancelamento_data_calculada`. | CIT-289 |
 | 2026-12-08 | Efetivação do cancelamento: colunas de controle em `solicitacao_cancelamento` (`efetivada_em`, `efetivacao_*`) com `CHECK`s e trigger de transição do `estado`; `asaas_encerrada_em`, `asaas_encerramento`, `pendencia_codigos`, `pendencia_alertada_em` e `asaas_put_recusado_em` em `assinatura`; `UPDATE` por coluna para o papel da aplicação, inclusive `estado` da solicitação. | CIT-290 |
 | 2026-12-08 | Expiração do pedido (CIT-291): estado `expirado`; colunas `expiracao_*` em `pedido` e `expiracao_cobrancas`/`expiracao_cobrancas_confirmadas` em `assinatura` (`CHECK`s, índice parcial e `UPDATE` por coluna para o papel da aplicação); ação de auditoria `pedido_expirado`; down recusado com pedido expirado, corte gravado ou ids guardadas. | CIT-291 |
+| 2026-12-13 | Suspensão por inadimplência (CIT-79): GRANT em `suspensa_em`/`motivo_suspensao`, CHECK `conta_titular_suspensao_coerente`, tabelas `inadimplencia_cobranca` e `inadimplencia_conta`; transições `→ suspensa` e `suspensa →` implementadas. | CIT-79 |
+| 2026-12-13 | Item `NS` no array jsonb `pedido_dominio.dns_verificacao_registros` (sem migração), lido pelo `nsStatus` do painel. | CIT-345 |
 | a definir | Revisão prevista pela #48 (PoC Skymail): campos da caixa marcados "provisório (#48)", lista de add-ons do pedido. | #48 |

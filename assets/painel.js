@@ -35,20 +35,60 @@ if (!origem) location.replace('login.html');
 /* ── NAVIGATION ── */
 const SECTION_TITLES = {
   dashboard: 'Dashboard',
+  emails: 'E-mails',
   financeiro: 'Financeiro',
   dados: 'Dados cadastrais',
   cancelamento: 'Cancelamento',
+  dns: 'DNS',
 };
+const secaoValida = id => typeof id === 'string' && Object.prototype.hasOwnProperty.call(SECTION_TITLES, id);
+
+// Retorno do login à seção (CIT-345): `{ s: <id>, t: <ms> }` no sessionStorage, só com id de SECTION_TITLES (nunca
+// URL); vale por 10 min e é removido no 200 da sessão, usado ou não.
+const CHAVE_DESTINO = 'citmail.painel.destino';
+const PRAZO_DESTINO_MS = 10 * 60 * 1000;
+function secaoDoHash() {
+  const id = location.hash.slice(1);
+  return secaoValida(id) ? id : null;
+}
+function secaoAtiva() {
+  const ativa = document.querySelector('.section.active');
+  return ativa ? ativa.id.replace(/^sec-/, '') : null;
+}
+// CIT-355: hash que o modo restrito ignorou não vira destino; volta a valer no 200 completo da sessão.
+let hashDoRestrito = false;
+function irParaLogin() {
+  const s = (hashDoRestrito ? null : secaoDoHash()) || secaoAtiva();
+  try {
+    if (secaoValida(s)) sessionStorage.setItem(CHAVE_DESTINO, JSON.stringify({ s, t: Date.now() }));
+  } catch { /* sem sessionStorage, o login volta ao Dashboard */ }
+  location.replace('login.html');
+}
+// Lê e sempre remove a chave; destino só dentro do prazo.
+function consumirDestino() {
+  let destino = null;
+  try {
+    const d = JSON.parse(sessionStorage.getItem(CHAVE_DESTINO));
+    const idade = Date.now() - d?.t;
+    if (d && secaoValida(d.s) && Number.isFinite(idade) && idade >= 0 && idade <= PRAZO_DESTINO_MS) destino = d.s;
+  } catch { /* chave corrompida: ignorada */ }
+  try { sessionStorage.removeItem(CHAVE_DESTINO); } catch { /* sem sessionStorage */ }
+  return destino;
+}
 
 function navigate(id) {
-  if (!Object.prototype.hasOwnProperty.call(SECTION_TITLES, id)) return;
+  // CIT-355: no modo restrito nenhuma seção abre (nem por clique, nem por hash).
+  if (!secaoValida(id) || document.body.classList.contains('modo-restrito')) return;
+  history.replaceState(null, '', `#${id}`);
   document.querySelectorAll('.section').forEach(s => s.classList.remove('active'));
   document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
   document.getElementById('sec-' + id).classList.add('active');
   const navItem = document.querySelector(`.nav-item[data-section="${id}"]`);
   if (navItem) navItem.classList.add('active');
   document.getElementById('topbarTitle').textContent = SECTION_TITLES[id] || id;
+  if (id === 'emails' && !caixasCarregadas) carregarCaixas();
   if (id === 'financeiro' && !faturasCarregadas) carregarFaturas();
+  if (id === 'dns' && !dnsCarregado) carregarDns();
   if (id === 'dados') abrirDados();
   if (id === 'cancelamento') abrirCancelamento();
   closeSidebar();
@@ -97,16 +137,30 @@ function preencherUsuario(email) {
   document.getElementById('topbarAvatar').textContent = inicial;
 }
 
-// Esconde o painel e apaga o e-mail, o resumo e as faturas: estado de antes de GET /sessao responder 200. As gerações
+// Esconde o painel e apaga o e-mail, o resumo, as caixas e as faturas: estado de antes de GET /sessao responder 200. As gerações
 // sobem para a resposta de uma consulta ainda pendente ser descartada (corrida e bfcache).
 function ocultarPainel() {
   document.body.classList.add('sessao-pendente');
   preencherUsuario('');
+  // CIT-355: sai do modo restrito; o próximo 200 da sessão decide o modo de novo.
+  document.body.classList.remove('modo-restrito');
+  document.querySelectorAll('.sidebar-nav .nav-item').forEach(n => { n.hidden = false; });
+  document.getElementById('sec-suspensao').classList.remove('active');
+  geracaoSuspensao++;
+  consultandoSuspensao = false;
+  document.getElementById('btnSuspensaoTentar').disabled = false;
+  limparSuspensao();
   geracaoResumo++;
   consultandoResumo = false;
   document.getElementById('btnResumoTentar').disabled = false;
   limparResumo();
   document.getElementById('resumoErro').hidden = true;
+  geracaoCaixas++;
+  consultandoCaixas = false;
+  caixasCarregadas = false;
+  document.getElementById('btnTentarCaixas').disabled = false;
+  limparCaixas();
+  document.getElementById('emailsErro').hidden = true;
   geracaoFaturas++;
   consultandoFaturas = false;
   faturasCarregadas = false;
@@ -132,6 +186,13 @@ function ocultarPainel() {
   limparCancelamentoAberto();
   // Mesma regra dos dados: formulário preenchido fica (a volta do bfcache não o apaga); vazio, a seção é apagada.
   if (!cancelamentoSujo()) limparCancelamento();
+  geracaoDns++;
+  consultandoDns = false;
+  dnsCarregado = false;
+  document.getElementById('btnTentarDns').disabled = false;
+  limparDns();
+  document.getElementById('dnsErro').hidden = true;
+  liberarVerificarDns();
 }
 
 // setTimeout + abort (e não AbortSignal.timeout) para o page.clock dos testes controlar o prazo.
@@ -143,8 +204,9 @@ async function chamarApi(caminho, opcoes) {
   try {
     const r = await fetch(`${origem}${caminho}`, { ...opcoes, credentials: 'include', cache: 'no-store', signal: controlador.signal });
     status = r.status;
-    // O corpo só é lido no 200 e no 201, no 400 e no 409 (código do erro) e no 429 (espera do limite).
-    dados = [200, 201, 400, 409, 429].includes(status) ? await r.json().catch(() => null) : null;
+    // O corpo só é lido no 200 e no 201, no 400, no 403 e no 409 (código do erro) e no 429 (espera do limite). 403 de
+    // proxy com HTML vira null (não é conta suspensa).
+    dados = [200, 201, 400, 403, 409, 429].includes(status) ? await r.json().catch(() => null) : null;
   } catch {
     status = 0;
   } finally {
@@ -153,7 +215,20 @@ async function chamarApi(caminho, opcoes) {
   return { status, dados };
 }
 
-// GET /api/painel/sessao: 200 mostra o painel; 401 volta ao login; demais respostas e rede, tela de erro.
+// CIT-355: 403 { erro: 'conta_suspensa' } de qualquer seção (conta suspensa no meio da sessão) reconsulta a sessão, que
+// entra no modo restrito. Chamado depois do teste de geração e antes do ramo do 401.
+// A flag barra o laço 403 → sessão completa → resumo → 403: com ela ligada, só o modo restrito é aceito; completo vira a
+// tela de erro. Sai no modo restrito e nas consultas do usuário (carga inicial, Tentar de novo, pageshow).
+let reconsultaPorSuspensao = false;
+function contaSuspensa(status, dados) {
+  if (status !== 403 || dados?.erro !== 'conta_suspensa') return false;
+  reconsultaPorSuspensao = true;
+  carregarSessao();
+  return true;
+}
+
+// GET /api/painel/sessao: 200 mostra o painel (modo restrito ou completo); 401 volta ao login; demais respostas e rede,
+// tela de erro.
 let consultandoSessao = false;
 async function carregarSessao() {
   if (consultandoSessao) return;
@@ -165,7 +240,36 @@ async function carregarSessao() {
   if (status === 200 && dados && typeof dados.email === 'string' && dados.email !== '') {
     preencherUsuario(dados.email);
     document.body.classList.remove('sessao-pendente');
+    // CIT-345: hash válido vence a chave do retorno do login; a chave sai sempre. Só depois do 200, nunca antes.
+    const destinoLogin = consumirDestino();
+    // CIT-355: modo restrito antes dos ramos de bfcache; hash e chave ignorados, nenhuma carga de seção. `modo` ausente
+    // ou desconhecido vale como completo (API antiga; quem bloqueia é o servidor).
+    if (dados.modo === 'restrito') {
+      reconsultaPorSuspensao = false;
+      entrarModoRestrito();
+      return;
+    }
+    if (reconsultaPorSuspensao) {
+      document.body.classList.add('sessao-pendente');
+      document.getElementById('painelErro').classList.remove('is-hidden');
+      return;
+    }
+    // Saída do modo restrito: menu de volta e #sec-suspensao fechada antes de navegar.
+    hashDoRestrito = false;
+    document.body.classList.remove('modo-restrito');
+    document.querySelectorAll('.sidebar-nav .nav-item').forEach(n => { n.hidden = false; });
+    document.getElementById('sec-suspensao').classList.remove('active');
     carregarResumo();
+    const destino = secaoDoHash() || destinoLogin;
+    // Volta do modo restrito (nenhuma seção ativa): sem destino, cai no Dashboard.
+    if ((destino && destino !== secaoAtiva()) || !secaoValida(secaoAtiva())) {
+      navigate(destino || 'dashboard');
+      return;
+    }
+    // bfcache: a seção DNS aberta na volta recarrega os registros apagados no pagehide.
+    if (document.getElementById('sec-dns').classList.contains('active') && !dnsCarregado) carregarDns();
+    // bfcache: a seção E-mails ou Financeiro aberta na volta recarrega a lista apagada no pagehide.
+    if (document.getElementById('sec-emails').classList.contains('active') && !caixasCarregadas) carregarCaixas();
     // bfcache: a seção Financeiro aberta na volta recarrega as faturas apagadas no pagehide.
     if (document.getElementById('sec-financeiro').classList.contains('active') && !faturasCarregadas) carregarFaturas();
     if (document.getElementById('sec-dados').classList.contains('active')) abrirDados();
@@ -173,7 +277,7 @@ async function carregarSessao() {
     return;
   }
   if (status === 401) {
-    location.replace('login.html');
+    irParaLogin();
     return;
   }
   document.getElementById('painelErro').classList.remove('is-hidden');
@@ -193,13 +297,13 @@ const ROTULOS_PAINEL = Object.freeze({
 });
 const TIPOS_CONTA = ['5gb', '25gb', '50gb'];
 const EM_USO_PENDENTE = 'disponível após a ativação das caixas';
-const CONTATO_COMERCIAL = 'mailto:comercial@citmail.com.br';
 
 // Texto, classe do alerta e ação por estado; `ativa` não mostra alerta.
 const ALERTAS_ESTADO = Object.freeze({
   em_ativacao: { classe: 'alert-blue', icone: 'info', texto: 'Estamos ativando seu serviço. As caixas aparecem aqui assim que estiverem prontas.' },
   dominio_pendente: { classe: 'alert-blue', icone: 'info', texto: 'O pagamento do domínio ainda não foi confirmado.' },
-  suspensa: { classe: 'alert-error', icone: 'circle-alert', texto: 'Sua conta está suspensa.', acao: { texto: 'Falar com o comercial', href: CONTATO_COMERCIAL } },
+  // CIT-355: defesa (a API não devolve resumo de conta suspensa); sem link, só a nota.
+  suspensa: { classe: 'alert-error', icone: 'circle-alert', texto: 'Sua conta está suspensa.', nota: 'Recarregue a página para ver as faturas.' },
   sem_servico: { classe: 'alert-blue', icone: 'info', texto: 'Você ainda não tem um serviço ativo.', acao: { texto: 'Contratar o CITMail', href: 'checkout.html' } },
 });
 const ESTADOS_RESUMO = new Set(['ativa', ...Object.keys(ALERTAS_ESTADO)]);
@@ -252,7 +356,7 @@ function pintarAlerta(estado, dominio) {
   document.getElementById('alertaEstadoIcone').setAttribute('href', `assets/icons.svg#${cfg.icone}`);
   document.getElementById('alertaEstadoTexto').textContent = cfg.texto;
   let acao = cfg.acao;
-  let nota = null;
+  let nota = cfg.nota || null;
   if (estado === 'dominio_pendente') {
     const url = urlFaturaSegura(dominio ? dominio.fatura_dominio_url : null);
     if (url) acao = { texto: 'Pagar o domínio', href: url, externo: true };
@@ -373,13 +477,412 @@ async function carregarResumo() {
     pintarResumo(dados);
     return;
   }
+  if (contaSuspensa(status, dados)) return;
   if (status === 401) {
     ocultarPainel();
-    location.replace('login.html');
+    irParaLogin();
     return;
   }
   document.getElementById('resumoErroMsg').textContent = status === 429 ? mensagemLimite(dados?.esperaSegundos) : MSG_RESUMO_FALHA;
   document.getElementById('resumoErro').hidden = false;
+}
+
+/* ── CAIXAS DE E-MAIL (CIT-81) ── */
+const MSG_CAIXAS_FALHA = 'Não foi possível carregar as caixas agora.';
+const ROTULOS_TAMANHO_CAIXA = Object.freeze({ '5gb': '5 GB', '25gb': '25 GB', '50gb': '50 GB' });
+const ROTULOS_ESTADO_CAIXA = Object.freeze({ ativa: 'Ativa', suspensa: 'Suspensa' });
+const formatoDataCaixa = new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit', year: 'numeric' });
+
+let geracaoCaixas = 0;
+let consultandoCaixas = false;
+let caixasCarregadas = false;   // uma carga por exibição do painel; "Tentar novamente" recarrega
+
+// Apaga a lista e os estados: a cópia do bfcache e a próxima sessão não guardam endereços.
+function limparCaixas() {
+  document.getElementById('emailsLista').textContent = '';
+  ['emailsLista', 'emailsCabecalho', 'emailsCarregando', 'emailsVazio'].forEach(id => {
+    document.getElementById(id).hidden = true;
+  });
+}
+
+// Data e hora ISO → DD/MM/AAAA no fuso de Brasília; null ou fora do formato → "—".
+function formatarDataCaixa(iso) {
+  if (typeof iso !== 'string') return '—';
+  const instante = new Date(iso);
+  return Number.isNaN(instante.getTime()) ? '—' : formatoDataCaixa.format(instante);
+}
+
+function campoCaixa(rotulo, campo, texto) {
+  const div = document.createElement('div');
+  div.className = 'caixa-campo';
+  const r = document.createElement('span');
+  r.className = 'caixa-rotulo';
+  r.textContent = rotulo;
+  const v = document.createElement('span');
+  v.className = 'caixa-valor';
+  v.dataset.campo = campo;
+  v.textContent = texto;
+  div.append(r, v);
+  return div;
+}
+
+// Item sem endereço → null (ignorado). Tamanho ou estado fora do enum → "—" no campo, sem cor de estado (não some em
+// silêncio). Tudo por textContent.
+function criarItemCaixa(c) {
+  if (!c || typeof c !== 'object' || typeof c.endereco !== 'string' || c.endereco === '') return null;
+  const tamanhoConhecido = Object.prototype.hasOwnProperty.call(ROTULOS_TAMANHO_CAIXA, c.tamanho);
+  const estadoConhecido = Object.prototype.hasOwnProperty.call(ROTULOS_ESTADO_CAIXA, c.estado);
+  const li = document.createElement('li');
+  li.className = 'caixa-item';
+  li.dataset.caixa = '';
+  const estado = campoCaixa('Estado', 'estado', estadoConhecido ? ROTULOS_ESTADO_CAIXA[c.estado] : '—');
+  if (estadoConhecido) {
+    const valorEstado = estado.querySelector('[data-campo="estado"]');
+    valorEstado.classList.add('caixa-estado');
+    if (c.estado === 'suspensa') valorEstado.classList.add('is-suspensa');
+    valorEstado.dataset.estado = c.estado;
+  }
+  li.append(
+    campoCaixa('Endereço', 'endereco', c.endereco),
+    campoCaixa('Tamanho', 'tamanho', tamanhoConhecido ? ROTULOS_TAMANHO_CAIXA[c.tamanho] : '—'),
+    estado,
+    campoCaixa('Criada em', 'criadaEm', formatarDataCaixa(c.criadaEm)),
+  );
+  return li;
+}
+
+function pintarCaixas(caixas) {
+  const lista = document.getElementById('emailsLista');
+  caixas.forEach(c => {
+    const li = criarItemCaixa(c);
+    if (li) lista.appendChild(li);
+  });
+  const vazia = lista.children.length === 0;
+  document.getElementById('emailsVazio').hidden = !vazia;
+  lista.hidden = vazia;
+  document.getElementById('emailsCabecalho').hidden = vazia;
+}
+
+// GET /api/painel/caixas, na 1ª abertura da aba E-mails e em "Tentar novamente": 200 pinta a lista (ou o vazio); 401
+// volta ao login; demais respostas, rede e corpo fora do formato, #emailsErro. Resposta de geração antiga é descartada.
+async function carregarCaixas() {
+  if (consultandoCaixas) return;
+  consultandoCaixas = true;
+  caixasCarregadas = true;
+  const geracao = ++geracaoCaixas;
+  const btn = document.getElementById('btnTentarCaixas');
+  const erro = document.getElementById('emailsErro');
+  btn.disabled = true;
+  erro.hidden = true;
+  limparCaixas();
+  document.getElementById('emailsCarregando').hidden = false;
+  const { status, dados } = await chamarApi('/api/painel/caixas', { method: 'GET' });
+  if (geracao !== geracaoCaixas) return;
+  consultandoCaixas = false;
+  btn.disabled = false;
+  document.getElementById('emailsCarregando').hidden = true;
+  if (status === 200 && dados && typeof dados === 'object' && Array.isArray(dados.caixas)) {
+    pintarCaixas(dados.caixas);
+    return;
+  }
+  if (contaSuspensa(status, dados)) return;
+  if (status === 401) {
+    ocultarPainel();
+    irParaLogin();
+    return;
+  }
+  document.getElementById('emailsErroMsg').textContent = status === 429 ? mensagemLimite(dados?.esperaSegundos) : MSG_CAIXAS_FALHA;
+  erro.hidden = false;
+}
+
+/* ── DNS DO DOMÍNIO (CIT-345) ── */
+const MSG_DNS_FALHA = 'Não foi possível consultar o DNS agora.';
+const MSG_DNS_INDISPONIVEL = 'Verificação de DNS indisponível no momento.';
+const MSG_VERIFICAR_FALHA = 'Não foi possível solicitar a verificação agora. Tente de novo.';
+const CONTATO_SUPORTE = 'comercial@citmail.com.br';
+const ESTADOS_DNS = new Set(['sem_dominio', 'em_configuracao', 'aguardando_publicacao', 'verificado', 'falha']);
+const TEXTOS_SITUACAO_DNS = Object.freeze({
+  aguardando_registros: 'Faltam registros no seu provedor de domínio. Confira a lista abaixo.',
+  aguardando_dns_externo: 'Aguardando a publicação no seu provedor de DNS.',
+  divergente: 'Algum valor no seu provedor está diferente do indicado abaixo.',
+});
+const TEXTOS_STATUS_DNS = Object.freeze({
+  ok: 'Correto',
+  ausente: 'Não encontrado',
+  incorreto: 'Valor diferente',
+  indeterminado: 'Não foi possível conferir',
+  nao_verificado: 'Aguardando verificação',
+  informativo: 'Opcional',
+});
+const CLASSES_STATUS_DNS = Object.freeze({
+  ok: 'is-ok', ausente: 'is-erro', incorreto: 'is-erro', indeterminado: 'is-alerta', nao_verificado: 'is-alerta',
+});
+const formatoVerificadoDns = new Intl.DateTimeFormat('pt-BR', {
+  timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit',
+});
+const RELEITURA_DNS_MS = 5000;
+const REABILITAR_DNS_MS = 60000;
+
+let geracaoDns = 0;
+let consultandoDns = false;
+let dnsCarregado = false;   // uma carga por exibição do painel; "Tentar novamente" recarrega
+let enviandoDns = false;    // trava do duplo clique em "Verificar agora"
+let timerContagemDns = null;
+let timerReleituraDns = null;
+let timerReabilitarDns = null;
+
+// Apaga a lista e os estados: a cópia do bfcache e a próxima sessão não guardam registros.
+function limparDns() {
+  document.getElementById('dnsLista').textContent = '';
+  document.getElementById('dnsEstadoTexto').textContent = '';
+  document.getElementById('dnsEstado').removeAttribute('data-estado');
+  document.getElementById('dnsAviso').textContent = '';
+  document.getElementById('dnsNs').textContent = '';
+  ['dnsInstrucao', 'dnsCarregando', 'dnsEstado', 'dnsAviso', 'dnsNs', 'dnsAcoes', 'dnsCabecalho', 'dnsLista'].forEach(id => {
+    document.getElementById(id).hidden = true;
+  });
+}
+
+// Texto do botão sem perder o ícone do sprite.
+function textoBotaoDns(texto) {
+  const btn = document.getElementById('btnVerificarDns');
+  Array.from(btn.childNodes).forEach(n => { if (n.nodeType === Node.TEXT_NODE) n.remove(); });
+  btn.appendChild(document.createTextNode(` ${texto}`));
+}
+
+// Limpa os timers da aba e devolve o botão ao estado inicial (saída do painel).
+function liberarVerificarDns() {
+  clearInterval(timerContagemDns);
+  clearTimeout(timerReleituraDns);
+  clearTimeout(timerReabilitarDns);
+  timerContagemDns = timerReleituraDns = timerReabilitarDns = null;
+  enviandoDns = false;
+  document.getElementById('btnVerificarDns').disabled = false;
+  textoBotaoDns('Verificar agora');
+}
+
+function formatarVerificadoDns(iso) {
+  const instante = typeof iso === 'string' ? new Date(iso) : null;
+  return instante && !Number.isNaN(instante.getTime()) ? formatoVerificadoDns.format(instante) : '—';
+}
+
+// Rótulo do tipo para o aria-label do Copiar: o TXT ganha o papel (SPF, DKIM, DMARC), o MX a prioridade.
+function rotuloTipoDns(r) {
+  if (r.tipo === 'MX') return Number.isInteger(r.prioridade) ? `MX prioridade ${r.prioridade}` : 'MX';
+  if (r.tipo === 'TXT') {
+    if (/^v=spf1(\s|$)/i.test(r.valor)) return 'SPF';
+    if (/^v=DMARC1/i.test(r.valor) || /^_dmarc\./i.test(r.nome)) return 'DMARC';
+    if (/\._domainkey\./i.test(r.nome)) return 'DKIM';
+  }
+  return String(r.tipo);
+}
+
+function campoDns(rotulo, classe, texto, tag = 'span') {
+  const div = document.createElement('div');
+  div.className = 'dns-campo';
+  const r = document.createElement('span');
+  r.className = 'dns-rotulo';
+  r.textContent = rotulo;
+  const v = document.createElement(tag);
+  v.className = classe;
+  v.textContent = texto;
+  div.append(r, v);
+  return div;
+}
+
+async function copiarValorDns(valor, codigo) {
+  try {
+    if (!navigator.clipboard || typeof navigator.clipboard.writeText !== 'function') throw new Error('sem clipboard');
+    await navigator.clipboard.writeText(valor);
+    showToast('Copiado', 'success');
+  } catch {
+    const selecao = getSelection();
+    const faixa = document.createRange();
+    faixa.selectNodeContents(codigo);
+    selecao.removeAllRanges();
+    selecao.addRange(faixa);
+    showToast('Selecione e copie manualmente', 'info');
+  }
+}
+
+// Registro sem tipo, nome ou valor em texto → null (ignorado). Tudo por textContent, setAttribute e dataset.
+function criarItemDns(r, rotulosUsados) {
+  if (!r || typeof r !== 'object' || typeof r.tipo !== 'string' || typeof r.nome !== 'string' || typeof r.valor !== 'string') return null;
+  let rotulo = rotuloTipoDns(r);
+  const base = rotulo;
+  for (let n = 2; rotulosUsados.has(`${rotulo} de ${r.nome}`); n++) rotulo = `${base} (${n})`;
+  rotulosUsados.add(`${rotulo} de ${r.nome}`);
+  const li = document.createElement('li');
+  li.className = 'dns-item';
+  li.dataset.registro = rotulo;
+  const tipo = campoDns('Tipo', 'dns-tipo', r.tipo);
+  // Prioridade do MX na mesma linha do tipo ("MX 10"), sem mudar o texto de .dns-tipo nem a altura do campo.
+  if (r.tipo === 'MX' && Number.isInteger(r.prioridade)) {
+    const linha = document.createElement('span');
+    const prioridade = document.createElement('span');
+    prioridade.className = 'dns-prioridade';
+    const rotuloPrioridade = document.createElement('span');
+    rotuloPrioridade.className = 'sr-only';
+    rotuloPrioridade.textContent = 'prioridade ';
+    prioridade.append(rotuloPrioridade, String(r.prioridade));
+    linha.append(tipo.querySelector('.dns-tipo'), ' ', prioridade);
+    tipo.appendChild(linha);
+  }
+  const valor = campoDns('Valor', 'dns-valor', r.valor, 'code');
+  const conhecido = Object.prototype.hasOwnProperty.call(TEXTOS_STATUS_DNS, r.status);
+  const status = campoDns('Status', 'dns-status', conhecido ? TEXTOS_STATUS_DNS[r.status] : '—');
+  const classeStatus = CLASSES_STATUS_DNS[r.status];
+  if (classeStatus) status.querySelector('.dns-status').classList.add(classeStatus);
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'dns-copiar';
+  btn.setAttribute('aria-label', `Copiar valor do registro ${rotulo} de ${r.nome}`);
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('class', 'icon');
+  svg.setAttribute('aria-hidden', 'true');
+  const use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
+  use.setAttribute('href', 'assets/icons.svg#copy');
+  svg.appendChild(use);
+  btn.appendChild(svg);
+  const codigo = valor.querySelector('.dns-valor');
+  btn.addEventListener('click', () => copiarValorDns(r.valor, codigo));
+  li.append(tipo, campoDns('Nome', 'dns-nome', r.nome), valor, status, btn);
+  return li;
+}
+
+function dnsValido(d) {
+  return !!d && typeof d === 'object' && ESTADOS_DNS.has(d.estado) && Array.isArray(d.registros);
+}
+
+function pintarDns(d) {
+  const estado = document.getElementById('dnsEstado');
+  const frases = [];
+  if (d.estado === 'sem_dominio') frases.push('Seu domínio é gerenciado por nós; não há DNS a configurar.');
+  else if (d.estado === 'falha') frases.push(`Não foi possível configurar o seu domínio. Fale com o suporte: ${CONTATO_SUPORTE}.`);
+  else if (d.estado === 'verificado') frases.push(`Domínio verificado em ${formatarVerificadoDns(d.verificadoEm)}`);
+  else if (d.estado === 'em_configuracao') frases.push('Estamos configurando o seu domínio.');
+  else if (Object.prototype.hasOwnProperty.call(TEXTOS_SITUACAO_DNS, d.situacao)) frases.push(TEXTOS_SITUACAO_DNS[d.situacao]);
+  const ativo = d.estado !== 'sem_dominio' && d.estado !== 'falha';
+  if (ativo && d.dkim === 'em_geracao') frases.push('Assinatura de segurança (DKIM) em preparação, volte em alguns minutos.');
+  estado.dataset.estado = d.estado;
+  document.getElementById('dnsEstadoTexto').textContent = frases.join(' ');
+  estado.hidden = frases.length === 0;
+  // Texto só quando visível: oculto, o elemento fica vazio.
+  const comAviso = d.estado === 'aguardando_publicacao' && d.aviso48h === true;
+  const aviso = document.getElementById('dnsAviso');
+  aviso.textContent = comAviso ? 'As mudanças podem levar até 48 h para valer.' : '';
+  aviso.hidden = !comAviso;
+  const comNs = ativo && d.estado !== 'verificado' && (d.nsStatus === 'ausente' || d.nsStatus === 'incorreto');
+  const ns = document.getElementById('dnsNs');
+  ns.textContent = comNs ? 'Os servidores do seu domínio (NS) ainda não apontam para nós.' : '';
+  ns.hidden = !comNs;
+  document.getElementById('dnsAcoes').hidden = !ativo;
+  const lista = document.getElementById('dnsLista');
+  if (ativo) {
+    const rotulos = new Set();
+    d.registros.forEach(r => {
+      const li = criarItemDns(r, rotulos);
+      if (li) lista.appendChild(li);
+    });
+  }
+  const comItens = lista.children.length > 0;
+  lista.hidden = !comItens;
+  document.getElementById('dnsCabecalho').hidden = !comItens;
+  document.getElementById('dnsInstrucao').hidden = !comItens;
+}
+
+// GET /api/painel/dns, na 1ª abertura da aba DNS, em "Tentar novamente" e na releitura após o 202: 200 pinta os
+// estados e a lista; 401 volta ao login; 404 (verificação desligada), demais respostas, rede e corpo fora do formato,
+// #dnsErro. Resposta de geração antiga é descartada.
+async function carregarDns() {
+  if (consultandoDns) return;
+  consultandoDns = true;
+  dnsCarregado = true;
+  const geracao = ++geracaoDns;
+  const btn = document.getElementById('btnTentarDns');
+  const erro = document.getElementById('dnsErro');
+  btn.disabled = true;
+  erro.hidden = true;
+  limparDns();
+  document.getElementById('dnsCarregando').hidden = false;
+  const { status, dados } = await chamarApi('/api/painel/dns', { method: 'GET' });
+  if (geracao !== geracaoDns) return;
+  consultandoDns = false;
+  btn.disabled = false;
+  document.getElementById('dnsCarregando').hidden = true;
+  if (status === 200 && dnsValido(dados)) {
+    pintarDns(dados);
+    return;
+  }
+  if (contaSuspensa(status, dados)) return;
+  if (status === 401) {
+    ocultarPainel();
+    irParaLogin();
+    return;
+  }
+  document.getElementById('dnsErroMsg').textContent = status === 429 ? mensagemLimite(dados?.esperaSegundos)
+    : status === 404 ? MSG_DNS_INDISPONIVEL : MSG_DNS_FALHA;
+  erro.hidden = false;
+}
+
+// 429 do POST: contagem por `esperaSegundos` (inteiro 1..900; fora disso, 60) até um prazo absoluto.
+function contagemVerificarDns(espera) {
+  const segundos = Number.isInteger(espera) && espera >= 1 && espera <= 900 ? espera : 60;
+  const prazo = Date.now() + segundos * 1000;
+  const btn = document.getElementById('btnVerificarDns');
+  btn.disabled = true;
+  const passo = () => {
+    const restante = Math.ceil((prazo - Date.now()) / 1000);
+    if (restante <= 0) {
+      liberarVerificarDns();
+      return;
+    }
+    textoBotaoDns(`Tente de novo em ${restante} s`);
+  };
+  passo();
+  timerContagemDns = setInterval(passo, 1000);
+}
+
+// POST /api/painel/dns/verificar: 202 relê o GET aos 5 s e reabilita o botão aos 60 s; 429 conta a espera; 401 volta
+// ao login; 404, 503 e rede reabilitam o botão com um aviso.
+async function verificarDns() {
+  if (enviandoDns) return;
+  enviandoDns = true;
+  const geracao = geracaoDns;
+  const btn = document.getElementById('btnVerificarDns');
+  btn.disabled = true;
+  const { status, dados } = await chamarApi('/api/painel/dns/verificar', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: '{}',
+  });
+  if (geracao !== geracaoDns) {
+    // Geração mudada durante o POST: a resposta é descartada, mas a trava e o botão não ficam presos.
+    enviandoDns = false;
+    btn.disabled = false;
+    return;
+  }
+  if (status === 202) {
+    textoBotaoDns('Verificação solicitada');
+    timerReleituraDns = setTimeout(() => {
+      timerReleituraDns = null;
+      carregarDns();
+    }, RELEITURA_DNS_MS);
+    timerReabilitarDns = setTimeout(() => liberarVerificarDns(), REABILITAR_DNS_MS);
+    return;
+  }
+  if (contaSuspensa(status, dados)) return;
+  if (status === 401) {
+    ocultarPainel();
+    irParaLogin();
+    return;
+  }
+  if (status === 429) {
+    contagemVerificarDns(dados?.esperaSegundos);
+    return;
+  }
+  liberarVerificarDns();
+  showToast(MSG_VERIFICAR_FALHA, 'error');
 }
 
 /* ── FATURAS (CIT-86) ── */
@@ -514,9 +1017,10 @@ async function carregarFaturas() {
     pintarFaturas(dados);
     return;
   }
+  if (contaSuspensa(status, dados)) return;
   if (status === 401) {
     ocultarPainel();
-    location.replace('login.html');
+    irParaLogin();
     return;
   }
   document.getElementById('faturasErroMsg').textContent = status === 429 ? mensagemLimite(dados?.esperaSegundos) : MSG_FATURAS_FALHA;
@@ -627,9 +1131,10 @@ async function carregarDados() {
     pintarDados(dados);
     return;
   }
+  if (contaSuspensa(status, dados)) return;
   if (status === 401) {
     ocultarPainel();
-    location.replace('login.html');
+    irParaLogin();
     return;
   }
   document.getElementById('dadosErroMsg').textContent = status === 429 ? mensagemLimite(dados?.esperaSegundos) : MSG_DADOS_FALHA;
@@ -674,9 +1179,10 @@ async function salvarDados() {
     showToast('Dados atualizados.', 'success');
     return;
   }
+  if (contaSuspensa(status, dados)) return;
   if (status === 401) {
     ocultarPainel();
-    location.replace('login.html');
+    irParaLogin();
     return;
   }
   const codigo = dados && typeof dados.erro === 'string' ? dados.erro : '';
@@ -826,9 +1332,10 @@ async function carregarCancelamento() {
     if (dados.aberta === false) etapaCancelamento('form');
     return;
   }
+  if (contaSuspensa(status, dados)) return;
   if (status === 401) {
     ocultarPainel();
-    location.replace('login.html');
+    irParaLogin();
     return;
   }
   document.getElementById('cancelamento-erro-msg').textContent = status === 429 ? mensagemLimite(dados?.esperaSegundos) : MSG_CANCELAMENTO_FALHA;
@@ -881,6 +1388,7 @@ async function confirmarCancelamento() {
     // aberta → estado aberto; senão, o aviso de falha abaixo.
     const lida = await chamarApi('/api/painel/cancelamento', { method: 'GET' });
     if (geracao !== geracaoCancelamento) return;
+    if (contaSuspensa(lida.status, lida.dados)) return;
     if (lida.status === 200 && lida.dados?.aberta === true && pintarCancelamentoAberto(lida.dados)) {
       enviandoCancelamento = false;
       btn.disabled = false;
@@ -895,9 +1403,10 @@ async function confirmarCancelamento() {
     if (!pintarCancelamentoAberto(dados)) carregarCancelamento();
     return;
   }
+  if (contaSuspensa(status, dados)) return;
   if (status === 401) {
     ocultarPainel();
-    location.replace('login.html');
+    irParaLogin();
     return;
   }
   // 400 da regra (`['comentario']`) ou do schema (`[{ campo, mensagem }]`).
@@ -926,6 +1435,127 @@ async function confirmarCancelamento() {
   avisoCancelamento(MSG_SOLICITAR_FALHA, true);
 }
 
+/* ── CONTA SUSPENSA (CIT-355) ── */
+const ROTULOS_TIPO_SUSPENSAO = Object.freeze({ contas: 'Contas de e-mail', dominios: 'Domínio' });
+const MAX_FATURAS_SUSPENSAO = 10;
+
+let geracaoSuspensao = 0;
+let consultandoSuspensao = false;   // trava do duplo clique em "Tentar novamente"
+
+// Apaga a lista e os estados: a cópia do bfcache e a próxima sessão não guardam faturas.
+function limparSuspensao() {
+  document.getElementById('suspensaoFaturas').textContent = '';
+  ['suspensaoFaturas', 'suspensaoCarregando', 'suspensaoErro', 'suspensaoSemLink', 'suspensaoSemFaturas', 'btnSuspensaoTentar'].forEach(id => {
+    document.getElementById(id).hidden = true;
+  });
+}
+
+// Sessão 200 com modo restrito: menu oculto, só #sec-suspensao, sem hash, sem carga de outra seção.
+function entrarModoRestrito() {
+  document.body.classList.add('modo-restrito');
+  // Respostas e timers pendentes das seções (releitura e 429 do DNS) são descartados, como em ocultarPainel.
+  liberarVerificarDns();
+  geracaoResumo++;
+  geracaoCaixas++;
+  geracaoFaturas++;
+  geracaoDados++;
+  geracaoCancelamento++;
+  geracaoDns++;
+  consultandoResumo = consultandoCaixas = consultandoFaturas = consultandoDados = consultandoCancelamento = consultandoDns = false;
+  enviandoDados = enviandoCancelamento = false;
+  // O hash fica na URL (reload depois da reativação abre a seção, CA3), mas o irParaLogin não o grava como destino.
+  hashDoRestrito = true;
+  document.querySelectorAll('.sidebar-nav .nav-item').forEach(n => {
+    n.hidden = true;
+    n.classList.remove('active');
+  });
+  document.querySelectorAll('.section').forEach(s => s.classList.remove('active'));
+  document.getElementById('sec-suspensao').classList.add('active');
+  document.getElementById('topbarTitle').textContent = 'Conta suspensa';
+  closeSidebar();
+  carregarSuspensao();
+}
+
+function campoSuspensao(classe, texto) {
+  const span = document.createElement('span');
+  span.className = classe;
+  span.textContent = texto;
+  return span;
+}
+
+// Item fora do formato → null (ignorado). Tudo por textContent; link só em `aberta` e com URL aprovada.
+function criarItemSuspensao(f) {
+  if (!f || typeof f !== 'object' || !Object.prototype.hasOwnProperty.call(ROTULOS_TIPO_SUSPENSAO, f.tipo)
+    || (f.situacao !== 'aberta' && f.situacao !== 'paga')) return null;
+  const vencimento = formatarData(f.vencimento);
+  if (!vencimento) return null;
+  const li = document.createElement('li');
+  li.className = 'suspensao-item';
+  li.dataset.fatura = f.tipo;
+  const dados = document.createElement('div');
+  dados.className = 'suspensao-dados';
+  dados.append(campoSuspensao('suspensao-tipo', ROTULOS_TIPO_SUSPENSAO[f.tipo]), campoSuspensao('suspensao-vencimento', `Vence em ${vencimento}`));
+  if (f.situacao === 'aberta' && inteiroNaoNegativo(f.valor_centavos)) dados.appendChild(campoSuspensao('suspensao-valor', formatarReais(f.valor_centavos)));
+  li.appendChild(dados);
+  if (f.situacao === 'paga') {
+    li.appendChild(campoSuspensao('suspensao-paga', 'Pagamento identificado.'));
+    return li;
+  }
+  const url = urlFaturaSegura(f.pagar_url);
+  if (url) {
+    const a = document.createElement('a');
+    a.className = 'btn btn-primary suspensao-pagar';
+    a.setAttribute('href', url);
+    a.setAttribute('target', '_blank');
+    a.setAttribute('rel', 'noopener noreferrer');
+    a.textContent = 'Pagar a fatura';
+    li.appendChild(a);
+  }
+  return li;
+}
+
+function pintarSuspensao(d) {
+  const lista = document.getElementById('suspensaoFaturas');
+  d.faturas.slice(0, MAX_FATURAS_SUSPENSAO).forEach(f => {
+    const li = criarItemSuspensao(f);
+    if (li) lista.appendChild(li);
+  });
+  const vazia = lista.children.length === 0;
+  lista.hidden = vazia;
+  document.getElementById('suspensaoSemFaturas').hidden = !vazia;
+  const indisponivel = d.indisponivel === true;
+  document.getElementById('suspensaoSemLink').hidden = !indisponivel;
+  document.getElementById('btnSuspensaoTentar').hidden = !indisponivel;
+}
+
+// GET /api/painel/suspensao, ao entrar no modo restrito e em "Tentar novamente": 200 pinta a lista (ou o vazio); 401
+// volta ao login; demais respostas, rede e corpo fora do formato, #suspensaoErro. Resposta de geração antiga é descartada.
+async function carregarSuspensao() {
+  if (consultandoSuspensao) return;
+  consultandoSuspensao = true;
+  const geracao = ++geracaoSuspensao;
+  const btn = document.getElementById('btnSuspensaoTentar');
+  btn.disabled = true;
+  limparSuspensao();
+  document.getElementById('suspensaoCarregando').hidden = false;
+  const { status, dados } = await chamarApi('/api/painel/suspensao', { method: 'GET' });
+  if (geracao !== geracaoSuspensao) return;
+  consultandoSuspensao = false;
+  btn.disabled = false;
+  document.getElementById('suspensaoCarregando').hidden = true;
+  if (status === 200 && dados && typeof dados === 'object' && Array.isArray(dados.faturas)) {
+    pintarSuspensao(dados);
+    return;
+  }
+  if (status === 401) {
+    ocultarPainel();
+    irParaLogin();
+    return;
+  }
+  document.getElementById('suspensaoErro').hidden = false;
+  btn.hidden = false;
+}
+
 // POST /api/painel/logout: 204 volta ao login; 403, 5xx ou rede mantêm o painel com um aviso.
 let saindo = false;
 async function sair() {
@@ -940,6 +1570,8 @@ async function sair() {
   });
   if (status === 204) {
     ocultarPainel();
+    // Logout não é saída por 401: o próximo login começa no Dashboard (CIT-345).
+    try { sessionStorage.removeItem(CHAVE_DESTINO); } catch { /* sem sessionStorage */ }
     location.replace('login.html');
     return;
   }
@@ -957,9 +1589,15 @@ document.querySelectorAll('.nav-item[data-section]').forEach(el => {
 document.getElementById('sidebarToggle').addEventListener('click', () => toggleSidebar());
 document.getElementById('sidebarBackdrop').addEventListener('click', () => closeSidebar());
 document.getElementById('btnSair').addEventListener('click', () => sair());
-document.getElementById('btnPainelTentar').addEventListener('click', () => carregarSessao());
+document.getElementById('btnPainelTentar').addEventListener('click', () => {
+  reconsultaPorSuspensao = false;
+  carregarSessao();
+});
 document.getElementById('btnResumoTentar').addEventListener('click', () => carregarResumo());
+document.getElementById('btnTentarCaixas').addEventListener('click', () => carregarCaixas());
 document.getElementById('faturasTentar').addEventListener('click', () => carregarFaturas());
+document.getElementById('btnTentarDns').addEventListener('click', () => carregarDns());
+document.getElementById('btnVerificarDns').addEventListener('click', () => verificarDns());
 document.getElementById('dadosTentar').addEventListener('click', () => carregarDados());
 document.getElementById('dadosTelefone').addEventListener('input', e => { e.target.value = maskPhone(e.target.value); });
 document.getElementById('formDados').addEventListener('submit', e => {
@@ -974,9 +1612,15 @@ document.getElementById('cancelamento-form').addEventListener('submit', e => {
 });
 document.getElementById('cancelamento-voltar').addEventListener('click', () => voltarCancelamento());
 document.getElementById('cancelamento-confirmar').addEventListener('click', () => confirmarCancelamento());
+document.getElementById('btnSuspensaoTentar').addEventListener('click', () => carregarSuspensao());
 
 if (origem) {
   carregarSessao();
+  // CIT-345: hash da URL abre a seção (desconhecido → Dashboard); com a sessão pendente, o 200 aplica o hash.
+  window.addEventListener('hashchange', () => {
+    if (document.body.classList.contains('sessao-pendente')) return;
+    navigate(secaoDoHash() || 'dashboard');
+  });
   // bfcache: a cópia guardada sai sem o e-mail, o resumo nem as faturas e, ao voltar, a sessão é consultada de novo.
   // (consultandoSessao volta a false para o pageshow reconsultar mesmo com o fetch da ida ainda pendente)
   window.addEventListener('pagehide', () => { consultandoSessao = false; ocultarPainel(); });
@@ -984,6 +1628,7 @@ if (origem) {
     if (!e.persisted) return;
     saindo = false;
     document.getElementById('btnSair').disabled = false;
+    reconsultaPorSuspensao = false;
     carregarSessao();
   });
 }

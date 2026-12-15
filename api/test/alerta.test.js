@@ -648,3 +648,26 @@ test('CIT-291 CA2: o texto do alerta expiracao_fatura_paga traz o código status
   assert.match(texto, /codigo=status_desconhecido/);
   assert.doesNotMatch(texto, /codigo=-/);
 });
+
+test('CIT-68: o texto do alerta de provisionamento traz só o id do pedido e o código do vocabulário', { tag: '@CIT-68' }, () => {
+  assert.equal(
+    montarTextoAlerta({ tipo: 'provisionamento', pedidoId: UUID_FICTICIO, codigo: 'esgotado' }),
+    `Provisionamento parado: pedido=${UUID_FICTICIO} codigo=esgotado`,
+  );
+  assert.equal(
+    montarTextoAlerta({ tipo: 'provisionamento', pedidoId: UUID_FICTICIO, codigo: 'sem_licenca' }),
+    `Provisionamento parado: pedido=${UUID_FICTICIO} codigo=sem_licenca`,
+  );
+});
+
+test('CIT-68: código desconhecido e pedidoId inválido no alerta de provisionamento viram "-"', { tag: '@CIT-68' }, () => {
+  assert.equal(
+    montarTextoAlerta({ tipo: 'provisionamento', pedidoId: UUID_FICTICIO, codigo: 'trava_ocupada' }),
+    `Provisionamento parado: pedido=${UUID_FICTICIO} codigo=-`,
+  );
+  assert.equal(
+    montarTextoAlerta({ tipo: 'provisionamento', pedidoId: 'fulano@exemplo.test', codigo: 'texto livre da Skymail' }),
+    'Provisionamento parado: pedido=- codigo=-',
+  );
+  assert.equal(montarTextoAlerta({ tipo: 'provisionamento' }), 'Provisionamento parado: pedido=- codigo=-');
+});

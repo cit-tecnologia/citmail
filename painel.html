@@ -9,7 +9,7 @@
   <link rel="apple-touch-icon" sizes="180x180" href="assets/brand/apple-touch-icon.png" />
   <link rel="stylesheet" href="assets/fonts.css" />
   <link rel="stylesheet" href="assets/tokens.css" />
-  <link rel="stylesheet" href="assets/painel.css?v=7" />
+  <link rel="stylesheet" href="assets/painel.css?v=10" />
 </head>
 <body class="sessao-pendente">
 
@@ -28,6 +28,12 @@
     <div class="nav-section-label">Principal</div>
     <a class="nav-item active" data-section="dashboard">
       <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#layout-dashboard"></use></svg> Dashboard
+    </a>
+    <a class="nav-item" data-section="emails">
+      <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#mails"></use></svg> E-mails
+    </a>
+    <a class="nav-item" data-section="dns">
+      <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#globe"></use></svg> DNS
     </a>
     <a class="nav-item" data-section="financeiro">
       <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#receipt"></use></svg> Financeiro
@@ -129,6 +135,55 @@
           <p class="resumo-nota" id="faturaIndisponivel" hidden>Não foi possível consultar a fatura agora.</p>
         </article>
       </div>
+    </section>
+
+    <!-- ===================== E-MAILS (CIT-81) ===================== -->
+    <section class="section" id="sec-emails">
+      <h1 class="sr-only" id="emailsTitulo">E-mails</h1>
+      <p class="caixas-nota" id="emailsCarregando" role="status" hidden>Carregando caixas…</p>
+      <div class="alert alert-error" id="emailsErro" role="alert" hidden>
+        <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#circle-x"></use></svg>
+        <span class="alerta-corpo">
+          <span id="emailsErroMsg">Não foi possível consultar as caixas agora.</span>
+          <button type="button" class="btn btn-primary" id="btnTentarCaixas"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#refresh-cw"></use></svg> Tentar novamente</button>
+        </span>
+      </div>
+      <div class="caixas-vazio" id="emailsVazio" hidden>
+        <p class="caixas-nota">Nenhuma caixa de e-mail até agora.</p>
+        <button type="button" class="btn btn-primary" id="btnCriarCaixa" disabled aria-describedby="criarCaixaNota"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#plus"></use></svg> Criar caixa</button>
+        <p class="caixas-nota" id="criarCaixaNota">A criação de caixas pelo painel chega na próxima versão.</p>
+      </div>
+      <div class="caixas-cabecalho" id="emailsCabecalho" aria-hidden="true" hidden>
+        <span>Endereço</span><span>Tamanho</span><span>Estado</span><span>Criada em</span>
+      </div>
+      <ul class="caixas-lista" id="emailsLista" aria-labelledby="emailsTitulo" hidden></ul>
+    </section>
+
+    <!-- ===================== DNS (CIT-345) ===================== -->
+    <section class="section" id="sec-dns">
+      <h1 class="sr-only" id="dnsTitulo">DNS</h1>
+      <p class="dns-nota" id="dnsInstrucao" hidden>Copie cada valor e cole no painel onde você registrou o domínio.</p>
+      <p class="dns-nota" id="dnsCarregando" role="status" hidden>Carregando registros…</p>
+      <div class="alert alert-error" id="dnsErro" role="alert" hidden>
+        <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#circle-x"></use></svg>
+        <span class="alerta-corpo">
+          <span id="dnsErroMsg">Não foi possível consultar o DNS agora.</span>
+          <button type="button" class="btn btn-primary" id="btnTentarDns"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#refresh-cw"></use></svg> Tentar novamente</button>
+        </span>
+      </div>
+      <div class="dns-estado" id="dnsEstado" role="status" hidden>
+        <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#globe"></use></svg>
+        <span id="dnsEstadoTexto"></span>
+      </div>
+      <p class="dns-aviso" id="dnsAviso" hidden></p>
+      <p class="dns-aviso is-alerta" id="dnsNs" hidden></p>
+      <div class="dns-acoes" id="dnsAcoes" hidden>
+        <button type="button" class="btn btn-primary" id="btnVerificarDns"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#refresh-cw"></use></svg> Verificar agora</button>
+      </div>
+      <div class="dns-cabecalho" id="dnsCabecalho" aria-hidden="true" hidden>
+        <span>Tipo</span><span>Nome</span><span>Valor</span><span>Status</span><span></span>
+      </div>
+      <ul class="dns-lista" id="dnsLista" aria-labelledby="dnsTitulo" hidden></ul>
     </section>
 
     <!-- ===================== FINANCEIRO (CIT-86) ===================== -->
@@ -257,6 +312,27 @@
       </div>
     </section>
 
+    <!-- ===================== CONTA SUSPENSA (CIT-355) ===================== -->
+    <section class="section" id="sec-suspensao">
+      <div class="suspensao-card">
+        <h1 class="sr-only" id="suspensaoTitulo">Conta suspensa</h1>
+        <div class="alert alert-error" id="suspensaoAviso" role="alert">
+          <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#circle-alert"></use></svg>
+          <span>Sua conta está suspensa por falta de pagamento.</span>
+        </div>
+        <p class="suspensao-orientacao" id="suspensaoOrientacao">Pague as faturas de contas de e-mail em aberto para reativar o acesso. A reativação é automática depois da confirmação do pagamento; recarregue a página mais tarde.</p>
+        <p class="suspensao-nota" id="suspensaoCarregando" role="status" hidden>Carregando faturas…</p>
+        <div class="alert alert-error" id="suspensaoErro" role="alert" hidden>
+          <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#circle-x"></use></svg>
+          <span>Não foi possível carregar as faturas agora.</span>
+        </div>
+        <p class="suspensao-nota" id="suspensaoSemLink" hidden>Não foi possível carregar o link da fatura agora. Ela também foi enviada por e-mail.</p>
+        <p class="suspensao-nota" id="suspensaoSemFaturas" hidden>Não há fatura em aberto. Se você já pagou, a reativação é automática depois da confirmação; recarregue a página mais tarde.</p>
+        <ul class="suspensao-lista" id="suspensaoFaturas" aria-labelledby="suspensaoTitulo" hidden></ul>
+        <button type="button" class="btn btn-primary suspensao-tentar" id="btnSuspensaoTentar" hidden><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#refresh-cw"></use></svg> Tentar novamente</button>
+      </div>
+    </section>
+
   </main>
 </div>
 
@@ -272,8 +348,8 @@
 </div>
 
 <!-- TOAST CONTAINER -->
-<div class="toast-wrap" id="toastWrap"></div>
+<div class="toast-wrap" id="toastWrap" role="status" aria-live="polite"></div>
 
-<script src="assets/painel.js?v=13"></script>
+<script src="assets/painel.js?v=16"></script>
 </body>
 </html>

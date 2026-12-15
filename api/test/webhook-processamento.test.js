@@ -357,13 +357,13 @@ describe('CA6: idempotência', () => {
     assert.deepEqual([bruto2.situacao, bruto2.codigo], ['ignorado', 'pagamento_repetido']);
   });
 
-  test('CA6(b): outro pagamento (pay_2) depois do 1º processado fica pagamento_seguinte, não pagamento_repetido', async () => {
+  test('CA6(b): outro pagamento (pay_2) depois do 1º processado emite cobranca_paga, não pagamento_repetido', async () => {
     const pedido = await semearPedido(banco.admin);
     await processar(await brutoDeContas(pedido));
     const brutoId = await brutoDeContas(pedido, { bruto: { pagamentoId: 'pay_2' }, pagamento: { id: 'pay_2' } });
     await processar(brutoId);
     const bruto = await leituraDoBruto(banco.admin, brutoId);
-    assert.deepEqual([bruto.situacao, bruto.codigo], ['ignorado', 'pagamento_seguinte']);
+    assert.deepEqual([bruto.situacao, bruto.codigo], ['processado', 'cobranca_paga']);
   });
 
   test('CA6(b): CONFIRMED e RECEIVED do mesmo pagamento dos domínios: o 2º fica pagamento_repetido', async () => {
@@ -408,17 +408,19 @@ describe('CA6: idempotência', () => {
     assert.equal((await leituraDoBruto(banco.admin, brutoId)).situacao, 'processado');
   });
 
-  test('CA6(d): 2º pagamento mensal (pay_2) com o pedido pago fica ignorado, sem publicar nada', async () => {
+  test('CA6(d): 2º pagamento mensal (pay_2) com o pedido pago emite só cobranca_paga (CIT-79)', async () => {
     const pedido = await semearPedido(banco.admin, { estado: 'pago' });
     const brutoId = await brutoDeContas(pedido, { bruto: { pagamentoId: 'pay_2' }, pagamento: { id: 'pay_2' } });
     await processar(brutoId);
 
     const bruto = await leituraDoBruto(banco.admin, brutoId);
-    assert.deepEqual([bruto.situacao, bruto.codigo], ['ignorado', 'pagamento_seguinte']);
-    await verificarSemEfeito(pedido, 'pago');
+    assert.deepEqual([bruto.situacao, bruto.codigo], ['processado', 'cobranca_paga']);
+    assert.equal((await estadoDoPedido(banco.admin, pedido.pedidoId)).estado, 'pago');
+    assert.deepEqual(nomes(await eventosPublicados(banco.admin)), ['cobranca_paga']);
+    assert.deepEqual(await contasDoTitular(banco.admin), []);
   });
 
-  test('CA6(d): 2º pagamento anual dos domínios (dominio_pago_em preenchido) fica ignorado', async () => {
+  test('CA6(d): 2º pagamento anual dos domínios (dominio_pago_em preenchido) emite só cobranca_paga (CIT-79)', async () => {
     const pedido = await semearPedido(banco.admin, {
       estado: 'aguardando_registro_de_dominio', dominios: DOMINIO_NOVO, assinaturas: ASSINATURAS_COM_DOMINIOS,
       dominioPagoEm: new Date('2026-12-01T00:00:00Z')
@@ -427,8 +429,8 @@ describe('CA6: idempotência', () => {
     await processar(brutoId);
 
     const bruto = await leituraDoBruto(banco.admin, brutoId);
-    assert.deepEqual([bruto.situacao, bruto.codigo], ['ignorado', 'pagamento_seguinte']);
-    assert.deepEqual(await eventosPublicados(banco.admin), []);
+    assert.deepEqual([bruto.situacao, bruto.codigo], ['processado', 'cobranca_paga']);
+    assert.deepEqual(nomes(await eventosPublicados(banco.admin)), ['cobranca_paga']);
   });
 });
 
@@ -862,10 +864,10 @@ describe('CIT-83 CA11: valores aceitos no pagamento depois da alteração da ass
     return [bruto.situacao, bruto.codigo];
   }
 
-  const SEGUINTE = ['ignorado', 'pagamento_seguinte'];
+  const SEGUINTE = ['processado', 'cobranca_paga'];
   const DIVERGENTE = ['divergente', 'valor_divergente'];
 
-  test('CIT-83 CA11: depois de 4 → 5 (atual 47,50), o pagamento de 40,00 (anterior na janela) é pagamento_seguinte', { tag: '@CIT-83' }, async () => {
+  test('CIT-83 CA11: depois de 4 → 5 (atual 47,50), o pagamento de 40,00 (anterior na janela) é aceito (cobranca_paga)', { tag: '@CIT-83' }, async () => {
     const pedido = await pedidoAlterado(4750);
     await alteracao(pedido, { de: 4, para: 5, anterior: 4000, novo: 4750, diasAtras: 1 });
     assert.deepEqual(await pagar(pedido, 40), SEGUINTE);
