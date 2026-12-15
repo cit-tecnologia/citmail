@@ -149,6 +149,7 @@ export function construirApp(config, { pool, logStream, filas, asaas, pedidos, p
   const painelHabilitado = config.painelHabilitado ?? config.nodeEnv !== 'production'
   const dominiosHabilitado = config.dominiosHabilitado ?? config.nodeEnv !== 'production'
   const pedidosHabilitado = config.pedidosHabilitado ?? config.nodeEnv !== 'production'
+  if (config.nodeEnv === 'production' && painelHabilitado) app.log.warn('painel liberado em produção pelo responsável')
   let limitador = painel.limitador ?? dominios.limitador
   const precisaConexao = (painelHabilitado && !painel.sessoes) || (dominiosHabilitado && !limitador) ||
     (pedidosHabilitado && !limitador && !pedidos?.limitador)
@@ -198,7 +199,7 @@ export function construirApp(config, { pool, logStream, filas, asaas, pedidos, p
   }
   // ADR 0008 (CIT-70): mesmo padrão; desligada, as rotas não são registradas (404). Sem
   // `REDIS_URL`, login e sessão respondem 503 e o logout, 204. Em produção, `carregarConfig`
-  // recusa a flag ligada até a liberação do painel lá (CIT-57 e decisão do responsável).
+  // só aceita a flag ligada com Redis, smtp e `PAINEL_PRODUCAO_LIBERADO=true` (CIT-405).
   // Senha por link (CIT-71): mesma flag; o "esqueci" enfileira na fila `jobs` pela mesma
   // conexão de produtor das sessões (falha rápida). Sem limitador, as rotas de login e de
   // senha respondem 503. `painel.sessoes` injetado exige `painel.limitador` e, desde a

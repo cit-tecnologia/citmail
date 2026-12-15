@@ -784,10 +784,8 @@ test('CIT-77 CA4: carregarConfigBanco com DATABASE_URL só de espaços lança er
 
 // CIT-70 (CA9): login do painel. Desligado em produção por padrão; ligado lá, exige
 // REDIS_URL e PAINEL_ORIGENS; PAINEL_ORIGENS é subconjunto exato de CORS_ORIGENS.
-// CIT-78 (D1): a trava continua, pelos pré-requisitos da publicação; mesma mensagem na API e no worker.
-const TRAVA_PAINEL =
-  'PAINEL_HABILITADO recusada em produção: faltam o Redis e o papel de banco de produção, ' +
-  'o transporte de e-mail de produção (CIT-57) e a liberação do responsável';
+// CIT-405: em produção, o painel ligado exige Redis, smtp e a liberação explícita; a mensagem lista os que faltam.
+const trava = (...itens) => `PAINEL_HABILITADO recusada em produção: falta ${itens.join(', ')}`;
 
 const AMBIENTE_PAINEL = {
   CORS_ORIGENS: 'http://127.0.0.1:4200,https://painel.exemplo.test',
@@ -803,24 +801,86 @@ test('CA9 (CIT-70): PAINEL_HABILITADO desligada por padrão em produção e liga
   assert.throws(() => carregarConfig({ ...AMBIENTE_BASE, PAINEL_HABILITADO: 'sim' }), /PAINEL_HABILITADO inválida/);
 });
 
-test('CA9 (CIT-70; CIT-78): produção com o painel ligado é recusada (pré-requisitos da publicação), mesmo com tudo definido', { tag: '@CIT-70' }, () => {
-  const { REDIS_URL: _r, PAINEL_ORIGENS: _p, ...semRedisNemOrigens } = AMBIENTE_PAINEL;
-  for (const ambiente of [AMBIENTE_PAINEL, semRedisNemOrigens]) {
+test('CIT-405 CA1: API em produção com o painel ligado, tabela das 8 combinações de REDIS_URL, EMAIL_TRANSPORTE=smtp e PAINEL_PRODUCAO_LIBERADO', { tag: '@CIT-405' }, () => {
+  const base = {
+    ...AMBIENTE_PRODUCAO, ...AMBIENTE_PAINEL, PAINEL_HABILITADO: 'true', PAINEL_LIMITE_SEGREDO: SEGREDO_32,
+  };
+  const itens = [
+    ['REDIS_URL', { REDIS_URL: 'redis://:SENHA-FICTICIA@127.0.0.1:56379' }],
+    ['EMAIL_TRANSPORTE=smtp', { EMAIL_TRANSPORTE: 'smtp' }],
+    ['PAINEL_PRODUCAO_LIBERADO=true', { PAINEL_PRODUCAO_LIBERADO: 'true' }],
+  ];
+  const { REDIS_URL: _r, ...semRedis } = base;
+  for (let mascara = 0; mascara < 8; mascara += 1) {
+    const presentes = itens.filter((_, i) => mascara & (1 << i));
+    const faltam = itens.filter((_, i) => !(mascara & (1 << i))).map(([nome]) => nome);
+    const ambiente = Object.assign({}, semRedis, ...presentes.map(([, valor]) => valor));
+    const rotulo = `presentes: ${presentes.map(([nome]) => nome).join(', ') || 'nenhum'}`;
+    if (faltam.length === 0) {
+      const config = carregarConfig(ambiente);
+      assert.equal(config.painelHabilitado, true, rotulo);
+      continue;
+    }
     assert.throws(
-      () => carregarConfig({ ...AMBIENTE_PRODUCAO, ...ambiente, PAINEL_HABILITADO: 'true' }),
+      () => carregarConfig(ambiente),
       (erro) => {
-        assert.equal(
-          erro.message,
-          TRAVA_PAINEL,
-        );
+        assert.equal(erro.message, trava(...faltam), rotulo);
+        assert.ok(!erro.message.includes('SENHA-FICTICIA') && !erro.message.includes(SEGREDO_32), rotulo);
         return true;
       },
     );
   }
-  // Desligado em produção, sobe sem REDIS_URL nem PAINEL_ORIGENS.
+  // O transporte só precisa ser smtp na API: sem SMTP_* ela sobe (quem envia é o worker).
+  assert.equal(carregarConfig({
+    ...base, EMAIL_TRANSPORTE: 'smtp', PAINEL_PRODUCAO_LIBERADO: 'true',
+  }).painelHabilitado, true);
+  assert.throws(
+    () => carregarConfig({ ...base, EMAIL_TRANSPORTE: 'desligado', PAINEL_PRODUCAO_LIBERADO: 'true' }),
+    { message: trava('EMAIL_TRANSPORTE=smtp') },
+  );
+});
+
+test('CIT-405: em produção com o painel ligado, PAINEL_ORIGENS vazia ou sem https:// é recusada; desligado ou fora de produção, não', { tag: '@CIT-405' }, () => {
+  const completo = {
+    ...AMBIENTE_PRODUCAO, ...AMBIENTE_PAINEL, PAINEL_HABILITADO: 'true', PAINEL_LIMITE_SEGREDO: SEGREDO_32,
+    EMAIL_TRANSPORTE: 'smtp', PAINEL_PRODUCAO_LIBERADO: 'true',
+  };
+  const mensagem = 'PAINEL_ORIGENS inválida: em produção com o painel ligado, informe ao menos uma origem e só https://';
+  assert.equal(carregarConfig(completo).painelHabilitado, true);
+  assert.throws(() => carregarConfig({ ...completo, PAINEL_ORIGENS: '' }), { message: mensagem });
+  assert.throws(
+    () => carregarConfig({ ...completo, CORS_ORIGENS: 'http://painel.exemplo.test', PAINEL_ORIGENS: 'http://painel.exemplo.test' }),
+    { message: mensagem },
+  );
+  // Desligado em produção ou ligado fora dela: sem a exigência.
+  const { PAINEL_ORIGENS: _o, ...semOrigens } = completo;
+  assert.equal(carregarConfig({ ...semOrigens, PAINEL_HABILITADO: 'false' }).painelHabilitado, false);
+  assert.equal(carregarConfig({ ...AMBIENTE_BASE, PAINEL_ORIGENS: '' }).painelHabilitado, true);
+});
+
+test('CIT-405 CA3: PAINEL_PRODUCAO_LIBERADO é booleana em qualquer ambiente, padrão false, e não é exigida fora de produção', { tag: '@CIT-405' }, () => {
+  for (const ambiente of [AMBIENTE_BASE, AMBIENTE_PRODUCAO]) {
+    assert.throws(
+      () => carregarConfig({ ...ambiente, PAINEL_PRODUCAO_LIBERADO: 'sim' }),
+      { message: 'PAINEL_PRODUCAO_LIBERADO inválida: use true ou false' },
+    );
+  }
+  assert.throws(
+    () => carregarConfigWorker({ ...AMBIENTE_WORKER, NODE_ENV: 'development', PAINEL_PRODUCAO_LIBERADO: 'sim' }),
+    { message: 'PAINEL_PRODUCAO_LIBERADO inválida: use true ou false' },
+  );
+  assert.equal(carregarConfig({ ...AMBIENTE_BASE, PAINEL_PRODUCAO_LIBERADO: 'false' }).painelHabilitado, true);
+});
+
+test('CIT-405 CA4: sem o painel em produção (padrão ou false), e com ele ligado fora de produção, sobe sem as variáveis novas', { tag: '@CIT-405' }, () => {
+  const { REDIS_URL: _r, PAINEL_ORIGENS: _p, ...semRedisNemOrigens } = AMBIENTE_PAINEL;
   assert.equal(carregarConfig({ ...AMBIENTE_PRODUCAO, ...semRedisNemOrigens }).painelHabilitado, false);
+  assert.equal(carregarConfig({ ...AMBIENTE_PRODUCAO, ...AMBIENTE_PAINEL, PAINEL_HABILITADO: 'false' }).painelHabilitado, false);
+  assert.equal(carregarConfigWorker(AMBIENTE_WORKER_PRODUCAO).painelHabilitado, false);
+  assert.equal(carregarConfigWorker({ ...AMBIENTE_WORKER_PRODUCAO, PAINEL_HABILITADO: 'false' }).painelHabilitado, false);
   // Fora de produção, ligado e com tudo definido, sobe.
   assert.deepEqual(carregarConfig({ ...AMBIENTE_BASE, ...AMBIENTE_PAINEL }).painelOrigens, ['https://painel.exemplo.test']);
+  assert.equal(carregarConfigWorker({ ...AMBIENTE_WORKER, NODE_ENV: 'development' }).painelHabilitado, true);
 });
 
 test('CA9 (CIT-70): PAINEL_ORIGENS fora de CORS_ORIGENS, com curinga ou não exata lança', { tag: '@CIT-70' }, () => {
@@ -833,22 +893,52 @@ test('CA9 (CIT-70): PAINEL_ORIGENS fora de CORS_ORIGENS, com curinga ou não exa
   }
 });
 
-test('CIT-71: carregarConfigWorker lê PAINEL_HABILITADO com a trava da API: ligada fora de produção, recusada em produção', { tag: '@CIT-71' }, () => {
+test('CIT-71: carregarConfigWorker lê PAINEL_HABILITADO: ligada fora de produção, desligada por padrão em produção', { tag: '@CIT-71' }, () => {
   assert.equal(carregarConfigWorker({ ...AMBIENTE_WORKER, NODE_ENV: 'development' }).painelHabilitado, true);
   assert.equal(carregarConfigWorker({ ...AMBIENTE_WORKER, NODE_ENV: 'development', PAINEL_HABILITADO: 'false' }).painelHabilitado, false);
   assert.equal(carregarConfigWorker(AMBIENTE_WORKER_PRODUCAO).painelHabilitado, false);
-  assert.equal(carregarConfigWorker({ ...AMBIENTE_WORKER_PRODUCAO, PAINEL_HABILITADO: 'false' }).painelHabilitado, false);
-  assert.throws(
-    () => carregarConfigWorker({ ...AMBIENTE_WORKER_PRODUCAO, PAINEL_HABILITADO: 'true' }),
-    (erro) => {
-      assert.equal(
-        erro.message,
-        TRAVA_PAINEL,
-      );
-      return true;
-    },
-  );
   assert.throws(() => carregarConfigWorker({ ...AMBIENTE_WORKER, NODE_ENV: 'development', PAINEL_HABILITADO: 'sim' }), /PAINEL_HABILITADO inválida/);
+});
+
+const AMBIENTE_WORKER_PAINEL = {
+  ...AMBIENTE_WORKER_PRODUCAO,
+  PAINEL_HABILITADO: 'true',
+  PAINEL_URL_BASE: 'https://novo.citmail.com.br/',
+  EMAIL_TRANSPORTE: 'smtp',
+  SMTP_HOST: 'smtp.exemplo.test',
+  SMTP_USUARIO: 'usuario-ficticio',
+  SMTP_SENHA: 'SENHA-FICTICIA-SMTP',
+  PAINEL_PRODUCAO_LIBERADO: 'true',
+};
+
+test('CIT-405 CA2: worker em produção com o painel ligado: tabela das combinações, mesma mensagem da API', { tag: '@CIT-405' }, () => {
+  const completo = carregarConfigWorker(AMBIENTE_WORKER_PAINEL);
+  assert.equal(completo.painelHabilitado, true);
+  assert.equal(completo.painelUrlBase, 'https://novo.citmail.com.br/');
+  const { EMAIL_TRANSPORTE: _e, ...semEmail } = AMBIENTE_WORKER_PAINEL;
+  const { PAINEL_PRODUCAO_LIBERADO: _l, ...semLiberacao } = AMBIENTE_WORKER_PAINEL;
+  const { PAINEL_PRODUCAO_LIBERADO: _l2, EMAIL_TRANSPORTE: _e2, ...semAmbos } = AMBIENTE_WORKER_PAINEL;
+  assert.throws(() => carregarConfigWorker(semEmail), { message: trava('EMAIL_TRANSPORTE=smtp') });
+  assert.throws(() => carregarConfigWorker({ ...semEmail, EMAIL_TRANSPORTE: 'desligado' }), { message: trava('EMAIL_TRANSPORTE=smtp') });
+  assert.throws(() => carregarConfigWorker(semLiberacao), { message: trava('PAINEL_PRODUCAO_LIBERADO=true') });
+  assert.throws(() => carregarConfigWorker({ ...semLiberacao, PAINEL_PRODUCAO_LIBERADO: 'false' }), {
+    message: trava('PAINEL_PRODUCAO_LIBERADO=true'),
+  });
+  assert.throws(() => carregarConfigWorker(semAmbos), { message: trava('EMAIL_TRANSPORTE=smtp', 'PAINEL_PRODUCAO_LIBERADO=true') });
+  // O Redis já é exigido pela fila, antes de tudo.
+  const { REDIS_URL: _r, ...semRedis } = AMBIENTE_WORKER_PAINEL;
+  assert.throws(() => carregarConfigWorker(semRedis), { message: 'REDIS_URL não definida' });
+  // O smtp segue as regras de `lerEmail`.
+  const { SMTP_SENHA: _s, ...semSenha } = AMBIENTE_WORKER_PAINEL;
+  assert.throws(() => carregarConfigWorker(semSenha), { message: 'SMTP_SENHA não definida' });
+  assert.throws(
+    () => carregarConfigWorker({ ...AMBIENTE_WORKER_PAINEL, SMTP_HOST: '127.0.0.1' }),
+    { message: 'SMTP_HOST inválida: em produção, use um host fora do loopback' },
+  );
+  assert.throws(
+    () => carregarConfigWorker({ ...AMBIENTE_WORKER_PAINEL, PAINEL_URL_BASE: 'http://novo.citmail.com.br/' }),
+    /PAINEL_URL_BASE inválida/,
+  );
 });
 
 test('CIT-72 CA5: lerPainelUrlBase usa o padrão do Vite em development e test e exige a variável fora deles', { tag: '@CIT-72' }, () => {
@@ -892,8 +982,8 @@ test('CIT-72 CA5: carregarConfigWorker lê PAINEL_URL_BASE só com a flag; produ
     /PAINEL_URL_BASE inválida/,
   );
   assert.throws(
-    () => carregarConfigWorker({ ...AMBIENTE_WORKER_PRODUCAO, PAINEL_HABILITADO: 'true', PAINEL_URL_BASE: 'https://novo.citmail.com.br/' }),
-    { message: TRAVA_PAINEL },
+    () => carregarConfigWorker({ ...AMBIENTE_WORKER_PAINEL, PAINEL_URL_BASE: undefined }),
+    { message: 'PAINEL_URL_BASE não definida' },
   );
 });
 
@@ -956,15 +1046,38 @@ test('CIT-78 CA9: carregarConfig só lê PAINEL_LIMITE_SEGREDO com o painel (ou,
   assert.ok(!Object.hasOwn(carregarConfigWorker({ ...AMBIENTE_WORKER, NODE_ENV: 'development', PAINEL_LIMITE_SEGREDO: SEGREDO_32 }), 'painelLimiteSegredo'));
 });
 
-test('CIT-78 CA9: produção com a flag → a mensagem exata da trava na API e no worker, mesmo com o segredo', { tag: '@CIT-78' }, () => {
+test('CIT-78 CA9 (CIT-405): produção com a flag e sem as exigências → a mensagem da trava na API e no worker, mesmo com o segredo', { tag: '@CIT-78' }, () => {
   assert.throws(
     () => carregarConfig({ ...AMBIENTE_PRODUCAO, ...AMBIENTE_PAINEL, PAINEL_HABILITADO: 'true', PAINEL_LIMITE_SEGREDO: SEGREDO_32 }),
-    { message: TRAVA_PAINEL },
+    { message: trava('EMAIL_TRANSPORTE=smtp', 'PAINEL_PRODUCAO_LIBERADO=true') },
   );
   assert.throws(
-    () => carregarConfigWorker({ ...AMBIENTE_WORKER_PRODUCAO, PAINEL_HABILITADO: 'true' }),
-    { message: TRAVA_PAINEL },
+    () => carregarConfigWorker({ ...AMBIENTE_WORKER_PRODUCAO, PAINEL_HABILITADO: 'true', PAINEL_URL_BASE: 'https://novo.citmail.com.br/' }),
+    { message: trava('EMAIL_TRANSPORTE=smtp', 'PAINEL_PRODUCAO_LIBERADO=true') },
   );
+});
+
+test('CIT-405 CA3: construirApp em produção com o painel ligado loga warn sem valores; desligado ou fora de produção, não', { tag: '@CIT-405' }, async () => {
+  const avisosDe = (captura) => captura.linhas().filter((linha) => linha.msg === 'painel liberado em produção pelo responsável');
+  const pool = { query: async () => ({ rows: [] }) };
+  const REDIS_URL = urlRedisTeste();
+  const casos = [
+    [{ nodeEnv: 'production', painelHabilitado: true, redisUrl: REDIS_URL, painelLimiteSegredo: Buffer.alloc(32, 9), painelLimiteSegredoAleatorio: false }, 1],
+    [{ nodeEnv: 'production', painelHabilitado: false }, 0],
+    [{ nodeEnv: 'development', painelHabilitado: true, redisUrl: REDIS_URL }, 0],
+  ];
+  for (const [parcial, esperados] of casos) {
+    const captura = criarCapturaDeLog();
+    const app = construirApp(criarConfigTeste(parcial), { pool, logStream: captura.stream });
+    await app.ready();
+    await app.close();
+    const avisos = avisosDe(captura);
+    assert.equal(avisos.length, esperados, JSON.stringify(parcial.nodeEnv));
+    if (esperados) {
+      assert.equal(avisos[0].level, 40);
+      assert.ok(!captura.texto().includes(REDIS_URL));
+    }
+  }
 });
 
 test('CIT-78 CA9: construirApp com segredo aleatório loga warn sem o valor em development (só quando cria o limitador), não em test; em produção sem segredo lança', { tag: '@CIT-78' }, async () => {

@@ -230,20 +230,26 @@ function lerOrigens(env, nome) {
 }
 
 // Login do painel (ADR 0008; CIT-70). Desligado em produção e ligado fora dela. Ligado em
-// produção, a API não sobe: o limitador de tentativas já existe (CIT-78, ADR 0013), e a
-// trava continua até o Redis e o papel de banco de produção, o transporte de e-mail de
-// produção (CIT-57) e a liberação do responsável. Fora de produção, sem `REDIS_URL`, as
-// rotas respondem 503. `PAINEL_ORIGENS` (origens com cookie e as únicas aceitas no
-// `Origin` do login e do logout) é subconjunto de `CORS_ORIGENS`.
-// A mesma trava vale para o worker (CIT-71), com a mesma mensagem.
-function lerPainelHabilitado(env, nodeEnv) {
+// produção (CIT-405), exige `REDIS_URL`, `EMAIL_TRANSPORTE=smtp` e `PAINEL_PRODUCAO_LIBERADO=true`
+// (o portão humano: o responsável só a liga depois de conferir Redis, papel de banco e SMTP pelo
+// roteiro de `docs/producao-painel.md`); faltando algo, lança uma mensagem com todos os itens
+// que faltam, só com nomes de variáveis. O limitador de tentativas já existe (CIT-78, ADR 0013).
+// Fora de produção, sem `REDIS_URL`, as rotas respondem 503. `PAINEL_ORIGENS` (origens com
+// cookie e as únicas aceitas no `Origin` do login e do logout) é subconjunto de `CORS_ORIGENS`.
+// A mesma regra vale para o worker (CIT-71), com a mesma mensagem: a API só confere o valor de
+// `EMAIL_TRANSPORTE` (quem envia é o worker); o worker passa o transporte já validado por `lerEmail`.
+function lerPainelHabilitado(env, nodeEnv, { redisUrl, emailTransporte }) {
   const producao = nodeEnv === 'production'
   const painelHabilitado = lerBooleano(env, 'PAINEL_HABILITADO', !producao)
+  const producaoLiberada = lerBooleano(env, 'PAINEL_PRODUCAO_LIBERADO', false)
   if (painelHabilitado && producao) {
-    throw new Error(
-      'PAINEL_HABILITADO recusada em produção: faltam o Redis e o papel de banco de produção, ' +
-      'o transporte de e-mail de produção (CIT-57) e a liberação do responsável'
-    )
+    const faltam = []
+    if (!redisUrl) faltam.push('REDIS_URL')
+    if (emailTransporte !== 'smtp') faltam.push('EMAIL_TRANSPORTE=smtp')
+    if (!producaoLiberada) faltam.push('PAINEL_PRODUCAO_LIBERADO=true')
+    if (faltam.length > 0) {
+      throw new Error(`PAINEL_HABILITADO recusada em produção: falta ${faltam.join(', ')}`)
+    }
   }
   return painelHabilitado
 }
@@ -254,9 +260,8 @@ const PAINEL_URL_BASE_DEV = 'http://127.0.0.1:4200/citmail/'
  * URL da pasta das páginas do painel, base do link de senha (CIT-72; só o worker lê).
  * Absoluta, com o caminho terminado em `/`, sem query, fragmento nem credenciais; `https:`
  * fora de `development` e `test` (lá também `http:`). Ausente: o padrão do Vite em
- * `development` e `test`; fora deles, obrigatória. Com `PAINEL_HABILITADO` recusada em
- * produção, o ramo de produção fica dormente até a liberação do painel em produção (CIT-57 e
- * decisão do responsável).
+ * `development` e `test`; fora deles, obrigatória (só o worker com o painel ligado a lê;
+ * em produção, o painel ligado exige as condições de `lerPainelHabilitado`, CIT-405).
  */
 export function lerPainelUrlBase(env, nodeEnv) {
   const desenvolvimento = nodeEnv === 'development' || nodeEnv === 'test'
@@ -389,7 +394,7 @@ export const ATRASO_INCERTO_MS = 30000
  * Segredo do HMAC das chaves do limitador de tentativas (CIT-78, ADR 0008; só a API lê, e
  * só com `PAINEL_HABILITADO` ou, desde a CIT-90 e a CIT-233, `DOMINIOS_HABILITADO` ou
  * `PEDIDOS_HABILITADO`). base64url que decodifica para ao menos 32 bytes. Obrigatória
- * em produção (dormente enquanto a flag for recusada lá). Fora dela, ausente: 32 bytes
+ * em produção (com o painel, só sobe após a liberação explícita, CIT-405). Fora dela, ausente: 32 bytes
  * aleatórios por partida, com `painelLimiteSegredoAleatorio` (o app loga `warn` fora de `test`).
  */
 export function lerPainelLimiteSegredo(env, nodeEnv) {
@@ -416,9 +421,17 @@ function lerDominios(env, nodeEnv, redisUrl) {
 }
 
 // `precisaSegredo`: domínios (CIT-90) ou pedidos (CIT-233) ligados também usam o limitador.
-function lerPainel(env, nodeEnv, corsOrigens, precisaSegredo) {
-  const painelHabilitado = lerPainelHabilitado(env, nodeEnv)
+function lerPainel(env, nodeEnv, corsOrigens, precisaSegredo, redisUrl) {
+  const painelHabilitado = lerPainelHabilitado(env, nodeEnv, {
+    redisUrl,
+    emailTransporte: (env.EMAIL_TRANSPORTE ?? '').trim()
+  })
   const painelOrigens = lerOrigens(env, 'PAINEL_ORIGENS')
+  // CIT-405: em produção, o painel ligado precisa de origem própria e só https (cookie `__Host-`).
+  if (painelHabilitado && nodeEnv === 'production' &&
+      (painelOrigens.length === 0 || !painelOrigens.every((origem) => origem.startsWith('https://')))) {
+    throw new Error('PAINEL_ORIGENS inválida: em produção com o painel ligado, informe ao menos uma origem e só https://')
+  }
   if (!painelOrigens.every((origem) => corsOrigens.includes(origem))) {
     throw new Error('PAINEL_ORIGENS inválida: cada origem deve estar também em CORS_ORIGENS')
   }
@@ -432,8 +445,8 @@ function lerPainel(env, nodeEnv, corsOrigens, precisaSegredo) {
 // Configuração da API. `REDIS_URL` é opcional: sem ela não há fila, rota de exemplo de job
 // nem sessão do painel (503). Em produção, a API só usa o Redis com `DOMINIOS_HABILITADO`
 // (CIT-90) ou `PEDIDOS_HABILITADO` (CIT-233, limitador da criação de pedido); com qualquer
-// das duas, ela e `PAINEL_LIMITE_SEGREDO` são obrigatórias: o painel (CIT-70) fica recusado até a liberação dele em
-// produção; o webhook do Asaas (CIT-64) só grava no banco, e quem enfileira é o worker. Não lê Telegram. `termosMinuta` e
+// das duas, ela e `PAINEL_LIMITE_SEGREDO` são obrigatórias: o painel (CIT-70) em
+// produção exige também smtp e liberação (CIT-405); o webhook do Asaas (CIT-64) só grava no banco, e quem enfileira é o worker. Não lê Telegram. `termosMinuta` e
 // `privacidadeProvisoria` são injetáveis para os testes (padrão: as constantes de
 // pedidos/aceite.js).
 export function carregarConfig(
@@ -460,7 +473,7 @@ export function carregarConfig(
   const fila = lerFila(env)
   const dominios = lerDominios(env, nodeEnv, fila.redisUrl)
   const asaas = lerAsaas(env, nodeEnv, termosMinuta, privacidadeProvisoria)
-  const painel = lerPainel(env, nodeEnv, corsOrigens, dominios.dominiosHabilitado || asaas.pedidosHabilitado)
+  const painel = lerPainel(env, nodeEnv, corsOrigens, dominios.dominiosHabilitado || asaas.pedidosHabilitado, fila.redisUrl)
   // CIT-82 (ADR 0017, item 11): troca da senha da caixa. Mesma flag e variáveis do worker, lidas só com o painel ligado
   // (menor privilégio: sem ele, a API não guarda a credencial da revenda).
   const skymailHabilitado = painel.painelHabilitado && lerBooleano(env, 'CITMAIL_SERVICO_EMAIL_HABILITADO', false)
@@ -536,7 +549,7 @@ function lerInadimplencia(env, { skymailHabilitado, webhookAsaasHabilitado, asaa
 // Lê também o transporte e o remetente do e-mail transacional (CIT-65, `lerEmail`) e o
 // intervalo do laço das tarefas de domínio (CIT-77, `DOMINIO_TAREFAS_INTERVALO_MS`) e
 // `PAINEL_HABILITADO` (CIT-71: consumidor do primeiro acesso e job do "esqueci a senha"),
-// com a mesma trava da API (`lerPainelHabilitado`: desligada por padrão e recusada em produção),
+// com as mesmas exigências da API (`lerPainelHabilitado`: desligado por padrão em produção, que exige Redis, smtp e liberação),
 // e, só com ela, `PAINEL_URL_BASE` (CIT-72, `lerPainelUrlBase`: base do link de senha).
 export function carregarConfigWorker(env = process.env) {
   const config = carregarConfigFila(env)
@@ -554,7 +567,11 @@ export function carregarConfigWorker(env = process.env) {
   }
   const webhookAsaasHabilitado = lerBooleano(env, 'WEBHOOK_ASAAS_HABILITADO', config.nodeEnv !== 'production')
   const asaas = webhookAsaasHabilitado ? lerCredenciaisAsaas(env, config.nodeEnv === 'production', true) : {}
-  const painelHabilitado = lerPainelHabilitado(env, config.nodeEnv)
+  const email = lerEmail(env, config.nodeEnv)
+  const painelHabilitado = lerPainelHabilitado(env, config.nodeEnv, {
+    redisUrl: config.redisUrl,
+    emailTransporte: email.emailTransporte
+  })
   // Expiração do pedido não pago (CIT-291): desligada por padrão em todos os ambientes; só roda com
   // o adaptador do Asaas (independe de `PAINEL_HABILITADO`).
   const expiracaoHabilitada = lerBooleano(env, 'EXPIRACAO_HABILITADA', false)
@@ -589,6 +606,6 @@ export function carregarConfigWorker(env = process.env) {
     ...(skymailHabilitado ? lerSkymail(env, config.nodeEnv === 'production') : {}),
     ...(painelHabilitado ? { painelUrlBase: lerPainelUrlBase(env, config.nodeEnv) } : {}),
     ...(skymailHabilitado ? { webmailUrl: lerWebmailUrl(env, config.nodeEnv) } : {}),
-    ...lerEmail(env, config.nodeEnv)
+    ...email
   }
 }
