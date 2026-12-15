@@ -48,10 +48,10 @@ test.describe('termos — CIT-51: conteúdo', { tag: '@CIT-51' }, () => {
     await expect(page.locator('main h2')).toHaveText(H2);
   });
 
-  test('CA1 há 10 marcadores pendentes e todos no formato [PREENCHER ...] ou [a definir]', async ({ page, erros }) => {
+  test('CA1 há 9 marcadores pendentes e todos no formato [PREENCHER ...] ou [a definir]', async ({ page, erros }) => {
     await page.goto('termos.html');
     const marcadores = page.locator('.termos-pendente');
-    await expect(marcadores).toHaveCount(10);
+    await expect(marcadores).toHaveCount(9);
     const textos = (await marcadores.allTextContents()).map(t => t.trim());
     for (const t of textos) expect(t).toMatch(/^\[(PREENCHER( [a-zà-ú ]+)?|a definir)\]$/);
   });
