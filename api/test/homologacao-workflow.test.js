@@ -156,7 +156,7 @@ test('CIT-57 CA4: secrets só em env:, nunca em run:', () => {
   const comSecrets = linhas.filter((linha) => linha.includes('secrets.'));
   assert.ok(comSecrets.length > 0);
   for (const linha of comSecrets) {
-    assert.match(linha, /^\s*[A-Z_][A-Z0-9_]*:\s*\$\{\{\s*secrets\.[A-Z_]+\s*\}\}\s*$/, `secret fora de env: ${linha.trim()}`);
+    assert.match(linha, /^\s*[A-Z_][A-Z0-9_]*:\s*\$\{\{\s*secrets\.[A-Z_]+(\s*\|\|\s*vars\.[A-Z_]+)?\s*\}\}\s*$/, `secret fora de env: ${linha.trim()}`);
   }
 });
 
@@ -178,4 +178,46 @@ test('CIT-57 CA3: rsync da API preserva modos com -rtp e --chmod=D755,F644', () 
   const rsync = runsApi.join('\n').split('\n').filter((l) => l.includes('rsync')).join('\n');
   assert.match(rsync, /rsync -rtp\b/);
   assert.ok(textoRunsApi.includes('--chmod=D755,F644'));
+});
+
+// CIT-456: SSH_PORT e SSH_USER são secrets (transição: `secrets.X || vars.X`) e, vindo de variable, são mascarados antes de aparecer
+const jobsComSsh = [['publicar', jobSite], ['publicar-api', jobApi]];
+
+function stepsDe(job) {
+  const inicio = job.findIndex((linha) => linha === '    steps:');
+  const steps = [];
+  for (const linha of job.slice(inicio + 1)) {
+    if (/^ {6}- /.test(linha)) steps.push([linha]);
+    else if (steps.length) steps[steps.length - 1].push(linha);
+  }
+  return steps.map((s) => s.join('\n'));
+}
+
+test('CIT-456: SSH_PORT e SSH_USER lidos de secrets, com variable só como transição', () => {
+  const linhasSsh = linhas.filter((linha) => /^\s*SSH_(PORT|USER):/.test(linha));
+  assert.ok(linhasSsh.length >= 4, 'esperado o env de cada job (mascara + envio) em publicar e publicar-api');
+  for (const linha of linhasSsh) {
+    assert.match(linha, /SSH_(PORT|USER): \$\{\{ secrets\.SSH_(PORT|USER) \|\| vars\.SSH_(PORT|USER) \}\}\s*$/, linha.trim());
+  }
+  assert.doesNotMatch(bruto, /faltando\+=\("variable SSH_/);
+});
+
+for (const [nome, job] of jobsComSsh) {
+  test(`CIT-456: ${nome} mascara SSH_PORT e SSH_USER antes de qualquer step que os leia em env:`, () => {
+    const steps = stepsDe(job);
+    const iMask = steps.findIndex((s) => s.includes('::add-mask::$SSH_PORT') && s.includes('::add-mask::$SSH_USER'));
+    assert.ok(iMask !== -1, 'era esperado o step de máscara');
+    const iPrimeiro = steps.findIndex((s) => /^\s+SSH_(PORT|USER):/m.test(s));
+    assert.equal(iPrimeiro, iMask, 'o step de máscara é o primeiro que lê os valores');
+    const mascara = steps[iMask];
+    assert.ok(!mascara.includes('echo "$SSH_') && !/echo [^\n]*\$SSH_(PORT|USER)(?!")/.test(mascara.replace(/::add-mask::\$SSH_\w+/g, '')), 'o step de máscara só imprime ::add-mask::');
+    assert.ok(!steps.some((s) => /^\s+run:.*\$\{\{/m.test(s)), 'nada de ${{ }} em run:');
+  });
+}
+
+test('CIT-456: nenhum step usa vars.SSH_* fora da forma secrets.X || vars.X, nem em run:', () => {
+  for (const linha of linhas) {
+    if (linha.includes('vars.SSH_')) assert.match(linha, /secrets\.SSH_(PORT|USER) \|\| vars\.SSH_(PORT|USER)/);
+  }
+  assert.ok(!textoRunsSite.includes('vars.SSH_') && !textoRunsApi.includes('vars.SSH_'));
 });

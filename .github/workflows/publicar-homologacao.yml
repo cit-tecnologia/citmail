@@ -1,7 +1,8 @@
 name: Publicar homologação
 
 # Publica a develop em https://novo.citmail.com.br (VPS) depois dos testes. Produção (main) será https://citmail.com.br, com publicação ainda a definir.
-# Environment "homologacao" (deployment branches: só develop): secrets SSH_HOST, USER_PASSWORD, SSH_KNOWN_HOSTS; variables SSH_PORT, SSH_USER.
+# Environment "homologacao" (deployment branches: só develop): secrets SSH_HOST, USER_PASSWORD, SSH_KNOWN_HOSTS, SSH_PORT, SSH_USER.
+# CIT-456: SSH_PORT e SSH_USER passam a secrets; na transição vale `secrets.X || vars.X` (a variable some quando os secrets existirem). Um valor vindo de variable não é mascarado pelo Actions: o step "Mascara" vem antes de qualquer outro que o mostre no bloco env:.
 # Para republicar, use "Run workflow" na develop: re-run de execução antiga publicaria um commit antigo.
 # API (CIT-57): o job publicar-api implanta api/ em https://apihomol.citmail.com.br só com a variable
 # API_HOMOLOG_HABILITADA=true no environment (ligada no fim do roteiro, docs/homologacao-api.md); sem ela, o job entra no environment (registra um deployment), pula os steps e termina verde com aviso no resumo.
@@ -41,6 +42,15 @@ jobs:
       name: homologacao
       url: ${{ env.HOMOLOGACAO_URL }}
     steps:
+      - name: Mascara SSH_PORT e SSH_USER
+        # 1º step do job que lê os dois: se o valor vier da variable (transição), este é o único bloco env: que o mostra; depois dele o log exibe ***
+        env:
+          SSH_PORT: ${{ secrets.SSH_PORT || vars.SSH_PORT }}
+          SSH_USER: ${{ secrets.SSH_USER || vars.SSH_USER }}
+        run: |
+          [ -z "$SSH_PORT" ] || echo "::add-mask::$SSH_PORT"
+          [ -z "$SSH_USER" ] || echo "::add-mask::$SSH_USER"
+
       # actions fixadas por SHA no job com secrets
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -69,23 +79,23 @@ jobs:
           SSH_HOST: ${{ secrets.SSH_HOST }}
           SSHPASS: ${{ secrets.USER_PASSWORD }}
           SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
-          SSH_PORT: ${{ vars.SSH_PORT }}
-          SSH_USER: ${{ vars.SSH_USER }}
+          SSH_PORT: ${{ secrets.SSH_PORT || vars.SSH_PORT }}
+          SSH_USER: ${{ secrets.SSH_USER || vars.SSH_USER }}
         run: |
           faltando=()
           [ -n "$SSH_HOST" ] || faltando+=("secret SSH_HOST")
           [ -n "$SSHPASS" ] || faltando+=("secret USER_PASSWORD")
           [ -n "$SSH_KNOWN_HOSTS" ] || faltando+=("secret SSH_KNOWN_HOSTS")
-          [ -n "$SSH_PORT" ] || faltando+=("variable SSH_PORT")
-          [ -n "$SSH_USER" ] || faltando+=("variable SSH_USER")
+          [ -n "$SSH_PORT" ] || faltando+=("secret SSH_PORT")
+          [ -n "$SSH_USER" ] || faltando+=("secret SSH_USER")
           if [ ${#faltando[@]} -gt 0 ]; then
             echo "::error::Environment homologacao incompleto: ${faltando[*]}"
             exit 1
           fi
 
           # os valores entram no comando do ssh: só formatos esperados (evita injetar opções como -o ProxyCommand)
-          [[ "$SSH_PORT" =~ ^[0-9]{1,5}$ ]] || { echo "::error::variable SSH_PORT inválida"; exit 1; }
-          [[ "$SSH_USER" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || { echo "::error::variable SSH_USER inválida"; exit 1; }
+          [[ "$SSH_PORT" =~ ^[0-9]{1,5}$ ]] || { echo "::error::SSH_PORT inválida"; exit 1; }
+          [[ "$SSH_USER" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || { echo "::error::SSH_USER inválida"; exit 1; }
           [[ "$SSH_HOST" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ ]] || { echo "::error::secret SSH_HOST inválido"; exit 1; }
 
           # chave do host conferida por fora: ssh-keyscan -p <porta> <mesmo valor de SSH_HOST>; sem ela o ssh recusa a conexão
@@ -118,6 +128,16 @@ jobs:
         run: |
           echo "Publicação da API desligada: a variable API_HOMOLOG_HABILITADA do environment homologacao não é true (roteiro em docs/homologacao-api.md)." >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Mascara SSH_PORT e SSH_USER
+        if: vars.API_HOMOLOG_HABILITADA == 'true'
+        # 1º step do job que lê os dois: se o valor vier da variable (transição), este é o único bloco env: que o mostra; depois dele o log exibe ***
+        env:
+          SSH_PORT: ${{ secrets.SSH_PORT || vars.SSH_PORT }}
+          SSH_USER: ${{ secrets.SSH_USER || vars.SSH_USER }}
+        run: |
+          [ -z "$SSH_PORT" ] || echo "::add-mask::$SSH_PORT"
+          [ -z "$SSH_USER" ] || echo "::add-mask::$SSH_USER"
+
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         if: vars.API_HOMOLOG_HABILITADA == 'true'
         with:
@@ -134,23 +154,23 @@ jobs:
           SSH_HOST: ${{ secrets.SSH_HOST }}
           SSHPASS: ${{ secrets.USER_PASSWORD }}
           SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
-          SSH_PORT: ${{ vars.SSH_PORT }}
-          SSH_USER: ${{ vars.SSH_USER }}
+          SSH_PORT: ${{ secrets.SSH_PORT || vars.SSH_PORT }}
+          SSH_USER: ${{ secrets.SSH_USER || vars.SSH_USER }}
         run: |
           faltando=()
           [ -n "$SSH_HOST" ] || faltando+=("secret SSH_HOST")
           [ -n "$SSHPASS" ] || faltando+=("secret USER_PASSWORD")
           [ -n "$SSH_KNOWN_HOSTS" ] || faltando+=("secret SSH_KNOWN_HOSTS")
-          [ -n "$SSH_PORT" ] || faltando+=("variable SSH_PORT")
-          [ -n "$SSH_USER" ] || faltando+=("variable SSH_USER")
+          [ -n "$SSH_PORT" ] || faltando+=("secret SSH_PORT")
+          [ -n "$SSH_USER" ] || faltando+=("secret SSH_USER")
           if [ ${#faltando[@]} -gt 0 ]; then
             echo "::error::Environment homologacao incompleto: ${faltando[*]}"
             exit 1
           fi
 
           # os valores entram no comando do ssh: só formatos esperados
-          [[ "$SSH_PORT" =~ ^[0-9]{1,5}$ ]] || { echo "::error::variable SSH_PORT inválida"; exit 1; }
-          [[ "$SSH_USER" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || { echo "::error::variable SSH_USER inválida"; exit 1; }
+          [[ "$SSH_PORT" =~ ^[0-9]{1,5}$ ]] || { echo "::error::SSH_PORT inválida"; exit 1; }
+          [[ "$SSH_USER" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || { echo "::error::SSH_USER inválida"; exit 1; }
           [[ "$SSH_HOST" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ ]] || { echo "::error::secret SSH_HOST inválido"; exit 1; }
           [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::GITHUB_SHA inválido"; exit 1; }
           [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ ]] || { echo "::error::GITHUB_RUN_ID inválido"; exit 1; }
