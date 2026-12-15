@@ -471,6 +471,26 @@ test.describe('checkout-cupom — CA6: só o maior desconto, só na 1ª fatura',
     descartarApi(erros);
   });
 
+  test('CA6 cupom repetido e, no envio seguinte, contratacao_nao_concluida: cada 409 tem a sua mensagem', async ({ page, erros }) => {
+    const { pedidos } = await abrir(page, {
+      pedido: (route, corpo) => json(route, 409, corpo.cupom !== undefined
+        ? { erro: 'cupom_invalido', motivo: 'nao_permitido' }
+        : { erro: 'contratacao_nao_concluida', mensagem: 'texto do servidor' }),
+    });
+    await aplicar(page, 'PROMO030');
+    await esperarAplicado(page);
+    await chegarRevisao(page);
+    await page.locator('#btnIrPagamento').click();
+    await expect(page.locator('#pedidoErroTexto')).toContainText('Este cupom não pode ser usado neste pedido.');
+    await expect(page.locator('#btnIrPagamento')).toBeEnabled();
+    await page.locator('#btnIrPagamento').click();
+    await expect(page.locator('#pedidoErroTexto')).toContainText('Não foi possível concluir a contratação por aqui.');
+    await expect(page.locator('#btnPedidoRetry')).toBeHidden();
+    expect(pedidos).toHaveLength(2);
+    expect(pedidos[1]).not.toHaveProperty('cupom');
+    descartarApi(erros);
+  });
+
   test('CA6 o 409 cupom_invalido com motivo nao_permitido mostra o texto genérico', async ({ page, erros }) => {
     await abrir(page, { pedido: route => json(route, 409, { erro: 'cupom_invalido', motivo: 'nao_permitido' }) });
     await aplicar(page, 'PROMO030');

@@ -1,4 +1,5 @@
 import { destinatarioValido, html, limparLinha, texto } from '../html.js'
+import { nomeNaSaudacao } from '../nome-saudacao.js'
 
 // E-mails de DNS do domínio existente (CIT-75): `dns_instrucoes`, do consumidor
 // `email_dns_instrucoes` (`dns_processado`), com os registros a publicar (ou os NS a apontar),
@@ -53,7 +54,7 @@ function nsAListar(instrucoes) {
 // Cópia das variáveis com `semInvisiveis` em cada valor (antes do escape de `html`/`texto`).
 function limparVariaveis(v) {
   return {
-    nome: semInvisiveis(v.nome),
+    nome: nomeNaSaudacao(v.nome),
     dominio: semInvisiveis(v.dominio),
     link: v.link,
     estado: v.estado,

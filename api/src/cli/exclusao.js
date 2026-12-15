@@ -1,8 +1,9 @@
-// Consulta e recusa de pedidos de exclusão de dados (LGPD; CIT-101), no servidor:
+// Consulta, aprovação e recusa de pedidos de exclusão de dados (LGPD; CIT-101, CIT-382), no servidor:
 // `npm run exclusao -- <subcomando>`. Sem endpoint: não há autenticação de equipe. Usa o
 // mesmo `DATABASE_URL` da aplicação (papel `<banco>_aplicacao`), sem CORS, Redis nem
 // Telegram. Saída 0 ok, 1 uso, entrada inválida, protocolo inexistente ou falha; 2 estado
-// que não permite (pedido já recusado). Não há `aprovar` (fica para a história da rotina, CIT-382).
+// que não permite (recusar pedido já recusado ou executado; aprovar com serviço ativo ou pedido em
+// aberto). `aprovar` só marca: a varredura do worker anonimiza 30 dias depois, e até lá `recusar` desfaz.
 // Dados do titular só no stdout do `mostrar`, depois da auditoria; nunca em log nem no
 // stderr, que recebe só mensagens fixas e o `code` do erro (nunca `message`/`detail`).
 import { pathToFileURL } from 'node:url'
@@ -12,7 +13,7 @@ import { criarLogger } from '../log.js'
 import { autorEquipe, IP_CLI } from '../auditoria/equipe.js'
 import { registrarAuditoria } from '../auditoria/servico.js'
 import { dataLocal } from '../dominios/dias-uteis.js'
-import { lerBloqueios } from '../painel/exclusao.js'
+import { lerBloqueios, SQL_PRAZO } from '../painel/exclusao.js'
 import { usuarioDoSistema } from './dominio.js'
 
 const PROTOCOLO = /^EXC-[0-9]{8}-[0-9A-HJKMNP-TV-Z]{8}$/
@@ -25,12 +26,14 @@ const DIA_MS = 86_400_000
 
 const USO = 'uso: npm run exclusao -- listar\n' +
   '       npm run exclusao -- mostrar <protocolo> --operador <apelido>\n' +
+  '       npm run exclusao -- aprovar <protocolo> --operador <apelido>\n' +
   '       npm run exclusao -- recusar <protocolo> --motivo recusa|desistencia --operador <apelido>\n'
 
 // Opções aceitas por subcomando (todas com valor).
 const OPCOES = {
   listar: [],
   mostrar: ['--operador'],
+  aprovar: ['--operador'],
   recusar: ['--motivo', '--operador']
 }
 
@@ -81,17 +84,20 @@ function validarOperador(opcoes, erro) {
 
 async function listar({ pool, saida, agora }) {
   const { rows } = await pool.query(
-    `SELECT protocolo, conta_titular_id, solicitado_em
-       FROM solicitacao_exclusao WHERE estado = 'aberta' ORDER BY solicitado_em, id`
+    `SELECT s.protocolo, s.conta_titular_id, s.solicitado_em, s.estado, ${SQL_PRAZO} AS prazo
+       FROM solicitacao_exclusao s WHERE s.estado IN ('aberta', 'aprovada') ORDER BY s.solicitado_em, s.id`
   )
   if (rows.length === 0) {
-    saida.write('nenhum pedido de exclusão aberto\n')
+    saida.write('nenhum pedido de exclusão aberto ou aprovado\n')
     return 0
   }
   const instante = agora()
-  saida.write('protocolo\tconta\tsolicitado em\tidade em dias\n')
+  saida.write('protocolo\tconta\tsolicitado em\tidade em dias\testado\tanonimiza a partir de\n')
   for (const linha of rows) {
-    const colunas = [linha.protocolo, linha.conta_titular_id, dataLocal(linha.solicitado_em), idadeEmDias(linha.solicitado_em, instante)]
+    const colunas = [
+      linha.protocolo, linha.conta_titular_id, dataLocal(linha.solicitado_em), idadeEmDias(linha.solicitado_em, instante),
+      linha.estado, linha.estado === 'aprovada' ? dataLocal(linha.prazo) : '-'
+    ]
     saida.write(`${colunas.map(exibivel).join('\t')}\n`)
   }
   return 0
@@ -151,7 +157,46 @@ async function mostrar({ pool, protocolo, operador, usuarioSistema, auditoria, s
   return 0
 }
 
-// Compare-and-set `aberta → recusada` e auditoria na mesma transação.
+// `aberta → aprovada`, com os bloqueios (D4) reconferidos. A auditoria `exclusao_aprovada` e o alerta à
+// equipe nascem no trigger de `solicitacao_exclusao`, que lê o usuário do sistema da variável da
+// transação. A trava da linha serializa aprovações e recusas concorrentes.
+async function aprovar({ pool, protocolo, operador, usuarioSistema, erro, log }) {
+  let cliente
+  try {
+    cliente = await pool.connect()
+    await cliente.query('BEGIN')
+    const { rows: [solicitacao] } = await cliente.query(
+      'SELECT id, estado, conta_titular_id FROM solicitacao_exclusao WHERE protocolo = $1 FOR UPDATE', [protocolo]
+    )
+    if (solicitacao?.estado !== 'aberta') {
+      await cliente.query('ROLLBACK')
+      erro.write(solicitacao ? 'pedido já decidido: nada gravado\n' : 'protocolo inexistente\n')
+      return 1
+    }
+    const bloqueios = await lerBloqueios(cliente, solicitacao.conta_titular_id)
+    if (bloqueios.servico_ativo || bloqueios.pedido_em_aberto) {
+      await cliente.query('ROLLBACK')
+      erro.write(`${bloqueios.servico_ativo ? 'serviço ativo' : 'pedido em aberto'}: nada gravado\n`)
+      return 2
+    }
+    await cliente.query("SELECT set_config('citmail.usuario_sistema', $1, true)", [usuarioSistema])
+    await cliente.query(
+      "UPDATE solicitacao_exclusao SET estado = 'aprovada', decidido_em = now(), decidido_por = $2 WHERE id = $1",
+      [solicitacao.id, operador]
+    )
+    await cliente.query('COMMIT')
+  } catch (err) {
+    await cliente?.query('ROLLBACK').catch(() => {})
+    erro.write(`falha: nada gravado (${err?.code ?? err?.name})\n`)
+    return 1
+  } finally {
+    cliente?.release()
+  }
+  log.info({ protocolo }, 'pedido de exclusão aprovado')
+  return 0
+}
+
+// Compare-and-set `aberta` ou `aprovada` (desfaz a aprovação) `→ recusada` e auditoria na mesma transação.
 async function recusar({ pool, protocolo, motivo, operador, usuarioSistema, auditoria, erro, log }) {
   let cliente
   try {
@@ -159,7 +204,7 @@ async function recusar({ pool, protocolo, motivo, operador, usuarioSistema, audi
     await cliente.query('BEGIN')
     const { rows } = await cliente.query(
       `UPDATE solicitacao_exclusao SET estado = 'recusada', decidido_em = now(), decidido_por = $2
-        WHERE protocolo = $1 AND estado = 'aberta' RETURNING conta_titular_id`,
+        WHERE protocolo = $1 AND estado IN ('aberta', 'aprovada') RETURNING conta_titular_id`,
       [protocolo, operador]
     )
     if (rows.length === 0) {
@@ -229,6 +274,9 @@ export async function executarExclusao({
 
   if (subcomando === 'mostrar') {
     return mostrar({ pool, protocolo, operador, usuarioSistema: usuario, auditoria, saida, erro, agora, log })
+  }
+  if (subcomando === 'aprovar') {
+    return aprovar({ pool, protocolo, operador, usuarioSistema: usuario, erro, log })
   }
 
   const motivo = opcoes['--motivo']

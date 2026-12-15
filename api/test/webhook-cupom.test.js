@@ -8,11 +8,12 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { criarClienteAsaas } from '../src/asaas/cliente.js';
 import { criarHandlerWebhook } from '../src/asaas/webhook-processamento.js';
+import { buscarSituacaoCupom } from '../src/precos/cupom.js';
 import { criarLogger } from '../src/log.js';
 import { criarCapturaDeLog } from './auxiliares.js';
 import { criarStubAsaas } from './stub-asaas.js';
 import {
-  criarBancoWebhook, criarFilasFalsas, leituraDoBruto, semearBruto, semearPagamentoNoStub, semearPedido,
+  criarBancoWebhook, criarFilasFalsas, eventosPublicados, leituraDoBruto, semearBruto, semearPagamentoNoStub, semearPedido,
 } from './webhook-fixtures.js';
 
 const TAG = { tag: '@CIT-100' };
@@ -71,6 +72,18 @@ async function pedidoComCupom({ cupom = true, estado = 'aguardando_pagamento', a
   return pedido;
 }
 
+/** Espera o handler passar da 1ª conferência e parar numa trava do banco. */
+async function esperarTrava() {
+  for (let i = 0; ; i += 1) {
+    const { rows } = await banco.admin.query(
+      "SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'"
+    );
+    if (rows.length > 0) return;
+    assert.ok(i < 200, 'o handler deveria esperar a trava do pedido');
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+}
+
 /** Pagamento `reais` na assinatura de contas, com id novo; devolve `[situacao, codigo]` do bruto e o id do bruto. */
 async function pagar(pedido, reais, { pagamentoId } = {}) {
   sequencia += 1;
@@ -100,9 +113,10 @@ async function alteracaoAplicada(pedido) {
   );
 }
 
-function alertaDivergente(brutoId, pedidoId) {
-  return { name: 'webhook', data: { tipo: 'webhook', codigo: 'valor_divergente', brutoId, pedidoId }, opts: { jobId: `alerta-wh-${brutoId}` } };
+function alertaDe(codigo, brutoId, pedidoId) {
+  return { name: 'webhook', data: { tipo: 'webhook', codigo, brutoId, pedidoId }, opts: { jobId: `alerta-wh-${brutoId}` } };
 }
+const alertaDivergente = (brutoId, pedidoId) => alertaDe('valor_divergente', brutoId, pedidoId);
 
 // ---------------------------------------------------------------------------
 // CA6: os 5 casos do passo 4
@@ -213,15 +227,7 @@ describe('CA6: valor da 1ª fatura com cupom no webhook', TAG, () => {
       await trava.query('BEGIN');
       await trava.query('SELECT 1 FROM pedido WHERE id = $1 FOR UPDATE', [pedido.pedidoId]);
       pagamento = pagar(pedido, 16.46, { pagamentoId: COM_CUPOM });
-      // Espera o handler passar da 1ª conferência e parar na trava do pedido.
-      for (let i = 0; ; i += 1) {
-        const { rows } = await banco.admin.query(
-          "SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'"
-        );
-        if (rows.length > 0) break;
-        assert.ok(i < 200, 'o handler deveria esperar a trava do pedido');
-        await new Promise((resolve) => setTimeout(resolve, 25));
-      }
+      await esperarTrava();
       await trava.query("UPDATE assinatura SET cobranca_com_cupom_id = 'pay_trocada' WHERE id = $1", [pedido.assinaturaContasId]);
       await trava.query('COMMIT');
     } finally {
@@ -231,5 +237,71 @@ describe('CA6: valor da 1ª fatura com cupom no webhook', TAG, () => {
     assert.deepEqual(resultado, DIVERGENTE);
     assert.deepEqual(filas.estado.alertas, [alertaDivergente(brutoId, pedido.pedidoId)]);
     assert.equal((await banco.admin.query('SELECT estado FROM pedido WHERE id = $1', [pedido.pedidoId])).rows[0].estado, 'aguardando_pagamento');
+  });
+});
+
+// CIT-382 com CIT-100: a guarda do cliente anonimizado vem antes da reconferência do valor com cupom.
+describe('CIT-100 e CIT-382: cupom de cliente anonimizado', TAG, () => {
+  // Titular com exclusão aprovada há 31 dias; `anonimizar_cliente` fica por conta do teste.
+  async function aprovarExclusao(pedido) {
+    const { rows: [conta] } = await banco.admin.query(
+      "INSERT INTO conta_titular (cliente_id, email, estado) VALUES ($1, 'titular@exemplo.test', 'ativa') RETURNING id", [pedido.clienteId]
+    );
+    const { rows: [solicitacao] } = await banco.admin.query(
+      `INSERT INTO solicitacao_exclusao (conta_titular_id, cliente_id, protocolo, estado, decidido_em, decidido_por)
+       VALUES ($1, $2, 'EXC-20261215-0A1B2C3D', 'aprovada', now() - interval '31 days', 'operador') RETURNING id`,
+      [conta.id, pedido.clienteId]
+    );
+    return solicitacao.id;
+  }
+  const anonimizar = async (executor, id) =>
+    (await executor.query('SELECT public.anonimizar_cliente($1) AS r', [id])).rows[0].r;
+
+  async function semAtivacao(pedido, { resultado, brutoId }) {
+    assert.deepEqual(resultado, ['ignorado', 'pagamento_apos_anonimizacao']);
+    assert.deepEqual(filas.estado.alertas, [alertaDe('pagamento_apos_anonimizacao', brutoId, pedido.pedidoId)]);
+    assert.deepEqual(await eventosPublicados(banco.admin), [], 'nem conta, nem e-mail, nem provisionamento');
+    const { rows } = await banco.admin.query(
+      'SELECT p.estado, t.estado AS conta FROM pedido p JOIN conta_titular t ON t.cliente_id = p.cliente_id WHERE p.id = $1', [pedido.pedidoId]
+    );
+    assert.deepEqual(rows, [{ estado: 'aguardando_pagamento', conta: 'cancelada' }]);
+  }
+
+  test('o pagamento com cupom fica ignorado, com alerta de estorno e sem ativar a conta', async () => {
+    const pedido = await pedidoComCupom();
+    assert.equal(await anonimizar(banco.app, await aprovarExclusao(pedido)), 'executada');
+    await semAtivacao(pedido, await pagar(pedido, 16.46, { pagamentoId: COM_CUPOM }));
+  });
+
+  test('anonimização e mudança da cobrança durante a espera da trava: vale a guarda do anonimizado, não valor_divergente', async () => {
+    const pedido = await pedidoComCupom();
+    const solicitacaoId = await aprovarExclusao(pedido);
+    const trava = await banco.admin.connect();
+    let pagamento;
+    try {
+      await trava.query('BEGIN');
+      assert.equal(await anonimizar(trava, solicitacaoId), 'executada');
+      await trava.query("UPDATE assinatura SET cobranca_com_cupom_id = 'pay_trocada' WHERE id = $1", [pedido.assinaturaContasId]);
+      pagamento = pagar(pedido, 16.46, { pagamentoId: COM_CUPOM });
+      await esperarTrava();
+      await trava.query('COMMIT');
+    } finally {
+      await trava.query('ROLLBACK');
+      trava.release();
+    }
+    await semAtivacao(pedido, await pagamento);
+  });
+
+  test('depois da anonimização, o cupom usado continua contando para o limite e para o uso por cliente', async () => {
+    const { rows: [cupom] } = await banco.admin.query(
+      "INSERT INTO cupom (codigo, tipo, valor, limite_usos) VALUES ('LIMITE-UM', 'percentual', 30, 1) RETURNING id"
+    );
+    const pedido = await pedidoComCupom({ estado: 'cancelado' });
+    await banco.admin.query('UPDATE pedido SET cupom_id = $2 WHERE id = $1', [pedido.pedidoId, cupom.id]);
+    assert.equal(await anonimizar(banco.app, await aprovarExclusao(pedido)), 'executada');
+    assert.deepEqual(await buscarSituacaoCupom(banco.app, 'LIMITE-UM'), { motivo: 'esgotado' });
+    await banco.admin.query('UPDATE cupom SET limite_usos = NULL WHERE id = $1', [cupom.id]);
+    const { rows: [{ documento }] } = await banco.admin.query('SELECT documento FROM cliente WHERE id = $1', [pedido.clienteId]);
+    assert.deepEqual(await buscarSituacaoCupom(banco.app, 'LIMITE-UM', { documento }), { motivo: 'nao_permitido' });
   });
 });

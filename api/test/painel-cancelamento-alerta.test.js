@@ -149,7 +149,7 @@ test('CIT-88 CA3: consumidoresDoAmbiente registra alerta_cancelamento só com a 
   assert.deepStrictEqual(comFilas.alerta_cancelamento.eventos, ['cancelamento_solicitado']);
   assert.equal(typeof criarHandlersDeConsumidores({ pool: banco.app, consumidores: comFilas }).alerta_cancelamento, 'function');
   assert.ok(!Object.hasOwn(consumidoresDoAmbiente({ painelHabilitado: true }), 'alerta_cancelamento'));
-  assert.equal(consumidoresDoAmbiente({ painelHabilitado: false, filas }), consumidoresPadrao);
+  assert.deepStrictEqual(Object.keys(consumidoresDoAmbiente({ painelHabilitado: false, filas })), [...Object.keys(consumidoresPadrao), 'alerta_exclusao_aprovada']);
 });
 
 // ---------------------------------------------------------------------------

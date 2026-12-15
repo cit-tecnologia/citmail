@@ -17,7 +17,8 @@ export async function buscarPedidoPorChave(executor, chave, prazoCriandoMs) {
   return resultado.rows[0] ?? null
 }
 
-// O cliente existente não muda (ADR 0014, decisão 4). INSERT e SELECT em comandos separados.
+// O cliente existente não muda (ADR 0014, decisão 4). INSERT e SELECT em comandos separados. Devolve
+// `{ id, anonimizado }`. FOR KEY SHARE (CIT-382): espera uma anonimização em curso e lê o resultado dela.
 export async function inserirOuBuscarCliente(executor, cliente) {
   await executor.query(
     `INSERT INTO cliente (tipo_pessoa, documento, nome, email, telefone)
@@ -25,8 +26,11 @@ export async function inserirOuBuscarCliente(executor, cliente) {
      ON CONFLICT (documento) DO NOTHING`,
     [cliente.tipoPessoa, cliente.documento, cliente.nome, cliente.email, cliente.telefone]
   )
-  const resultado = await executor.query('SELECT id FROM cliente WHERE documento = $1', [cliente.documento])
-  return resultado.rows[0].id
+  const resultado = await executor.query(
+    'SELECT id, anonimizado_em IS NOT NULL AS anonimizado FROM cliente WHERE documento = $1 FOR KEY SHARE',
+    [cliente.documento]
+  )
+  return resultado.rows[0]
 }
 
 // null se a chave já foi usada; senão `{ id, posse }`. O aceite (CIT-62) é gravado aqui

@@ -417,6 +417,22 @@ test('uso por cliente: o 2º pedido do mesmo documento com o cupom recebe 409 na
   assert.equal((await enviar(montarCorpo({ cliente: primeiro.cliente }))).status, 201);
 });
 
+test('CIT-382: documento anonimizado com cupom (já usado ou novo) recebe contratacao_nao_concluida, não cupom_invalido', TAG, async () => {
+  const primeiro = montarCorpo({ cupom: 'PROMO030' });
+  assert.equal((await enviar(primeiro)).status, 201);
+  await linhas('UPDATE cliente SET anonimizado_em = now() WHERE documento = $1', [primeiro.cliente.documento]);
+  asaas.estado.chamadas.length = 0;
+  await semearCupom({ codigo: 'NUNCA-USADO' });
+  for (const cupom of ['PROMO030', 'NUNCA-USADO']) {
+    const corpo = montarCorpo({ cupom, cliente: primeiro.cliente });
+    const resposta = await enviar(corpo);
+    assert.equal(resposta.status, 409);
+    assert.equal(resposta.corpo.erro, 'contratacao_nao_concluida', cupom);
+    assert.equal(await pedidoPorChave(corpo.chave_idempotencia), undefined);
+  }
+  assert.deepEqual(asaas.estado.chamadas, []);
+});
+
 test('uso por cliente: dois pedidos simultâneos do mesmo documento, em cupom sem limite, dão um 201 e um 409', TAG, async () => {
   const { cliente } = montarCorpo();
   const respostas = await Promise.all([1, 2].map(() => enviar(montarCorpo({ cupom: 'PROMO030', cliente }))));

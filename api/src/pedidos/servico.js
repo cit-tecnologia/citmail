@@ -66,6 +66,7 @@ function respostaFalha(motivo, requestId) {
   return { status: 500, corpo: { erro: 'interno', requestId } }
 }
 
+const MSG_NAO_CONCLUIDA = 'Não foi possível concluir a contratação por aqui. Fale com comercial@citmail.com.br.'
 const EM_CRIACAO = { status: 409, corpo: { erro: 'pedido_em_criacao' } }
 
 function normalizarCliente(cliente) {
@@ -590,7 +591,12 @@ export function criarServicoPedidos({
     // fatura exibida diferente da calculada: ROLLBACK, nada gravado. Não vantajoso: segue sem cupom e sem consumir uso.
     let recusa = null
     let comCupom = false
+    let anonimizado = false
     const criado = await noBanco(() => emTransacao(async (conexao) => {
+      const gravado = await repositorio.inserirOuBuscarCliente(conexao, { ...cliente, tipoPessoa: tipo })
+      anonimizado = gravado.anonimizado
+      if (anonimizado) return null
+      const clienteId = gravado.id
       let cupomId = null
       let primeiraFaturaCentavos = null
       if (corpo.cupom !== undefined) {
@@ -613,7 +619,6 @@ export function criarServicoPedidos({
         recusa = { status: 409, corpo: { erro: 'primeira_fatura_divergente' } }
         return null
       }
-      const clienteId = await repositorio.inserirOuBuscarCliente(conexao, { ...cliente, tipoPessoa: tipo })
       const pedido = await repositorio.inserirPedido(conexao, {
         clienteId,
         chave: corpo.chave_idempotencia,
@@ -637,6 +642,12 @@ export function criarServicoPedidos({
       await repositorio.inserirDominios(conexao, pedido.id, dominios)
       return pedido
     }))
+    // Documento de titular com os dados já excluídos (CIT-382): reaproveitar o cliente misturaria os registros.
+    // Resposta genérica, sem dizer que o documento já foi de um cliente; o motivo só no log.
+    if (anonimizado) {
+      log.info({ codigo: 'cadastro_anonimizado' }, 'pedido recusado')
+      return { status: 409, corpo: { erro: 'contratacao_nao_concluida', mensagem: MSG_NAO_CONCLUIDA } }
+    }
     if (!criado) {
       const atual = await noBanco(() => repositorio.buscarPedidoPorChave(pool, corpo.chave_idempotencia, prazoRetomadaMs))
       // A chave vem antes do cupom: num reenvio concorrente, o uso contado é o do próprio pedido.

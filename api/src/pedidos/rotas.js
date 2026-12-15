@@ -87,6 +87,7 @@ const respostas = {
   409: objetoFechado({
     erro: tipoTexto,
     motivo: { type: 'string', enum: ['inexistente', 'expirado', 'esgotado', 'nao_permitido'] },
+    mensagem: tipoTexto,
     total_centavos: { type: 'integer' },
     versao_tabela: tipoTexto,
     versao_termos: tipoTexto,

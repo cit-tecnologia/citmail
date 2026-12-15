@@ -580,6 +580,17 @@ test.describe('checkout-pedido — CA8: total e termos divergentes', { tag: '@CI
     await expect(page.locator('#pedidoErroTexto')).toContainText('termos foram atualizados');
     descartarApi(erros);
   });
+
+  test('CA5 contratacao_nao_concluida é definitiva: só o contato comercial, sem aviso de pedido existente nem "Tentar novamente"', { tag: '@CIT-382' }, async ({ page, erros }) => {
+    await abrir(page, { pedido: route => json(route, 409, { erro: 'contratacao_nao_concluida', mensagem: 'texto do servidor' }) });
+    await chegarRevisao(page);
+    await pagar(page);
+    await conferirErro(page);
+    await expect(page.locator('#pedidoErroTexto')).toHaveText('Não foi possível concluir a contratação por aqui. Fale com comercial@citmail.com.br.');
+    await expect(page.locator('#pedidoAmbiguoAviso')).toHaveText('');
+    await expect(page.locator('#btnPedidoRetry')).toBeHidden();
+    descartarApi(erros);
+  });
 });
 
 /* ---------------- CA9: 400 de validação ---------------- */

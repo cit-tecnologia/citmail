@@ -1466,11 +1466,19 @@ function limparExclusao() {
   estadoExclusao(null);
 }
 
-// { aberta: true, protocolo, solicitado_em } do GET, do 201 ou do 409; fora do formato → false (nada pintado).
+const MSG_EXCLUSAO_RECEBIDA = 'Recebido. Nossa equipe analisa o pedido e responde pelo e-mail da sua conta.';
+
+// { aberta: true, protocolo, solicitado_em, estado, prazo } do GET ou do 409 (201 sem estado); fora do formato → false
+// (nada pintado). `aprovada` (CIT-382) mostra o prazo da anonimização.
 function pintarExclusaoAberta(d) {
   if (!d || typeof d !== 'object' || typeof d.protocolo !== 'string' || d.protocolo === '') return false;
   document.getElementById('exclusao-protocolo').textContent = d.protocolo;
   document.getElementById('exclusao-data').textContent = formatarDataCaixa(d.solicitado_em);
+  const aprovada = d.estado === 'aprovada';
+  document.getElementById('exclusao-situacao').textContent = aprovada ? 'Aprovado' : 'Em análise';
+  document.getElementById('exclusao-status').textContent = aprovada
+    ? `Aprovado. Seus dados pessoais serão anonimizados a partir de ${formatarDataCaixa(d.prazo)}.`
+    : MSG_EXCLUSAO_RECEBIDA;
   estadoExclusao('exclusao-aberto');
   return true;
 }

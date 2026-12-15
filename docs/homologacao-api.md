@@ -24,12 +24,23 @@ Este documento tem duas partes: o **roteiro** de preparação da VPS, executado 
 
 **Fronteira de privilégio.** O wrapper root-owned só fixa *qual* comando o deploy pode rodar como `citmail-homolog`; o código que ele executa (`package.json`, `node_modules`, `migrations/`, `src/`) é gravado pelo usuário de deploy. Logo, **o deploy equivale a ler os segredos de homologação** (`app.env` e `migracao.env`): quem tem o secret SSH do environment pode gravar código que roda com eles. A conferência do sha256 do wrapper é integridade (wrapper atualizado), não segurança. O que limita o dano: usuário de deploy dedicado, fora de `sudo`, `adm` e `wheel`, com sudoers só das 3 linhas do modelo; homologação sem dado real de cliente nem credencial de produção. Registrado no ADR 0006 (revisão de 2026-12-11) e nas issues #135 e #136.
 
+## Acesso do smoke ao site (Cloudflare Access)
+
+`novo.citmail.com.br` fica atrás do Cloudflare Access (CIT-455); sem credencial, o job `smoke` recebe 403. Ele entra com um service token, enviado só à origem do site. Passo do responsável:
+
+1. Cloudflare Zero Trust → Access → Service Auth → Service Tokens → Create Service Token; nome `citmail-smoke-homologacao`, duração a combinar (anotar o vencimento: token vencido derruba o smoke). Copiar o Client ID e o Client Secret (o segredo só aparece uma vez).
+2. Access → Applications → a aplicação de `novo.citmail.com.br` → Policies → Add a policy: ação **Service Auth** (não Allow nem Bypass), regra Include → Service Token → `citmail-smoke-homologacao`. A política vale só para esta aplicação; não reutilizar o token em outras.
+3. GitHub → Settings → Environments → homologacao → Secrets: `CF_ACCESS_CLIENT_ID` e `CF_ACCESS_CLIENT_SECRET`. Não colar nenhum dos dois em issue, PR, chat ou arquivo do repositório (o repositório e os logs são públicos).
+4. Rodar "Run workflow" na `develop`: o smoke deve passar. Sem os secrets, ou com o token recusado, o job falha dizendo o que configurar. Para trocar o token, repetir os passos 1 e 3 e revogar o antigo.
+
+Se o smoke continuar com 403 depois disso, ver em Security → Events se quem bloqueia é o WAF ou a proteção contra robôs, e não o Access. Se a comparação de arquivos acusar diferença só em `index.html` e `checkout.html`, desligar a ofuscação de e-mail da Cloudflare nesse host: ela reescreve os links `mailto:`.
+
 ## Roteiro da VPS
 
 A VPS real pode divergir deste roteiro (servidor web, caminho do `node`, nome da unidade do Redis, versões). **Toda divergência é registrada antes de prosseguir**, e o ajuste volta ao repositório (unidades, Caddyfile ou este documento) num PR.
 
-0. **Servidor web atual.** Identificar o servidor web atual, que hoje serve `novo.citmail.com.br` na porta 443 (`ss -ltnp 'sport = :443'`). Se não for o Caddy, decidir com o responsável como os dois convivem (migrar o site para o Caddy ou pôr o bloco da API no servidor atual) antes do item 16 (Caddy); isso bloqueia a instalação, não o PR. Conferir também se `/var/www/novo.citmail.com.br/api-homolog/` ainda é usada: se não for, uma issue tira o filtro `P /api-homolog/` do job do site.
-1. **Versões (conferir e registrar).** Node.js ≥ 20.19 em `/usr/bin/node` (`/usr/bin/node --version`; o `ExecStart` e o wrapper usam esse caminho absoluto); PostgreSQL 17 (`psql --version`); Redis ≥ 6.2 (`redis-server --version`); systemd ≥ 245 (`systemctl --version`, exigido pelo `LogNamespace`). O `implantar.sh` roda `npm ci --omit=dev` por ssh não interativo, como o usuário de deploy: conferir, de fora da VPS, `ssh -p <porta-ssh> <usuario-de-deploy>@<host-da-vps> 'npm --version'` ≥ 7 (o PATH do ssh não interativo pode diferir do da sessão interativa). Registrar as versões no comentário da história.
+0. **Servidor web atual.** Identificar o servidor web atual, que hoje serve `novo.citmail.com.br` na porta 443 (`ss -ltnp 'sport = :443'`). Se não for o Caddy, decidir com o responsável como os dois convivem (migrar o site para o Caddy ou pôr o bloco da API no servidor atual) antes do item 16 (Caddy); isso bloqueia a instalação, não o PR. Conferir também se `/var/www/novo.citmail.com.br/api-homolog/` ainda é usada: se não for, uma issue tira o filtro `P /api-homolog/` do job do site. Localizar o bloco do site no Caddy (`grep -n novo /etc/caddy/Caddyfile`) e confirmar o uso de `api-homolog/`; o bloco real ganha o `import csp_site` no item 16 (CIT-94).
+1. **Versões (conferir e registrar).** Node.js ≥ 20.19 em `/usr/bin/node` (`/usr/bin/node --version`; o `ExecStart` e o wrapper usam esse caminho absoluto); PostgreSQL 17 (`psql --version`); Redis ≥ 6.2 (`redis-server --version`); systemd ≥ 245 (`systemctl --version`, exigido pelo `LogNamespace`). Caddy ≥ 2.7 (`caddy version`; os snippets de `api/deploy/comum/cabecalhos.caddy` usam `{args[0]}`). Se for mais antigo, como o 2.6.2 do Debian 12, trocar por `{args.0}` ou atualizar o Caddy pelo repositório oficial: decisão do responsável, registrada aqui. O `implantar.sh` roda `npm ci --omit=dev` por ssh não interativo, como o usuário de deploy: conferir, de fora da VPS, `ssh -p <porta-ssh> <usuario-de-deploy>@<host-da-vps> 'npm --version'` ≥ 7 (o PATH do ssh não interativo pode diferir do da sessão interativa). Registrar as versões no comentário da história.
 2. **Porta 3100 livre.** `ss -ltnp 'sport = :3100'` sem saída.
 3. **Usuário de serviço.** `sudo useradd --system --no-create-home --shell /usr/sbin/nologin citmail-homolog`.
 4. **Usuário de deploy dedicado.** O `SSH_USER` do environment `homologacao` precisa ser um usuário só de deploy: `id <usuario-de-deploy>` **sem** os grupos `sudo`, `adm` e `wheel`. Se o usuário atual tiver sudo amplo, **não ligar** `API_HOMOLOG_HABILITADA` antes de trocá-lo por um usuário dedicado (a troca afeta também o job do site, que grava em `/var/www/novo.citmail.com.br`).
@@ -81,7 +92,7 @@ A VPS real pode divergir deste roteiro (servidor web, caminho do `node`, nome da
     `visudo -cf` = 0, e `sudo -l -U <usuario-de-deploy>` lista só as 3 linhas do modelo (restart das duas unidades e o wrapper como `citmail-homolog`).
 14. **Unidades systemd.** Copiar as duas unidades para `/etc/systemd/system/`, `sudo systemd-analyze verify /etc/systemd/system/citmail-homolog-*.service` (sem erro), `sudo systemctl daemon-reload` e `sudo systemctl enable citmail-homolog-api.service citmail-homolog-worker.service`. Não iniciar ainda: o `current` só existe depois da 1ª implantação.
 15. **DNS.** Registro de `apihomol.citmail.com.br` apontando para `<host-da-vps>`; esperar a propagação (`dig +short apihomol.citmail.com.br` = endereço da VPS) antes do item 16, senão o Caddy não consegue emitir o certificado.
-16. **Caddy.** Acrescentar o bloco de `api/deploy/homologacao/Caddyfile` em `/etc/caddy/Caddyfile`; `caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile` = 0; `sudo systemctl reload caddy`. Sem `tls internal`: o certificado é do Let's Encrypt.
+16. **Caddy.** Copiar `api/deploy/comum/cabecalhos.caddy` para `/etc/caddy/` e acrescentar `import cabecalhos.caddy` **uma única vez**, no topo de `/etc/caddy/Caddyfile` (antes de qualquer bloco; import duplicado derruba o Caddy, e o ambiente de produção usa o mesmo arquivo global). Acrescentar o bloco de `api/deploy/homologacao/Caddyfile` (com `import csp_api`) e, no bloco real de `novo.citmail.com.br`, a linha `import csp_site https://apihomol.citmail.com.br`; `caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile` = 0; `sudo systemctl reload caddy`. Sem `tls internal`: o certificado é do Let's Encrypt. Exigir Caddy **>= 2.7** (`caddy version`): em versão anterior o `validate` passa, mas o cabeçalho sai com `{args[0]}` literal, sem a origem da API.
 17. **Ligar a implantação (por último).** Criar a variable `API_HOMOLOG_HABILITADA=true` no environment `homologacao` (Settings → Environments → homologacao → Variables) e, em seguida, rodar "Run workflow" na `develop` e acompanhar a 1ª implantação. É o último item: antes dele, o job `publicar-api` entra no environment, pula todos os steps de envio, implantação e smoke, escreve no resumo da execução que a publicação da API está desligada e termina verde (a variable é do environment, por isso fica no `if:` de cada step, não no do job). O job sempre entra no environment e registra um deployment, mesmo com a API desligada. Se a execução falhar, apagar a variable (ou pôr `false`) até corrigir.
 
 ### Checklist dos itens [roteiro]
@@ -95,6 +106,7 @@ A VPS real pode divergir deste roteiro (servidor web, caminho do `node`, nome da
 - [ ] Depois da 1ª implantação, `sudo -u citmail-homolog test -r /srv/citmail-homolog/current/node_modules/node-pg-migrate/package.json` = 0 (release legível pelo usuário de serviço).
 - [ ] `journalctl --namespace=citmail-homolog -u citmail-homolog-api -n 5` mostra o log da API.
 - [ ] `caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile` = 0.
+- [ ] CSP por cabeçalho (CIT-94): `caddy version` >= 2.7; `curl -sI https://novo.citmail.com.br/painel.html` e `curl -sI https://apihomol.citmail.com.br/api/health` com `content-security-policy` igual ao do snippet (`frame-ancestors 'none'` presente), `https://apihomol.citmail.com.br` no `connect-src` do site e nenhum `{args` em nenhum cabeçalho; `/checkout.html` (e `/checkout`) com `https://viacep.com.br` no `connect-src`; o CSP presente também em `curl -sI https://novo.citmail.com.br/nao-existe` (404), e um só cabeçalho `content-security-policy` por resposta.
 - [ ] `curl -vI https://apihomol.citmail.com.br/api/health` com certificado Let's Encrypt válido para o host.
 - [ ] Proxy sobrescreve o IP: `curl -s -o /dev/null -w '%{http_code}' -H 'X-Forwarded-For: 203.0.113.9' https://apihomol.citmail.com.br/api/x-forwarded-for-teste` = `404`, e a linha `request completed` dessa rota em `journalctl --namespace=citmail-homolog` tem `remoteAddress` = IP real de quem chamou, não `203.0.113.9` (o health não serve para isso: não aparece no log de acesso).
 - [ ] 1ª execução por "Run workflow" verde (jobs `publicar-api` e `smoke` do site na mesma execução).
@@ -121,7 +133,7 @@ Resultado diferente: a flag fica desligada e a alternativa (criar com o valor ch
 
 ### [roteiro] Cadastrar cupom
 
-Com a migração `1797200000000_cupom` aplicada (`npm run migrar`), no `psql` com o papel de migração (o da aplicação só lê a tabela). O código tem de 8 a 32 caracteres (a tabela recusa menos), difíceis de adivinhar, só com `A-Z`, `0-9`, `_` e `-`. `valor` é o percentual (1 a 90) ou os centavos (`fixo`); `valido_ate` e `limite_usos` nulos significam sem validade e sem limite.
+Com a migração `1797200000000_cupom` aplicada (`npm run migrar`), no `psql` com o papel de migração (o da aplicação só lê a tabela). O código tem de 8 a 32 caracteres (a tabela recusa menos), difíceis de adivinhar, só com `A-Z`, `0-9`, `_` e `-`. Nunca com nome, documento ou outro dado de uma pessoa: a anonimização (CIT-382) não altera a tabela `cupom`. `valor` é o percentual (1 a 90) ou os centavos (`fixo`); `valido_ate` e `limite_usos` nulos significam sem validade e sem limite.
 
 ```sql
 INSERT INTO cupom (codigo, tipo, valor, valido_ate, limite_usos)
@@ -189,6 +201,25 @@ systemctl is-active citmail-homolog-worker.service
 - **A migração não volta sozinha.** As migrações seguem expandir e contrair (*expand/contract*): a versão anterior do código precisa funcionar com o schema novo. Migração destrutiva quebra o rollback e precisa ser dividida em duas entregas.
 - `npm run migrar:reverter` (`node-pg-migrate down`) só manual e só com decisão explícita, com o login de migração: `cd /srv/citmail-homolog/current && sudo -u citmail-homolog /usr/bin/node --env-file=/etc/citmail-homolog/migracao.env node_modules/node-pg-migrate/bin/node-pg-migrate.js down -m migrations` (fora do sudoers do deploy: exige um administrador).
 - Depois do rollback, a próxima implantação da `develop` com o código corrigido segue normal.
+
+### Restaurar backup e pedidos de exclusão [roteiro]
+
+Restaurar um dump (cópia do banco) anterior a uma anonimização traz de volta os dados pessoais de quem já teve a exclusão executada (CIT-382, ADR 0013). Depois de restaurar e **antes de religar a API e o worker**, rodar de novo a anonimização. Manual, com `<login-migracao>` no `psql`; a lista tem só ids e protocolos, mas não vai para PR, Taiga nem issue.
+
+1. **Listar, no banco atual, antes de restaurar por cima dele**, o que foi executado depois da data do dump, e guardar a saída na VPS (arquivo `600`):
+   ```sql
+   SELECT s.protocolo, s.conta_titular_id, s.cliente_id, s.solicitado_em, s.decidido_em, s.decidido_por, c.anonimizado_em
+     FROM solicitacao_exclusao s JOIN cliente c ON c.id = s.cliente_id
+    WHERE s.estado = 'executada' AND c.anonimizado_em >= '<data-do-dump>' ORDER BY c.anonimizado_em;
+   ```
+   Banco atual perdido: os protocolos estão no journald do worker (`dados do titular anonimizados`), com retenção de até 30 dias.
+2. **Restaurar** o dump e aplicar as migrações pendentes.
+3. **Repor a solicitação** de cada linha da lista, conforme o que o dump trouxe:
+   - `aprovada`: nada a fazer;
+   - `aberta`: `UPDATE solicitacao_exclusao SET estado = 'aprovada', decidido_em = '<decidido_em>', decidido_por = '<decidido_por>' WHERE protocolo = '<protocolo>';` (o trigger só aceita a data passada para o dono da função, que é `<login-migracao>`; ele grava de novo a auditoria e o alerta da aprovação);
+   - ausente: `INSERT INTO solicitacao_exclusao (conta_titular_id, cliente_id, protocolo, solicitado_em, estado, decidido_em, decidido_por) VALUES (...)`, com os valores da lista e `estado = 'aprovada'`.
+4. **Executar:** `SELECT protocolo, public.anonimizar_cliente(id) FROM solicitacao_exclusao WHERE protocolo IN (...);`. Todas devem devolver `executada`. `bloqueada`, `pedido_parado` ou `fora_do_prazo` (o cancelamento ou o pedido voltou a um estado anterior no dump): não religar antes de resolver com o responsável.
+5. **Conferir:** a consulta do item 1 devolve os mesmos protocolos. Encerrar as sessões se o Redis não foi recriado: a API já recusa a sessão de conta sem data de senha.
 
 ### Primeiro deploy
 

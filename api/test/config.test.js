@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Redis } from 'ioredis';
 import {
-  carregarConfig, carregarConfigBanco, carregarConfigFila, carregarConfigWorker, lerPainelLimiteSegredo, lerPainelUrlBase,
+  carregarConfig, carregarConfigBanco, carregarConfigFila, carregarConfigWorker, lerPainelLimiteSegredo, lerPainelUrlBase, lerWebmailUrl,
 } from '../src/config.js';
 import { construirApp } from '../src/app.js';
 import { PRIVACIDADE_PROVISORIA, TERMOS_MINUTA } from '../src/pedidos/aceite.js';
@@ -1170,6 +1170,8 @@ const SKYMAIL_COMPLETO = {
   CITMAIL_SERVICO_EMAIL_ACCOUNTTYPE_5GB: '101',
   CITMAIL_SERVICO_EMAIL_ACCOUNTTYPE_25GB: '102',
   CITMAIL_SERVICO_EMAIL_ACCOUNTTYPE_50GB: '103',
+  // CIT-227: obrigatória com a flag fora de development e test.
+  CITMAIL_WEBMAIL_URL: 'https://webmail.exemplo.test/',
 };
 const AMBIENTE_WORKER_DEV = { ...AMBIENTE_WORKER, NODE_ENV: 'development' };
 const poolFalsoSkymail = { async query() { return { rows: [] }; }, on() {} };
@@ -1351,5 +1353,140 @@ test('CIT-100 CA7: o worker lê a flag: false por padrão, true ligada e a mesma
   assert.throws(
     () => carregarConfigWorker({ ...AMBIENTE_WORKER_PRODUCAO, CUPOM_HABILITADO: 'true' }),
     (erro) => { assert.match(erro.message, /CUPOM_HABILITADO recusada em produção/); return true; },
+  );
+});
+
+// CIT-76 CA6: CITMAIL_ADDONS_HABILITADO exige CITMAIL_SERVICO_EMAIL_HABILITADO.
+const TAG_76 = { tag: '@CIT-76' };
+
+test('CIT-76 CA6: CITMAIL_ADDONS_HABILITADO sem a flag do serviço de e-mail falha na carga, citando a variável', TAG_76, () => {
+  assert.throws(
+    () => carregarConfigWorker({ ...AMBIENTE_WORKER_DEV, CITMAIL_ADDONS_HABILITADO: 'true' }),
+    (erro) => erro.message.includes('CITMAIL_ADDONS_HABILITADO') && erro.message.includes('CITMAIL_SERVICO_EMAIL_HABILITADO'),
+  );
+});
+
+test('CIT-76 CA6: CITMAIL_ADDONS_HABILITADO desligada carrega normalmente e vale false', TAG_76, () => {
+  assert.equal(carregarConfigWorker(AMBIENTE_WORKER_DEV).addonsHabilitado, false);
+  assert.equal(carregarConfigWorker({ ...AMBIENTE_WORKER_DEV, CITMAIL_ADDONS_HABILITADO: 'false' }).addonsHabilitado, false);
+});
+
+// CIT-102 (CA5): a varredura de faturas novas, atrás de CITMAIL_AVISO_FATURA_HABILITADO (padrão false, também em
+// produção). Ligada, exige o e-mail (CITMAIL_SERVICO_EMAIL_HABILITADO) e ASAAS_API_KEY; não exige o webhook.
+const TAG_102 = { tag: '@CIT-102' };
+const AMBIENTE_AVISO_FATURA = {
+  ...AMBIENTE_WORKER_DEV,
+  ...SKYMAIL_COMPLETO,
+  FILA_BACKOFF_MS: '30000',
+  ASAAS_API_KEY: 'CHAVE-FICTICIA-ASAAS',
+  ASAAS_BASE_URL: 'https://sandbox.asaas.com/api/v3',
+  CITMAIL_AVISO_FATURA_HABILITADO: 'true',
+};
+
+for (const [rotulo, base] of [['produção', AMBIENTE_WORKER_PRODUCAO], ['desenvolvimento', AMBIENTE_WORKER_DEV]]) {
+  test(`CIT-102 CA5: sem CITMAIL_AVISO_FATURA_HABILITADO a flag é false em ${rotulo}`, TAG_102, () => {
+    assert.equal(carregarConfigWorker(base).avisoFaturaHabilitado, false);
+  });
+}
+
+test('CIT-102 CA5: com a flag desligada nenhuma outra variável é exigida, mesmo sem e-mail nem ASAAS_API_KEY', TAG_102, () => {
+  const config = carregarConfigWorker({ ...AMBIENTE_WORKER_DEV, CITMAIL_AVISO_FATURA_HABILITADO: 'false' });
+  assert.equal(config.avisoFaturaHabilitado, false);
+});
+
+test('CIT-102 CA5: a flag ligada com o conjunto completo é aceita', TAG_102, () => {
+  assert.equal(carregarConfigWorker(AMBIENTE_AVISO_FATURA).avisoFaturaHabilitado, true);
+});
+
+test('CIT-102 CA5: a flag ligada sem CITMAIL_SERVICO_EMAIL_HABILITADO lança erro citando as duas variáveis', TAG_102, () => {
+  const { CITMAIL_SERVICO_EMAIL_HABILITADO: _descartado, ...semEmail } = AMBIENTE_AVISO_FATURA;
+  assert.throws(
+    () => carregarConfigWorker(semEmail),
+    (erro) => {
+      assert.match(erro.message, /CITMAIL_AVISO_FATURA_HABILITADO/);
+      assert.match(erro.message, /CITMAIL_SERVICO_EMAIL_HABILITADO/);
+      return true;
+    },
+  );
+});
+
+test('CIT-102 CA5: a flag ligada sem ASAAS_API_KEY lança erro citando a variável, sem outros valores', TAG_102, () => {
+  const { ASAAS_API_KEY: _descartado, ...semChave } = AMBIENTE_AVISO_FATURA;
+  assert.throws(
+    () => carregarConfigWorker(semChave),
+    (erro) => {
+      assert.match(erro.message, /CITMAIL_AVISO_FATURA_HABILITADO/);
+      assert.match(erro.message, /ASAAS_API_KEY/);
+      assert.ok(!erro.message.includes('SENHA-FICTICIA'));
+      return true;
+    },
+  );
+});
+
+test('CIT-102 CA5: a flag ligada sem WEBHOOK_ASAAS_HABILITADO é aceita (a varredura não depende do webhook)', TAG_102, () => {
+  const config = carregarConfigWorker({ ...AMBIENTE_AVISO_FATURA, WEBHOOK_ASAAS_HABILITADO: 'false' });
+  assert.equal(config.avisoFaturaHabilitado, true);
+  assert.equal(config.webhookAsaasHabilitado, false);
+});
+
+for (const valor of ['sim', 'TRUE', '1']) {
+  test(`CIT-102 CA5: CITMAIL_AVISO_FATURA_HABILITADO com ${JSON.stringify(valor)} lança erro citando a variável`, TAG_102, () => {
+    assert.throws(
+      () => carregarConfigWorker({ ...AMBIENTE_AVISO_FATURA, CITMAIL_AVISO_FATURA_HABILITADO: valor }),
+      (erro) => { assert.match(erro.message, /CITMAIL_AVISO_FATURA_HABILITADO/); return true; },
+    );
+  });
+}
+// CIT-227 (CA6): URL do webmail do e-mail de conta ativada, só no worker e só com CITMAIL_SERVICO_EMAIL_HABILITADO.
+const TAG_227 = { tag: '@CIT-227' };
+const WEBMAIL_PRODUCAO = 'https://webmail.exemplo.invalid/';
+
+test('CIT-227 CA6: lerWebmailUrl aceita https com / no fim, usa o padrão em development e test e exige a variável fora deles', TAG_227, () => {
+  assert.equal(lerWebmailUrl({ CITMAIL_WEBMAIL_URL: 'https://webmail.exemplo.test/app/' }, 'production'), 'https://webmail.exemplo.test/app/');
+  for (const nodeEnv of ['development', 'test']) {
+    assert.equal(lerWebmailUrl({}, nodeEnv), WEBMAIL_PRODUCAO);
+    assert.equal(lerWebmailUrl({ CITMAIL_WEBMAIL_URL: '  ' }, nodeEnv), WEBMAIL_PRODUCAO);
+  }
+  assert.throws(() => lerWebmailUrl({}, 'production'), { message: 'CITMAIL_WEBMAIL_URL não definida' });
+});
+
+test('CIT-227 CA6: lerWebmailUrl recusa http, sem / no fim, query, fragmento, credenciais e texto que não é URL', TAG_227, () => {
+  for (const valor of [
+    'http://webmail.exemplo.test/', 'https://webmail.exemplo.test/sem-barra', 'https://webmail.exemplo.test/?a=1',
+    'https://webmail.exemplo.test/?', 'https://webmail.exemplo.test/#x', 'https://u:s@webmail.exemplo.test/', 'webmail', 'javascript:alert(1)/',
+  ]) {
+    for (const nodeEnv of ['development', 'production']) {
+      assert.throws(() => lerWebmailUrl({ CITMAIL_WEBMAIL_URL: valor }, nodeEnv), /^Error: CITMAIL_WEBMAIL_URL inválida/, valor);
+    }
+  }
+});
+
+test('CIT-227 CA6: lerWebmailUrl recusa loopback e .invalid fora de development e test, e os aceita lá', TAG_227, () => {
+  for (const valor of [
+    'https://localhost/', 'https://127.0.0.1/', 'https://127.1.2.3/webmail/', 'https://[::1]/', 'https://0.0.0.0/',
+    'https://webmail.localhost/', 'https://webmail.exemplo.invalid/', 'https://WEBMAIL.EXEMPLO.INVALID/',
+  ]) {
+    assert.throws(() => lerWebmailUrl({ CITMAIL_WEBMAIL_URL: valor }, 'production'), /^Error: CITMAIL_WEBMAIL_URL inválida/, valor);
+    assert.doesNotThrow(() => lerWebmailUrl({ CITMAIL_WEBMAIL_URL: valor }, 'development'), valor);
+  }
+});
+
+test('CIT-227 CA6: carregarConfigWorker lê CITMAIL_WEBMAIL_URL só com a flag; ligada em produção sem ela, não sobe', TAG_227, () => {
+  const ligada = carregarConfigWorker({ ...AMBIENTE_WORKER_DEV, ...SKYMAIL_COMPLETO });
+  assert.equal(ligada.webmailUrl, 'https://webmail.exemplo.test/');
+  const desligada = carregarConfigWorker({ ...AMBIENTE_WORKER_PRODUCAO, CITMAIL_WEBMAIL_URL: 'invalida' });
+  assert.ok(!Object.hasOwn(desligada, 'webmailUrl'));
+  const { CITMAIL_WEBMAIL_URL: _descartada, ...semWebmail } = SKYMAIL_COMPLETO;
+  assert.throws(
+    () => carregarConfigWorker({ ...AMBIENTE_WORKER_PRODUCAO, ...semWebmail, FILA_BACKOFF_MS: '30000' }),
+    { message: 'CITMAIL_WEBMAIL_URL não definida' },
+  );
+  const producao = carregarConfigWorker({
+    ...AMBIENTE_WORKER_PRODUCAO, ...SKYMAIL_COMPLETO, FILA_BACKOFF_MS: '30000', CITMAIL_WEBMAIL_URL: 'https://webmail.exemplo.test/',
+  });
+  assert.equal(producao.webmailUrl, 'https://webmail.exemplo.test/');
+  assert.throws(
+    () => carregarConfigWorker({ ...AMBIENTE_WORKER_DEV, ...SKYMAIL_COMPLETO, CITMAIL_WEBMAIL_URL: 'http://x/' }),
+    /CITMAIL_WEBMAIL_URL inválida/,
   );
 });

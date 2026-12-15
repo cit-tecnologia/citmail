@@ -146,6 +146,13 @@ export async function travarPedido(executor, pedidoId) {
   return resultado.rows[0] ?? null
 }
 
+// Titular já anonimizado (CIT-382). Chamar depois de `travarPedido`, em comando próprio: a anonimização trava
+// os pedidos do cliente, e só um comando novo enxerga o que ela confirmou durante a espera.
+export async function clienteAnonimizado(executor, clienteId) {
+  const resultado = await executor.query('SELECT anonimizado_em IS NOT NULL AS anonimizado FROM cliente WHERE id = $1', [clienteId])
+  return resultado.rows[0].anonimizado
+}
+
 export async function mudarEstadoDoPedido(executor, pedidoId, estado) {
   await executor.query('UPDATE pedido SET estado = $2 WHERE id = $1', [pedidoId, estado])
 }
