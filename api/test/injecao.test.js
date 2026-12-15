@@ -1,4 +1,4 @@
-// CIT-92 (CA1 e CA2): suíte enxuta de injeção nas 17 rotas /api/* do MVP. Cada campo de texto (body ou
+// CIT-92 (CA1 e CA2), com as 6 rotas do épico #42 acrescentadas na CIT-288 (suspensão, exclusão, caixas, DNS): suíte enxuta de injeção nas 23 rotas /api/* do MVP. Cada campo de texto (body ou
 // querystring) recebe, um por vez e com os demais válidos, 6 payloads (caractere de controle, SQL e script).
 // Aceito: 2xx ou 4xx no formato de `erros.js`, nunca 5xx; nenhum log `level >= 50`; 2xx volta como veio.
 // Cada rota tem um caso controle (mesma requisição sem payload) que precisa dar o 2xx esperado, e o estado
@@ -31,6 +31,7 @@ const EMAIL_PAINEL = 'titular@exemplo.com.br';
 const NOME_COOKIE = '__Host-citmail_sessao';
 const CPF_PAINEL = '12345678909';
 const TAG = { tag: '@CIT-92' };
+const DOMINIO_DNS = 'dns-ficticio.com.br';
 
 // Catálogo fixo (CA1): controle, dois SQLi, dois XSS e o caractere de controle que não é NUL.
 const PAYLOADS = [
@@ -52,6 +53,8 @@ let hoje;
 let cookiePainel;
 let titular;
 let contaSenha;
+let contaCaixasDns;
+let cookieCaixasDns;
 let tokenStatus;
 let sequencia = 0;
 let logsLidos = 0;
@@ -123,6 +126,33 @@ async function novaContaCancelavel() {
   semeado.pedido += 1;
   stub.semearCobranca({ assinaturaId: asaasId, status: 'PENDING', value: 32, dateCreated: hoje[0], dueDate: hoje[1] });
   return { ...conta, cookie: await sessaoDe(conta) };
+}
+
+// Conta nova com sessão e sem pedido: o pedido de exclusão (201) só vale uma vez por conta.
+async function novaContaSemPedido() {
+  sequencia += 1;
+  const conta = await semearContaPainel(teste.pool, { email: `exclusao-${sequencia}@exemplo.com.br` });
+  semeado.conta_titular += 1;
+  return { ...conta, cookie: await sessaoDe(conta) };
+}
+
+// Conta própria de caixas e DNS: pedido ativo com plano 5gb e domínio principal existente já configurado.
+async function semearContaCaixasDns() {
+  const conta = await semearContaPainel(teste.pool, { email: 'caixas-dns@exemplo.com.br' });
+  semeado.conta_titular += 1;
+  const { pedidoId } = await semearPedidoPainel(teste.pool, {
+    clienteId: conta.clienteId,
+    itens: { itens: [{ tipo: 'conta', chave: '5gb', quantidade: 1 }], avulsos: [] },
+    dominios: [{ nome: DOMINIO_DNS, tipo: 'existente', papel: 'principal' }],
+  });
+  semeado.pedido += 1;
+  await teste.pool.query("UPDATE pedido_dominio SET dns_estado = 'configurado' WHERE pedido_id = $1", [pedidoId]);
+  return conta;
+}
+
+// "Verificar agora" tem limite de 1 por minuto por domínio: libera o limite para cada iteração não virar 429.
+async function liberarLimiteDns() {
+  await teste.pool.query('UPDATE pedido_dominio SET dns_verificacao_solicitada_em = NULL WHERE nome = $1', [DOMINIO_DNS]);
 }
 
 // Token novo de uma solicitação de senha da conta.
@@ -317,6 +347,64 @@ const ROTAS = [
       payload: { token: await novoTokenDeSenha(contaSenha.contaId), senha: SENHA_NOVA },
     }),
     campos: [{ nome: 'token' }, { nome: 'senha', embutir: (p) => `abcdefghij ${p}` }],
+  },
+  {
+    id: 'GET /api/painel/suspensao',
+    soRecusa: 'sem parâmetros: só recusa',
+    controle: 200,
+    montar: async () => ({ method: 'GET', url: '/api/painel/suspensao', ...painel() }),
+    campos: [{ nome: 'parametro', onde: 'query', recusado: true }],
+  },
+  {
+    id: 'GET /api/painel/exclusao',
+    soRecusa: 'sem parâmetros: só recusa',
+    controle: 200,
+    montar: async () => ({ method: 'GET', url: '/api/painel/exclusao', ...painel() }),
+    campos: [{ nome: 'parametro', onde: 'query', recusado: true }],
+  },
+  {
+    id: 'POST /api/painel/exclusao',
+    soRecusa: 'só `confirmacao: true`: sem campo de texto, só recusa de campo extra',
+    controle: 201,
+    montar: async () => {
+      const conta = await novaContaSemPedido();
+      return {
+        method: 'POST', url: '/api/painel/exclusao', headers: { origin: ORIGEM_PAINEL },
+        cookies: { [NOME_COOKIE]: conta.cookie }, payload: { confirmacao: true },
+      };
+    },
+    campos: [{ nome: 'campo_extra', recusado: true }],
+  },
+  {
+    id: 'GET /api/painel/caixas',
+    soRecusa: 'sem parâmetros: só recusa',
+    controle: 200,
+    montar: async () => ({
+      method: 'GET', url: '/api/painel/caixas', headers: { origin: ORIGEM_PAINEL }, cookies: { [NOME_COOKIE]: cookieCaixasDns },
+    }),
+    campos: [{ nome: 'parametro', onde: 'query', recusado: true }],
+  },
+  {
+    id: 'GET /api/painel/dns',
+    soRecusa: 'sem parâmetros: só recusa',
+    controle: 200,
+    montar: async () => ({
+      method: 'GET', url: '/api/painel/dns', headers: { origin: ORIGEM_PAINEL }, cookies: { [NOME_COOKIE]: cookieCaixasDns },
+    }),
+    campos: [{ nome: 'parametro', onde: 'query', recusado: true }],
+  },
+  {
+    id: 'POST /api/painel/dns/verificar',
+    soRecusa: 'corpo vazio: sem campo de texto, só recusa de campo extra',
+    controle: 202,
+    montar: async () => {
+      await liberarLimiteDns();
+      return {
+        method: 'POST', url: '/api/painel/dns/verificar', headers: { origin: ORIGEM_PAINEL },
+        cookies: { [NOME_COOKIE]: cookieCaixasDns }, payload: {},
+      };
+    },
+    campos: [{ nome: 'campo_extra', recusado: true }],
   },
 ];
 
@@ -607,7 +695,8 @@ before(async () => {
   await ctx.pronta();
   stub = await criarStubAsaas();
   teste = await construirAppTeste({
-    sobrescritasConfig: { corsOrigens: [ORIGEM_PAINEL], painelOrigens: [ORIGEM_PAINEL], asaasWebhookToken: TOKEN_WEBHOOK },
+    sobrescritasConfig: { corsOrigens: [ORIGEM_PAINEL], painelOrigens: [ORIGEM_PAINEL], asaasWebhookToken: TOKEN_WEBHOOK,
+      dnsVerificacaoHabilitado: true },
     asaas: criarClienteAsaas({ baseUrl: stub.baseUrl, apiKey: CHAVE_API, timeoutMs: 2000 }),
     pedidos: { limitador: LIMITADOR },
     painel: { sessoes: ctx.sessoes, limitador: LIMITADOR, trava: ctx.trava, filas: FILAS_FALSAS },
@@ -635,6 +724,8 @@ before(async () => {
     externalReference: `cliente:${titular.clienteId}`, notificationDisabled: true,
   });
   cookiePainel = await sessaoDe(titular);
+  contaCaixasDns = await semearContaCaixasDns();
+  cookieCaixasDns = await sessaoDe(contaCaixasDns);
 
   // Token de acompanhamento real, do 201 de um pedido (conta como inserção).
   const criado = await teste.app.inject({ method: 'POST', url: '/api/pedidos', payload: corpoPedido() });
