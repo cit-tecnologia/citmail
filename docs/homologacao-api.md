@@ -24,6 +24,17 @@ Este documento tem duas partes: o **roteiro** de preparação da VPS, executado 
 
 **Fronteira de privilégio.** O wrapper root-owned só fixa *qual* comando o deploy pode rodar como `citmail-homolog`; o código que ele executa (`package.json`, `node_modules`, `migrations/`, `src/`) é gravado pelo usuário de deploy. Logo, **o deploy equivale a ler os segredos de homologação** (`app.env` e `migracao.env`): quem tem o secret SSH do environment pode gravar código que roda com eles. A conferência do sha256 do wrapper é integridade (wrapper atualizado), não segurança. O que limita o dano: usuário de deploy dedicado, fora de `sudo`, `adm` e `wheel`, com sudoers só das 3 linhas do modelo; homologação sem dado real de cliente nem credencial de produção. Registrado no ADR 0006 (revisão de 2026-12-11) e nas issues #135 e #136.
 
+## Acesso do smoke ao site (Cloudflare Access)
+
+`novo.citmail.com.br` fica atrás do Cloudflare Access (CIT-455); sem credencial, o job `smoke` recebe 403. Ele entra com um service token, enviado só à origem do site. Passo do responsável:
+
+1. Cloudflare Zero Trust → Access → Service Auth → Service Tokens → Create Service Token; nome `citmail-smoke-homologacao`, duração a combinar (anotar o vencimento: token vencido derruba o smoke). Copiar o Client ID e o Client Secret (o segredo só aparece uma vez).
+2. Access → Applications → a aplicação de `novo.citmail.com.br` → Policies → Add a policy: ação **Service Auth** (não Allow nem Bypass), regra Include → Service Token → `citmail-smoke-homologacao`. A política vale só para esta aplicação; não reutilizar o token em outras.
+3. GitHub → Settings → Environments → homologacao → Secrets: `CF_ACCESS_CLIENT_ID` e `CF_ACCESS_CLIENT_SECRET`. Não colar nenhum dos dois em issue, PR, chat ou arquivo do repositório (o repositório e os logs são públicos).
+4. Rodar "Run workflow" na `develop`: o smoke deve passar. Sem os secrets, ou com o token recusado, o job falha dizendo o que configurar. Para trocar o token, repetir os passos 1 e 3 e revogar o antigo.
+
+Se o smoke continuar com 403 depois disso, ver em Security → Events se quem bloqueia é o WAF ou a proteção contra robôs, e não o Access. Se a comparação de arquivos acusar diferença só em `index.html` e `checkout.html`, desligar a ofuscação de e-mail da Cloudflare nesse host: ela reescreve os links `mailto:`.
+
 ## Roteiro da VPS
 
 A VPS real pode divergir deste roteiro (servidor web, caminho do `node`, nome da unidade do Redis, versões). **Toda divergência é registrada antes de prosseguir**, e o ajuste volta ao repositório (unidades, Caddyfile ou este documento) num PR.
