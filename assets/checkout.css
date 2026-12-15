@@ -250,14 +250,14 @@ input[type=radio], input[type=checkbox] { accent-color: var(--cit-primary); }
 }
 
 /* ---- OPÇÕES SELECIONÁVEIS (contas, domínio, add-ons) ---- */
-.domain-opt-card, .addon-row, .mini-calc-row, .sky-opt {
+.domain-opt-card, .addon-row, .mini-calc-row {
   border: 1px solid var(--cit-border-color);
   border-radius: var(--cit-radius-md);
   background: var(--white);
   transition: border-color var(--transition), background var(--transition), box-shadow var(--transition);
 }
-.domain-opt-card:hover, .mini-calc-row:hover, .sky-opt:hover { border-color: var(--cit-blue-300); }
-.domain-opt-card.selected, .addon-row.active, .mini-calc-row.has-qty, .sky-opt.selected {
+.domain-opt-card:hover, .mini-calc-row:hover { border-color: var(--cit-blue-300); }
+.domain-opt-card.selected, .addon-row.active, .mini-calc-row.has-qty {
   border-color: var(--cit-primary);
   background: var(--cit-blue-50);
   box-shadow: inset 0 0 0 1px var(--cit-primary);
@@ -265,7 +265,7 @@ input[type=radio], input[type=checkbox] { accent-color: var(--cit-primary); }
 
 /* Sobre azul 50, texto esmaecido usa neutro 600 para manter contraste AA */
 .domain-opt-card.selected, .addon-row.active, .mini-calc-row.has-qty,
-.sky-opt.selected, .addons-subtotal { --cit-text-muted: var(--cit-neutral-600); }
+.addons-subtotal { --cit-text-muted: var(--cit-neutral-600); }
 
 .domain-opt-radio {
   width: 20px; height: 20px; border-radius: 50%;
@@ -529,15 +529,13 @@ s[data-preco-tabela], .sum-disc s { color: var(--cit-error); text-decoration-lin
 .addon-sub-val { font-family: var(--font-title); font-weight: 800; font-size: var(--cit-text-body); color: var(--cit-primary); }
 .addon-period { font-size: var(--cit-text-small); color: var(--cit-text-muted); }
 
-.sky-opts { padding-left: 32px; display: flex; flex-direction: column; gap: 6px; }
-.sky-opts-title { font-size: var(--cit-text-small); font-weight: 600; color: var(--cit-text-secondary); margin-bottom: 2px; }
-.sky-opt { display: flex; align-items: center; gap: 10px; cursor: pointer; padding: 8px 12px; border-radius: var(--cit-radius-sm); }
-.sky-opt-name { flex: 1; font-size: var(--cit-text-small); font-weight: 600; }
-.sky-opt-price-col { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; flex-shrink: 0; }
-.sky-opt-price-tabela { font-weight: 600; font-size: var(--cit-text-small); white-space: nowrap; }
-.sky-opt-price { font-weight: 600; font-size: var(--cit-text-small); color: var(--cit-success-strong); white-space: nowrap; }
-.sky-qty { display: flex; align-items: center; gap: 10px; margin-top: 4px; }
-.sky-qty-label { font-size: var(--cit-text-small); font-weight: 600; color: var(--cit-text-secondary); }
+/* Talk incluso: linha informativa, sem preço nem controle */
+.addon-incluso {
+  display: flex; align-items: center; gap: 10px; margin: 0; padding: 4px 14px;
+  font-size: var(--cit-text-small); font-weight: 600; color: var(--cit-success-strong);
+}
+.addon-incluso .icon { flex-shrink: 0; }
+.addon-incluso span { min-width: 0; overflow-wrap: anywhere; }
 
 /* Aviso de desconto do passo 3: texto em warning-strong sobre warning-subtle; warning só no ícone e na borda */
 .aviso-desconto {
@@ -666,9 +664,6 @@ s[data-preco-tabela], .sum-disc s { color: var(--cit-error); text-decoration-lin
   .addon-sec-btn { grid-template-columns: minmax(0, 1fr) auto; padding: 12px 14px; }
   .addon-sec-ind { grid-row: 2; grid-column: 1 / -1; white-space: normal; overflow-wrap: anywhere; }
   .addon-sec-painel { padding: 0 8px 8px; }
-  .sky-opts { padding-left: 0; }
-  .sky-opt { flex-wrap: wrap; }
-  .sky-opt-price-col { margin-left: auto; }
   .domain-opt-card { flex-wrap: wrap; }
   .domain-opt-card .opt-info { flex-basis: calc(100% - 44px); }
   .domain-opt-card .opt-price-col { margin-left: 34px; text-align: left; }
