@@ -26,11 +26,7 @@ const EXEMPLO_CONTRATO = {
   ciclo: 'mensal',
   contas: { '5gb': 5, '25gb': 0, '50gb': 1 },
   addons: {
-    talk: 2,
-    backup90: 0,
-    backup365: 1,
     grupoEmail: 6,
-    skybox: { plano: '100gb', quantidade: 2 },
     extraDom: 1,
   },
 };
@@ -44,7 +40,7 @@ test('CA1: exemplo do contrato responde 200 com itens, avulsos e totais calculad
   assert.equal(corpo.ciclo, 'mensal');
   assert.deepEqual(
     corpo.itens.map((item) => item.chave),
-    ['5gb', '50gb', 'talk', 'backup365', 'grupoEmail', 'skybox'],
+    ['5gb', '50gb', 'grupoEmail'],
   );
 
   assert.deepEqual(itemPorChave(corpo, '5gb'), {
@@ -68,35 +64,9 @@ test('CA1: exemplo do contrato responde 200 com itens, avulsos e totais calculad
   assert.equal(conta50.subtotal_centavos, 2500);
   assert.deepEqual(conta50.descontos.map((d) => d.rotulo), ['−15% contratação']);
 
-  assert.deepEqual(itemPorChave(corpo, 'talk'), {
-    tipo: 'addon',
-    chave: 'talk',
-    quantidade: 2,
-    unit_atual_centavos: 470,
-    unit_tabela_centavos: 553,
-    unit_cobrado_centavos: 470,
-    tabela_centavos: 1106,
-    atual_centavos: 940,
-    subtotal_centavos: 940,
-    descontos: [{ rotulo: '−15% contratação', valor_centavos: 166 }],
-  });
-  assert.equal(itemPorChave(corpo, 'backup365').subtotal_centavos, 1900);
   assert.equal(itemPorChave(corpo, 'grupoEmail').subtotal_centavos, 1200);
-  assert.deepEqual(itemPorChave(corpo, 'skybox'), {
-    tipo: 'addon',
-    chave: 'skybox',
-    plano: '100gb',
-    quantidade: 2,
-    unit_atual_centavos: 2870,
-    unit_tabela_centavos: 3376,
-    unit_cobrado_centavos: 2870,
-    tabela_centavos: 6752,
-    atual_centavos: 5740,
-    subtotal_centavos: 5740,
-    descontos: [{ rotulo: '−15% contratação', valor_centavos: 1012 }],
-  });
   for (const item of corpo.itens) {
-    if (item.chave !== 'skybox') assert.equal('plano' in item, false, `${item.chave} não deveria ter plano`);
+    assert.equal('plano' in item, false, `${item.chave} não deveria ter plano`);
   }
 
   assert.deepEqual(corpo.avulsos, [
@@ -105,13 +75,13 @@ test('CA1: exemplo do contrato responde 200 com itens, avulsos e totais calculad
 
   const tabela = somar(corpo.itens, 'tabela_centavos');
   assert.deepEqual(corpo.totais, {
-    recorrente_mensal_centavos: 17030,
-    recorrente_ciclo_centavos: 17030,
+    recorrente_mensal_centavos: 8450,
+    recorrente_ciclo_centavos: 8450,
     tabela_mensal_centavos: tabela,
-    economia_mensal_centavos: tabela - 17030,
+    economia_mensal_centavos: tabela - 8450,
     avulso_centavos: 7900,
   });
-  assert.equal(somar(corpo.itens, 'subtotal_centavos'), 17030);
+  assert.equal(somar(corpo.itens, 'subtotal_centavos'), 8450);
 });
 
 test('CA1: anual com 4×25 GB cobra −20% anual, sem volume, e o ciclo vale 12 meses', async (t) => {
@@ -154,7 +124,7 @@ for (const [tipo, atual] of [['5gb', 1000], ['25gb', 1600], ['50gb', 2500]]) {
   }
 }
 
-for (const [chave, atual] of [['talk', 470], ['backup90', 600], ['backup365', 1900], ['grupoEmail', 200]]) {
+for (const [chave, atual] of [['grupoEmail', 200]]) {
   test(`CA1: add-on ${chave} ×3 só tem o desconto de contratação`, async (t) => {
     const resposta = await orcar(t, { ciclo: 'anual', contas: { '25gb': 3 }, addons: { [chave]: 3 } });
 
@@ -167,31 +137,11 @@ for (const [chave, atual] of [['talk', 470], ['backup90', 600], ['backup365', 19
   });
 }
 
-for (const [plano, atual] of [['50gb', 1770], ['100gb', 2870], ['1tb', 31900]]) {
-  test(`CA1: Skybox ${plano} ×2 usa o preço do plano`, async (t) => {
-    const resposta = await orcar(t, {
-      ciclo: 'mensal',
-      contas: { '50gb': 1 },
-      addons: { skybox: { plano, quantidade: 2 } },
-    });
-
-    assert.equal(resposta.statusCode, 200);
-    const item = itemPorChave(resposta.json(), 'skybox');
-    assert.equal(item.plano, plano);
-    assert.equal(item.subtotal_centavos, 2 * atual);
-  });
-}
-
-test('CA1: Skybox com quantidade 0 não gera item; domínio extra ×2 vira avulso de 15800', async (t) => {
-  const resposta = await orcar(t, {
-    ciclo: 'mensal',
-    contas: { '5gb': 2 },
-    addons: { skybox: { plano: '1tb', quantidade: 0 }, extraDom: 2 },
-  });
+test('CA1: domínio extra ×2 vira avulso de 15800', async (t) => {
+  const resposta = await orcar(t, { ciclo: 'mensal', contas: { '5gb': 2 }, addons: { extraDom: 2 } });
 
   assert.equal(resposta.statusCode, 200);
   const corpo = resposta.json();
-  assert.equal(itemPorChave(corpo, 'skybox'), undefined);
   assert.equal(corpo.avulsos[0].subtotal_centavos, 15800);
   assert.equal(corpo.totais.avulso_centavos, 15800);
 });
@@ -212,7 +162,7 @@ test('CA1: a rota não usa o banco e responde 200 com o PostgreSQL inacessível'
   });
 
   assert.equal(resposta.statusCode, 200);
-  assert.equal(resposta.json().totais.recorrente_mensal_centavos, 17030);
+  assert.equal(resposta.json().totais.recorrente_mensal_centavos, 8450);
 });
 
 // CA2 -----------------------------------------------------------------------
@@ -227,20 +177,15 @@ const CASOS_400 = [
     { contas: { '5gb': 500, '25gb': 500, '50gb': 500 }, addons: { grupoEmail: 501 } },
     [{ campo: 'addons.grupoEmail', mensagem: 'fora do limite' }],
   ],
-  [
-    'skybox acima de 50',
-    { contas: { '5gb': 2 }, addons: { skybox: { plano: '50gb', quantidade: 51 } } },
-    [{ campo: 'addons.skybox.quantidade', mensagem: 'fora do limite' }],
-  ],
   ['extraDom acima de 20', { contas: { '5gb': 2 }, addons: { extraDom: 21 } }, [{ campo: 'addons.extraDom', mensagem: 'fora do limite' }]],
   ['5gb abaixo do mínimo', { contas: { '5gb': 1 } }, [{ campo: 'contas.5gb', mensagem: 'fora do limite' }]],
-  ['talk acima do total de contas', { contas: { '25gb': 3 }, addons: { talk: 4 } }, [{ campo: 'addons.talk', mensagem: 'fora do limite' }]],
+  ['grupoEmail acima do total de contas', { contas: { '25gb': 3 }, addons: { grupoEmail: 4 } }, [{ campo: 'addons.grupoEmail', mensagem: 'fora do limite' }]],
   [
     'dois erros do serviço saem na ordem fixa',
-    { contas: { '5gb': 1 }, addons: { talk: 2 } },
+    { contas: { '5gb': 1 }, addons: { grupoEmail: 2 } },
     [
       { campo: 'contas.5gb', mensagem: 'fora do limite' },
-      { campo: 'addons.talk', mensagem: 'fora do limite' },
+      { campo: 'addons.grupoEmail', mensagem: 'fora do limite' },
     ],
   ],
 ];
@@ -258,8 +203,7 @@ const CASOS_NO_LIMITE = [
   ['grupoEmail 500 com 1500 contas', { contas: { '5gb': 500, '25gb': 500, '50gb': 500 }, addons: { grupoEmail: 500 } }],
   ['contas.5gb 500', { contas: { '5gb': 500 } }],
   ['contas.5gb 2 (mínimo)', { contas: { '5gb': 2 } }],
-  ['backup90 igual ao total de contas', { contas: { '5gb': 2, '50gb': 1 }, addons: { backup90: 3 } }],
-  ['skybox 50', { contas: { '5gb': 2 }, addons: { skybox: { plano: '50gb', quantidade: 50 } } }],
+  ['grupoEmail igual ao total de contas', { contas: { '5gb': 2, '50gb': 1 }, addons: { grupoEmail: 3 } }],
   ['extraDom 20', { contas: { '5gb': 2 }, addons: { extraDom: 20 } }],
 ];
 
@@ -280,21 +224,11 @@ const CASOS_MALFORMADOS = [
   ['addons.talk_preco', { ciclo: 'mensal', contas: { '5gb': 2 }, addons: { talk_preco: 1 } }, [{ campo: 'addons.talk_preco', mensagem: 'campo não permitido' }]],
   ['contas.unit_centavos', { ciclo: 'mensal', contas: { '5gb': 2, unit_centavos: 1 } }, [{ campo: 'contas.unit_centavos', mensagem: 'campo não permitido' }]],
   ['ciclo ausente', { contas: { '5gb': 2 } }, [{ campo: 'ciclo', mensagem: 'obrigatório' }]],
-  [
-    'skybox sem plano',
-    { ciclo: 'mensal', contas: { '5gb': 2 }, addons: { skybox: { quantidade: 1 } } },
-    [{ campo: 'addons.skybox.plano', mensagem: 'obrigatório' }],
-  ],
   ['ciclo fora do enum', { ciclo: 'semanal', contas: { '5gb': 2 } }, [{ campo: 'ciclo', mensagem: 'valor inválido' }]],
-  [
-    'plano Skybox inexistente',
-    { ciclo: 'mensal', contas: { '5gb': 2 }, addons: { skybox: { plano: '2tb', quantidade: 1 } } },
-    [{ campo: 'addons.skybox.plano', mensagem: 'valor inválido' }],
-  ],
   ['contas vazio', { ciclo: 'mensal', contas: {} }, [{ campo: 'contas', mensagem: 'fora do limite' }]],
   [
     'zero contas com add-ons',
-    { ciclo: 'mensal', contas: { '5gb': 0, '25gb': 0, '50gb': 0 }, addons: { talk: 1, extraDom: 1 } },
+    { ciclo: 'mensal', contas: { '5gb': 0, '25gb': 0, '50gb': 0 }, addons: { grupoEmail: 1, extraDom: 1 } },
     [{ campo: 'contas', mensagem: 'fora do limite' }],
   ],
 ];
@@ -498,7 +432,7 @@ for (const [nome, corpo] of CORPOS_COMPAT) {
     assert.equal(resposta.statusCode, 200);
     const json = resposta.json();
     assert.equal(json.avulsos.some((a) => a.tipo === 'dominio_principal'), false);
-    assert.equal(json.versao_tabela, '2026-11-07.1');
+    assert.equal(json.versao_tabela, '2026-12-15.1');
   });
 
   test(`CIT-183 CA3: ${nome} com dominio existente responde igual ao mesmo corpo sem dominio`, async (t) => {
@@ -537,3 +471,44 @@ for (const [nome, entrada, campos] of CASOS_DOMINIO_400) {
     assert.deepEqual(resposta.json(), { erro: 'validacao', campos });
   });
 }
+
+// CIT-60 --------------------------------------------------------------------
+
+const RETIRADOS = [
+  ['talk 1', { talk: 1 }, 'addons.talk'],
+  ['talk 0', { talk: 0 }, 'addons.talk'],
+  ['backup90 1', { backup90: 1 }, 'addons.backup90'],
+  ['backup365 1', { backup365: 1 }, 'addons.backup365'],
+  ['skybox 50gb ×1', { skybox: { plano: '50gb', quantidade: 1 } }, 'addons.skybox'],
+  ['skybox 50gb ×0', { skybox: { plano: '50gb', quantidade: 0 } }, 'addons.skybox'],
+];
+
+for (const [nome, addons, campo] of RETIRADOS) {
+  test(`CIT-60 CA1: add-on retirado (${nome}) → 400 campo não permitido`, async (t) => {
+    const resposta = await orcar(t, { ciclo: 'mensal', contas: { '5gb': 5 }, addons });
+
+    assert.equal(resposta.statusCode, 400);
+    assert.deepEqual(resposta.json(), { erro: 'validacao', campos: [{ campo, mensagem: 'campo não permitido' }] });
+  });
+}
+
+test('CIT-60 CA3: grupoEmail ×3 e extraDom ×1 respondem 200 na versão 2026-12-15.1', async (t) => {
+  const resposta = await orcar(t, { ciclo: 'mensal', contas: { '5gb': 5 }, addons: { grupoEmail: 3, extraDom: 1 } });
+
+  assert.equal(resposta.statusCode, 200);
+  const corpo = resposta.json();
+  assert.equal(corpo.versao_tabela, '2026-12-15.1');
+  const grupo = itemPorChave(corpo, 'grupoEmail');
+  assert.equal(grupo.tipo, 'addon');
+  assert.equal(grupo.quantidade, 3);
+  assert.equal(grupo.unit_atual_centavos, 200);
+  assert.equal(grupo.subtotal_centavos, 600);
+  assert.equal(corpo.avulsos.find((a) => a.tipo === 'dominio_extra').subtotal_centavos, 7900);
+});
+
+test('CIT-60 CA3: grupoEmail ×6 com 5 contas → 400 addons.grupoEmail', async (t) => {
+  const resposta = await orcar(t, { ciclo: 'mensal', contas: { '5gb': 5 }, addons: { grupoEmail: 6 } });
+
+  assert.equal(resposta.statusCode, 400);
+  assert.deepEqual(resposta.json(), { erro: 'validacao', campos: [{ campo: 'addons.grupoEmail', mensagem: 'fora do limite' }] });
+});

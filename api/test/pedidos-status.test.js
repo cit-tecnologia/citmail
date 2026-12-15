@@ -93,7 +93,7 @@ function montarCorpo(sobre = {}) {
 
 // Domínio novo com 1 extra: duas assinaturas (contas e domínios).
 const corpoComDominios = () => montarCorpo({
-  addons: { talk: 2, extraDom: 1 },
+  addons: { grupoEmail: 2, extraDom: 1 },
   dominio: { tipo: 'novo', nome: 'exemplo-ficticio' },
   dominios_extras: ['outro-ficticio.com.br'],
 });

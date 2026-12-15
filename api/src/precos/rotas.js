@@ -28,11 +28,7 @@ export function criarCorpoOrcamento({ pedido = false } = {}) {
     ciclo: { type: 'string', enum: CICLOS },
     contas: objetoFechado(Object.fromEntries(Object.keys(CONTAS).map((tipo) => [tipo, inteiro(LIMITES.contasPorTipo)]))),
     addons: objetoFechado({
-      ...Object.fromEntries(LIMITES.addonsPorConta.map((chave) => [chave, inteiro(LIMITES.addonsPorContaMax)])),
-      skybox: objetoFechado({
-        plano: { type: 'string', enum: PLANOS_SKYBOX },
-        quantidade: inteiro(LIMITES.skybox)
-      }, ['plano', 'quantidade']),
+      ...Object.fromEntries(LIMITES.addonsAVenda.map((chave) => [chave, inteiro(LIMITES.addonsPorContaMax)])),
       extraDom: inteiro(LIMITES.extraDom)
     }),
     dominio

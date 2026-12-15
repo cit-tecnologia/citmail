@@ -147,6 +147,7 @@ const MUTACOES = [
   ['versão', /versao: '[^']+'/, "versao: '1999-01-01.1'"],
   ['preço da conta 5gb', "'5gb': 1000", "'5gb': 1001"],
   ['preço do Skybox 100gb', "'100gb': 2870", "'100gb': 2871"],
+  ['lista de add-ons à venda', "addonsAVenda: ['grupoEmail'],", "addonsAVenda: ['grupoEmail', 'talk'],"],
   ['preço do domínio', 'dominio: 7900', 'dominio: 7901'],
   ['desconto anual', 'DESCONTO_ANUAL_PCT = 20', 'DESCONTO_ANUAL_PCT = 21'],
   ['teto do domínio extra', 'extraDom: 20', 'extraDom: 21'],

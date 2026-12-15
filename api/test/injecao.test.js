@@ -13,7 +13,7 @@ import { criarClienteAsaas } from '../src/asaas/cliente.js';
 import { tipoPessoa } from '../src/pedidos/documento.js';
 import { VERSAO_PRIVACIDADE, VERSAO_TERMOS } from '../src/pedidos/aceite.js';
 import { calcularOrcamento } from '../src/precos/servico.js';
-import { ADDONS, VERSAO } from '../src/precos/tabela.js';
+import { VERSAO } from '../src/precos/tabela.js';
 import { emitirToken } from '../src/senhas/servico.js';
 import {
   construirAppTeste, criarSessoesTeste, limitadorPermissivo, semearContaPainel, semearPedidoPainel, semearSolicitacao,
@@ -169,9 +169,9 @@ const ROTAS = [
     controle: 200,
     montar: async () => ({
       method: 'POST', url: '/api/orcamento',
-      payload: { ciclo: 'mensal', contas: { '5gb': 5, '50gb': 1 }, addons: { skybox: { plano: Object.keys(ADDONS.skybox)[0], quantidade: 0 } }, dominio: { tipo: 'novo' } },
+      payload: { ciclo: 'mensal', contas: { '5gb': 5, '50gb': 1 }, dominio: { tipo: 'novo' } },
     }),
-    campos: [{ nome: 'ciclo' }, { nome: 'dominio.tipo' }, { nome: 'addons.skybox.plano' }],
+    campos: [{ nome: 'ciclo' }, { nome: 'dominio.tipo' }],
   },
   {
     id: 'GET /api/dominios/disponibilidade',
