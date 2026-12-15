@@ -12,7 +12,7 @@ import { criarLogger } from '../log.js'
 import { autorEquipe, IP_CLI } from '../auditoria/equipe.js'
 import { registrarAuditoria } from '../auditoria/servico.js'
 import { dataLocal } from '../dominios/dias-uteis.js'
-import { ESTADOS_PAGOS } from '../pedidos/estados.js'
+import { lerBloqueios } from '../painel/exclusao.js'
 import { usuarioDoSistema } from './dominio.js'
 
 const PROTOCOLO = /^EXC-[0-9]{8}-[0-9A-HJKMNP-TV-Z]{8}$/
@@ -97,20 +97,18 @@ async function listar({ pool, saida, agora }) {
   return 0
 }
 
-// Serviço ativo hoje (D4): assinatura não cancelada do cliente em pedido pago.
+// Serviço ativo hoje e pedido em aberto (D4): os mesmos bloqueios da rota do painel.
 async function buscarDetalhe(pool, protocolo) {
   const { rows } = await pool.query(
-    `SELECT s.protocolo, s.estado, s.solicitado_em, s.cliente_id, ct.email, c.nome,
-            EXISTS (SELECT 1 FROM assinatura a JOIN pedido p ON p.id = a.pedido_id
-                     WHERE a.cliente_id = s.cliente_id AND a.estado <> 'cancelada'
-                       AND p.estado = ANY($2::text[])) AS servico_ativo
+    `SELECT s.protocolo, s.estado, s.solicitado_em, s.cliente_id, s.conta_titular_id, ct.email, c.nome
        FROM solicitacao_exclusao s
        JOIN conta_titular ct ON ct.id = s.conta_titular_id
        JOIN cliente c ON c.id = s.cliente_id
       WHERE s.protocolo = $1`,
-    [protocolo, [...ESTADOS_PAGOS]]
+    [protocolo]
   )
-  return rows[0] ?? null
+  if (!rows[0]) return null
+  return { ...rows[0], ...(await lerBloqueios(pool, rows[0].conta_titular_id)) }
 }
 
 async function mostrar({ pool, protocolo, operador, usuarioSistema, auditoria, saida, erro, agora, log }) {
@@ -146,7 +144,8 @@ async function mostrar({ pool, protocolo, operador, usuarioSistema, auditoria, s
     ['idade em dias', idadeEmDias(detalhe.solicitado_em, agora())],
     ['e-mail da conta', detalhe.email],
     ['nome do cliente', detalhe.nome],
-    ['serviço ativo hoje', detalhe.servico_ativo ? 'sim' : 'não']
+    ['serviço ativo hoje', detalhe.servico_ativo ? 'sim' : 'não'],
+    ['pedido em aberto', detalhe.pedido_em_aberto ? 'sim' : 'não']
   ]
   saida.write(linhas.map(([rotulo, valor]) => `${rotulo}: ${exibivel(valor)}\n`).join(''))
   return 0
@@ -154,8 +153,9 @@ async function mostrar({ pool, protocolo, operador, usuarioSistema, auditoria, s
 
 // Compare-and-set `aberta → recusada` e auditoria na mesma transação.
 async function recusar({ pool, protocolo, motivo, operador, usuarioSistema, auditoria, erro, log }) {
-  const cliente = await pool.connect()
+  let cliente
   try {
+    cliente = await pool.connect()
     await cliente.query('BEGIN')
     const { rows } = await cliente.query(
       `UPDATE solicitacao_exclusao SET estado = 'recusada', decidido_em = now(), decidido_por = $2
@@ -182,11 +182,11 @@ async function recusar({ pool, protocolo, motivo, operador, usuarioSistema, audi
     })
     await cliente.query('COMMIT')
   } catch (err) {
-    await cliente.query('ROLLBACK').catch(() => {})
+    await cliente?.query('ROLLBACK').catch(() => {})
     erro.write(`falha: nada gravado (${err?.code ?? err?.name})\n`)
     return 1
   } finally {
-    cliente.release()
+    cliente?.release()
   }
   log.info({ protocolo, motivo }, 'pedido de exclusão recusado')
   return 0

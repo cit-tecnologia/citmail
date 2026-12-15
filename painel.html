@@ -357,7 +357,7 @@
           </span>
         </div>
 
-        <div class="alert alert-blue config-estado" id="exclusao-pedido-em-aberto" role="status" hidden>
+        <div class="alert alert-blue config-estado" id="exclusao-pedido-em-aberto" role="status" tabindex="-1" hidden>
           <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#info"></use></svg>
           <span class="alerta-corpo">
             <span>Você tem um pedido aguardando pagamento. Se ele não for pago, é cancelado automaticamente e então você pode pedir a exclusão dos seus dados. Dúvidas: <a href="mailto:comercial@citmail.com.br">comercial@citmail.com.br</a>.</span>
@@ -372,7 +372,7 @@
         </div>
 
         <div class="config-estado config-aberto" id="exclusao-aberto" hidden>
-          <p class="config-titulo-aberto"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#circle-check"></use></svg> Pedido de exclusão registrado <span class="config-badge">Em análise</span></p>
+          <p class="config-titulo-aberto" id="exclusao-aberto-titulo" tabindex="-1"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#circle-check"></use></svg> Pedido de exclusão registrado <span class="config-badge">Em análise</span></p>
           <dl class="config-dados">
             <div class="config-dado"><dt>Protocolo</dt><dd class="cancelamento-protocolo" id="exclusao-protocolo"></dd></div>
             <div class="config-dado"><dt>Solicitado em</dt><dd id="exclusao-data"></dd></div>
@@ -447,6 +447,6 @@
 <!-- TOAST CONTAINER -->
 <div class="toast-wrap" id="toastWrap" role="status" aria-live="polite"></div>
 
-<script src="assets/painel.js?v=17"></script>
+<script src="assets/painel.js?v=18"></script>
 </body>
 </html>

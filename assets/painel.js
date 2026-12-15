@@ -1534,11 +1534,15 @@ function avisoExclusao(texto, comSuporte) {
   document.getElementById('exclusao-confirmar').focus();
 }
 
+// Elementos marcados `inert` ao abrir o diálogo; só eles são liberados ao fechar.
+let elementosInertesExclusao = [];
+
 function abrirDialogoExclusao() {
   document.getElementById('exclusao-ciente').checked = false;
   document.getElementById('exclusao-confirmar').disabled = true;
   document.getElementById('exclusao-aviso').hidden = true;
-  document.querySelectorAll('body > *:not(#exclusao-fundo):not(script)').forEach(el => { el.inert = true; });
+  elementosInertesExclusao = [...document.querySelectorAll('body > *:not(#exclusao-fundo):not(script)')];
+  elementosInertesExclusao.forEach(el => { el.inert = true; });
   document.getElementById('exclusao-fundo').hidden = false;
   document.getElementById('exclusao-dialogo-titulo').focus();
 }
@@ -1547,7 +1551,8 @@ function abrirDialogoExclusao() {
 function fecharDialogoExclusao(foco) {
   if (!dialogoExclusaoAberto()) return;
   document.getElementById('exclusao-fundo').hidden = true;
-  document.querySelectorAll('body > [inert]').forEach(el => { el.inert = false; });
+  elementosInertesExclusao.forEach(el => { el.inert = false; });
+  elementosInertesExclusao = [];
   if (foco && foco.getClientRects().length > 0) foco.focus();
 }
 
@@ -1607,6 +1612,7 @@ async function confirmarExclusao() {
       carregarExclusao();
       return;
     }
+    document.getElementById('exclusao-aberto-titulo').focus();
     if (status === 201) showToast(`Pedido de exclusão registrado. Protocolo ${dados.protocolo}.`, 'success');
     return;
   }
@@ -1619,6 +1625,7 @@ async function confirmarExclusao() {
   if (status === 409 && codigo === 'pedido_em_aberto') {
     fecharDialogoExclusao(null);
     estadoExclusao('exclusao-pedido-em-aberto');
+    document.getElementById('exclusao-pedido-em-aberto').focus();
     return;
   }
   if (contaSuspensa(status, dados)) {

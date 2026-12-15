@@ -506,9 +506,9 @@ test.describe('CIT-87 painel: Dados cadastrais', { tag: '@CIT-87' }, () => {
   });
 
   test.describe('CA7 — regressão', () => {
-    test('CA7 painel.html referencia painel.js?v=17 e painel.css?v=11', () => {
+    test('CA7 painel.html referencia painel.js?v=18 e painel.css?v=11', () => {
       const html = ler('painel.html');
-      expect(html).toContain('assets/painel.js?v=17"');
+      expect(html).toContain('assets/painel.js?v=18"');
       expect(html).toContain('assets/painel.css?v=11"');
     });
 

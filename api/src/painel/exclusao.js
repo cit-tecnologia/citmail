@@ -45,7 +45,7 @@ const SQL_BLOQUEIOS = `
     FROM conta_titular c
    WHERE c.id = $1`
 
-async function lerBloqueios(executor, contaId) {
+export async function lerBloqueios(executor, contaId) {
   const { rows: [linha] } = await executor.query(SQL_BLOQUEIOS, [contaId, ESTADOS, ESTADOS_EM_ABERTO])
   const servicoAtivo = linha?.servico_ativo === true
   return { servico_ativo: servicoAtivo, pedido_em_aberto: !servicoAtivo && linha?.pedido_em_aberto === true }

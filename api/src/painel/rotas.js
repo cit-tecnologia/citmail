@@ -173,6 +173,7 @@ const camposAbertaExclusao = {
   aberta: { type: 'boolean', const: true },
   protocolo: { type: 'string' },
   solicitado_em: { type: 'string' },
+  // CIT-382 precisa ampliar o enum quando entrar o estado `aprovada`.
   estado: { type: 'string', enum: ['aberta'] }
 }
 // GET: o pedido vivo ou `{ aberta: false, servico_ativo, pedido_em_aberto }`. 409

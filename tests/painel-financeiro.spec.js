@@ -483,9 +483,9 @@ test.describe('CIT-86 painel: Financeiro (faturas)', { tag: '@CIT-86' }, () => {
       expect(html).toContain('id="sec-financeiro"');
     });
 
-    test('CA6 painel.html referencia painel.js?v=17 e painel.css?v=11', () => {
+    test('CA6 painel.html referencia painel.js?v=18 e painel.css?v=11', () => {
       const html = ler('painel.html');
-      expect(html).toContain('assets/painel.js?v=17"');
+      expect(html).toContain('assets/painel.js?v=18"');
       expect(html).toContain('assets/painel.css?v=11"');
     });
 
