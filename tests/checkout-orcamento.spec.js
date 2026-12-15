@@ -306,9 +306,9 @@ test.describe('checkout-orcamento — CA3: estado pendente', { tag: '@CIT-176' }
   });
 });
 
-/* ---------------- CA2/CA3 (novos): avulsos no resumo e troca de plano do Skybox ---------------- */
+/* ---------------- CA2/CA3 (novos): avulsos no resumo e mudança de quantidade do Grupo de E-mail ---------------- */
 
-test.describe('checkout-orcamento — avulsos e Skybox', { tag: '@CIT-176' }, () => {
+test.describe('checkout-orcamento — avulsos e Grupo de E-mail', { tag: '@CIT-176' }, () => {
   test.use(ORIGEM_API);
 
   test('CA2 os avulsos da resposta viram linhas "×N … R$ X/ano" no resumo, com o nome de cada domínio', async ({ page, erros }) => {
@@ -328,20 +328,20 @@ test.describe('checkout-orcamento — avulsos e Skybox', { tag: '@CIT-176' }, ()
     descartar(erros, 'ERR_ABORTED');
   });
 
-  test('CA3 trocar o plano do Skybox com quantidade maior que zero volta ao pendente e gera um novo POST', async ({ page, erros }) => {
+  test('CA3 mudar a quantidade do Grupo de E-mail com orçamento confirmado volta ao pendente e gera um novo POST', async ({ page, erros }) => {
     const { posts } = await abrir(page, (route, corpo) => responder200(route, corpo, { mensal: 12345 }));
-    await page.evaluate(() => { ckChangeQty('25gb', 1); selectSkybox('50gb'); addonChange('skybox', 1); });
+    await page.evaluate(() => { ckChangeQty('25gb', 2); addonChange('grupoEmail', 1); });
     await debounce(page);
     await expect.poll(() => posts.length).toBe(1);
-    expect(posts[0].postDataJSON().addons.skybox).toEqual({ plano: '50gb', quantidade: 1 });
+    expect(posts[0].postDataJSON().addons).toEqual({ grupoEmail: 1 });
     await expect(page.locator('#orderSummary')).toHaveAttribute('data-total-confirmado', '12345');
 
-    await page.evaluate(() => selectSkybox('100gb')); // o clique em #skyOpt100 chama esta função; a seção fica recolhida
+    await page.evaluate(() => addonChange('grupoEmail', 1)); // o clique em #qcGrupo [data-acao="mais"] chama esta função
     await expect(page.locator('#orcamentoStatus')).toHaveText('Confirmando o valor…');
     await expect(page.locator('#orderSummary')).not.toHaveAttribute('data-total-confirmado', /.*/);
     await debounce(page);
     await expect.poll(() => posts.length).toBe(2);
-    expect(posts[1].postDataJSON().addons.skybox).toEqual({ plano: '100gb', quantidade: 1 });
+    expect(posts[1].postDataJSON().addons).toEqual({ grupoEmail: 2 });
     await expect(page.locator('#orderSummary')).toHaveAttribute('data-total-confirmado', '12345');
     descartar(erros, 'ERR_ABORTED');
   });
@@ -478,26 +478,26 @@ async function digitar(/** @type {import('@playwright/test').Page} */ page, /** 
 test.describe('checkout-orcamento — CA6: 400 de validação', { tag: '@CIT-176' }, () => {
   test.use(ORIGEM_API);
 
-  test('CA6a 400 em addons.talk leva o Talk ao teto, marca aria-invalid e reenvia uma vez com sucesso', async ({ page, erros }) => {
+  test('CA6a 400 em addons.grupoEmail leva o Grupo de E-mail ao teto, marca aria-invalid e reenvia uma vez com sucesso', async ({ page, erros }) => {
     const posts = await prepararDuasContas(page, (route, corpo, n) => (n === 2
-      ? responder400(route, 'addons.talk')
+      ? responder400(route, 'addons.grupoEmail')
       : responder200(route, corpo, { mensal: 33333, cicloMensal: 33333 })));
-    await page.evaluate(() => { addonQtys.talk = 3; });
+    await page.evaluate(() => { addonQtys.grupoEmail = 3; });
 
     await page.locator('#cycleToggle').click();
     await debounce(page, 2);
     await expect.poll(() => posts.length).toBe(3);
-    expect(posts[1].postDataJSON().addons.talk, 'o 2º POST leva Talk acima do teto').toBe(3);
-    expect(posts[2].postDataJSON().addons.talk, 'a nova tentativa leva o teto').toBe(2);
-    await expect(page.locator('#aqTalk')).toHaveAttribute('aria-invalid', 'true');
-    await expect(page.locator('#aqTalk')).toHaveValue('2');
+    expect(posts[1].postDataJSON().addons.grupoEmail, 'o 2º POST leva o Grupo acima do teto').toBe(3);
+    expect(posts[2].postDataJSON().addons.grupoEmail, 'a nova tentativa leva o teto').toBe(2);
+    await expect(page.locator('#aqGrupo')).toHaveAttribute('aria-invalid', 'true');
+    await expect(page.locator('#aqGrupo')).toHaveValue('2');
     await expect(page.locator('#sumTotal')).toHaveText('R$ 333,33');
 
     await mais25(page);
     await debounce(page, 2);
-    await expect(page.locator('#aqTalk'), 'a re-renderização não limpa aria-invalid').toHaveAttribute('aria-invalid', 'true');
-    await digitar(page, '#aqTalk', '1');
-    await expect(page.locator('#aqTalk')).not.toHaveAttribute('aria-invalid', 'true');
+    await expect(page.locator('#aqGrupo'), 'a re-renderização não limpa aria-invalid').toHaveAttribute('aria-invalid', 'true');
+    await digitar(page, '#aqGrupo', '1');
+    await expect(page.locator('#aqGrupo')).not.toHaveAttribute('aria-invalid', 'true');
     descartar(erros, '400', 'ERR_ABORTED');
   });
 
@@ -525,8 +525,8 @@ test.describe('checkout-orcamento — CA6: 400 de validação', { tag: '@CIT-176
   });
 
   test('CA6c 400 também na nova tentativa vira falha genérica com 2 POSTs no total e sem laço', async ({ page, erros }) => {
-    const posts = await prepararDuasContas(page, route => responder400(route, 'addons.talk'));
-    await page.evaluate(() => { addonQtys.talk = 3; });
+    const posts = await prepararDuasContas(page, route => responder400(route, 'addons.grupoEmail'));
+    await page.evaluate(() => { addonQtys.grupoEmail = 3; });
     const antes = posts.length;
 
     await page.locator('#cycleToggle').click();
@@ -538,14 +538,14 @@ test.describe('checkout-orcamento — CA6: 400 de validação', { tag: '@CIT-176
   });
 
   test('CA6d 400 num campo que já está no limite vira falha genérica com 1 POST só', async ({ page, erros }) => {
-    const posts = await prepararDuasContas(page, route => responder400(route, 'addons.talk'));
+    const posts = await prepararDuasContas(page, route => responder400(route, 'addons.grupoEmail'));
     const antes = posts.length;
-    await page.evaluate(() => addonChange('talk', 2)); // Talk = 2 com 2 contas: já está no teto
+    await page.evaluate(() => addonChange('grupoEmail', 2)); // Grupo = 2 com 2 contas: já está no teto
     await debounce(page, 2);
     await expect(page.locator('#orcamentoAlerta')).toBeVisible();
     await page.clock.runFor(2000);
     expect(posts.length - antes, 'só 1 POST após a mudança').toBe(1);
-    await expect(page.locator('#aqTalk')).toHaveAttribute('aria-invalid', 'true');
+    await expect(page.locator('#aqGrupo')).toHaveAttribute('aria-invalid', 'true');
     descartar(erros, '400', 'ERR_ABORTED');
   });
 });
@@ -663,9 +663,9 @@ test.describe('checkout-orcamento — CA10: falha legível em 320, 375 e 1280 px
 /* ---------------- CA11: sem regressão (estático; as specs existentes rodam à parte) ---------------- */
 
 test.describe('checkout-orcamento — CA11: versões dos recursos', { tag: '@CIT-176' }, () => {
-  test('CA11 checkout.html referencia checkout.js?v=12 e checkout.css?v=7', async () => {
+  test('CA11 checkout.html referencia checkout.js?v=13 e checkout.css?v=8', async () => {
     const html = readFileSync(new URL('../checkout.html', import.meta.url), 'utf8');
-    expect(html).toContain('assets/checkout.js?v=12');
-    expect(html).toContain('assets/checkout.css?v=7');
+    expect(html).toContain('assets/checkout.js?v=13');
+    expect(html).toContain('assets/checkout.css?v=8');
   });
 });

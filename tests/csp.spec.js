@@ -114,11 +114,7 @@ async function percorrerCheckout(page) {
   await page.locator('#step2 .btn-primary').click();
 
   // passo 3: add-ons
-  const secaoNuvem = page.locator('#step3 .addon-sec-btn')
-    .filter({ has: page.locator('.addon-sec-nome', { hasText: /^Armazenamento em nuvem$/ }) });
-  await secaoNuvem.click();
-  await page.getByRole('button', { name: 'Aumentar Grupo de E-mail', exact: true }).click();
-  await secaoNuvem.click();
+  await page.getByRole('button', { name: 'Aumentar Grupo de E-mail', exact: true }).click(); // Grupo fica fora da sanfona
   await page.locator('#step3 .btn-primary').click();
 
   // passo 4: cadastro + CEP (fictício); alterna para CNPJ e volta para CPF no caminho
