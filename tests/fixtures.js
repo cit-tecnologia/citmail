@@ -18,8 +18,13 @@ import { test as base, expect } from '@playwright/test';
  */
 export async function enviarCredencialAccess(context, origem, id, segredo) {
   if (!id || !segredo) return;
-  await context.route(url => url.origin === origem, route =>
-    route.continue({ headers: { ...route.request().headers(), 'cf-access-client-id': id, 'cf-access-client-secret': segredo } }));
+  // `route.continue` reenviaria os cabeçalhos ao destino de um redirecionamento, mesmo em outra origem; por isso, sem seguir 3xx.
+  await context.route(url => url.origin === origem, async route => {
+    const headers = { ...route.request().headers(), 'cf-access-client-id': id, 'cf-access-client-secret': segredo };
+    const response = await route.fetch({ headers, maxRedirects: 0 });
+    if (response.status() >= 300 && response.status() < 400) return route.abort();
+    await route.fulfill({ response });
+  });
 }
 
 export const test = base.extend({

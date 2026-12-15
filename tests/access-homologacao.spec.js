@@ -19,7 +19,8 @@ test('cabeçalhos do Access só na origem do site, não em terceiros', { tag: '@
   const deTerceiro = [];
   const site = /** @type {{ srv: http.Server, origem: string }} */ (await servidor(doSite));
   const terceiro = /** @type {{ srv: http.Server, origem: string }} */ (await servidor(deTerceiro));
-  const context = await browser.newContext();
+  // página entregue por route.fulfill não conta como rede local, e o Chrome barraria o fetch ao 127.0.0.1 do "terceiro"
+  const context = await browser.newContext({ permissions: ['local-network-access'] });
   try {
     await enviarCredencialAccess(context, site.origem, 'id-ficticio', 'segredo-ficticio');
     const page = await context.newPage();
@@ -55,5 +56,30 @@ test('sem as duas variáveis, nada é enviado', { tag: '@CIT-455' }, async ({ br
   } finally {
     await context.close();
     site.srv.close();
+  }
+});
+
+test('redirecionamento para outra origem não leva a credencial', { tag: '@CIT-455' }, async ({ browser }) => {
+  const deTerceiro = [];
+  const terceiro = /** @type {{ srv: http.Server, origem: string }} */ (await servidor(deTerceiro));
+  const doSite = [];
+  const srv = http.createServer((req, res) => {
+    doSite.push(req.headers);
+    res.writeHead(302, { Location: `${terceiro.origem}/login` });
+    res.end();
+  });
+  await new Promise(resolve => srv.listen(0, '127.0.0.1', () => resolve(undefined)));
+  const origem = `http://127.0.0.1:${/** @type {import('node:net').AddressInfo} */ (srv.address()).port}`;
+  const context = await browser.newContext();
+  try {
+    await enviarCredencialAccess(context, origem, 'id-ficticio', 'segredo-ficticio');
+    const page = await context.newPage();
+    await expect(page.goto(`${origem}/`)).rejects.toThrow();
+    expect(doSite[0]['cf-access-client-secret']).toBe('segredo-ficticio');
+    expect(deTerceiro).toEqual([]);
+  } finally {
+    await context.close();
+    srv.close();
+    terceiro.srv.close();
   }
 });

@@ -33,6 +33,8 @@ Este documento tem duas partes: o **roteiro** de preparação da VPS, executado 
 3. GitHub → Settings → Environments → homologacao → Secrets: `CF_ACCESS_CLIENT_ID` e `CF_ACCESS_CLIENT_SECRET`. Não colar nenhum dos dois em issue, PR, chat ou arquivo do repositório (o repositório e os logs são públicos).
 4. Rodar "Run workflow" na `develop`: o smoke deve passar. Sem os secrets, ou com o token recusado, o job falha dizendo o que configurar. Para trocar o token, repetir os passos 1 e 3 e revogar o antigo.
 
+Se o smoke continuar com 403 depois disso, ver em Security → Events se quem bloqueia é o WAF ou a proteção contra robôs, e não o Access. Se a comparação de arquivos acusar diferença só em `index.html` e `checkout.html`, desligar a ofuscação de e-mail da Cloudflare nesse host: ela reescreve os links `mailto:`.
+
 ## Roteiro da VPS
 
 A VPS real pode divergir deste roteiro (servidor web, caminho do `node`, nome da unidade do Redis, versões). **Toda divergência é registrada antes de prosseguir**, e o ajuste volta ao repositório (unidades, Caddyfile ou este documento) num PR.
