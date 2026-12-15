@@ -9,12 +9,14 @@
 # no stdout/stderr (público no Actions) saem só as linhas "etapa: ..." e "resultado: ...".
 # Códigos: 0 ok; 1 erro inesperado; 2 argumento inválido; 3 tag abaixo de v1.1.0, tag que não
 # resolve para o sha, commit fora da main ou falha no fetch; 4 npm ci falhou; 5 migração falhou;
-# 6 restart falhou; 7 health falhou; 8 worker não ficou active (ou reiniciou durante a verificação);
-# 9 deriva: o instalador em execução difere do deploy/producao/implantar.sh da tag.
+# 6 restart falhou; 7 health falhou; 8 worker não ficou active (ou já tinha reiniciado antes, ou
+# reiniciou durante a verificação); 9 deriva: o instalador em execução difere do
+# deploy/producao/implantar.sh da tag; 10 já há outra implantação em curso (trava flock).
+# Release existente inválido sai com 1 (limpeza no runbook).
 # Overrides por env só para os testes, ignorados quando SUDO_USER está definido (o env_reset do
 # sudo já os descarta): CITMAIL_PROD_RAIZ, CITMAIL_PROD_GIT, CITMAIL_PROD_ORIGEM,
 # CITMAIL_PROD_NODE, CITMAIL_PROD_ENV_MIGRACAO, CITMAIL_PROD_SAUDE_TENTATIVAS,
-# CITMAIL_PROD_SAUDE_INTERVALO e CITMAIL_PROD_WORKER_INTERVALO.
+# CITMAIL_PROD_SAUDE_INTERVALO, CITMAIL_PROD_WORKER_INTERVALO e CITMAIL_PROD_TRAVA.
 set -euo pipefail
 
 RAIZ=/srv/citmail
@@ -25,6 +27,7 @@ ENV_MIGRACAO=/etc/citmail/migracao.env
 SAUDE_TENTATIVAS=30
 SAUDE_INTERVALO=2
 WORKER_INTERVALO=5
+TRAVA=/run/lock/citmail-implantar.lock
 if [ -z "${SUDO_USER:-}" ]; then
   RAIZ="${CITMAIL_PROD_RAIZ:-$RAIZ}"
   GIT_DIR_INSTALADOR="${CITMAIL_PROD_GIT:-$GIT_DIR_INSTALADOR}"
@@ -34,6 +37,7 @@ if [ -z "${SUDO_USER:-}" ]; then
   SAUDE_TENTATIVAS="${CITMAIL_PROD_SAUDE_TENTATIVAS:-$SAUDE_TENTATIVAS}"
   SAUDE_INTERVALO="${CITMAIL_PROD_SAUDE_INTERVALO:-$SAUDE_INTERVALO}"
   WORKER_INTERVALO="${CITMAIL_PROD_WORKER_INTERVALO:-$WORKER_INTERVALO}"
+  TRAVA="${CITMAIL_PROD_TRAVA:-$TRAVA}"
 fi
 SAUDE_URL='http://127.0.0.1:3200/api/health'
 USUARIO_SERVICO=citmail
@@ -74,7 +78,9 @@ ao_sair() {
 }
 
 # Mantém os RELEASES_MANTIDOS mais recentes pelo marcador .implantado-em, o alvo de current e o
-# anterior; release sem marcador nunca é podado.
+# anterior. Release sem marcador válido (implantação que não chegou ao fim) e pasta .preparo-*
+# órfã são removidos, nunca o alvo de current nem o anterior. A trava impede outra implantação
+# em paralelo, então nenhuma pasta .preparo-* é de uma execução viva.
 podar() {
   local sha="$1" anterior="$2" dir nome marcador
   local -a ordenados=()
@@ -97,6 +103,21 @@ podar() {
       continue
     fi
     echo "removendo release $nome"
+    rm -rf -- "${RAIZ:?}/releases/$nome"
+  done
+  for dir in "$RAIZ"/releases/.preparo-*; do
+    [ -e "$dir" ] || continue
+    echo "removendo $(basename "$dir")"
+    rm -rf -- "$dir"
+  done
+  for dir in "$RAIZ"/releases/*/; do
+    nome=$(basename "$dir")
+    [[ "$nome" =~ ^[0-9a-f]{40}$ ]] || continue
+    [ "$nome" = "$sha" ] || [ "$nome" = "$anterior" ] && continue
+    marcador=''
+    [ -f "$dir.implantado-em" ] && marcador=$(head -c 32 "$dir.implantado-em" | tr -d '[:space:]')
+    [[ "$marcador" =~ ^[0-9]+$ ]] && continue
+    echo "removendo release sem marcador $nome"
     rm -rf -- "${RAIZ:?}/releases/$nome"
   done
 }
@@ -125,6 +146,13 @@ principal() {
   local release="$RAIZ/releases/$sha"
   local instalador
   instalador=$(readlink -f -- "${BASH_SOURCE[0]}")
+
+  # uma implantação por vez: o descritor 9 segura a trava até o processo terminar
+  mkdir -p -- "$(dirname -- "$TRAVA")"
+  exec 9>> "$TRAVA"
+  if ! flock -n 9; then
+    falhar 10 'já há uma implantação em curso; aguardar o fim e rodar de novo'
+  fi
 
   log="$RAIZ/implantacoes/$sha-$(date -u '+%Y%m%dT%H%M%SZ').log"
   (
@@ -196,12 +224,14 @@ principal() {
   tmp_build=''
 
   etapa 'permissões'
+  # nenhum processo do usuário de build pode sobreviver ao chown: mudaria o release depois dele
+  pkill -KILL -u "$USUARIO_BUILD" >> "$log" 2>&1 || true
   chown -R root:root "$preparo" >> "$log" 2>&1
   chmod -R go-w,go+rX "$preparo" >> "$log" 2>&1
   if [ -e "$release" ] || [ -L "$release" ]; then
     # o mesmo sha já foi montado antes (republicação): o release existente, do root, é reaproveitado
     if [ ! -d "$release" ] || [ -L "$release" ]; then
-      falhar 2 'release existente inválido'
+      falhar 1 'release existente inválido (ver Runbook)'
     fi
     rm -rf -- "$preparo"
   else
@@ -251,6 +281,9 @@ principal() {
   # NRestarts crescente denuncia crash-loop que caiu na janela active
   restarts_antes=$(systemctl show -p NRestarts --value "$UNIDADE_WORKER" 2>> "$log") || restarts_antes=''
   printf 'NRestarts antes: %s\n' "$restarts_antes" >> "$log"
+  if [[ "$restarts_antes" =~ ^[0-9]+$ ]] && [ "$restarts_antes" -gt 0 ]; then
+    falhar 8 "worker já reiniciou (NRestarts $restarts_antes) logo após o restart: ver Rollback no runbook"
+  fi
   for verificacao in 1 2; do
     sleep "$WORKER_INTERVALO"
     # exige código 0 e a linha "active"

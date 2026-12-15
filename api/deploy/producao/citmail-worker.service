@@ -21,6 +21,13 @@ NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true
 PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+RestrictSUIDSGID=true
 # O login de migração (dono do schema) não é lido pela API nem pelo worker.
 InaccessiblePaths=-/etc/citmail/migracao.env
 LogNamespace=citmail

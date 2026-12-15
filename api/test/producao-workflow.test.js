@@ -132,7 +132,7 @@ test('CIT-93 CA1: tag, piso v1.1.0, sha e ancestralidade com origin/main validad
   const regexTag = ['^v[0-9]+\\.[0-9]+\\.[0-9]+$', '^v([0-9]+)\\.([0-9]+)\\.([0-9]+)$'];
   assert.ok(regexTag.some((r) => ate.includes(r)), 'regex da tag antes da chamada');
   assert.ok(ate.includes('^[0-9a-f]{40}$'), 'regex do sha antes da chamada');
-  assert.match(ate, /1\.1\.0|-(lt|ge|gt|le)\s+\d/, 'piso v1.1.0 antes da chamada');
+  assert.match(ate, /\$\(\(10#\$maior\)\)" -lt 1\b[\s\S]*?\$\(\(10#\$maior\)\)" -eq 1\b[\s\S]*?\$\(\(10#\$menor\)\)" -lt 1\b/, 'piso v1.1.0 comparado (maior < 1, ou maior = 1 e menor < 1) antes da chamada');
   assert.match(ate, /merge-base --is-ancestor [^\n]*origin\/main/, 'ancestralidade com origin/main antes da chamada');
 });
 
@@ -181,6 +181,13 @@ test('CIT-93 CA1: secrets e inputs só chegam ao shell por env:, nunca interpola
   for (const linha of comSecrets) {
     assert.match(linha, /^\s*[A-Z_][A-Z0-9_]*:\s*\$\{\{\s*secrets\.[A-Z_]+\s*\}\}\s*$/, `secret fora de env: ${linha.trim()}`);
   }
+});
+
+test('CIT-93 CA1: SSH_HOST, SSH_PORT, SSH_USER, USER_PASSWORD (SSHPASS) e SSH_KNOWN_HOSTS vêm de secrets, nunca de vars (o log público mostra variables)', () => {
+  for (const [variavel, secret] of [['SSH_HOST', 'SSH_HOST'], ['SSH_PORT', 'SSH_PORT'], ['SSH_USER', 'SSH_USER'], ['SSHPASS', 'USER_PASSWORD'], ['SSH_KNOWN_HOSTS', 'SSH_KNOWN_HOSTS']]) {
+    assert.match(textoJobApi, new RegExp(`^\\s+${variavel}:\\s*\\$\\{\\{\\s*secrets\\.${secret}\\s*\\}\\}\\s*$`, 'm'), `${variavel} fora de secrets.${secret}`);
+  }
+  assert.ok(!/\bvars\.SSH_/.test(textoJobApi), 'SSH_* não pode vir de vars');
 });
 
 test('CIT-93 CA1: toda action fixada por SHA com comentário de versão', () => {
