@@ -283,7 +283,7 @@ test('CIT-93 CA5: Caddyfile com o bloco api.citmail.com.br, proxy local e import
   assert.ok(linhas.some((l) => /^reverse_proxy 127\.0\.0\.1:3200( \{)?$/.test(l)));
   assert.ok(linhas.includes('header_up X-Forwarded-For {remote_host}'));
   assert.ok(linhas.includes('import csp_api'));
-  assert.deepEqual(linhas.filter((l) => /^[\w*.-]+ \{$/.test(l)), ['api.citmail.com.br {', 'citmail.com.br {'], 'só os blocos da API e do site');
+  assert.deepEqual(linhas.filter((l) => /^[\w*.-]+ \{$/.test(l)), ['api.citmail.com.br {', 'citmail.com.br {', 'www.citmail.com.br {'], 'só os blocos da API, do site e do www');
 });
 
 test('CIT-93 CA5: Caddyfile sem declaração de snippet, import de arquivo, log nem tls internal', async () => {
@@ -392,4 +392,13 @@ test('CIT-93 CA6: ADR 0006, CHANGELOG e README da API citam a CIT-93', async () 
   const readme = await ler(`${raizRepo}api/README.md`);
   assert.match(readme, /^#+\s+Produção/m);
   assert.ok(readme.includes('CIT-93'));
+});
+
+test('CIT-404 CA4: bloco do site com csp_site, root e file_server; www redireciona para o apex sem repetir cabeçalhos', async () => {
+  const linhas = semComentarios(await lerDeploy('Caddyfile'));
+  assert.ok(linhas.includes('import csp_site https://api.citmail.com.br'));
+  assert.ok(linhas.includes('root * /var/www/citmail.com.br'));
+  assert.ok(linhas.includes('file_server'));
+  assert.ok(linhas.includes('redir https://citmail.com.br{uri} permanent'));
+  assert.ok(!linhas.some((l) => /^header\b|Strict-Transport|nosniff|Referrer-Policy/i.test(l)), 'cabeçalhos vêm do csp_site (CIT-98)');
 });

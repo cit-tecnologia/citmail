@@ -330,3 +330,30 @@ test('CIT-404 CA1: o site só roda depois da API: o publicar-site é o único jo
   const dependentes = ['testes', 'publicar-api', 'publicar-site', 'smoke-site'].filter((nome) => /^ {4}needs: publicar-api\s*$/m.test(blocoDoJob(nome).join('\n')));
   assert.deepEqual(dependentes, ['publicar-site']);
 });
+
+test('CIT-404 CA1: publicar-site usa SSH_PORT e SSH_USER de secrets (repositório público), nunca de vars', () => {
+  assert.match(textoJobSite, /SSH_PORT: \$\{\{ secrets\.SSH_PORT \}\}/);
+  assert.match(textoJobSite, /SSH_USER: \$\{\{ secrets\.SSH_USER \}\}/);
+  assert.ok(!/vars\.SSH_/.test(textoJobSite));
+});
+
+test('CIT-404 CA1: rsync do site com -rtp --chmod=D755,F644', () => {
+  const run = runsSite.find((r) => /\brsync\b/.test(r));
+  assert.match(run, /rsync -rtp --chmod=D755,F644 /);
+});
+
+test('CIT-404 CA1: smoke-site compara todos os arquivos de git ls-files e falha se a lista vier vazia', () => {
+  const run = runsSmoke.find((r) => r.includes('sha256sum'));
+  assert.ok(run.includes("done < <(git ls-files '*.html' assets)"));
+  assert.match(run, /\[ "\$total" -gt 0 \]/);
+  assert.doesNotMatch(run, /for arquivo in/);
+});
+
+test('CIT-404 CA1: publicar-api expõe o sha validado e o publicar-site falha se o dele for diferente', () => {
+  assert.match(textoJobApi, /^ {6}sha: \$\{\{ steps\.implantar\.outputs\.sha \}\}\s*$/m);
+  const stepApi = stepsDoJob(jobApi).map((s) => s.join('\n')).find((s) => s.includes('id: implantar'));
+  assert.ok(stepApi && stepApi.includes('sha=$SHA" >> "$GITHUB_OUTPUT"'));
+  const stepSite = stepsDoJob(jobSite).map((s) => s.join('\n')).find((s) => s.includes('id: tag'));
+  assert.match(stepSite, /SHA_API: \$\{\{ needs\.publicar-api\.outputs\.sha \}\}/);
+  assert.match(stepSite, /\[ "\$SHA" != "\$SHA_API" \]/);
+});

@@ -8,25 +8,39 @@ Execução manual pelo responsável. **Placeholders obrigatórios:** nunca citar
 
 ## Roteiro [roteiro]
 
-0. **Inventário do DNS atual.** Listar os registros de `citmail.com.br` (A, AAAA, MX, TXT, CNAME) e registrar no comentário da história. Só os registros A/AAAA do apex (e do `www`, se existir) mudam; **MX e TXT não são tocados**.
-1. **DNS.** Apex apontando para `<host-da-vps>`: `dig +short citmail.com.br` = endereço da VPS, antes do item 3, senão o Caddy não emite o certificado.
-2. **Permissão.** `/var/www/citmail.com.br` existe e o `<usuario-de-deploy-producao>` escreve nele: `sudo -u <usuario-de-deploy-producao> touch /var/www/citmail.com.br/.teste && sudo -u <usuario-de-deploy-producao> rm /var/www/citmail.com.br/.teste`. O rsync preserva só `.well-known/`.
-3. **Caddy.** Acrescentar o bloco `citmail.com.br` de `api/deploy/producao/Caddyfile` ao `/etc/caddy/Caddyfile` (o snippet `csp_site` vem do arquivo da #94, já importado no topo), rodar `caddy validate --config /etc/caddy/Caddyfile` e só então `systemctl reload caddy`.
-4. **Certificado.** `curl -vI https://citmail.com.br/` com certificado Let's Encrypt válido para o host.
-5. **CSP.** `curl -sI https://citmail.com.br/painel.html` traz o `content-security-policy` do snippet `csp_site`.
-6. **`www`.** Só se o registro DNS de `www.citmail.com.br` existir: bloco de redirecionamento para o apex. Sem o registro, nada a fazer.
-7. **Por último: ligar a publicação.** Criar a variable `SITE_PRODUCAO_HABILITADA=true` no environment `producao` e publicar por tag (ou "Run workflow" na `main` com o input `tag`). Se falhar, pôr a variable em `false` até corrigir.
+Ordem importa: o DNS vira por último, logo antes do Caddy e da publicação; tudo o que dá para preparar sem tráfego vem antes.
+
+0. **Pré-requisitos.** A #93 (API de produção) publicada e a **#94 aplicada na VPS** (o snippet `csp_site` de `cabecalhos.caddy` importado uma única vez no topo do Caddyfile global): sem ela, o bloco do site não passa no `caddy validate`.
+1. **Inventário do DNS atual.** Listar os registros de `citmail.com.br` (A, AAAA, MX, TXT, CNAME) e registrar no comentário da história. **Anotar o registro A (e AAAA) antigo do apex e do `www`**: é o valor para reverter. Só A/AAAA mudam; **MX e TXT não são tocados**. Se o domínio passa pela Cloudflare, os registros do apex e do `www` ficam em "DNS only" (sem proxy), senão o Let's Encrypt não valida.
+2. **TTL.** Reduzir o TTL dos registros A/AAAA que vão mudar (ex.: 300 s) com antecedência de pelo menos o TTL antigo.
+3. **Pasta.** Criar com dono o usuário de deploy: `sudo install -d -o <usuario-de-deploy-producao> -g <usuario-de-deploy-producao> -m 755 /var/www/citmail.com.br`. Conferir que o usuário de deploy da homologação **não** escreve ali (`sudo -u <usuario-de-deploy-homologacao> touch /var/www/citmail.com.br/.teste` falha). Se a pasta já existir com conteúdo, **listar e copiar o conteúdo para fora antes da 1ª publicação**: o rsync usa `--delete-delay` e apaga tudo, exceto `.well-known/`.
+4. **Secrets e variable.** Environment `producao` com `SSH_HOST`, `USER_PASSWORD`, `SSH_KNOWN_HOSTS`, `SSH_PORT` e `SSH_USER` como **secrets** (o `publicar-site` lê porta e usuário de secrets: o repositório é público e o Actions mostra variables no log). Criar a variable `SITE_PRODUCAO_HABILITADA=true` só no item 8.
+5. **Aprovações do environment.** O run para de novo no `publicar-site` pedindo aprovação, mesmo com a variable desligada, e segura o `concurrency` (`publicar-producao`): uma execução pendente bloqueia as seguintes. Antes de qualquer "Run workflow", aprovar ou cancelar o run pendente.
+6. **Virar o DNS.** Apex (e `www`, se o registro existir) apontando para `<host-da-vps>`: `dig +short citmail.com.br` = endereço da VPS, antes do item 7, senão o Caddy não emite o certificado.
+7. **Caddy.** Copiar só os blocos `citmail.com.br` e `www.citmail.com.br` de `api/deploy/producao/Caddyfile` para `/etc/caddy/Caddyfile` (o `www` só se o registro DNS existir), rodar `caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile` e só então `systemctl reload caddy`. Conferir o certificado: `curl -vI https://citmail.com.br/` com Let's Encrypt válido.
+8. **Ligar a publicação.** Criar a variable `SITE_PRODUCAO_HABILITADA=true` no environment `producao`, aprovar o deployment e publicar por tag (ou "Run workflow" na `main` com o input `tag`). Se falhar, pôr a variable em `false` até corrigir.
+9. **Depois da 1ª publicação.** `curl -sI https://citmail.com.br/painel.html` traz o `content-security-policy` do snippet `csp_site`; `curl -sI https://www.citmail.com.br/` redireciona (301) para o apex, se o `www` existir.
+
+### Cabeçalhos de segurança (pré-requisito da #99)
+
+HSTS, `X-Content-Type-Options: nosniff` e `Referrer-Policy` chegam pelo snippet `csp_site`, na CIT-98, e **não** são duplicados no bloco do site. A #99 só liga o front à API depois de a CIT-98 estar aplicada na VPS.
+
+### Rollback
+
+Reverter o DNS para o registro A antigo anotado no item 1 (o TTL baixo acelera). Para reverter o conteúdo, despachar ("Run workflow" na `main`) uma tag antiga: isso **também reimplanta a API** com a tag antiga e pode parar no código 9 (deriva do instalador, que compara o próprio sha256 com o `implantar.sh` da tag). Nesse caso, desligar `SITE_PRODUCAO_HABILITADA` e restaurar a cópia do item 3.
 
 ### Checklist
 
-- [ ] Inventário do DNS registrado; MX e TXT intocados.
+- [ ] #94 aplicada na VPS; `caddy validate` = 0 antes do reload.
+- [ ] Inventário do DNS registrado, registro A antigo anotado, MX e TXT intocados, "DNS only" se Cloudflare.
+- [ ] TTL reduzido.
+- [ ] Pasta criada com `install -d`; usuário da homologação não escreve; conteúdo antigo copiado.
+- [ ] Secrets (incluindo `SSH_PORT` e `SSH_USER`) no environment; run pendente aprovado ou cancelado.
 - [ ] `dig +short citmail.com.br` = endereço da VPS.
-- [ ] Usuário de deploy escreve em `/var/www/citmail.com.br`.
-- [ ] `caddy validate` = 0 antes do reload.
 - [ ] `curl -vI https://citmail.com.br/` com Let's Encrypt válido.
-- [ ] `curl -sI https://citmail.com.br/painel.html` com o CSP do snippet.
 - [ ] `www` redirecionando para o apex, se o registro existir.
 - [ ] `smoke-site` verde na primeira publicação.
+- [ ] `curl -sI https://citmail.com.br/painel.html` com o CSP do snippet.
 
 ## Ligar o front à API de produção (#99)
 

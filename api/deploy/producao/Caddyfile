@@ -21,3 +21,8 @@ citmail.com.br {
 	root * /var/www/citmail.com.br
 	file_server
 }
+
+# www redireciona para o apex (só vale se o registro DNS de www existir; roteiro em docs/producao-site.md).
+www.citmail.com.br {
+	redir https://citmail.com.br{uri} permanent
+}
