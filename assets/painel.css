@@ -647,3 +647,74 @@ body.modo-restrito .sidebar-nav { display: none; }
   .suspensao-pagar { white-space: normal; }
   .suspensao-tentar { width: 100%; }
 }
+
+/* ── CIT-101: configurações / exclusão de dados pessoais ── */
+/* Cartão no molde do cancelamento; estados alternam por `hidden`. O diálogo fica fora de .app (o JS deixa o resto inerte). */
+.config-card {
+  background: var(--cit-bg-base);
+  border: 1px solid var(--cit-border-color); border-radius: var(--cit-radius-lg);
+  box-shadow: var(--cit-shadow-sm);
+  padding: var(--cit-space-6);
+  max-width: var(--painel-cartao-form-max); min-width: 0;
+  display: flex; flex-direction: column; gap: var(--cit-space-4);
+}
+.config-rotulo { font-size: var(--cit-text-small); font-weight: 600; color: var(--cit-text-secondary); text-transform: uppercase; letter-spacing: .04em; }
+.config-titulo {
+  display: flex; align-items: center; gap: var(--cit-space-2);
+  font-size: 1.125rem; color: var(--cit-text-primary);
+}
+.config-titulo .icon { color: var(--cit-primary); flex-shrink: 0; }
+.config-texto { font-size: var(--cit-text-body); color: var(--cit-text-primary); overflow-wrap: anywhere; }
+.config-listas { display: flex; flex-direction: column; gap: var(--cit-space-4); }
+.config-bloco { display: flex; flex-direction: column; gap: var(--cit-space-2); min-width: 0; }
+.config-subtitulo { font-size: var(--cit-text-small); font-weight: 600; color: var(--cit-text-secondary); }
+.config-lista { list-style: disc; padding-left: var(--cit-space-5); display: flex; flex-direction: column; gap: var(--cit-space-2); }
+.config-lista li { font-size: .9375rem; color: var(--cit-text-primary); overflow-wrap: anywhere; }
+.config-estado { padding-top: var(--cit-space-4); border-top: 1px solid var(--cit-border-color); }
+.config-estado.alert { margin-bottom: 0; border-top: 1px solid var(--cit-blue-200); padding-top: 14px; }
+.config-pedir, .config-aberto { display: flex; flex-direction: column; gap: var(--cit-space-4); min-width: 0; }
+.config-acoes { display: flex; flex-wrap: wrap; gap: var(--cit-space-3); }
+.config-botao { height: auto; min-height: 44px; }
+.config-titulo-aberto {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--cit-space-2);
+  font-family: var(--font-title); font-weight: 600; font-size: 1.125rem; color: var(--cit-text-primary);
+}
+.config-titulo-aberto .icon { color: var(--cit-success); flex-shrink: 0; }
+.config-badge {
+  font-family: var(--font-body); font-size: .8125rem; font-weight: 600; padding: 2px 10px;
+  border-radius: var(--cit-radius-full); background: var(--cit-info-subtle); color: var(--cit-info-strong);
+}
+.config-dados { display: flex; flex-direction: column; gap: var(--cit-space-3); }
+.config-dado { display: flex; flex-direction: column; gap: var(--cit-space-1); min-width: 0; }
+.config-dado dt { font-size: var(--cit-text-small); font-weight: 500; color: var(--cit-text-secondary); }
+.config-dado dd { font-size: var(--cit-text-body); color: var(--cit-text-primary); overflow-wrap: anywhere; }
+#exclusao a, #exclusao-aviso a { color: inherit; font-weight: 600; text-decoration: underline; overflow-wrap: anywhere; }
+.config-card .alerta-corpo .btn { white-space: normal; height: auto; min-height: 44px; }
+
+.dialogo-fundo {
+  position: fixed; inset: 0; z-index: 400;
+  background: rgba(35,52,78,.6);
+  display: flex; align-items: center; justify-content: center;
+  padding: var(--cit-space-4); overflow-y: auto;
+}
+.dialogo {
+  background: var(--cit-bg-base); border-radius: var(--cit-radius-lg); box-shadow: var(--cit-shadow-lg);
+  width: 100%; max-width: 480px; max-height: 100%; overflow-y: auto; min-width: 0;
+  padding: var(--cit-space-6);
+  display: flex; flex-direction: column; gap: var(--cit-space-4);
+}
+.dialogo-titulo { font-size: 1.125rem; color: var(--cit-text-primary); outline: none; }
+.dialogo .alert { margin-bottom: 0; font-size: .9375rem; overflow-wrap: anywhere; }
+.dialogo-ciente {
+  display: flex; align-items: flex-start; gap: var(--cit-space-3);
+  min-height: 44px; font-size: var(--cit-text-body); color: var(--cit-text-primary); cursor: pointer;
+}
+.dialogo-ciente input { width: 20px; height: 20px; margin-top: 2px; flex-shrink: 0; accent-color: var(--cit-primary); cursor: pointer; }
+.dialogo-ciente input:focus-visible { outline: 2px solid var(--cit-focus); outline-offset: 2px; box-shadow: var(--cit-focus-ring); }
+.dialogo-acoes { justify-content: flex-end; }
+@media(max-width:768px) {
+  .config-card { max-width: none; padding: var(--cit-space-4); }
+  .config-botao { width: 100%; white-space: normal; }
+  .dialogo { padding: var(--cit-space-4); }
+  .dialogo-acoes { flex-direction: column-reverse; }
+}

@@ -9,7 +9,7 @@
   <link rel="apple-touch-icon" sizes="180x180" href="assets/brand/apple-touch-icon.png" />
   <link rel="stylesheet" href="assets/fonts.css" />
   <link rel="stylesheet" href="assets/tokens.css" />
-  <link rel="stylesheet" href="assets/painel.css?v=10" />
+  <link rel="stylesheet" href="assets/painel.css?v=11" />
 </head>
 <body class="sessao-pendente">
 
@@ -43,6 +43,9 @@
     </a>
     <a class="nav-item" data-section="cancelamento">
       <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#circle-x"></use></svg> Cancelamento
+    </a>
+    <a class="nav-item" data-section="configuracoes">
+      <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#settings"></use></svg> Configurações
     </a>
   </nav>
 
@@ -312,6 +315,74 @@
       </div>
     </section>
 
+    <!-- ===================== CONFIGURAÇÕES: PRIVACIDADE (CIT-101) ===================== -->
+    <section class="section" id="sec-configuracoes">
+      <h1 class="sr-only">Configurações</h1>
+      <p class="cancelamento-nota" id="exclusao-carregando" role="status" hidden>Carregando…</p>
+      <div class="alert alert-error" id="exclusao-indisponivel" role="alert" hidden>
+        <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#circle-x"></use></svg>
+        <span class="alerta-corpo">
+          <span>Não foi possível consultar seus dados de privacidade agora.</span>
+          <button type="button" class="btn btn-primary" id="exclusao-tentar"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#refresh-cw"></use></svg> Tentar novamente</button>
+        </span>
+      </div>
+      <div class="config-card" id="exclusao" hidden>
+        <p class="config-rotulo">Privacidade</p>
+        <h2 class="config-titulo"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#scale"></use></svg> Excluir meus dados pessoais</h2>
+        <p class="config-texto" id="exclusao-intro">Como titular dos seus dados, você pode pedir a exclusão dos dados pessoais que a CITMail guarda sobre você, conforme a LGPD (Lei 13.709/2018).</p>
+        <div class="config-listas">
+          <div class="config-bloco">
+            <p class="config-subtitulo">O que é removido</p>
+            <ul class="config-lista" id="exclusao-removido">
+              <li>E-mail e telefone de contato: anonimizados 30 dias após o encerramento do serviço.</li>
+              <li>Endereço IP e registros de acesso ao painel: anonimizados em 30 dias.</li>
+              <li>Acesso ao painel: senha apagada e login desativado.</li>
+              <li>Caixas de e-mail e todo o conteúdo: disponíveis para exportação por 30 dias após o encerramento e depois apagados.</li>
+            </ul>
+          </div>
+          <div class="config-bloco">
+            <p class="config-subtitulo">O que é mantido</p>
+            <ul class="config-lista" id="exclusao-mantido">
+              <li>Nome, CPF ou CNPJ e faturas: guardados por 5 anos, como exige a lei.</li>
+              <li>Registros de cobrança e da trilha de auditoria exigidos por obrigação legal.</li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="alert alert-blue config-estado" id="exclusao-servico-ativo" role="status" hidden>
+          <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#info"></use></svg>
+          <span class="alerta-corpo">
+            <span>Você tem um serviço ativo. Para pedir a exclusão dos seus dados, cancele o serviço primeiro. Se já pediu o cancelamento, o pedido de exclusão fica disponível depois do encerramento.</span>
+            <button type="button" class="btn btn-primary" id="exclusao-ir-cancelamento">Ir para cancelamento do serviço</button>
+          </span>
+        </div>
+
+        <div class="alert alert-blue config-estado" id="exclusao-pedido-em-aberto" role="status" hidden>
+          <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#info"></use></svg>
+          <span class="alerta-corpo">
+            <span>Você tem um pedido aguardando pagamento. Se ele não for pago, é cancelado automaticamente e então você pode pedir a exclusão dos seus dados. Dúvidas: <a href="mailto:comercial@citmail.com.br">comercial@citmail.com.br</a>.</span>
+          </span>
+        </div>
+
+        <div class="config-estado config-pedir" id="exclusao-pedir" hidden>
+          <p class="config-texto">Ao confirmar, registramos seu pedido com um protocolo, enviamos a confirmação para o e-mail da sua conta e avisamos a nossa equipe, que analisa o pedido e responde por e-mail.</p>
+          <div class="config-acoes">
+            <button type="button" class="btn btn-primary config-botao" id="exclusao-solicitar">Solicitar exclusão dos meus dados</button>
+          </div>
+        </div>
+
+        <div class="config-estado config-aberto" id="exclusao-aberto" hidden>
+          <p class="config-titulo-aberto"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#circle-check"></use></svg> Pedido de exclusão registrado <span class="config-badge">Em análise</span></p>
+          <dl class="config-dados">
+            <div class="config-dado"><dt>Protocolo</dt><dd class="cancelamento-protocolo" id="exclusao-protocolo"></dd></div>
+            <div class="config-dado"><dt>Solicitado em</dt><dd id="exclusao-data"></dd></div>
+          </dl>
+          <p class="config-texto" id="exclusao-status">Recebido. Nossa equipe analisa o pedido e responde pelo e-mail da sua conta.</p>
+          <p class="cancelamento-nota-final">Para desistir, escreva para <a href="mailto:comercial@citmail.com.br">comercial@citmail.com.br</a>.</p>
+        </div>
+      </div>
+    </section>
+
     <!-- ===================== CONTA SUSPENSA (CIT-355) ===================== -->
     <section class="section" id="sec-suspensao">
       <div class="suspensao-card">
@@ -344,6 +415,32 @@
     <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#circle-x"></use></svg>
     <p>Não foi possível carregar o painel agora.</p>
     <button type="button" class="btn btn-primary" id="btnPainelTentar"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#refresh-cw"></use></svg> Tentar novamente</button>
+  </div>
+</div>
+
+<!-- DIÁLOGO DE CONFIRMAÇÃO DA EXCLUSÃO (CIT-101; fora de .app para o JS tornar o fundo inerte) -->
+<div class="dialogo-fundo" id="exclusao-fundo" hidden>
+  <div class="dialogo" id="exclusao-dialogo" role="dialog" aria-modal="true" aria-labelledby="exclusao-dialogo-titulo">
+    <h2 class="dialogo-titulo" id="exclusao-dialogo-titulo" tabindex="-1">Confirmar exclusão dos seus dados</h2>
+    <div class="alert alert-error dialogo-alerta">
+      <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#triangle-alert"></use></svg>
+      <span>Essa ação não pode ser desfeita. Se o pedido for aceito, seus dados de contato e o histórico de acesso são anonimizados e suas caixas de e-mail são apagadas; nome, CPF ou CNPJ e registros fiscais e de cobrança continuam guardados conforme a lei.</span>
+    </div>
+    <label class="dialogo-ciente" for="exclusao-ciente">
+      <input type="checkbox" id="exclusao-ciente" />
+      <span>Entendo que essa ação não pode ser desfeita e quero prosseguir.</span>
+    </label>
+    <div class="alert alert-error dialogo-aviso" id="exclusao-aviso" role="alert" hidden>
+      <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#circle-x"></use></svg>
+      <span class="alerta-corpo">
+        <span id="exclusao-aviso-texto"></span>
+        <a id="exclusao-aviso-suporte" href="mailto:comercial@citmail.com.br" hidden>comercial@citmail.com.br</a>
+      </span>
+    </div>
+    <div class="cancelamento-acoes dialogo-acoes">
+      <button type="button" class="btn cancelamento-botao cancelamento-voltar" id="exclusao-cancelar">Cancelar</button>
+      <button type="button" class="btn btn-primary cancelamento-botao" id="exclusao-confirmar" disabled>Confirmar exclusão</button>
+    </div>
   </div>
 </div>
 
