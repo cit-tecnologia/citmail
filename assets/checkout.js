@@ -596,6 +596,7 @@ function htmlSumDisc(c) {
 }
 
 function updateSummary() {
+  renderCupom();
   if (ultimoOrcamentoConfirmado) { renderResumoApi(ultimoOrcamentoConfirmado.resposta); return; }
   const total = grandTotalCentavos();
   const linesEl = document.getElementById('sumAccountLines');
@@ -666,6 +667,19 @@ let temporizadorOrcamento = null;   // debounce
 let reenviosAuto = 0;               // novas tentativas automáticas após 400 (máx. 1 por mudança do usuário)
 let normalizandoOrcamento = false;  // true enquanto a página corrige campos por causa de um 400
 
+// Cupom (CIT-100): só vai à API; nenhum desconto é calculado aqui. `cupomAtual` é o código enviado no orçamento.
+const PADRAO_CUPOM = /^[A-Z0-9_-]{3,32}$/;
+const MSG_CUPOM_INEXISTENTE = 'Cupom não encontrado.';
+const MSG_CUPOM_NAO_VALIDADO = 'Não foi possível validar o cupom agora. Tente de novo.';
+const MSG_CUPOM_DESLIGADO = 'Cupom indisponível no momento.';
+const MOTIVOS_CUPOM = Object.freeze({
+  inexistente: MSG_CUPOM_INEXISTENTE,
+  expirado: 'Este cupom expirou.',
+  esgotado: 'Este cupom esgotou.',
+  indisponivel: MSG_CUPOM_NAO_VALIDADO,
+});
+let cupomAtual = null;
+
 function origemApi() {
   return Object.prototype.hasOwnProperty.call(ORIGENS_API, location.origin) ? ORIGENS_API[location.origin] : null;
 }
@@ -678,10 +692,18 @@ function montarCorpoOrcamento() {
   [...PRECOS.limites.addonsAVenda, 'extraDom'].forEach(key => { if (addonQtys[key] > 0) addons[key] = addonQtys[key]; });
   if (Object.keys(addons).length) corpo.addons = addons;
   if (TIPOS_DOMINIO_API[domainChoice]) corpo.dominio = { tipo: TIPOS_DOMINIO_API[domainChoice] };
+  if (cupomAtual) corpo.cupom = cupomAtual;
   return corpo;
 }
 
 function inteiroNaoNegativo(v) { return Number.isInteger(v) && v >= 0; }
+
+function validarCupomResposta(c) {
+  if (!c || typeof c !== 'object' || typeof c.codigo !== 'string' || !PADRAO_CUPOM.test(c.codigo)) return false;
+  if (c.situacao === 'aplicado') return inteiroNaoNegativo(c.desconto_centavos) && inteiroNaoNegativo(c.primeira_fatura_centavos);
+  if (c.situacao === 'invalido') return Object.prototype.hasOwnProperty.call(MOTIVOS_CUPOM, c.motivo);
+  return c.situacao === 'nao_vantajoso';
+}
 
 // 200 só vale com o formato esperado; qualquer desvio é tratado como falha.
 function validarRespostaOrcamento(r, ciclo) {
@@ -689,6 +711,7 @@ function validarRespostaOrcamento(r, ciclo) {
   if (typeof r.versao_tabela !== 'string' || !r.versao_tabela || r.ciclo !== ciclo) return false;
   if (!Array.isArray(r.itens) || !Array.isArray(r.avulsos) || !r.totais || typeof r.totais !== 'object') return false;
   if (!CAMPOS_TOTAIS.every(c => inteiroNaoNegativo(r.totais[c]))) return false;
+  if (r.cupom !== undefined && !validarCupomResposta(r.cupom)) return false;
   return r.itens.every(it => it && typeof it === 'object'
     && (it.tipo === 'conta' ? Object.prototype.hasOwnProperty.call(ACCOUNT_DEFS, it.chave)
       : it.tipo === 'addon' && Object.prototype.hasOwnProperty.call(ADDONS, it.chave))
@@ -749,6 +772,7 @@ async function pedirOrcamento() {
   const controlador = new AbortController();
   controladorOrcamento = controlador;
   definirEstadoOrcamento('pendente');
+  if (corpo.cupom) mostrarMensagemCupom('');
   // setTimeout + abort (e não AbortSignal.timeout) para o page.clock dos testes controlar o prazo.
   const prazo = setTimeout(() => controlador.abort(), ORCAMENTO_TIMEOUT_MS);
   let status = 0;
@@ -779,7 +803,14 @@ async function pedirOrcamento() {
       resposta: dados,
     };
     definirEstadoOrcamento('confirmado');
+    if (dados.cupom) tratarCupomResposta(dados.cupom);
     updateSummary();
+    return;
+  }
+  // Limite de tentativas do cupom: o orçamento sem cupom não tem limite, e a compra não pode parar por isso.
+  if (status === 429 && corpo.cupom) {
+    recusarCupom(MSG_CUPOM_NAO_VALIDADO);
+    pedirOrcamento();
     return;
   }
   if (status === 400 && dados && dados.erro === 'validacao' && Array.isArray(dados.campos)) {
@@ -792,6 +823,12 @@ async function pedirOrcamento() {
 // 400 de validação: marca e normaliza os campos acusados (contas.<tipo>, addons.<chave>[.…]); se algo mudou e ainda não
 // houve nova tentativa automática nesta mudança do usuário, reenvia uma vez; senão, falha genérica.
 function tratarValidacaoOrcamento(campos) {
+  // Cupom desligado na API: sai do corpo e o orçamento é refeito uma vez (sem cupom, não há como repetir).
+  if (cupomAtual && campos.some(c => c && c.campo === 'cupom')) {
+    recusarCupom(MSG_CUPOM_DESLIGADO);
+    pedirOrcamento();
+    return;
+  }
   let mudou = false;
   campos.forEach(c => {
     if (!c || typeof c.campo !== 'string') return;
@@ -829,6 +866,95 @@ function tratarValidacaoOrcamento(campos) {
 function tentarOrcamentoDeNovo() {
   reenviosAuto = 0;
   pedirOrcamento();
+}
+
+function mostrarMensagemCupom(texto, { erro = false, campoInvalido = false } = {}) {
+  const msg = document.getElementById('cupomMsg');
+  const campo = document.getElementById('fCupom');
+  msg.textContent = texto;
+  msg.classList.toggle('cupom-msg--erro', erro);
+  if (campoInvalido) campo.setAttribute('aria-invalid', 'true');
+  else campo.removeAttribute('aria-invalid');
+}
+
+// Cupom fora do corpo dos próximos orçamentos; o código digitado fica no campo.
+function recusarCupom(texto, campoInvalido = false) {
+  cupomAtual = null;
+  mostrarMensagemCupom(texto, { erro: true, campoInvalido });
+}
+
+// Recusado sai do corpo, para as próximas mudanças da seleção não gastarem o limite de tentativas. O "não
+// vantajoso" continua: outra seleção pode torná-lo vantajoso.
+function tratarCupomResposta(c) {
+  if (c.situacao === 'invalido') recusarCupom(MOTIVOS_CUPOM[c.motivo], c.motivo !== 'indisponivel');
+  else if (c.situacao === 'aplicado') mostrarMensagemCupom(`Cupom ${c.codigo} aplicado na 1ª fatura.`);
+  else mostrarMensagemCupom(`Os descontos atuais já são maiores que o do cupom ${c.codigo}; vale o maior.`);
+}
+
+// Linhas do resumo e da revisão: só com o cupom aplicado no último orçamento confirmado.
+function renderCupom() {
+  const c = ultimoOrcamentoConfirmado && ultimoOrcamentoConfirmado.resposta.cupom;
+  const aplicado = !!c && c.situacao === 'aplicado';
+  const linhaCupom = document.getElementById('sumCupom');
+  const linhaFatura = document.getElementById('sumPrimeiraFatura');
+  linhaCupom.hidden = !aplicado;
+  linhaFatura.hidden = !aplicado;
+  linhaCupom.firstElementChild.textContent = aplicado ? `Cupom ${c.codigo} · 1ª fatura` : '';
+  linhaCupom.lastElementChild.textContent = aplicado ? `−R$ ${fmtCentavos(c.desconto_centavos)}` : '';
+  linhaFatura.lastElementChild.textContent = aplicado ? `R$ ${fmtCentavos(c.primeira_fatura_centavos)}` : '';
+  document.getElementById('btnCupomRemover').hidden = !cupomAtual;
+  const revisao = document.getElementById('revisaoResumo');
+  document.getElementById('revisaoCupom')?.remove();
+  if (aplicado && revisao.childElementCount > 0) {
+    const item = itemRevisao('Cupom', `${c.codigo}: 1ª fatura R$ ${fmtCentavos(c.primeira_fatura_centavos)}`);
+    item.id = 'revisaoCupom';
+    revisao.append(item);
+  }
+}
+
+// Refaz o orçamento na hora (sem debounce); até a resposta, nada fica confirmado.
+function refazerOrcamento() {
+  ultimoOrcamentoConfirmado = null;
+  updateSummary();
+  tentarOrcamentoDeNovo();
+}
+
+function aplicarCupom() {
+  if (!origemApi()) return;
+  const campo = document.getElementById('fCupom');
+  const codigo = campo.value.trim().toUpperCase();
+  campo.value = codigo;
+  if (!codigo) { removerCupom(); return; }
+  if (!PADRAO_CUPOM.test(codigo)) {
+    const tinhaCupom = cupomAtual !== null;
+    recusarCupom(MSG_CUPOM_INEXISTENTE, true);
+    if (tinhaCupom) refazerOrcamento();
+    return;
+  }
+  cupomAtual = codigo;
+  mostrarMensagemCupom(totalAccounts() === 0 ? 'O cupom será validado quando você escolher as contas.' : '');
+  refazerOrcamento();
+}
+
+function removerCupom() {
+  const tinhaCupom = cupomAtual !== null;
+  const campo = document.getElementById('fCupom');
+  cupomAtual = null;
+  campo.value = '';
+  mostrarMensagemCupom('');
+  if (tinhaCupom) refazerOrcamento();
+  campo.focus();
+}
+
+// ?cupom= da URL: entra já no 1º orçamento. No modo local, o campo fica só para leitura do código.
+function iniciarCupom(valor) {
+  const codigo = (valor || '').trim().toUpperCase();
+  document.getElementById('fCupom').value = codigo.slice(0, 32);
+  if (!origemApi()) { mostrarMensagemCupom('O cupom será validado na contratação.'); return; }
+  if (!codigo) return;
+  if (!PADRAO_CUPOM.test(codigo)) { recusarCupom(MSG_CUPOM_INEXISTENTE, true); return; }
+  cupomAtual = codigo;
+  if (totalAccounts() === 0) mostrarMensagemCupom('O cupom será validado quando você escolher as contas.');
 }
 
 // Guarda de #btnSubmitCadastro e #btnIrPagamento: no modo API só avança com orçamento confirmado.
@@ -1053,6 +1179,7 @@ function renderRevisao() {
     isCPF ? itemRevisao('CPF', valor('fCPF')) : itemRevisao('CNPJ', valor('fCNPJ')),
   );
   document.getElementById('revisaoResumo').replaceChildren(...itens);
+  renderCupom();
   document.getElementById('revisaoAvisoDominio').hidden = !temDominioNovo();
   // Erro de uma tentativa anterior sai ao voltar à revisão, salvo quando a edição está travada ou o envio, bloqueado.
   if (!pedidoAmbiguo && !pedidoBloqueado) limparErroPedido();
@@ -1098,6 +1225,10 @@ function urlFaturaSegura(url) {
 // (CEP, endereço, razão social e nascimento ficam só na tela).
 function montarCorpoPedido(chave) {
   const corpo = montarCorpoOrcamento();
+  // Só o cupom que o último orçamento confirmado aceitou (o servidor o valida de novo).
+  const cupom = ultimoOrcamentoConfirmado.resposta.cupom;
+  if (cupom && cupom.situacao !== 'invalido') corpo.cupom = cupom.codigo;
+  else delete corpo.cupom;
   const isCPF = document.getElementById('btnCPF').classList.contains('active');
   const digitos = id => document.getElementById(id).value.replace(/\D/g, '');
   corpo.dominio = {
@@ -1141,6 +1272,8 @@ function atualizarBotaoPedido() {
   document.getElementById('pedidoProgresso').textContent = pedidoEnviando ? 'Gerando sua fatura…' : '';
   // Edição dos passos 1-4 travada durante o envio e no estado ambíguo (goStep também recusa).
   document.querySelectorAll('#step5 [data-ir-passo]').forEach(b => { b.disabled = pedidoEnviando || pedidoAmbiguo; });
+  const cupomTravado = !origemApi() || pedidoEnviando || pedidoAmbiguo || pedidoConcluido || pedidoBloqueado;
+  ['fCupom', 'btnCupom', 'btnCupomRemover'].forEach(id => { document.getElementById(id).disabled = cupomTravado; });
 }
 
 async function enviarPedido() {
@@ -1198,6 +1331,9 @@ function classificarRespostaPedido(status, d) {
   const erro = d && typeof d === 'object' ? d.erro : undefined;
   if (status === 201) return respostaCriadaValida(d) ? 'criado' : 'ambigua';
   if (status === 404) return 'indisponivel';
+  if (status === 409 && erro === 'cupom_invalido') return 'cupom';
+  // Cupom desligado na API entre o orçamento e o pedido.
+  if (status === 400 && erro === 'validacao' && Array.isArray(d.campos) && d.campos.some(c => c && c.campo === 'cupom')) return 'cupom';
   if (status === 400 && erro === 'validacao') return 'validacao';
   if (status === 409 && erro === 'total_divergente') return 'total';
   if (status === 409 && erro === 'versao_termos_divergente') return 'termos';
@@ -1250,6 +1386,13 @@ function tratarRespostaPedido(status, d) {
     ultimoOrcamentoConfirmado = null;
     tentarOrcamentoDeNovo();
     mostrarErroPedido('O valor foi atualizado. Confira o novo total e clique de novo em Ir para pagamento.', { foco: 'btnIrPagamento' });
+  } else if (classe === 'cupom') {
+    // Cupom recusado no pedido (nada foi criado): sai do corpo e o orçamento é refeito sem ele.
+    const motivo = status === 400 ? MSG_CUPOM_DESLIGADO
+      : Object.prototype.hasOwnProperty.call(MOTIVOS_CUPOM, d.motivo) ? MOTIVOS_CUPOM[d.motivo] : MSG_CUPOM_NAO_VALIDADO;
+    recusarCupom(motivo, status === 409);
+    refazerOrcamento();
+    mostrarErroPedido(`${motivo} Confira o valor sem o cupom e clique de novo em Ir para pagamento.`, { foco: 'btnIrPagamento' });
   } else if (classe === 'termos') {
     document.getElementById('termsCheck').checked = false;
     mostrarErroPedido('Os termos foram atualizados. Recarregue a página e aceite a versão nova.', {});
@@ -1429,6 +1572,12 @@ document.getElementById('btnIrPagamento').addEventListener('click', () => enviar
 document.getElementById('btnPedidoRetry').addEventListener('click', () => enviarPedido());
 document.getElementById('btnPedidoRevisar').addEventListener('click', () => revisarDadosPedido());
 document.getElementById('btnCopiarAcompanhamento').addEventListener('click', () => copiarAcompanhamento());
+document.getElementById('btnCupom').addEventListener('click', () => aplicarCupom());
+document.getElementById('btnCupomRemover').addEventListener('click', () => removerCupom());
+document.getElementById('fCupom').addEventListener('keydown', e => {
+  if (e.key === 'Enter') { e.preventDefault(); aplicarCupom(); }
+});
+document.getElementById('fCupom').addEventListener('input', e => e.currentTarget.removeAttribute('aria-invalid'));
 document.getElementById('btnOrcamentoRetry').addEventListener('click', () => tentarOrcamentoDeNovo());
 // aria-invalid posto por um 400 da API só sai quando o usuário mexe no próprio campo (digitando ou nos botões − / +).
 document.querySelectorAll('input[data-qtd-conta], input[data-addon]').forEach(el => {
@@ -1446,7 +1595,7 @@ document.querySelectorAll('button[data-addon]').forEach(el => {
 });
 
 /* ================================================================
-   INIT — read qty5, qty25, qty50, cycle from URL params
+   INIT — read qty5, qty25, qty50, cycle, cupom from URL params
 ================================================================ */
 (function init() {
   const params = new URLSearchParams(window.location.search);
@@ -1470,6 +1619,7 @@ document.querySelectorAll('button[data-addon]').forEach(el => {
     document.getElementById('cycleLabel').textContent = 'Cobrado anualmente (ativo)';
   }
 
+  iniciarCupom(params.get('cupom'));
   preencherTextosAddons();
   document.getElementById('doptBrPreco').textContent = `R$ ${fmtCentavos(PRECOS.dominio)}`;
   abrirSecoesIniciais();

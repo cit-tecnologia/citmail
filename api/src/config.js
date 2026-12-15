@@ -377,7 +377,7 @@ function lerDominios(env, nodeEnv, redisUrl) {
   return { dominiosHabilitado }
 }
 
-// `precisaSegredo`: domínios (CIT-90) ou pedidos (CIT-233) ligados também usam o limitador.
+// `precisaSegredo`: domínios (CIT-90), pedidos (CIT-233) ou cupom (CIT-100) ligados também usam o limitador.
 function lerPainel(env, nodeEnv, corsOrigens, precisaSegredo) {
   const painelHabilitado = lerPainelHabilitado(env, nodeEnv)
   const painelOrigens = lerOrigens(env, 'PAINEL_ORIGENS')
@@ -389,6 +389,20 @@ function lerPainel(env, nodeEnv, corsOrigens, precisaSegredo) {
     painelOrigens,
     ...(painelHabilitado || precisaSegredo ? lerPainelLimiteSegredo(env, nodeEnv) : {})
   }
+}
+
+// Cupom de desconto na 1ª fatura (CIT-100): desligado por padrão em todo ambiente. Em produção,
+// ligado exige `CUPOM_P13_CONFIRMADA=true` (premissa P13 do Asaas, `updatePendingPayments: false`
+// no PUT da assinatura, confirmada no sandbox pelo roteiro do responsável). Lido pela API
+// (orçamento e pedido) e pelo worker (varredura `criacao-abandonada`). Ligado fora de produção, a
+// partida da API loga `warn` (app.js). `CUPOM_P13_CONFIRMADA` é validada sempre, mesmo sem uso.
+function lerCupom(env, nodeEnv) {
+  const cupomHabilitado = lerBooleano(env, 'CUPOM_HABILITADO', false)
+  const p13Confirmada = lerBooleano(env, 'CUPOM_P13_CONFIRMADA', false)
+  if (cupomHabilitado && nodeEnv === 'production' && !p13Confirmada) {
+    throw new Error('CUPOM_HABILITADO recusada em produção: premissa P13 não confirmada no sandbox (CIT-100)')
+  }
+  return { cupomHabilitado }
 }
 
 // Configuração da API. `REDIS_URL` é opcional: sem ela não há fila, rota de exemplo de job
@@ -427,6 +441,8 @@ export function carregarConfig(
     throw new Error('REDIS_URL não definida')
   }
 
+  const cupom = lerCupom(env, nodeEnv)
+
   return {
     databaseUrl,
     host: env.HOST || '127.0.0.1',
@@ -437,8 +453,9 @@ export function carregarConfig(
     ...fila,
     ...asaas,
     ...lerWebhook(env, nodeEnv),
+    ...cupom,
     ...dominios,
-    ...lerPainel(env, nodeEnv, corsOrigens, dominios.dominiosHabilitado || asaas.pedidosHabilitado),
+    ...lerPainel(env, nodeEnv, corsOrigens, dominios.dominiosHabilitado || asaas.pedidosHabilitado || cupom.cupomHabilitado),
     // Rotas de DNS do painel (CIT-74): só com `PAINEL_HABILITADO` também; desligada por padrão.
     dnsVerificacaoHabilitado: lerBooleano(env, 'CITMAIL_DNS_VERIFICACAO_HABILITADO', false)
   }
@@ -538,6 +555,7 @@ export function carregarConfigWorker(env = process.env) {
     webhookAsaasHabilitado, ...asaas,
     painelHabilitado,
     expiracaoHabilitada,
+    ...lerCupom(env, config.nodeEnv),
     skymailHabilitado,
     dnsHabilitado,
     dnsVerificacaoHabilitado,

@@ -12,6 +12,7 @@
 // `CITMAIL_DNS_HABILITADO` também, o consumidor e o job do DNS e DKIM do domínio (CIT-333) e, com
 // `CITMAIL_DNS_VERIFICACAO_HABILITADO`, o job e o laço da verificação do DNS (CIT-74) e, com
 // `CITMAIL_INADIMPLENCIA_HABILITADO`, os consumidores, o job e a varredura da suspensão por inadimplência (CIT-79).
+// Com `CUPOM_HABILITADO` e o adaptador do Asaas, a varredura dos pedidos com cupom presos em `criando` (CIT-100).
 // Sem CORS; o token do Telegram só existe aqui (menor privilégio).
 import { carregarConfigWorker } from './config.js'
 import { criarLogger } from './log.js'
@@ -35,6 +36,7 @@ import { iniciarReconciliacaoAssinaturas } from './assinaturas/reconciliacao.js'
 import { iniciarCalculoDatasCancelamento } from './painel/data-cancelamento.js'
 import { iniciarEfetivacaoCancelamentos } from './painel/efetivacao-cancelamento.js'
 import { iniciarExpiracaoPedidos } from './pedidos/expiracao.js'
+import { iniciarCriacaoAbandonada } from './pedidos/criacao-abandonada.js'
 import { criarAdaptadorSkymail } from './skymail/index.js'
 import { criarHandlerProvisionamento, JOB_PROVISIONAMENTO } from './provisionamento/job.js'
 import { criarHandlerDns, JOB_DNS } from './dns/job.js'
@@ -233,10 +235,19 @@ const expiracaoPedidos = iniciarExpiracaoPedidos({
   log,
   timeoutMs: config.asaasTimeoutMs
 })
+// Pedido com cupom preso em `criando` (CIT-100): remove no Asaas a assinatura com o valor da 1ª fatura e
+// encerra o pedido; a posse (`criando_desde`) no banco dispensa trava no Redis.
+const criacaoAbandonada = iniciarCriacaoAbandonada({
+  pool,
+  asaas: asaas ?? null,
+  habilitada: config.cupomHabilitado,
+  log,
+  asaasTimeoutMs: config.asaasTimeoutMs
+})
 
 // Ordem: o publicador, os enfileiradores (webhook e e-mail), o laço das tarefas de domínio, a
-// reconciliação de assinaturas, as varreduras da data e da efetivação do cancelamento e a da expiração
-// do pedido param de criar jobs; `workers.close()` espera o job ativo terminar
+// reconciliação de assinaturas, as varreduras da data e da efetivação do cancelamento e as da expiração
+// do pedido e da criação abandonada param de criar jobs; `workers.close()` espera o job ativo terminar
 // e os alertas em curso serem enfileirados; depois filas, pool e conexões. Um segundo
 // sinal durante o encerramento é ignorado (a unidade systemd mata o processo após
 // `TimeoutStopSec`).
@@ -258,6 +269,7 @@ for (const sinal of ['SIGTERM', 'SIGINT']) {
       await datasCancelamento?.close()
       await efetivacaoCancelamentos?.close()
       await expiracaoPedidos?.close()
+      await criacaoAbandonada?.close()
       await workers.close()
       await filas.close()
       // Com o Redis fora, o `close()` das filas do produtor pode falhar: a conexão

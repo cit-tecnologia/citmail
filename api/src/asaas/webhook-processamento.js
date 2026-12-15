@@ -59,10 +59,13 @@ async function enfileirarAlerta({ filas, log }, { codigo, brutoId, pedidoId }) {
 // quantidade de contas, o novo da pendente, um anterior aplicado na janela de um ciclo ou o do
 // retrato do pedido (só enquanto não houver alteração aplicada: depois, o retrato é o anterior da
 // 1ª aplicada e vale só na janela dela). Outro valor é `valor_divergente`.
-async function valorAceito(pool, assinatura, valorCentavos) {
+// Cupom (CIT-100): o valor da 1ª fatura de contas só vale sem outro pagamento processado da assinatura.
+async function valorAceito(pool, assinatura, valorCentavos, pagamentoId) {
   if (valorCentavos === assinatura.valor_centavos) return true
-  const valores = await buscarValoresDaAssinatura(pool, assinatura.id)
+  const valores = await buscarValoresDaAssinatura(pool, assinatura.id, pagamentoId)
   if (!valores) return false
+  if (assinatura.tipo === 'contas' && valorCentavos === valores.primeira_fatura_contas_centavos &&
+      !valores.tem_pagamento_anterior) return true
   if (valores.pendentes.includes(valorCentavos) || valores.anteriores.includes(valorCentavos)) return true
   if (valores.tem_aplicada) return false
   try {
@@ -176,7 +179,7 @@ export function criarHandlerWebhook({ pool, asaas, filas, log: logRaiz }) {
     if (!decisao.efeito) {
       return terminar(decisao.situacao, decisao.codigo, { alerta: decisao.alerta, pedidoId })
     }
-    if (decisao.efeito === 'pago' && !(await valorAceito(pool, assinatura, Math.round(pagamento.value * 100)))) {
+    if (decisao.efeito === 'pago' && !(await valorAceito(pool, assinatura, Math.round(pagamento.value * 100), bruto.pagamento_id))) {
       return terminar('divergente', 'valor_divergente', { alerta: true, pedidoId })
     }
 

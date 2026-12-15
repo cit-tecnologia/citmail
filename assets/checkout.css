@@ -386,6 +386,19 @@ input[type=radio], input[type=checkbox] { accent-color: var(--cit-primary); }
 /* Preço de tabela (riscado): sempre em <s data-preco-tabela>, em qualquer contêiner, inclusive dentro da cascata do resumo. */
 s[data-preco-tabela], .sum-disc s { color: var(--cit-error); text-decoration-line: line-through; font-weight: inherit; }
 .summary-divider { height: 1px; background: var(--cit-divider); margin: 12px 0; }
+/* ---- CUPOM DE DESCONTO (CIT-100) ---- */
+.cupom { margin-top: var(--cit-space-3); }
+.cupom-linha { font-size: var(--cit-text-small); line-height: 1.5; margin-bottom: var(--cit-space-2); }
+.cupom-linha span:first-child { min-width: 0; overflow-wrap: anywhere; }
+/* Telas de 320px: cada linha do cupom cabe numa linha só. */
+@media (max-width: 360px) { .cupom-linha { font-size: var(--cit-text-caption); gap: var(--cit-space-2); } }
+#sumCupom span:last-child { color: var(--cit-success-strong); }
+.cupom-campo { display: flex; gap: var(--cit-space-2); }
+.cupom-campo input { flex: 1 1 0; min-width: 0; min-height: 44px; text-transform: uppercase; }
+.cupom-btn { width: auto; flex-shrink: 0; align-self: flex-start; white-space: nowrap; min-height: 44px; height: 44px; padding: 0 var(--cit-space-4); font-size: .875rem; }
+.cupom-msg { margin: 0; font-size: var(--cit-text-small); color: var(--cit-text-secondary); overflow-wrap: anywhere; }
+.cupom-msg:empty { display: none; }
+.cupom-msg--erro { color: var(--cit-error); }
 /* ---- DISPONIBILIDADE DO DOMÍNIO NOVO (CIT-90) ---- */
 .dominio-status { font-size: var(--cit-text-small); line-height: 1.5; }
 .dominio-status:not(.alert-box) { color: var(--cit-text-muted); }

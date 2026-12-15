@@ -35,14 +35,15 @@ export async function inserirPedido(executor, pedido) {
   const resultado = await executor.query(
     `INSERT INTO pedido (cliente_id, chave_idempotencia, corpo_hash, estado, criando_desde, ciclo, itens,
                          total_centavos, versao_tabela_precos, contato_nome, contato_email, contato_telefone, request_id,
-                         aceite_em, versao_termos, versao_privacidade, ip_aceite)
-     VALUES ($1, $2, $3, 'criando', now(), $4, $5::jsonb, $6, $7, $8, $9, $10, $11, now(), $12, $13, $14::inet)
+                         aceite_em, versao_termos, versao_privacidade, ip_aceite, cupom_id, primeira_fatura_contas_centavos)
+     VALUES ($1, $2, $3, 'criando', now(), $4, $5::jsonb, $6, $7, $8, $9, $10, $11, now(), $12, $13, $14::inet, $15, $16)
      ON CONFLICT (chave_idempotencia) DO NOTHING
      RETURNING id, criando_desde::text AS posse`,
     [
       pedido.clienteId, pedido.chave, pedido.corpoHash, pedido.ciclo, pedido.itens, pedido.totalCentavos,
       pedido.versaoTabela, pedido.contatoNome, pedido.contatoEmail, pedido.contatoTelefone, pedido.requestId,
-      pedido.versaoTermos, pedido.versaoPrivacidade, pedido.ipAceite
+      pedido.versaoTermos, pedido.versaoPrivacidade, pedido.ipAceite,
+      pedido.cupomId ?? null, pedido.primeiraFaturaCentavos ?? null
     ]
   )
   return resultado.rows[0] ?? null
@@ -60,7 +61,7 @@ export async function inserirDominios(executor, pedidoId, dominios) {
 // Dados para os passos 3 e 4 (criação e retomada): o cliente e o snapshot do pedido.
 export async function buscarDadosDoFluxo(executor, pedidoId) {
   const resultado = await executor.query(
-    `SELECT p.ciclo, p.itens, p.total_centavos, p.contato_nome, p.contato_email,
+    `SELECT p.ciclo, p.itens, p.total_centavos, p.primeira_fatura_contas_centavos, p.contato_nome, p.contato_email,
             c.id AS cliente_id, c.documento, c.nome, c.email, c.telefone, c.asaas_cliente_id, c.asaas_contato_confere
        FROM pedido p JOIN cliente c ON c.id = p.cliente_id
       WHERE p.id = $1`,
@@ -136,6 +137,18 @@ export async function marcarFalha(executor, pedidoId, posse, motivo) {
     [pedidoId, posse, motivo]
   )
   return resultado.rowCount > 0
+}
+
+// Pedidos com cupom presos em `criando` além do prazo (varredura `criacao-abandonada`, CIT-100).
+export async function buscarCriacoesAbandonadas(executor, prazoMs, lote) {
+  const resultado = await executor.query(
+    `SELECT id FROM pedido
+      WHERE estado = 'criando' AND cupom_id IS NOT NULL AND criando_desde < now() - $1 * interval '1 millisecond'
+      ORDER BY criando_desde, id
+      LIMIT $2`,
+    [prazoMs, lote]
+  )
+  return resultado.rows.map(({ id }) => id)
 }
 
 // Posse atômica da retomada: só um UPDATE pega a linha; null se outro já pegou.

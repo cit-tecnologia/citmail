@@ -10,6 +10,7 @@
 // `falhou_na_criacao`. Logs só com ids e códigos (D7); erro de banco só com `code` e `routine`.
 import { createHash } from 'node:crypto'
 import { ErroAsaas } from '../asaas/cliente.js'
+import { buscarSituacaoCupom, calcularCupom, normalizarCupom } from '../precos/cupom.js'
 import { calcularOrcamento, validarLimites } from '../precos/servico.js'
 import { VERSAO } from '../precos/tabela.js'
 import { normalizarIp, VERSAO_PRIVACIDADE, VERSAO_TERMOS } from './aceite.js'
@@ -28,7 +29,7 @@ export const PRAZO_PEDIDO_MS = 45000
 const FUSO = 'America/Sao_Paulo'
 const DIAS_ATE_VENCIMENTO = 3
 const INVALIDO = 'valor inválido'
-const TIPOS_ASSINATURA = ['contas', 'dominios']
+export const TIPOS_ASSINATURA = ['contas', 'dominios']
 // Contato do pedido diverge do cadastro do documento: a resposta não traz a URL da
 // fatura (ADR 0014, oráculo de nome por CPF).
 export const AVISO_FATURA_PENDENTE = 'fatura_pendente'
@@ -159,7 +160,8 @@ export function calcularVencimento(data) {
 
 // Assinaturas do pedido a partir do snapshot gravado (vale também na retomada, mesmo
 // que a tabela de preços tenha mudado): contas sempre; domínios com avulso > 0. Exportada para o
-// webhook (CIT-83): o valor do retrato é um dos aceitos no pagamento.
+// webhook (CIT-83): o valor do retrato é um dos aceitos no pagamento. `valorPrimeiraCentavos` (CIT-100):
+// só na de contas e só com cupom aplicado; `valorCentavos` é sempre o cheio.
 export function planosDeAssinatura(dados) {
   const avulso = (dados.itens.avulsos ?? []).reduce((soma, item) => soma + item.subtotal_centavos, 0)
   const anual = dados.ciclo === 'anual'
@@ -169,6 +171,9 @@ export function planosDeAssinatura(dados) {
     cycle: anual ? 'YEARLY' : 'MONTHLY',
     valorCentavos: dados.total_centavos - avulso
   }]
+  if (dados.primeira_fatura_contas_centavos != null) {
+    planos[0].valorPrimeiraCentavos = dados.primeira_fatura_contas_centavos
+  }
   if (avulso > 0) planos.push({ tipo: 'dominios', ciclo: 'anual', cycle: 'YEARLY', valorCentavos: avulso })
   return planos
 }
@@ -205,6 +210,43 @@ async function criarComConfirmacao(operacao, criar, confirmar, { pedidoId, log }
   }
 }
 
+// Prazo para retomar um pedido em `criando`. Maior que o prazo global mais a confirmação (1 ×
+// timeout) e a compensação (até 2 × timeout), ambas fora dele: o fluxo original sempre termina ou
+// desiste antes de uma retomada começar (105 s com o padrão). Também usado pela varredura
+// `criacao-abandonada`.
+export function prazoDeRetomadaMs(asaasTimeoutMs, prazoPedidoMs = PRAZO_PEDIDO_MS) {
+  return prazoPedidoMs + 3 * asaasTimeoutMs + 30000
+}
+
+// Compensação best-effort, com sinal próprio fora do prazo global (até 2 ×
+// ASAAS_TIMEOUT_MS no total; cada chamada, até 1 ×). Busca pelo `externalReference`
+// todas as assinaturas do pedido, inclusive as de um POST que deu timeout e foi
+// efetivado, e remove as achadas e as já obtidas. Devolve true se toda consulta e toda
+// remoção deram certo (a varredura `criacao-abandonada` só encerra o pedido assim).
+export async function compensarPedido({ asaas, asaasTimeoutMs, pedidoId, tipos = TIPOS_ASSINATURA, obtidas = [], log }) {
+  const sinal = AbortSignal.timeout(2 * asaasTimeoutMs)
+  const ids = new Set(obtidas.map(({ asaasAssinaturaId }) => asaasAssinaturaId))
+  let completa = true
+  for (const tipo of tipos) {
+    try {
+      const achadas = await asaas.listarAssinaturasPorReferencia(`pedido:${pedidoId}:${tipo}`, { signal: sinal })
+      for (const id of achadas) ids.add(id)
+    } catch (erro) {
+      completa = false
+      log.warn({ pedidoId, operacao: 'buscar_assinatura', tipo: erro?.tipo, erro: erro?.name }, 'compensação sem consulta')
+    }
+  }
+  for (const asaasAssinaturaId of ids) {
+    try {
+      await asaas.removerAssinatura(asaasAssinaturaId, { signal: sinal })
+    } catch {
+      completa = false
+      log.error({ pedidoId, asaasAssinaturaId }, 'assinatura órfã')
+    }
+  }
+  return completa
+}
+
 export function criarServicoPedidos({
   pool,
   asaas,
@@ -216,10 +258,7 @@ export function criarServicoPedidos({
   prazoPedidoMs = PRAZO_PEDIDO_MS,
   prazoCriandoMs
 }) {
-  // Maior que o prazo global mais a confirmação (1 × timeout) e a compensação (até 2 ×
-  // timeout), ambas fora dele: o fluxo original sempre termina ou desiste antes de uma
-  // retomada começar (105 s com o padrão).
-  const prazoRetomadaMs = prazoCriandoMs ?? prazoPedidoMs + 3 * asaasTimeoutMs + 30000
+  const prazoRetomadaMs = prazoCriandoMs ?? prazoDeRetomadaMs(asaasTimeoutMs, prazoPedidoMs)
 
   async function emTransacao(operacao) {
     const conexao = await pool.connect()
@@ -260,30 +299,6 @@ export function criarServicoPedidos({
     return { status: 201, corpo: corpoCriado(pedidoId, estado, faturas, faturaRetida, token) }
   }
 
-  // Compensação best-effort, com sinal próprio fora do prazo global (até 2 ×
-  // ASAAS_TIMEOUT_MS no total; cada chamada, até 1 ×). Busca pelo `externalReference`
-  // todas as assinaturas do pedido, inclusive as de um POST que deu timeout e foi
-  // efetivado, e remove as achadas e as já obtidas.
-  async function compensar(pedidoId, tipos, obtidas, log) {
-    const sinal = AbortSignal.timeout(2 * asaasTimeoutMs)
-    const ids = new Set(obtidas.map(({ asaasAssinaturaId }) => asaasAssinaturaId))
-    for (const tipo of tipos) {
-      try {
-        const achadas = await asaas.listarAssinaturasPorReferencia(`pedido:${pedidoId}:${tipo}`, { signal: sinal })
-        for (const id of achadas) ids.add(id)
-      } catch (erro) {
-        log.warn({ pedidoId, operacao: 'buscar_assinatura', tipo: erro?.tipo, erro: erro?.name }, 'compensação sem consulta')
-      }
-    }
-    for (const asaasAssinaturaId of ids) {
-      try {
-        await asaas.removerAssinatura(asaasAssinaturaId, { signal: sinal })
-      } catch {
-        log.error({ pedidoId, asaasAssinaturaId }, 'assinatura órfã')
-      }
-    }
-  }
-
   async function falhar({ pedidoId, posse, motivo, tipos = TIPOS_ASSINATURA, obtidas, erro, log, requestId }) {
     if (erro instanceof ErroBanco) logarErroBanco(log, pedidoId, erro)
     log.warn(
@@ -300,7 +315,7 @@ export function criarServicoPedidos({
       return respostaFalha('banco', requestId)
     }
     if (!comPosse) return possePerdida(pedidoId, log)
-    await compensar(pedidoId, tipos, obtidas, log)
+    await compensarPedido({ asaas, asaasTimeoutMs, pedidoId, tipos, obtidas, log })
     try {
       if (!(await repositorio.marcarFalha(pool, pedidoId, posse, motivo))) return possePerdida(pedidoId, log)
     } catch (erroBanco) {
@@ -358,6 +373,7 @@ export function criarServicoPedidos({
     return mantida
   }
 
+  // `{ id, achada }`: `achada` só na que já existia (retomada).
   async function obterAssinatura(pedidoId, plano, asaasClienteId, vencimento, sinal, log) {
     const referencia = `pedido:${pedidoId}:${plano.tipo}`
     const buscar = async (signal) => manterUma(
@@ -367,14 +383,26 @@ export function criarServicoPedidos({
       log
     )
     const achada = await chamar('buscar_assinatura', () => buscar(sinal))
-    if (achada) return achada
-    return criarComConfirmacao('criar_assinatura', () => asaas.criarAssinatura({
+    if (achada) return { id: achada, achada: true }
+    const id = await criarComConfirmacao('criar_assinatura', () => asaas.criarAssinatura({
       cliente: asaasClienteId,
-      valorCentavos: plano.valorCentavos,
+      valorCentavos: plano.valorPrimeiraCentavos ?? plano.valorCentavos,
       vencimento,
       ciclo: plano.cycle,
       referencia
     }, { signal: sinal }), () => buscar(AbortSignal.timeout(asaasTimeoutMs)), { pedidoId, log })
+    return { id, achada: false }
+  }
+
+  // Cupom (CIT-100): a assinatura nasce com o valor da 1ª fatura e passa em seguida ao cheio, sem mexer
+  // na cobrança já gerada (P13). A achada na retomada só é atualizada se ainda não estiver no cheio.
+  // Falha aqui segue a compensação: a assinatura com desconto não pode ficar como recorrente.
+  async function aplicarValorCheio({ id, achada }, valorCentavos, sinal) {
+    if (achada) {
+      const atual = await chamar('consultar_assinatura', () => asaas.consultarAssinatura(id, { signal: sinal }))
+      if (atual.valorCentavos === valorCentavos) return
+    }
+    await chamar('atualizar_assinatura', () => asaas.atualizarValorAssinatura(id, valorCentavos, { signal: sinal }))
   }
 
   // Lista vazia, erro ou timeout: `url: null`, sem falhar o pedido (decisão 6).
@@ -404,9 +432,11 @@ export function criarServicoPedidos({
       faturaRetida = cliente.divergente
       if (faturaRetida) log.info({ pedidoId, asaasClienteId, codigo: 'contato_divergente' }, 'fatura retida')
       for (const plano of planos) {
-        const asaasAssinaturaId = await obterAssinatura(pedidoId, plano, asaasClienteId, vencimento, sinal, log)
+        const obtida = await obterAssinatura(pedidoId, plano, asaasClienteId, vencimento, sinal, log)
+        const asaasAssinaturaId = obtida.id
         const assinatura = { ...plano, clienteId: dados.cliente_id, asaasAssinaturaId, url: null }
         obtidas.push(assinatura)
+        if (plano.valorPrimeiraCentavos !== undefined) await aplicarValorCheio(obtida, plano.valorCentavos, sinal)
         // Fatura retida: a URL (que mostra o nome do cadastro) não é buscada nem gravada.
         if (!faturaRetida) assinatura.url = await urlDaFatura(pedidoId, asaasAssinaturaId, sinal, log)
       }
@@ -518,7 +548,24 @@ export function criarServicoPedidos({
       return respostaFalha('ip_invalido', requestId)
     }
 
+    // Cupom revalidado na transação, com a trava do limite de usos antes da contagem (CIT-100). Recusado:
+    // ROLLBACK, nada gravado. Não vantajoso: segue sem cupom e sem consumir uso.
+    let cupomRecusado = null
     const criado = await noBanco(() => emTransacao(async (conexao) => {
+      let cupomId = null
+      let primeiraFaturaCentavos = null
+      if (corpo.cupom !== undefined) {
+        const situacao = await buscarSituacaoCupom(conexao, normalizarCupom(corpo.cupom), { travar: true })
+        if (situacao.motivo) {
+          cupomRecusado = situacao.motivo
+          return null
+        }
+        const calculo = calcularCupom(situacao.cupom, orcamento)
+        if (calculo.situacao === 'aplicado') {
+          cupomId = situacao.cupom.id
+          primeiraFaturaCentavos = calculo.primeira_fatura_centavos
+        }
+      }
       const clienteId = await repositorio.inserirOuBuscarCliente(conexao, { ...cliente, tipoPessoa: tipo })
       const pedido = await repositorio.inserirPedido(conexao, {
         clienteId,
@@ -534,7 +581,9 @@ export function criarServicoPedidos({
         requestId,
         versaoTermos,
         versaoPrivacidade,
-        ipAceite
+        ipAceite,
+        cupomId,
+        primeiraFaturaCentavos
       })
       // Chave já usada: o ROLLBACK desfaz também o cliente recém-inserido.
       if (!pedido) return null
@@ -543,7 +592,9 @@ export function criarServicoPedidos({
     }))
     if (!criado) {
       const atual = await noBanco(() => repositorio.buscarPedidoPorChave(pool, corpo.chave_idempotencia, prazoRetomadaMs))
-      return atual ? responderExistente(atual, corpoHash, cliente, log, requestId) : EM_CRIACAO
+      // A chave vem antes do cupom: num reenvio concorrente, o uso contado é o do próprio pedido.
+      if (atual) return responderExistente(atual, corpoHash, cliente, log, requestId)
+      return cupomRecusado ? { status: 409, corpo: { erro: 'cupom_invalido', motivo: cupomRecusado } } : EM_CRIACAO
     }
     return executarCriacao(criado.id, criado.posse, log, requestId)
   }

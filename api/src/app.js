@@ -131,7 +131,9 @@ export function construirApp(config, { pool, logStream, filas, asaas, pedidos, p
 
   registrarErros(app)
   app.register(rotasSaude, { prefix: '/api' })
-  app.register(rotasPrecos, { prefix: '/api' })
+  // CIT-100: com `CUPOM_HABILITADO`, o orçamento usa o banco e o limitador e é registrado depois dele.
+  const cupomHabilitado = config.cupomHabilitado === true
+  if (!cupomHabilitado) app.register(rotasPrecos, { prefix: '/api' })
   // Conexão Redis da API e limitador de tentativas (CIT-78, ADR 0013; antes do painel desde a
   // CIT-90, por ser comum ao painel e à consulta de domínios, e antes dos pedidos desde a
   // CIT-233). A conexão só nasce com `REDIS_URL` e se alguém precisa dela sem injeção: o painel
@@ -148,8 +150,8 @@ export function construirApp(config, { pool, logStream, filas, asaas, pedidos, p
   const pedidosHabilitado = config.pedidosHabilitado ?? config.nodeEnv !== 'production'
   let limitador = painel.limitador ?? dominios.limitador
   const precisaConexao = (painelHabilitado && !painel.sessoes) || (dominiosHabilitado && !limitador) ||
-    (pedidosHabilitado && !limitador && !pedidos?.limitador)
-  if ((painelHabilitado || dominiosHabilitado || (pedidosHabilitado && !pedidos?.limitador)) && !limitador &&
+    (pedidosHabilitado && !limitador && !pedidos?.limitador) || (cupomHabilitado && !limitador)
+  if ((painelHabilitado || dominiosHabilitado || (pedidosHabilitado && !pedidos?.limitador) || cupomHabilitado) && !limitador &&
       !config.painelLimiteSegredo && config.nodeEnv === 'production') {
     throw new Error('PAINEL_LIMITE_SEGREDO não definida')
   }
@@ -176,6 +178,11 @@ export function construirApp(config, { pool, logStream, filas, asaas, pedidos, p
     })
   }
 
+  if (cupomHabilitado) {
+    if (config.nodeEnv !== 'production') app.log.warn('cupom de desconto ligado fora de produção (CUPOM_HABILITADO)')
+    app.register(rotasPrecos, { prefix: '/api', cupomHabilitado, banco: poolBanco, limitador })
+  }
+
   // ADR 0014: desligada, a rota nem é registrada (404). Sem `pedidosHabilitado` na
   // config (montada à mão), vale o padrão de `carregarConfig`: desligada só em produção.
   // Sem adaptador nem chave (fora de produção), a rota responde 503; a de status (ADR 0016),
@@ -185,7 +192,7 @@ export function construirApp(config, { pool, logStream, filas, asaas, pedidos, p
     // CIT-62: `TERMOS_MINUTA_ACEITA=true` liberou a produção com aceite provisório (só homologação).
     if (config.aceiteLiberado) app.log.warn('aceite liberado com termos em minuta ou política provisória')
     app.register(rotasPedidos, {
-      prefix: '/api', asaas: adaptador, asaasTimeoutMs, ...pedidos, limitador: pedidos?.limitador ?? limitador
+      prefix: '/api', asaas: adaptador, asaasTimeoutMs, cupomHabilitado, ...pedidos, limitador: pedidos?.limitador ?? limitador
     })
   }
   // ADR 0015 (CIT-64): mesmo padrão da rota de pedidos; desligada, não é registrada (404).

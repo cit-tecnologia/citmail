@@ -100,6 +100,50 @@ A VPS real pode divergir deste roteiro (servidor web, caminho do `node`, nome da
 - [ ] 1ª execução por "Run workflow" verde (jobs `publicar-api` e `smoke` do site na mesma execução).
 - [ ] Telegram próprio da homologação.
 
+## Cupom de desconto (CIT-100)
+
+Nenhum código real, host ou chave neste documento, em PR ou no Taiga. Ordem: confirmar a P13, cadastrar o cupom, ligar a flag.
+
+### [roteiro] CIT-100: confirmar P13 no sandbox
+
+Com a chave do **sandbox** do Asaas, lida do gerenciador de senhas (nunca colada em log):
+
+1. Criar um cliente fictício e uma assinatura mensal de R$ 16,46 (`POST /subscriptions`, `value: 16.46`, `billingType: UNDEFINED`, `nextDueDate` em +3 dias).
+2. Mudar o valor: `PUT /subscriptions/{id}` com `{ "value": 20.00, "updatePendingPayments": false }`.
+3. Conferir: `GET /subscriptions/{id}/payments` mostra a 1ª cobrança ainda em R$ 16,46 e `GET /subscriptions/{id}` mostra R$ 20,00.
+4. Remover a assinatura e o cliente de teste.
+5. Registrar o resultado na wiki `pendencias-validacao-2`, sem host nem chave.
+
+Resultado diferente: a flag fica desligada e a alternativa (criar com o valor cheio e editar a 1ª cobrança) vira issue.
+
+### [roteiro] Cadastrar cupom
+
+Com a migração `1797200000000_cupom` aplicada (`npm run migrar`), no `psql` com o papel de migração (o da aplicação só lê a tabela). Usar códigos com 8 ou mais caracteres, difíceis de adivinhar, só com `A-Z`, `0-9`, `_` e `-`. `valor` é o percentual (1 a 90) ou os centavos (`fixo`); `valido_ate` e `limite_usos` nulos significam sem validade e sem limite.
+
+```sql
+INSERT INTO cupom (codigo, tipo, valor, valido_ate, limite_usos)
+VALUES ('EXEMPLO-FICTICIO', 'percentual', 30, '2027-01-31 23:59:59-03', 100);
+
+-- Desativar (passa a responder como inexistente)
+UPDATE cupom SET ativo = false WHERE codigo = 'EXEMPLO-FICTICIO';
+
+-- Usos que contam no limite
+SELECT c.codigo, c.limite_usos, count(p.id) AS usos
+  FROM cupom c
+  LEFT JOIN pedido p ON p.cupom_id = c.id AND p.estado NOT IN ('falhou_na_criacao', 'expirado')
+ GROUP BY c.id ORDER BY c.codigo;
+```
+
+Não mudar `tipo` nem `valor` de um cupom em uso: desativar e criar outro.
+
+### [roteiro] Ligar o cupom
+
+1. Só com a P13 confirmada: pôr `CUPOM_P13_CONFIRMADA=true` e `CUPOM_HABILITADO=true` nos arquivos de ambiente da API **e** do worker (`chmod 600`) e reiniciar os dois.
+2. Conferir no log do worker a linha `varredura da criação abandonada iniciada`.
+3. Para desligar: `CUPOM_HABILITADO=false` nos dois, depois de conferir que `SELECT count(*) FROM pedido WHERE estado = 'criando' AND cupom_id IS NOT NULL` é 0.
+
+Risco conhecido: se o comprador pagar a 1ª fatura entre uma queda do processo e a varredura, o webhook alerta `pedido_falhou_na_criacao` ou falha até esgotar as tentativas; conferir o pagamento no Asaas e tratar à mão.
+
 ## Runbook
 
 O job `publicar-api` mostra só as linhas `etapa: ...` e `resultado: <código>` (o Actions do repositório é público). O detalhe de cada etapa (saída do `npm`, do `node-pg-migrate`, do `systemctl` e do `curl`) fica na VPS, em `implantacoes/<sha>-<run_id>.log` (`/srv/citmail-homolog/implantacoes/`), legível só pelo usuário de deploy. Não copiar esse log para PR, Taiga ou issue sem antes tirar dados da VPS.
