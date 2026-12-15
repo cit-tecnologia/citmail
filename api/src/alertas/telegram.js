@@ -42,7 +42,7 @@ const protocoloExclusaoSeguro = (protocolo) =>
   typeof protocolo === 'string' && PROTOCOLO_EXCLUSAO.test(protocolo) ? protocolo : '-'
 // Chave do add-on (CIT-76), com maiúsculas (`grupoEmail`); fora do formato vira `-`.
 const CHAVE_ADDON = /^[a-zA-Z][a-zA-Z0-9]{1,31}$/
-const chaveAddonSegura = (chave) => typeof chave === 'string' && CHAVE_ADDON.test(chave) ? chave : '-'
+export const chaveAddonSegura = (chave) => typeof chave === 'string' && CHAVE_ADDON.test(chave) ? chave : '-'
 const dataSegura = (data) => data === 'pendente' || (typeof data === 'string' && DATA.test(data)) ? data : '-'
 
 // Códigos do alerta de tarefa de domínio (CIT-77); outro vira `-`.

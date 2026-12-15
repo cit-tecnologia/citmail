@@ -7,6 +7,9 @@ import { randomUUID } from 'node:crypto';
 import { criarLogger } from '../src/log.js';
 import { consumidoresDoAmbiente, consumidoresPadrao, processarEvento } from '../src/eventos/consumidores.js';
 import { montarTextoAlerta } from '../src/alertas/telegram.js';
+import { setTimeout as esperarMs } from 'node:timers/promises';
+import { ESTADO_INICIAL } from '../src/addons/registro.js';
+import { ADDONS, LIMITES } from '../src/precos/tabela.js';
 import { criarCapturaDeLog, criarFilasTeste, semearPedidoPainel } from './auxiliares.js';
 import { criarBancoWebhook, semearCliente } from './webhook-fixtures.js';
 
@@ -140,4 +143,48 @@ test('CIT-76: o consumidor só é registrado com a flag e as filas', TAG, () => 
   assert.equal(Object.hasOwn(consumidoresDoAmbiente({ painelHabilitado: false, addonsHabilitado: true }), CONSUMIDOR), false);
   assert.equal(Object.hasOwn(consumidoresDoAmbiente({ painelHabilitado: false, filas: fila.filas, addonsHabilitado: true }), CONSUMIDOR), true);
   assert.equal(Object.hasOwn(consumidoresPadrao, CONSUMIDOR), false);
+});
+
+test('CIT-76 item 2: toda chave de addonsAVenda e de ADDONS está no mapa de estados', TAG, () => {
+  for (const chave of [...LIMITES.addonsAVenda, ...Object.keys(ADDONS)]) {
+    assert.ok(Object.hasOwn(ESTADO_INICIAL, chave), `chave ${chave} fora do mapa`);
+  }
+});
+
+test('CIT-76 item 2: add-on desconhecido vira pendente_manual, gera alerta e avisa no log', TAG, async () => {
+  const pedidoId = await semearPedido([item('novoAddon', 2)]);
+  await consumir(await gravarEvento(pedidoId));
+  assert.deepStrictEqual(await linhas(), [{ chave: 'novoAddon', quantidade: 2, estado: 'pendente_manual' }]);
+  const jobs = await jobsDeAlerta();
+  assert.equal(jobs.length, 1);
+  assert.equal(jobs[0].id, `alerta-addon-${pedidoId}-novoAddon`);
+});
+
+test('CIT-76 item 7: item sem quantidade válida só alerta, com o pedidoId, e não derruba os outros', TAG, async () => {
+  const pedidoId = await semearPedido([{ tipo: 'addon', chave: 'talk' }, item('grupoEmail', 2), item('skybox', 0)]);
+  await consumir(await gravarEvento(pedidoId));
+  assert.deepStrictEqual(await linhas(), [{ chave: 'grupoEmail', quantidade: 2, estado: 'pendente_manual' }]);
+  const jobs = await jobsDeAlerta();
+  const ids = jobs.map((j) => j.id).sort();
+  assert.deepStrictEqual(ids, [`alerta-addon-${pedidoId}-grupoEmail`, `alerta-addon-${pedidoId}-item0`, `alerta-addon-${pedidoId}-item2`].sort());
+  const invalido = jobs.find((j) => j.id.endsWith('-item0'));
+  assert.equal(invalido.data.pedidoId, pedidoId);
+  assert.match(montarTextoAlerta(invalido.data), /chave=talk quantidade=-/);
+});
+
+test('CIT-76 item 3: alerta addon que esgota no worker loga alerta falhou com pedidoId e chave, sem jobId', TAG, async (t) => {
+  const aux = criarFilasTeste({ alertaTentativas: 1, alertaBackoffMs: 20 });
+  t.after(aux.fechar);
+  aux.criarWorkers({ enviarAlerta: async () => { throw new Error('telegram fora do ar'); } });
+  const pedidoId = randomUUID();
+  await aux.filas.alertas.add('addon', { tipo: 'addon', pedidoId, chave: 'grupoEmail', quantidade: 1 }, { jobId: `alerta-addon-${pedidoId}-grupoEmail` });
+  const prazo = Date.now() + 6000;
+  while (!aux.captura.linhas().some((l) => l.msg === 'alerta falhou')) {
+    if (Date.now() > prazo) assert.fail('o log "alerta falhou" não apareceu');
+    await esperarMs(20);
+  }
+  const linha = aux.captura.linhas().find((l) => l.msg === 'alerta falhou');
+  assert.equal(linha.pedidoId, pedidoId);
+  assert.equal(linha.chave, 'grupoEmail');
+  assert.equal(linha.jobId, undefined);
 });
