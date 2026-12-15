@@ -146,6 +146,7 @@ export function construirApp(config, { pool, logStream, filas, asaas, pedidos, p
   const painelHabilitado = config.painelHabilitado ?? config.nodeEnv !== 'production'
   const dominiosHabilitado = config.dominiosHabilitado ?? config.nodeEnv !== 'production'
   const pedidosHabilitado = config.pedidosHabilitado ?? config.nodeEnv !== 'production'
+  if (config.nodeEnv === 'production' && painelHabilitado) app.log.warn('painel liberado em produção pelo responsável')
   let limitador = painel.limitador ?? dominios.limitador
   const precisaConexao = (painelHabilitado && !painel.sessoes) || (dominiosHabilitado && !limitador) ||
     (pedidosHabilitado && !limitador && !pedidos?.limitador)
