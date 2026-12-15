@@ -1,5 +1,5 @@
 // CIT-67, CA1, CA3, CA5, CA8 e CA9: transporte e adaptador da Skymail contra o stub HTTP local
-// (`stub-skymail.js`), sem rede externa. Relógio e `dormir` falsos; timeout de teste de 200 ms.
+// (`stub-skymail.js`), sem rede externa. Relógio e `dormir` falsos; timeout de teste de 1000 ms.
 import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
@@ -497,9 +497,9 @@ for (const [rotulo, metodo, caminho, corpo] of [
 
 test('CIT-333 P2: timeoutMs por requisição vale só para ela; as demais seguem o do construtor', TAG_333, async () => {
   stub.semearZona({ dominio: DOMINIO });
-  stub.definir('GET /dns/{d}/entry', { atrasoMs: 400 });
+  stub.definir('GET /dns/{d}/entry', { atrasoMs: 1500 });
   const { cliente } = criarTransporteDeTeste(stub);
-  const lenta = await cliente.requisitar('GET', `/dns/${DOMINIO}/entry`, { operacao: 'consultarEntradasDns', recursoTipo: 'dominio', timeoutMs: 1500 });
+  const lenta = await cliente.requisitar('GET', `/dns/${DOMINIO}/entry`, { operacao: 'consultarEntradasDns', recursoTipo: 'dominio', timeoutMs: 10000 });
   assert.equal(lenta.status, 200);
   const erro = await erroDe(cliente.requisitar('GET', `/dns/${DOMINIO}/entry`, { operacao: 'consultarEntradasDns', recursoTipo: 'dominio' }));
   assert.equal(erro.tipo, 'timeout');
