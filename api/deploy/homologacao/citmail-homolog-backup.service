@@ -1,0 +1,29 @@
+# Backup diário do banco da homologação (CIT-95; ADR 0006). Instalado como
+# /etc/systemd/system/citmail-homolog-backup.service; roteiro em docs/homologacao-api.md.
+# Trocar <banco> e <diretorio-de-backup> (o mesmo valor em Environment= e ReadWritePaths=, e no
+# InaccessiblePaths= da unidade de alerta). Requer systemd >= 245 (LogNamespace). Sem rede: o pg_dump fala
+# com o PostgreSQL pelo socket Unix (peer).
+[Unit]
+Description=CITMail backup do banco (homologação)
+After=postgresql.service
+OnFailure=citmail-homolog-backup-alerta.service
+
+[Service]
+Type=oneshot
+User=postgres
+Group=postgres
+Environment=CITMAIL_BACKUP_BANCO=<banco>
+Environment=CITMAIL_BACKUP_DIR=<diretorio-de-backup>
+ExecStart=/usr/local/lib/citmail-homolog/backup
+TimeoutStartSec=30min
+UMask=0077
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+PrivateNetwork=true
+RestrictAddressFamilies=AF_UNIX
+CapabilityBoundingSet=
+ReadWritePaths=<diretorio-de-backup>
+LogNamespace=citmail-homolog
