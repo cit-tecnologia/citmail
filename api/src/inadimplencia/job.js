@@ -40,8 +40,8 @@ export { JOB_INADIMPLENCIA }
 // Requisições no pior caso: Skymail = login + ida + volta da corrida; Asaas = 1ª releitura + 2ª da cobrança
 // que suspende, mais uma espera de 429 do Asaas por execução (teto de 60 s). O login entra na reserva da 1ª
 // chamada à Skymail da execução (`execucao.loginReservado`), então a reserva máxima (login + ida + volta) é
-// exatamente `CHAMADAS_SKYMAIL` orçamentos e o TTL continua cobrindo o pior caso.
-export const CHAMADAS_SKYMAIL = 1 + 2 * MAX_CAIXAS
+// exatamente `1 + 2 × caixas` orçamentos e o TTL continua cobrindo o pior caso. Caixas: as da conta, lidas antes da trava;
+// se a lista crescer até a releitura, a reserva não cabe no `limite` e a execução é adiada.
 export const CHAMADAS_ASAAS = MAX_PENDENCIAS + 1
 export const ESPERA_429_ASAAS_MAX_MS = 60000
 export const ESPERA_429_ASAAS_PADRAO_MS = 2000
@@ -52,8 +52,8 @@ const DATA = /^\d{4}-\d{2}-\d{2}$/
 const DIA_MS = 86400000
 
 /** TTL da trava `inadimplencia`: Skymail (com as esperas de 429), Asaas, uma espera de 429 do Asaas, folga e banco. */
-export function travaInadimplenciaMs(config) {
-  return CHAMADAS_SKYMAIL * orcamentoChamadaMs(config) + CHAMADAS_ASAAS * config.asaasTimeoutMs +
+export function travaInadimplenciaMs(config, caixas) {
+  return (1 + 2 * caixas) * orcamentoChamadaMs(config) + CHAMADAS_ASAAS * config.asaasTimeoutMs +
     ESPERA_429_ASAAS_MAX_MS + FOLGA_MS + PIOR_CASO_BANCO_MS
 }
 
@@ -89,7 +89,6 @@ export function criarHandlerInadimplencia({
   pool, adaptador, asaas, trava, filas, log: logRaiz, config, relogio = Date.now,
   dormir = (ms) => new Promise((resolver) => setTimeout(resolver, ms))
 }) {
-  const ttl = travaInadimplenciaMs(config)
   const orcamento = orcamentoChamadaMs(config)
   const asaasMs = config.asaasTimeoutMs
 
@@ -98,6 +97,8 @@ export function criarHandlerInadimplencia({
     const contexto = { correlacaoId: log.bindings?.()?.reqId ?? randomUUID(), log }
     let token = null
     try {
+      const conta = await lerConta(pool, contaId)
+      const ttl = travaInadimplenciaMs(config, conta ? (await caixasConhecidas(conta.cliente_id)).length : 0)
       token = await trava.adquirir(contaId, ttl, 'inadimplencia')
       if (!token) throw new InadimplenciaAdiada('trava_ocupada')
       const limite = relogio() + ttl - FOLGA_MS - PIOR_CASO_BANCO_MS

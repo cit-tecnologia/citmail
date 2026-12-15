@@ -528,9 +528,14 @@ let caixasCarregadas = false;   // uma carga por exibição do painel; "Tentar n
 
 // Apaga a lista e os estados: a cópia do bfcache e a próxima sessão não guardam endereços.
 function limparCaixas() {
+  desligarCriacaoCaixa();
+  limparListaCaixas();
+}
+
+// Só a lista: ao recarregar, o formulário de criar aberto fica como está.
+function limparListaCaixas() {
   document.getElementById('emailsLista').textContent = '';
   avisoCaixas('');
-  desligarCriacaoCaixa();
   ['emailsLista', 'emailsCabecalho', 'emailsCarregando', 'emailsVazio'].forEach(id => {
     document.getElementById(id).hidden = true;
   });
@@ -625,7 +630,7 @@ async function carregarCaixas() {
   const erro = document.getElementById('emailsErro');
   btn.disabled = true;
   erro.hidden = true;
-  limparCaixas();
+  limparListaCaixas();
   document.getElementById('emailsCarregando').hidden = false;
   const { status, dados } = await chamarApi('/api/painel/caixas', { method: 'GET' });
   if (geracao !== geracaoCaixas) return;
@@ -635,6 +640,11 @@ async function carregarCaixas() {
   if (status === 200 && dados && typeof dados === 'object' && Array.isArray(dados.caixas)) {
     pintarCaixas(dados.caixas);
     if (dados.podeCriar === true) ligarCriacaoCaixa(dados.criacao);
+    else {
+      const focoSome = ['emailsAcoes', 'formCriarCaixa'].some(id => document.getElementById(id).contains(document.activeElement));
+      desligarCriacaoCaixa();
+      if (focoSome) document.getElementById('emailsTitulo').focus();
+    }
     return;
   }
   if (contaSuspensa(status, dados)) return;
@@ -648,14 +658,18 @@ async function carregarCaixas() {
 }
 
 /* ── CRIAR CAIXA (CIT-84) ── */
-// O mesmo padrão da API, que confere de novo.
-const LOCAL_CAIXA = /^[a-z0-9]([a-z0-9._-]{0,62}[a-z0-9])?$/;
+// O mesmo padrão e a mesma lista da API, que confere de novo.
+const LOCAL_CAIXA = /^(?!.*\.\.)[a-z0-9]([a-z0-9._-]{0,62}[a-z0-9])?$/;
+const LOCAIS_RESERVADOS = Object.freeze(['admin', 'administrator', 'postmaster', 'hostmaster', 'webmaster', 'abuse']);
 const MSG_CAIXA_LOCAL = 'Nome inválido. Use letras sem acento, números, ponto, hífen e sublinhado, começando e terminando com letra ou número.';
+const MSG_CAIXA_PONTOS = 'Nome inválido. Não use um ponto logo depois do outro.';
+const MSG_CAIXA_RESERVADA = 'Este nome é reservado para a administração do domínio. Escolha outro.';
 const MSG_CAIXA_FALHA = 'Não foi possível criar a caixa agora. Tente de novo em alguns minutos.';
 const MSG_CAIXA_INCERTA = 'O pedido pode ter sido recebido. Atualize a lista antes de tentar de novo.';
 const MSG_PREVIA_FALHA = 'Não foi possível calcular o valor agora. Tente de novo em alguns minutos.';
 const MSGS_ERRO_CAIXA = Object.freeze({
   dados_invalidos: MSG_CAIXA_LOCAL,
+  nome_reservado: MSG_CAIXA_RESERVADA,
   caixa_existente: 'Este endereço já existe. Escolha outro nome.',
   operacao_em_andamento: 'Há outra alteração em andamento na sua conta. Aguarde alguns minutos e tente de novo.',
   mais_de_um_pedido: 'Fale com o suporte para criar a caixa.',
@@ -663,6 +677,8 @@ const MSGS_ERRO_CAIXA = Object.freeze({
   limite_de_caixas: 'Você atingiu o limite de caixas. Fale com o suporte.',
   valor_mudou: 'O valor mudou. Confira o novo valor e confirme de novo.',
 });
+
+const CAMPOS_CRIAR_CAIXA = ['fCaixaLocal', 'caixaSenhaAtual'];
 
 let geracaoPrevia = 0;       // sobe a cada tamanho escolhido e ao fechar: resposta antiga é descartada
 let previaCaixa = null;      // a prévia na tela; o POST leva o valor dela
@@ -685,11 +701,13 @@ function desligarCriacaoCaixa() {
 // `criacao` ausente (nenhum ou mais de um pedido ativo): o formulário abre e a prévia traz o motivo.
 function ligarCriacaoCaixa(criacao) {
   const btn = document.getElementById('btnCriarCaixa');
-  document.getElementById('emailsAcoes').prepend(btn);
+  const acoes = document.getElementById('emailsAcoes');
+  // Mover o botão tira o foco dele: só quando ainda não está no lugar.
+  if (btn.parentElement !== acoes) acoes.prepend(btn);
   btn.disabled = false;
   btn.removeAttribute('aria-describedby');
   document.getElementById('criarCaixaNota').hidden = true;
-  document.getElementById('emailsAcoes').hidden = false;
+  acoes.hidden = false;
   document.getElementById('caixaDominio').textContent = typeof criacao?.dominio === 'string' ? `@${criacao.dominio}` : '';
   document.querySelectorAll('[data-preco]').forEach(el => {
     const preco = criacao?.precos?.[el.dataset.preco];
@@ -700,14 +718,28 @@ function ligarCriacaoCaixa(criacao) {
 function erroCaixa(texto) {
   document.getElementById('caixaErroMsg').textContent = texto;
   document.getElementById('caixaErro').hidden = texto === '';
-  document.getElementById('fCaixaLocal').removeAttribute('aria-invalid');
+  CAMPOS_CRIAR_CAIXA.forEach(id => { document.getElementById(id).removeAttribute('aria-invalid'); });
+}
+
+// Erro de um campo: a mensagem, a marca e o foco nele.
+function erroCampoCaixa(texto, id) {
+  erroCaixa(texto);
+  document.getElementById(id).setAttribute('aria-invalid', 'true');
+  document.getElementById(id).focus();
+}
+
+// Mensagem do nome recusado, ou '' com o nome aceito.
+function validarLocalCaixa(local) {
+  if (local.includes('..')) return MSG_CAIXA_PONTOS;
+  if (LOCAIS_RESERVADOS.includes(local)) return MSG_CAIXA_RESERVADA;
+  return LOCAL_CAIXA.test(local) ? '' : MSG_CAIXA_LOCAL;
 }
 
 function travarCriarCaixa(enviando) {
   enviandoCaixa = enviando;
   document.getElementById('caixaCancelar').disabled = enviando;
   document.getElementById('btnAtualizarCaixas').disabled = enviando;
-  document.getElementById('fCaixaLocal').disabled = enviando;
+  CAMPOS_CRIAR_CAIXA.forEach(id => { document.getElementById(id).disabled = enviando; });
   document.querySelectorAll('input[name="caixaTamanho"]').forEach(el => { el.disabled = enviando; });
   document.getElementById('caixaConfirmar').disabled = enviando || !previaCaixa;
 }
@@ -800,12 +832,15 @@ async function consultarPrevia(tamanho) {
 // POST /api/painel/caixas: 202 fecha o formulário e recarrega a lista (a caixa aparece como "Criando…").
 async function confirmarCriarCaixa() {
   if (enviandoCaixa || !previaCaixa) return;
-  const campo = document.getElementById('fCaixaLocal');
-  const local = campo.value.trim().toLowerCase();
-  if (!LOCAL_CAIXA.test(local)) {
-    erroCaixa(MSG_CAIXA_LOCAL);
-    campo.setAttribute('aria-invalid', 'true');
-    campo.focus();
+  const local = document.getElementById('fCaixaLocal').value.trim().toLowerCase();
+  const senhaAtual = document.getElementById('caixaSenhaAtual').value;
+  const nomeInvalido = validarLocalCaixa(local);
+  if (nomeInvalido) {
+    erroCampoCaixa(nomeInvalido, 'fCaixaLocal');
+    return;
+  }
+  if (senhaAtual === '') {
+    erroCampoCaixa(MSG_SENHA_ATUAL_VAZIA, 'caixaSenhaAtual');
     return;
   }
   erroCaixa('');
@@ -815,16 +850,25 @@ async function confirmarCriarCaixa() {
   const { status, dados } = await chamarApi('/api/painel/caixas', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ local, tamanho, valorEsperado: valorNovoCentavos }),
+    body: JSON.stringify({ local, tamanho, valorEsperado: valorNovoCentavos, senhaAtual }),
   });
   if (geracao !== geracaoPrevia) return;
   travarCriarCaixa(false);
   if (status === 202) {
+    fecharCriarCaixa();
+    document.getElementById('btnCriarCaixa').focus();
+    // Uma consulta em curso é anterior ao pedido e não traria a caixa nova: esta a substitui.
+    consultandoCaixas = false;
     carregarCaixas();
     avisoCaixas('Pedido recebido. A caixa aparece como “Criando…” até ficar pronta; use “Atualizar” para conferir.');
     return;
   }
   if (saiuDoPainel(status, dados)) return;
+  if (status === 403 && dados?.erro === 'reautenticacao') {
+    document.getElementById('caixaSenhaAtual').value = '';
+    erroCampoCaixa(MSG_SENHA_ATUAL_ERRADA, 'caixaSenhaAtual');
+    return;
+  }
   if (status === 409 && dados?.erro === 'valor_mudou' && previaValida(dados.previa)) pintarPrevia(dados.previa);
   erroCaixa(status === 0 ? MSG_CAIXA_INCERTA : textoErroCaixa(status, dados, MSG_CAIXA_FALHA));
 }

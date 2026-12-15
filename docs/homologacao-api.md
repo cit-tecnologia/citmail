@@ -114,7 +114,7 @@ A VPS real pode divergir deste roteiro (servidor web, caminho do `node`, nome da
 
 ### Criação de caixa (CIT-84) [roteiro]
 
-Condição para ligar `CITMAIL_CAIXA_CRIAR_HABILITADO`, com o Asaas em sandbox:
+Condição para ligar `CITMAIL_CAIXA_CRIAR_HABILITADO` (além das três da emenda do [ADR 0014](adr/0014-criacao-do-pedido-no-asaas.md)), com o Asaas em sandbox:
 
 - [ ] Licenças livres na revenda, em cada tamanho a testar.
 - [ ] Criar uma caixa com conta já paga (a prévia diz "Já incluída na sua assinatura"): o valor no Asaas não muda.

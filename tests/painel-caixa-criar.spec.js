@@ -12,18 +12,20 @@ const CRIACAO_ANUAL = { dominio: 'exemplo.com.br', ciclo: 'anual', precos: { '5g
 const TITULAR = { id: null, endereco: 'contato@exemplo.com.br', tamanho: '5gb', estado: 'ativa', criadaEm: '2026-12-01T13:00:00Z' };
 const lista = (caixas, extras = {}) => ({ fonte: 'local', atualizadoEm: '2026-12-10T12:00:00Z', caixas, podeCriar: true, criacao: CRIACAO_MENSAL, ...extras });
 
+const SENHA_PAINEL = 'senha-ficticia-do-painel';
+
 const PREVIA_NOVA = { acao: 'criar', tamanho: '5gb', ciclo: 'mensal', de: 4, para: 5, mudaValor: true, valorAtualCentavos: 4000, valorNovoCentavos: 4750, minimoAplicado: false, minimo: 2 };
 const PREVIA_INCLUIDA = { ...PREVIA_NOVA, de: 2, para: 2, mudaValor: false, valorAtualCentavos: 2000, valorNovoCentavos: 2000 };
 const PREVIA_MINIMO = { ...PREVIA_NOVA, de: 0, para: 2, valorAtualCentavos: 2000, valorNovoCentavos: 4000, minimoAplicado: true };
 
 /**
- * @typedef {{ lista: any, previa: any, previaStatus: number, previaErro: any, post: number, postCorpo: any, atrasoPost: number,
+ * @typedef {{ lista: any, previa: any, previaStatus: number, previaErro: any, previaPorTamanho?: Record<string, any>, post: number, postCorpo: any, atrasoPost: number, atrasoPrevia: Record<string, number>,
  *   reqs: { previa: string[], post: any[], lista: number } }} Mocks
  * @param {import('@playwright/test').Page} page @param {Partial<Mocks>} [inicial] @returns {Promise<Mocks>}
  */
 async function mockarCaixasCriar(page, inicial = {}) {
   /** @type {Mocks} */
-  const m = { lista: lista([TITULAR]), previa: PREVIA_NOVA, previaStatus: 200, previaErro: { erro: 'cobranca_bloqueada' }, post: 202, postCorpo: { estado: 'criando' }, atrasoPost: 0, reqs: { previa: [], post: [], lista: 0 }, ...inicial };
+  const m = { lista: lista([TITULAR]), previa: PREVIA_NOVA, previaStatus: 200, previaErro: { erro: 'cobranca_bloqueada' }, post: 202, postCorpo: { estado: 'criando' }, atrasoPost: 0, atrasoPrevia: {}, reqs: { previa: [], post: [], lista: 0 }, ...inicial };
   const json = (route, status, corpo) => route.fulfill({ status, headers: { 'cache-control': 'no-store' }, contentType: 'application/json', body: JSON.stringify(corpo) });
   await page.route('**/api/painel/caixas', async route => {
     if (route.request().method() === 'POST') {
@@ -36,7 +38,9 @@ async function mockarCaixasCriar(page, inicial = {}) {
   });
   await page.route('**/api/painel/caixas/previa**', async route => {
     m.reqs.previa.push(route.request().url());
-    return json(route, m.previaStatus, m.previaStatus === 200 ? { ...m.previa, tamanho: new URL(route.request().url()).searchParams.get('tamanho') } : m.previaErro);
+    const tamanho = new URL(route.request().url()).searchParams.get('tamanho') ?? '';
+    if (m.atrasoPrevia[tamanho]) await new Promise(resolve => setTimeout(resolve, m.atrasoPrevia[tamanho]));
+    return json(route, m.previaStatus, m.previaStatus === 200 ? { ...m.previa, ...m.previaPorTamanho?.[tamanho], tamanho } : m.previaErro);
   });
   return m;
 }
@@ -66,6 +70,7 @@ async function abrirFormulario(page, tamanho = '5gb') {
   await page.locator('#btnCriarCaixa').click();
   await expect(page.locator('#formCriarCaixa')).toBeVisible();
   await page.locator(`input[name="caixaTamanho"][value="${tamanho}"]`).check();
+  await page.locator('#caixaSenhaAtual').fill(SENHA_PAINEL);
 }
 
 const semRolagem = page => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
@@ -149,6 +154,22 @@ test.describe('CIT-84 painel: criar caixa', { tag: '@CIT-84' }, () => {
       descartar(erros);
     });
 
+    test('CA2 prévia antiga que chega depois da nova é descartada', async ({ page, erros }) => {
+      const mocks = await abrirEmails(page, { atrasoPrevia: { '5gb': 800 }, previaPorTamanho: { '5gb': { valorNovoCentavos: 1111 }, '25gb': { valorNovoCentavos: 6000 } } });
+      await abrirFormulario(page, '5gb');
+      const antiga = page.waitForResponse(r => r.url().includes('tamanho=5gb'));
+      await page.locator('input[name="caixaTamanho"][value="25gb"]').check();
+      await expect(page.locator('#caixaPrevia')).toContainText('R$ 60,00');
+      await (await antiga).finished();
+      await page.waitForTimeout(200);
+      await expect(page.locator('#caixaPrevia')).toContainText('R$ 60,00');
+      await page.locator('#fCaixaLocal').fill('financeiro');
+      await page.locator('#caixaConfirmar').click();
+      await expect.poll(() => mocks.reqs.post.length).toBe(1);
+      expect(mocks.reqs.post[0]).toMatchObject({ tamanho: '25gb', valorEsperado: 6000 });
+      descartar(erros);
+    });
+
     test('CA2 no anual a prévia diz "por ano"', async ({ page, erros }) => {
       await abrirEmails(page, { lista: lista([TITULAR], { criacao: CRIACAO_ANUAL }), previa: { ...PREVIA_NOVA, ciclo: 'anual', valorAtualCentavos: 38400, valorNovoCentavos: 48000 } });
       await abrirFormulario(page);
@@ -168,14 +189,14 @@ test.describe('CIT-84 painel: criar caixa', { tag: '@CIT-84' }, () => {
   });
 
   test.describe('CA3 e CA4 — criação', () => {
-    test('CA3 o POST leva local, tamanho e o valor da prévia (centavos), sem mais campos', async ({ page, erros }) => {
+    test('CA3 o POST leva local, tamanho, o valor da prévia (centavos) e a senha do painel, sem mais campos', async ({ page, erros }) => {
       const mocks = await abrirEmails(page);
       await abrirFormulario(page);
       await expect(page.locator('#caixaPrevia')).toContainText('R$ 47,50');
       await page.locator('#fCaixaLocal').fill('Financeiro');
       await page.locator('#caixaConfirmar').click();
       await expect.poll(() => mocks.reqs.post.length).toBe(1);
-      expect(mocks.reqs.post[0]).toEqual({ local: 'financeiro', tamanho: '5gb', valorEsperado: 4750 });
+      expect(mocks.reqs.post[0]).toEqual({ local: 'financeiro', tamanho: '5gb', valorEsperado: 4750, senhaAtual: SENHA_PAINEL });
       descartar(erros);
     });
 
@@ -203,6 +224,50 @@ test.describe('CIT-84 painel: criar caixa', { tag: '@CIT-84' }, () => {
       await expect(page.locator('#formCriarCaixa')).toBeHidden();
       const nova = page.locator('li[data-caixa]').filter({ hasText: 'financeiro@exemplo.com.br' });
       await expect(nova.locator('[data-campo="estado"]')).toHaveText('Criando…');
+      descartar(erros);
+    });
+
+    test('CA4 o foco vai a "Criar caixa" depois do 202 e fica em "Atualizar" ao recarregar', async ({ page, erros }) => {
+      const mocks = await abrirEmails(page);
+      await abrirFormulario(page);
+      await page.locator('#fCaixaLocal').fill('financeiro');
+      await page.locator('#caixaConfirmar').click();
+      await expect(page.locator('#formCriarCaixa')).toBeHidden();
+      await expect.poll(() => mocks.reqs.lista).toBe(2);
+      await expect(page.locator('li[data-caixa]')).toHaveCount(1);
+      await expect(page.locator('#btnCriarCaixa')).toBeFocused();
+      await page.locator('#btnAtualizarCaixas').focus();
+      await page.keyboard.press('Enter');
+      await expect.poll(() => mocks.reqs.lista).toBe(3);
+      await expect(page.locator('li[data-caixa]')).toHaveCount(1);
+      await expect(page.locator('#btnAtualizarCaixas')).toBeFocused();
+      descartar(erros);
+    });
+
+    test('CA4 "Atualizar" com a criação desligada no meio tempo leva o foco ao título da seção', async ({ page, erros }) => {
+      const mocks = await abrirEmails(page);
+      mocks.lista = { fonte: 'local', atualizadoEm: '2026-12-10T12:00:00Z', caixas: [TITULAR] };
+      await page.locator('#btnAtualizarCaixas').focus();
+      await page.keyboard.press('Enter');
+      await expect(page.locator('#emailsAcoes')).toBeHidden();
+      await expect(page.locator('#emailsTitulo')).toBeFocused();
+      descartar(erros);
+    });
+
+    test('CA4 "Atualizar" com o formulário aberto mantém o nome, o tamanho, a prévia e a senha', async ({ page, erros }) => {
+      const mocks = await abrirEmails(page);
+      await abrirFormulario(page, '25gb');
+      await page.locator('#fCaixaLocal').fill('financeiro');
+      await expect(page.locator('#caixaPrevia')).toContainText('R$ 47,50');
+      mocks.lista = lista([TITULAR, { id: 'c1', endereco: 'vendas@exemplo.com.br', tamanho: '5gb', estado: 'ativa', criadaEm: null }]);
+      await page.locator('#btnAtualizarCaixas').click();
+      await expect(page.locator('li[data-caixa]')).toHaveCount(2);
+      await expect(page.locator('#formCriarCaixa')).toBeVisible();
+      await expect(page.locator('#fCaixaLocal')).toHaveValue('financeiro');
+      await expect(page.locator('input[name="caixaTamanho"][value="25gb"]')).toBeChecked();
+      await expect(page.locator('#caixaSenhaAtual')).toHaveValue(SENHA_PAINEL);
+      await expect(page.locator('#caixaPrevia')).toContainText('R$ 47,50');
+      await expect(page.locator('#caixaConfirmar')).toBeEnabled();
       descartar(erros);
     });
 
@@ -263,6 +328,43 @@ test.describe('CIT-84 painel: criar caixa', { tag: '@CIT-84' }, () => {
       descartar(erros);
     });
 
+    for (const [nome, texto] of [
+      ['a..b', 'Não use um ponto logo depois do outro.'],
+      ['Postmaster', 'Este nome é reservado para a administração do domínio.'],
+    ]) {
+      test(`CA5 nome recusado no navegador (${nome}): mensagem própria, foco no nome e nenhum POST`, async ({ page, erros }) => {
+        const mocks = await abrirEmails(page);
+        await abrirFormulario(page);
+        await expect(page.locator('#caixaPrevia')).toContainText('R$ 47,50');
+        await page.locator('#fCaixaLocal').fill(nome);
+        await page.locator('#caixaConfirmar').click();
+        await expect(page.locator('#caixaErro')).toContainText(texto);
+        await expect(page.locator('#fCaixaLocal')).toBeFocused();
+        expect(mocks.reqs.post).toHaveLength(0);
+        descartar(erros);
+      });
+    }
+
+    test('CA5 senha do painel vazia não envia; errada (403 reautenticacao) limpa só a senha, com o foco nela', async ({ page, erros }) => {
+      const mocks = await abrirEmails(page, { post: 403, postCorpo: { erro: 'reautenticacao' } });
+      await abrirFormulario(page);
+      const senha = page.locator('#caixaSenhaAtual');
+      await page.locator('#fCaixaLocal').fill('financeiro');
+      await senha.fill('');
+      await page.locator('#caixaConfirmar').click();
+      await expect(page.locator('#caixaErro')).toContainText('Informe a sua senha do painel.');
+      await expect(senha).toBeFocused();
+      expect(mocks.reqs.post).toHaveLength(0);
+      await senha.fill('errada');
+      await page.locator('#caixaConfirmar').click();
+      await expect(page.locator('#caixaErro')).toContainText('A senha do painel não confere.');
+      await expect(senha).toHaveValue('');
+      await expect(senha).toBeFocused();
+      await expect(page.locator('#fCaixaLocal')).toHaveValue('financeiro');
+      await expect(page.locator('#caixaPrevia')).toContainText('R$ 47,50');
+      descartar(erros);
+    });
+
     for (const [status, erro, texto] of [
       [409, 'caixa_existente', 'Este endereço já existe. Escolha outro nome.'],
       [409, 'operacao_em_andamento', 'Há outra alteração em andamento na sua conta.'],
@@ -270,6 +372,7 @@ test.describe('CIT-84 painel: criar caixa', { tag: '@CIT-84' }, () => {
       [409, 'cobranca_bloqueada', 'A assinatura não permite criar caixas agora.'],
       [422, 'limite_de_caixas', 'Você atingiu o limite de caixas.'],
       [400, 'dados_invalidos', 'Nome inválido.'],
+      [400, 'nome_reservado', 'Este nome é reservado'],
     ]) {
       test(`CA5 ${status} ${erro}: #caixaErro (role=alert) mostra a mensagem e o formulário continua`, async ({ page, erros }) => {
         await abrirEmails(page, { post: status, postCorpo: { erro } });
@@ -291,6 +394,7 @@ test.describe('CIT-84 painel: criar caixa', { tag: '@CIT-84' }, () => {
       await expect(page.locator('#formCriarCaixa')).toBeHidden();
       await page.locator('#btnCriarCaixa').click();
       await expect(page.locator('#fCaixaLocal')).toHaveValue('');
+      await expect(page.locator('#caixaSenhaAtual')).toHaveValue('');
       await expect(page.locator('#caixaPrevia')).toBeHidden();
       descartar(erros);
     });

@@ -102,7 +102,7 @@ function valorDe(ciclo, contas, addons) {
 
 // Recusas sem Asaas (D7, D11), no-op e limites (D6), com o estado sem pendente. Devolve
 // `{ recusa }` ou `{ plano }` com o que a alteração grava.
-export function avaliar(estado, { tipo, quantidade, quantidadeEsperada }) {
+export function avaliar(estado, { tipo, quantidade, quantidadeEsperada, valorEsperado }) {
   if (estado.tipo !== 'contas') return { recusa: resposta(409, { erro: 'assinatura_de_dominios' }) }
   if (estado.estado === 'cancelamento_solicitado') return { recusa: resposta(409, { erro: 'cancelamento_solicitado' }) }
   if (estado.estado !== 'ativa') return { recusa: resposta(409, { erro: 'assinatura_inativa' }) }
@@ -124,14 +124,9 @@ export function avaliar(estado, { tipo, quantidade, quantidadeEsperada }) {
   if (limites.length > 0) {
     return { recusa: resposta(400, { erro: 'dados_invalidos', campos: limites.map((l) => l.campo) }) }
   }
-  return {
-    plano: {
-      de: atual,
-      para: quantidade,
-      valorAnterior: anterior,
-      valorNovo: valorDe(estado.pedido_ciclo, novas, retrato.addons)
-    }
-  }
+  const valorNovo = valorDe(estado.pedido_ciclo, novas, retrato.addons)
+  if (valorEsperado !== undefined && valorEsperado !== valorNovo) return { recusa: resposta(409, { erro: 'valor_mudou' }) }
+  return { plano: { de: atual, para: quantidade, valorAnterior: anterior, valorNovo } }
 }
 
 function validarEntrada({ clienteId, assinaturaId, tipo, quantidade, quantidadeEsperada, autor, ip }) {
@@ -468,8 +463,9 @@ export function criarServicoAssinaturas({
 
   /**
    * `alterarQuantidadeContas({ clienteId, assinaturaId, tipo, quantidade, quantidadeEsperada,
-   * autor: { tipo, id }, ip?, requestId? })` → `{ status, corpo }`. `quantidade` é absoluta;
-   * `quantidadeEsperada` é a que o chamador viu (compare-and-set). `ip` obrigatório fora do autor
+   * valorEsperado?, autor: { tipo, id }, ip?, requestId? })` → `{ status, corpo }`. `quantidade` é absoluta;
+   * `quantidadeEsperada` é a que o chamador viu (compare-and-set); `valorEsperado`, o valor do `PUT` em centavos que o
+   * cliente confirmou (outro → 409 `valor_mudou`, sem `PUT`). `ip` obrigatório fora do autor
    * `sistema` (auditoria). Nunca lança.
    */
   async function alterarQuantidadeContas(entrada = {}) {

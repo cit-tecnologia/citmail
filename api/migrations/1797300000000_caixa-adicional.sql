@@ -26,6 +26,7 @@ CREATE INDEX caixa_adicional_cliente_idx ON caixa_adicional (cliente_id, criada_
 -- `de`/`para`: quantidade de contas pagas do `tipo` antes e depois (iguais: licença a nomear, sem cobrança).
 -- `post_enviado_em`: gravado antes do POST na Skymail; daí em diante a caixa existente é desta operação.
 -- `incerto_em`: último efeito incerto (30 s antes de nova chamada). `tentativas`: falhas seguidas no estado atual.
+-- `baixa_em`: a equipe resolveu uma `cobranca_sem_caixa`; sem ela, o worker alerta todo dia (só o dono do banco grava).
 -- `codigo`: motivo da falha (em aberto, o da última). `ip`: exigido pela auditoria do cliente; apagado ao fechar.
 CREATE TABLE caixa_operacao (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -52,9 +53,13 @@ CREATE TABLE caixa_operacao (
   request_id text CHECK (char_length(request_id) BETWEEN 1 AND 128),
   criado_em timestamptz NOT NULL DEFAULT now(),
   concluida_em timestamptz,
+  baixa_em timestamptz,
   CONSTRAINT caixa_operacao_concluida_check CHECK ((estado IN ('concluida', 'falhou')) = (concluida_em IS NOT NULL)),
   CONSTRAINT caixa_operacao_ip_check CHECK ((estado IN ('concluida', 'falhou')) = (ip IS NULL)),
   CONSTRAINT caixa_operacao_falha_check CHECK (estado <> 'falhou' OR codigo IS NOT NULL),
+  CONSTRAINT caixa_operacao_baixa_check CHECK (
+    baixa_em IS NULL OR (estado = 'falhou' AND codigo IS NOT DISTINCT FROM 'cobranca_sem_caixa')
+  ),
   CONSTRAINT caixa_operacao_acao_estado_check CHECK (
     (acao = 'criar' AND estado NOT IN ('excluindo', 'cobranca_pendente'))
     OR (acao = 'excluir' AND estado NOT IN ('cobrando', 'criando_caixa', 'desfazendo'))
@@ -68,6 +73,9 @@ CREATE UNIQUE INDEX caixa_operacao_aberta_idx ON caixa_operacao (cliente_id)
 -- Laço do worker: abertas vencidas.
 CREATE INDEX caixa_operacao_vencida_idx ON caixa_operacao (proxima_tentativa_em)
   WHERE estado NOT IN ('concluida', 'falhou');
+-- Laço do worker: cobranças sem caixa à espera da equipe.
+CREATE INDEX caixa_operacao_sem_caixa_idx ON caixa_operacao (concluida_em)
+  WHERE estado = 'falhou' AND codigo = 'cobranca_sem_caixa' AND baixa_em IS NULL;
 CREATE INDEX caixa_operacao_caixa_idx ON caixa_operacao (caixa_id, criado_em);
 
 -- O REVOKE explícito ao papel anula um ALTER DEFAULT PRIVILEGES futuro. Nada de DELETE; a intenção (`de`, `para`,

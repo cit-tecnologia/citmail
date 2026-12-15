@@ -3,13 +3,14 @@
 // operação pelo banco. Endereço nunca vai a log nem à fila.
 import { comPrazo } from '../fila/prazo.js'
 import { LOCAL_TITULAR } from '../provisionamento/job.js'
+import { reautenticar } from '../painel/reautenticacao.js'
 import { LIMITES } from '../precos/tabela.js'
 import { avaliarCriacao, precosUnitarios } from './calculo.js'
 import { opcoesDoJob } from './laco.js'
-import { JOB_CAIXA_OPERACAO } from './vocabulario.js'
+import { JOB_CAIXA_OPERACAO, LOCAIS_RESERVADOS } from './vocabulario.js'
 
 // O mesmo padrão está em `assets/painel.js`.
-export const LOCAL_CAIXA = /^[a-z0-9]([a-z0-9._-]{0,62}[a-z0-9])?$/
+export const LOCAL_CAIXA = /^(?!.*\.\.)[a-z0-9]([a-z0-9._-]{0,62}[a-z0-9])?$/
 const STATEMENT_TIMEOUT_MS = 1500
 const LOCK_TIMEOUT_MS = 1000
 
@@ -38,10 +39,21 @@ export async function preverCriacao({ banco, conta, tamanho, log }) {
   }
 }
 
-/** `POST /api/painel/caixas` → `{ status, corpo }`. `conta`, `ip` e `requestId`: só da sessão e do request. */
-export async function solicitarCriacao({ banco, filas, conta, corpo: { local, tamanho, valorEsperado }, ip, requestId, log }) {
+/**
+ * `POST /api/painel/caixas` → `{ status, corpo }`, ou `{}` com a resposta já enviada. `conta`, `ip` e `requestId`: só da
+ * sessão e do request. `verificarSenha`, `consumirFalha` e `zerarFalhas`: ver `reautenticar`.
+ */
+export async function solicitarCriacao({
+  banco, filas, conta, corpo: { local, tamanho, valorEsperado, senhaAtual }, verificarSenha, consumirFalha, zerarFalhas,
+  ip, requestId, log
+}) {
   if (!LOCAL_CAIXA.test(local)) return resposta(400, { erro: 'dados_invalidos', campos: ['local'] })
+  if (LOCAIS_RESERVADOS.includes(local)) return resposta(400, { erro: 'nome_reservado' })
   if (local === LOCAL_TITULAR) return resposta(409, { erro: 'caixa_existente' })
+  const recusaDaSenha = await reautenticar({
+    banco, conta, senhaAtual, verificarSenha, consumirFalha, zerarFalhas, log, acao: 'na criação da caixa'
+  })
+  if (recusaDaSenha) return recusaDaSenha
   let conexao
   let erroDaConexao
   let operacaoId

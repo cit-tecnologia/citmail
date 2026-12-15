@@ -453,9 +453,9 @@ function usarRelogio(instante) {
   relogioFalso = criarRelogioFalso(instante);
 }
 
-/** Alvo do `FOLGA_MS`/`PIOR_CASO_BANCO_MS`: o tempo útil da trava, contado do início do job. */
+/** Alvo do `FOLGA_MS`/`PIOR_CASO_BANCO_MS`: o tempo útil da trava de uma conta com 1 caixa, contado do início do job. */
 function tempoUtilMs(config) {
-  return travaInadimplenciaMs(config) - FOLGA_MS - PIOR_CASO_BANCO_MS;
+  return travaInadimplenciaMs(config, 1) - FOLGA_MS - PIOR_CASO_BANCO_MS;
 }
 
 async function emitirEvento(nome, agregado, payload, chave) {
@@ -1194,22 +1194,25 @@ test('CIT-79 CA8: marca disabled com a conta ativa e a pendência quitada envia 
   assert.equal(await quantosEventos('conta_reativada'), 0);
 });
 
-test('CIT-79 CA8: a trava do job vive travaInadimplenciaMs(config), calculado pela fórmula do plano', TAG, async () => {
-  const { contaId } = await cenario();
-  const config = configDeTeste();
-  // CIT-84: o teto da suspensão passou de 5 para 20 caixas (a conta que o painel pode criar).
-  const esperado = (1 + 2 * 20) * orcamentoChamadaMs(config) + (10 + 1) * config.asaasTimeoutMs + 60_000 + FOLGA_MS + PIOR_CASO_BANCO_MS;
-  let ttlLido;
-  stub.aoReceber((chamada) => {
-    if (chamada.rotulo === 'POST /auth/login') ttlLido = ctx.redis.pttl(`${ctx.prefixo}:trava:inadimplencia:${contaId}`);
+for (const adicionais of [0, 3]) {
+  test(`CIT-79 CA8: a trava do job vive travaInadimplenciaMs(config, caixas), com as ${adicionais + 1} caixas da conta`, TAG, async () => {
+    const pedido = await cenario();
+    await semearAdicionais(pedido, adicionais);
+    const config = configDeTeste();
+    // CIT-84: as caixas são as da conta, não o teto de 20.
+    const esperado = (1 + 2 * (adicionais + 1)) * orcamentoChamadaMs(config) + (10 + 1) * config.asaasTimeoutMs + 60_000 + FOLGA_MS + PIOR_CASO_BANCO_MS;
+    let ttlLido;
+    stub.aoReceber((chamada) => {
+      if (chamada.rotulo === 'POST /auth/login') ttlLido = ctx.redis.pttl(`${ctx.prefixo}:trava:inadimplencia:${pedido.contaId}`);
+    });
+
+    await executar(pedido.contaId);
+
+    assert.equal(travaInadimplenciaMs(config, adicionais + 1), esperado);
+    const ttl = await ttlLido;
+    assert.ok(ttl > esperado - 5000 && ttl <= esperado, `ttl da trava ${ttl} fora de (${esperado - 5000}, ${esperado}]`);
   });
-
-  await executar(contaId);
-
-  assert.equal(travaInadimplenciaMs(config), esperado);
-  const ttl = await ttlLido;
-  assert.ok(ttl > esperado - 5000 && ttl <= esperado, `ttl da trava ${ttl} fora de (${esperado - 5000}, ${esperado}]`);
-});
+}
 
 test('CIT-79 CA8: sobrar menos que o custo reservado antes do limite adia por prazo com zero requisições', TAG, async () => {
   const { contaId } = await cenario();

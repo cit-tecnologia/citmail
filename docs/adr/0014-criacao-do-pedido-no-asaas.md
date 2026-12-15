@@ -101,21 +101,29 @@ Proposto (CIT-61), na posição conservadora; validar a posteriori com o respons
      | # | Onde falha | Resultado | Quem resolve |
      |---|---|---|---|
      | 1 | Fila fora depois do commit da rota | `pendente` | Laço, em até 60 s |
-     | 2 | Pré-checagem recusa (conta, valor, licença, endereço na Skymail) | `falhou`, nada cobrado | O cliente vê o motivo |
+     | 2 | Pré-checagem recusa (conta, valor, licença, endereço na Skymail) | `falhou`, nada cobrado | O cliente vê o motivo; sem licença, também a equipe, pelo alerta |
+     | 2a | O valor do `PUT` não é mais o confirmado pelo cliente | `falhou`, `valor_mudou`, nada cobrado | O cliente confere o valor e pede de novo |
      | 3 | `PUT` recusado (4xx) | `falhou`, `cobranca_recusada`, sem caixa | Equipe, pelo alerta |
      | 4 | `PUT` com timeout, rede, 5xx ou 429 | segue `cobrando` | O job: conclui se valeu, refaz o `PUT` se não |
      | 5 | Worker ou banco cai entre o `PUT` e a marca | segue `cobrando` | O job: quantidade em `para` conta como confirmada |
      | 6 | Cancelamento, suspensão ou pedido inativo depois da cobrança | sem caixa: `desfazendo`; com a caixa criada: `concluida` | O job |
      | 7 | Skymail recusa de vez | `desfazendo` → `falhou`, com a caixa ausente | O job, com alerta |
      | 8 | A volta falha por erro transitório | segue `desfazendo` | O job |
-     | 9 | A volta é recusada de vez | `falhou`, `cobranca_sem_caixa` | Equipe, pelo alerta (a conta paga vira licença a nomear) |
+     | 9 | A volta é recusada de vez | `falhou`, `cobranca_sem_caixa` | Equipe, pelo alerta, repetido a cada 24 h até a baixa (`baixa_em`); a conta paga vira licença a nomear |
      | 10 | POST na Skymail sem resposta | segue `criando_caixa` | O job, depois de 30 s; a caixa existente é da operação |
-     | 11 | Skymail falha 8 vezes seguidas | pela leitura: existe → `concluida`; ausente → `desfazendo`; lixeira ou sem leitura → segue aberta | O job, com alerta |
+     | 11 | Skymail falha 8 vezes seguidas | sem POST enviado: `desfazendo`; com POST, pela leitura: existe → `concluida`; ausente → `desfazendo`; lixeira ou sem leitura → segue aberta | O job, com alerta |
      | 12 | Caixa criada e banco falha ao concluir | segue `criando_caixa` | O job |
      | 13 | Alteração presa em `pendente`, ou assinatura `cancelada` | presa: segue aberta; cancelada: `falhou`, `assinatura_encerrada` | Equipe corrige no Asaas; o job conclui |
      | 14 | Conta suspensa por inadimplência entre o POST e a conclusão | `concluida`, com a marca `disabled` | `ajustar_inadimplencia` |
 
-     Alerta `caixa_operacao` (id da operação e código): na 3ª falha seguida, nas falhas definitivas depois da cobrança e a cada 24 h com a operação aberta.
+     Alerta `caixa_operacao` (id da operação e código): na 3ª falha seguida, nas falhas definitivas depois da cobrança e a cada 24 h com a operação aberta. `sem_licenca` e `cobranca_recusada` alertam uma vez a cada 24 h por conta, mesmo que o cliente repita o pedido.
+
+     A criação pede a senha do painel, como a troca de senha da caixa (CIT-82), e recusa pontos seguidos e nomes reservados do domínio.
+
+     **Condições para ligar `CITMAIL_CAIXA_CRIAR_HABILITADO`** (as três em aberto em 2026-12-15):
+     1. Aumento de quantidade no plano anual: decisão do responsável sobre bloquear ou não.
+     2. Remoção das caixas adicionais no cancelamento (CIT-85).
+     3. Anonimização de `caixa_adicional.endereco`, quando esta entrega for encaixada sobre a CIT-382.
    - **Critérios para quem chama (#84/#85, criar e excluir caixa):** `clienteId`, `autor` (`cliente` com o id da conta) e `ip` vêm da sessão do painel, nunca do corpo; a `quantidade` e a `quantidadeEsperada` são calculadas pelo servidor a partir das caixas reais do tipo (a criada ou excluída entra na conta), nunca do corpo da requisição; a rota tem limite de taxa por conta da sessão (ADR 0013, item 4), além da trava; ordem caixa ↔ cobrança definida na própria história e registrada aqui antes do merge: na criação, a cobrança sobe antes de a caixa ser liberada (falha do Asaas ou `pendente` → a caixa não é criada ou fica bloqueada até a reconciliação); na exclusão, a caixa sai antes e a cobrança desce depois (falha → a caixa já saiu e o valor fica `pendente` com alerta, nunca o contrário: cobrar a menos por uma caixa ativa).
 6. **URL da fatura:** um `GET /subscriptions/{id}/payments` por assinatura. Lista vazia, erro ou timeout → `url: null`, e o pedido segue `aguardando_pagamento`. A página de status ([ADR 0016](0016-status-do-pedido-por-token.md), CIT-69) não busca a fatura de novo: sem URL, mostra que a fatura chega por e-mail e o contato comercial.
 7. **Rota desligada em produção:** `PEDIDOS_HABILITADO` tem padrão `false` em produção e `true` fora dela. Desligada, a rota não é registrada (404). **Só pode ser ligada em produção depois da #62 (aceite, decisões 11 e 12); o pré-requisito do limite de taxa foi cumprido na CIT-233** (10 por IP, 30 por prefixo IPv6 /48 e teto global de 300 por 15 min, no Redis; ligada em produção, a API exige `REDIS_URL` e `PAINEL_LIMITE_SEGREDO`). Limite, 429 e 503 `pedido_indisponivel` (falha fechada) vêm antes do serviço: o 409 e o 422 também consomem a cota do IP, do /48 e do teto global, de propósito (o limitador não toca o banco); o 400 do schema não consome. O ataque distribuído (30 IPv4 ou 10 blocos IPv6 /48 ou mais) ainda pode esgotar o teto e bloquear as vendas por até 15 min; o checkout trata o 429 como ambíguo. IP inválido continua 500 `interno` (decisão 11), antes do limitador.

@@ -26,7 +26,7 @@ import { avaliarCriacao } from './calculo.js'
 // Requisições à Skymail no pior caso de uma execução: login 1 + pré-checagem 3 + ausência antes do POST 2 + licença 1 +
 // `criarCaixa` 5 + leitura que decide 2.
 export const CHAMADAS_OPERACAO = 14
-// Falhas seguidas em `criando_caixa` antes de decidir pela leitura, sem novo POST.
+// Falhas seguidas em `criando_caixa` antes de desistir (sem POST enviado) ou de decidir pela leitura, sem novo POST.
 export const MAX_FALHAS_CRIACAO = 8
 export const FALHAS_ATE_ALERTA = 3
 export const REALERTA_MS = 24 * 3600000
@@ -56,6 +56,27 @@ class FalhaOperacao extends Error {
     this.code = codigo
     this.alerta = alerta
   }
+}
+
+/**
+ * Alerta `caixa_operacao`: só o id da operação e o código. Devolve false com a fila fora (nada gravado: quem chamou tenta
+ * de novo depois).
+ */
+export async function alertarOperacao({ pool, filas, log, relogio }, operacaoId, codigo) {
+  try {
+    await comPrazo(filas.alertas.add('caixa_operacao', { tipo: 'caixa_operacao', operacaoId, codigo },
+      { jobId: `alerta-caixa-operacao-${operacaoId}-${codigo}-${relogio()}` }))
+  } catch (erro) {
+    log.error({ erro: erro?.name, operacaoId, codigo }, 'alerta da operação de caixa não enfileirado')
+    return false
+  }
+  try {
+    await pool.query('UPDATE caixa_operacao SET alertado_em = $2::timestamptz WHERE id = $1',
+      [operacaoId, new Date(relogio()).toISOString()])
+  } catch (erro) {
+    log.warn({ operacaoId, codigo: erro?.code ?? erro?.name }, 'marca do alerta da operação de caixa não gravada')
+  }
+  return true
 }
 
 // Espera sem falha (trava ocupada, 30 s do efeito incerto, prazo): não conta em `tentativas`.
@@ -181,22 +202,7 @@ export function criarHandlerCaixaOperacao({ pool, adaptador, asaas, trava, filas
     if (avisar) await alertar(id, codigo, log)
   }
 
-  // Só o id da operação e o código. Devolve false com a fila fora (nada gravado: a próxima parada tenta de novo).
-  async function alertar(operacaoId, codigo, log) {
-    try {
-      await comPrazo(filas.alertas.add('caixa_operacao', { tipo: 'caixa_operacao', operacaoId, codigo },
-        { jobId: `alerta-caixa-operacao-${operacaoId}-${codigo}-${relogio()}` }))
-    } catch (erro) {
-      log.error({ erro: erro?.name, operacaoId, codigo }, 'alerta da operação de caixa não enfileirado')
-      return false
-    }
-    try {
-      await pool.query('UPDATE caixa_operacao SET alertado_em = $2::timestamptz WHERE id = $1', [operacaoId, iso()])
-    } catch (erro) {
-      log.warn({ operacaoId, codigo: erro?.code ?? erro?.name }, 'marca do alerta da operação de caixa não gravada')
-    }
-    return true
-  }
+  const alertar = (operacaoId, codigo, log) => alertarOperacao({ pool, filas, log, relogio }, operacaoId, codigo)
 
   async function mudarEstado({ id, estado }, novo, codigo = null) {
     const { rowCount } = await pool.query(
@@ -246,18 +252,31 @@ export function criarHandlerCaixaOperacao({ pool, adaptador, asaas, trava, filas
     await falhar(operacao, codigo, execucao)
   }
 
+  // Fechar sem efeito por um motivo que depende da equipe: o cliente pode repetir o pedido, então o mesmo motivo alerta
+  // uma vez a cada `REALERTA_MS` por conta.
+  async function falharAvisandoUmaVez(operacao, codigo, execucao) {
+    const { rowCount } = await pool.query(
+      `SELECT 1 FROM caixa_operacao
+        WHERE cliente_id = $1 AND id <> $2 AND estado = 'falhou' AND codigo = $3 AND alertado_em > $4::timestamptz LIMIT 1`,
+      [operacao.cliente_id, operacao.id, codigo, iso(relogio() - REALERTA_MS)]
+    )
+    return rowCount > 0 ? falhar(operacao, codigo, execucao) : falharComAlerta(operacao, codigo, execucao)
+  }
+
   // Caixa comprovadamente ausente: desfaz a cobrança, ou só fecha se ela não mudou.
   async function desistir(operacao, codigo, execucao) {
-    if (operacao.de === operacao.para) return falhar(operacao, codigo, execucao)
+    if (operacao.de === operacao.para) {
+      return codigo === 'sem_licenca' ? falharAvisandoUmaVez(operacao, codigo, execucao) : falhar(operacao, codigo, execucao)
+    }
     await mudarEstado(operacao, 'desfazendo', codigo)
     await alertar(operacao.id, codigo, execucao.log)
   }
 
   /**
-   * Leva a quantidade paga de `origem` a `alvo`: `confirmado`, `recusado` (a quantidade gravada é `origem`) ou
-   * `encerrada` (assinatura cancelada). Em dúvida, lança: decide a quantidade gravada, nunca só o código do erro.
+   * Leva a quantidade paga de `origem` a `alvo`: `confirmado`, `recusado` (a quantidade gravada é `origem`),
+   * `valor_mudou` (idem; o valor do `PUT` não seria o `valorEsperado`) ou `encerrada` (assinatura cancelada). Em dúvida, lança: decide a quantidade gravada, nunca só o código do erro.
    */
-  async function levarQuantidade(operacao, { origem, alvo, autor, ip }, { log, reservar }) {
+  async function levarQuantidade(operacao, { origem, alvo, valorEsperado, autor, ip }, { log, reservar }) {
     const ler = async () => {
       const estado = await lerEstado(pool, operacao.assinatura_id, operacao.cliente_id)
       if (!estado) throw new FalhaOperacao('erro_interno')
@@ -274,6 +293,7 @@ export function criarHandlerCaixaOperacao({ pool, adaptador, asaas, trava, filas
       tipo: operacao.tipo,
       quantidade: alvo,
       quantidadeEsperada: origem,
+      valorEsperado,
       autor,
       ip,
       requestId: operacao.request_id
@@ -288,7 +308,7 @@ export function criarHandlerCaixaOperacao({ pool, adaptador, asaas, trava, filas
     if (estado.pendente) throw new FalhaOperacao('cobranca_pendente')
     const atual = quantidadesAtuais(estado, retratoDoPedido(estado.itens))[operacao.tipo]
     if (atual === alvo) return 'confirmado'
-    if (atual === origem) return 'recusado'
+    if (atual === origem) return corpo.erro === 'valor_mudou' ? 'valor_mudou' : 'recusado'
     throw new FalhaOperacao('cobranca_divergente', { alerta: true })
   }
 
@@ -332,16 +352,23 @@ export function criarHandlerCaixaOperacao({ pool, adaptador, asaas, trava, filas
       if (!definitivo(erro, 'licenca')) throw erro
       recusa = 'servico_recusou'
     }
+    if (recusa === 'sem_licenca') return falharAvisandoUmaVez(operacao, recusa, execucao)
     if (recusa) return falhar(operacao, recusa, execucao)
     await mudarEstado(operacao, 'cobrando')
   }
 
   async function cobrar(operacao, execucao) {
     const resultado = await levarQuantidade(operacao, {
-      origem: operacao.de, alvo: operacao.para, autor: { tipo: 'cliente', id: operacao.autor_id }, ip: operacao.ip
+      origem: operacao.de,
+      alvo: operacao.para,
+      valorEsperado: operacao.valor_esperado_centavos,
+      autor: { tipo: 'cliente', id: operacao.autor_id },
+      ip: operacao.ip
     }, execucao)
     if (resultado === 'confirmado') return mudarEstado(operacao, 'criando_caixa')
-    return falharComAlerta(operacao, resultado === 'encerrada' ? 'assinatura_encerrada' : 'cobranca_recusada', execucao)
+    if (resultado === 'valor_mudou') return falhar(operacao, 'valor_mudou', execucao)
+    if (resultado === 'encerrada') return falharComAlerta(operacao, 'assinatura_encerrada', execucao)
+    return falharAvisandoUmaVez(operacao, 'cobranca_recusada', execucao)
   }
 
   async function desfazer(operacao, execucao) {
@@ -379,6 +406,8 @@ export function criarHandlerCaixaOperacao({ pool, adaptador, asaas, trava, filas
       if (operacao.tentativas >= MAX_FALHAS_CRIACAO) return decidirPorLeitura(operacao, 'servico_indisponivel', execucao)
     } else {
       if (!elegivel) return desistir(operacao, 'conta_indisponivel', execucao)
+      // Nada foi enviado: a Skymail fora não deixa o cliente cobrado sem caixa por tempo indefinido.
+      if (operacao.tentativas >= MAX_FALHAS_CRIACAO) return desistir(operacao, 'servico_indisponivel', execucao)
       // Sem POST desta operação, a caixa que já existe é de outra origem.
       let situacao
       try {

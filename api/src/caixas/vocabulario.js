@@ -6,9 +6,12 @@ export const JOB_CAIXA_OPERACAO = 'caixa_operacao'
 // Caixas que ocupam conta paga e endereço.
 export const ESTADOS_VIVOS = Object.freeze(['criando', 'ativa', 'excluindo'])
 
-// Teto de caixas por conta (titulares e adicionais). `MAX_CAIXAS` da inadimplência é este valor: toda caixa que o
+// Teto de caixas por conta (titulares e adicionais de pedido `ativo`). `MAX_CAIXAS` da inadimplência é este valor: toda caixa que o
 // painel cria precisa caber na suspensão.
 export const TETO_CAIXAS = 20
+
+// Nomes recusados na criação, do serviço de e-mail ou da administração do domínio. A mesma lista está em `assets/painel.js`.
+export const LOCAIS_RESERVADOS = Object.freeze(['admin', 'administrator', 'postmaster', 'hostmaster', 'webmaster', 'abuse'])
 
 // `codigo` de uma operação de criar em `falhou` (vai ao painel, em `motivo`).
 export const MOTIVOS_FALHA = Object.freeze([

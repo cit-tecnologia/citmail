@@ -3,8 +3,8 @@
 // em `caixa_adicional` e `caixa_operacao`, zero jobs). Só dados fictícios; sem Asaas nem Skymail (a API só calcula e grava).
 //
 // CONTRATO (README, "Caixas adicionais"): prévia 200 `{ acao, tamanho, ciclo, de, para, mudaValor, valorAtualCentavos,
-// valorNovoCentavos, minimoAplicado, minimo }`; POST `{ local, tamanho, valorEsperado }` -> 202 `{ estado: 'criando' }`; recusas
-// 400 `dados_invalidos`, 409 `caixa_existente|operacao_em_andamento|mais_de_um_pedido|cobranca_bloqueada|valor_mudou`,
+// valorNovoCentavos, minimoAplicado, minimo }`; POST `{ local, tamanho, valorEsperado, senhaAtual }` -> 202 `{ estado: 'criando' }`;
+// recusas 400 `dados_invalidos|nome_reservado`, 403 `reautenticacao`, 409 `caixa_existente|operacao_em_andamento|mais_de_um_pedido|cobranca_bloqueada|valor_mudou`,
 // 422 `limite_de_caixas`; flag desligada -> 404; lista com `id`, `podeCriar`, `criacao`.
 import { after, before, beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -86,7 +86,7 @@ const chamar = (c, { metodo = 'GET', url, payload, origem = ORIGEM, cookie = c.c
 });
 const previa = (c, tamanho = '5gb') => chamar(c, { url: `/api/painel/caixas/previa?acao=criar&tamanho=${tamanho}` });
 const criar = (c, corpo, opcoes = {}) => chamar(c, { metodo: 'POST', url: '/api/painel/caixas', payload: corpo, ...opcoes });
-const corpoValido = (c, extras = {}) => ({ local: 'financeiro', tamanho: '5gb', valorEsperado: recorrente(c.pagas + (extras.mais ?? 0)), ...extras.corpo });
+const corpoValido = (c, extras = {}) => ({ local: 'financeiro', tamanho: '5gb', valorEsperado: recorrente(c.pagas + (extras.mais ?? 0)), senhaAtual: SENHA, ...extras.corpo });
 
 const contagens = async (c) => (await c.alvo.pool.query(
   `SELECT (SELECT count(*)::int FROM caixa_adicional WHERE cliente_id = $1 AND estado = 'criando') AS criando,
@@ -200,7 +200,7 @@ test('CIT-84 CA3: valor esperado diferente do recalculado: 409 valor_mudou com a
 
 // --- CA5: recusas sem efeito ----------------------------------------------------------------------------------------
 
-for (const [nome, local] of [['maiúscula', 'Financeiro'], ['começa com hífen', '-x'], ['arroba', 'a@b'], ['vazio', ''], ['espaço', 'a b'], ['65 caracteres', 'a'.repeat(65)]]) {
+for (const [nome, local] of [['maiúscula', 'Financeiro'], ['começa com hífen', '-x'], ['arroba', 'a@b'], ['pontos seguidos', 'a..b'], ['vazio', ''], ['espaço', 'a b'], ['65 caracteres', 'a'.repeat(65)]]) {
   test(`CIT-84 CA5: local inválido (${nome}) → 400 dados_invalidos, nada gravado`, TAG, async () => {
     const c = await cliente();
     await semEfeito(c, await criar(c, corpoValido(c, { corpo: { local } })), 400);
@@ -213,6 +213,34 @@ for (const campo of ['clienteId', 'quantidade', 'autor']) {
     await semEfeito(c, await criar(c, { ...corpoValido(c), [campo]: campo === 'quantidade' ? 9 : c.clienteId }), 400);
   });
 }
+
+for (const local of ['admin', 'administrator', 'postmaster', 'hostmaster', 'webmaster', 'abuse']) {
+  test(`CIT-84 CA5: local reservado (${local}) → 400 nome_reservado, nada gravado`, TAG, async () => {
+    const c = await cliente();
+    await semEfeito(c, await criar(c, corpoValido(c, { corpo: { local } })), 400, { erro: 'nome_reservado' });
+  });
+}
+
+test('CIT-84: senha do painel errada → 403 reautenticacao, nada gravado; 5 falhas bloqueiam até a senha certa; o acerto zera', TAG, async () => {
+  const c = await cliente();
+  const errar = () => criar(c, corpoValido(c, { corpo: { senhaAtual: 'Senha-errada-456' } }));
+  for (let n = 0; n < 5; n += 1) await semEfeito(c, await errar(), 403, { erro: 'reautenticacao' });
+  const bloqueada = await criar(c, corpoValido(c));
+  await semEfeito(c, bloqueada, 429);
+  assert.equal(bloqueada.headers['retry-after'], String(bloqueada.json().esperaSegundos));
+  // A contagem é a da troca de senha da caixa (CIT-82).
+  await ctx.limitador.limpar('senhaCaixaReautenticacao', 'conta', c.contaId);
+  await ctx.limitador.limpar('caixaCriar', 'conta', c.contaId);
+  for (let n = 0; n < 4; n += 1) assert.equal((await errar()).statusCode, 403);
+  assert.equal((await criar(c, corpoValido(c))).statusCode, 202, 'a 5ª tentativa, certa, passa');
+  assert.equal((await errar()).statusCode, 403, 'e zera a contagem');
+});
+
+test('CIT-84: sem senhaAtual → 400 dados_invalidos, nada gravado', TAG, async () => {
+  const c = await cliente();
+  const { senhaAtual: _senha, ...semSenha } = corpoValido(c);
+  await semEfeito(c, await criar(c, semSenha), 400);
+});
 
 test('CIT-84 CA5: local contato (o titular) → 409 caixa_existente, nada gravado', TAG, async () => {
   const c = await cliente();
@@ -238,6 +266,34 @@ test('CIT-84 CA5: operação já aberta → 409 operacao_em_andamento, sem 2ª o
   assert.equal(jobs.lista.length, 1);
 });
 
+test('CIT-84 CA5: dois POSTs paralelos → um 202 e o outro 409 operacao_em_andamento pelo índice único, com 1 operação', TAG, async () => {
+  const c = await cliente({ pagas: 2 });
+  // O bloqueio segura os dois no 1º INSERT, depois de avaliarem sem operação aberta: só o índice decide.
+  const bloqueio = await c.alvo.pool.connect();
+  let respostas;
+  try {
+    await bloqueio.query('BEGIN; LOCK TABLE caixa_adicional IN SHARE MODE');
+    const pedidos = ['um', 'dois'].map((local) => criar(c, corpoValido(c, { corpo: { local } })).then((r) => r));
+    const esperando = async () => (await bloqueio.query(
+      "SELECT count(*)::int AS n FROM pg_locks WHERE relation = 'caixa_adicional'::regclass AND NOT granted",
+    )).rows[0].n;
+    const prazo = Date.now() + 5000;
+    while (await esperando() < 2) {
+      assert.ok(Date.now() < prazo, 'os dois POSTs chegam ao INSERT');
+      await new Promise((resolver) => setTimeout(resolver, 10));
+    }
+    await bloqueio.query('COMMIT');
+    respostas = await Promise.all(pedidos);
+  } finally {
+    await bloqueio.query('ROLLBACK');
+    bloqueio.release();
+  }
+  assert.deepEqual(respostas.map((r) => r.statusCode).sort(), [202, 409]);
+  assert.deepEqual(respostas.find((r) => r.statusCode === 409).json(), { erro: 'operacao_em_andamento' });
+  assert.deepEqual(await contagens(c), { criando: 1, operacoes: 1 });
+  assert.equal(jobs.lista.length, 1);
+});
+
 test('CIT-84 CA5: 2 pedidos ativos → 409 mais_de_um_pedido, nada gravado', TAG, async () => {
   const c = await cliente({ pedidos: 2 });
   await semEfeito(c, await criar(c, corpoValido(c)), 409, { erro: 'mais_de_um_pedido' });
@@ -251,6 +307,21 @@ test('CIT-84 CA5: cancelamento solicitado na assinatura → 409 cobranca_bloquea
 test('CIT-84 CA5: 20 caixas na conta (titular e 19 adicionais) → 422 limite_de_caixas, nada gravado', TAG, async () => {
   const c = await cliente({ pagas: 2, adicionais: 19 });
   await semEfeito(c, await criar(c, corpoValido(c, { mais: 1 })), 422, { erro: 'limite_de_caixas' });
+});
+
+test('CIT-84 CA5: caixas de pedido que não está ativo não contam no teto de 20', TAG, async () => {
+  const c = await cliente({ pagas: 2, adicionais: 1 });
+  const antigo = await semearPedidoPainel(c.alvo.pool, {
+    clienteId: c.clienteId, dominios: [{ nome: `antigo-${contador}.com.br`, tipo: 'existente', papel: 'principal' }],
+  });
+  await c.alvo.pool.query("UPDATE pedido SET estado = 'expirado' WHERE id = $1", [antigo.pedidoId]);
+  await c.alvo.pool.query(
+    `INSERT INTO caixa_adicional (cliente_id, pedido_id, endereco, tamanho, estado)
+     SELECT $1, $2, 'antiga' || n || $3, '5gb', 'ativa' FROM generate_series(1, 18) n`,
+    [c.clienteId, antigo.pedidoId, `@antigo-${contador}.com.br`],
+  );
+  const r = await criar(c, corpoValido(c, { mais: 1 }));
+  assert.equal(r.statusCode, 202, r.body);
 });
 
 // --- CA9: posse, origem, limites ------------------------------------------------------------------------------------

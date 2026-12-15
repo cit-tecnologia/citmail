@@ -278,7 +278,8 @@ const respostaPrevia = objetoFechado(camposPrevia)
 const corpoCriarCaixa = objetoFechado({
   local: { type: 'string', maxLength: 64 },
   tamanho: TAMANHO_CAIXA,
-  valorEsperado: { type: 'integer', minimum: 1 }
+  valorEsperado: { type: 'integer', minimum: 1 },
+  senhaAtual: { type: 'string', minLength: 1, maxLength: 1024 }
 })
 const resposta202Caixa = objetoFechado({ estado: { type: 'string', const: 'criando' } })
 const resposta400Caixa = objetoFechado({ erro: { type: 'string' }, campos: { type: 'array', items: { type: 'string' } } }, ['erro'])
@@ -781,6 +782,12 @@ export default async function rotasPainel(app, {
     }
   })
 
+  // Falhas da senha do painel pedida na troca da senha de uma caixa e na criação de caixa: uma contagem só por conta.
+  const falhasDaSenha = (request, reply, conta) => ({
+    consumirFalha: () => consumirPorConta({ limitador, request, reply, rota: 'senhaCaixaReautenticacao', contaId: conta.id }),
+    zerarFalhas: () => limitador.limpar('senhaCaixaReautenticacao', 'conta', conta.id)
+  })
+
   // CIT-84: prévia do valor e criação de caixa, só com `CITMAIL_CAIXA_CRIAR_HABILITADO` (desligada, 404). Nenhuma das duas
   // chama o Asaas ou a Skymail: quem cobra e cria é o worker.
   if (caixaCriarHabilitado) {
@@ -801,7 +808,8 @@ export default async function rotasPainel(app, {
     })
 
     // `Origin` (403 antes do corpo) → sessão → schema fechado (400 `dados_invalidos`) → limite por conta
-    // (`LIMITES.caixaCriar`) → transação curta → fila. Cliente, autor e IP só da sessão e do request.
+    // (`LIMITES.caixaCriar`) → nome → senha do painel (403 `reautenticacao`; a mesma contagem de falhas da CIT-82) →
+    // transação curta → fila. Cliente, autor e IP só da sessão e do request.
     app.post('/painel/caixas', {
       onRequest: exigirOrigem,
       preHandler: exigirSessao,
@@ -824,8 +832,18 @@ export default async function rotasPainel(app, {
       const { conta } = request.sessaoPainel
       if (!(await consumirPorConta({ limitador, request, reply, rota: 'caixaCriar', contaId: conta.id }))) return reply
       const { status, corpo } = await solicitarCriacao({
-        banco: app.banco, filas, conta, corpo: request.body, ip: request.ip, requestId: request.id, log: request.log
+        banco: app.banco,
+        filas,
+        conta,
+        corpo: request.body,
+        verificarSenha: hash.verificar,
+        ...falhasDaSenha(request, reply, conta),
+        ip: request.ip,
+        requestId: request.id,
+        log: request.log
       })
+      // O 429 ou o 503 da contagem de falhas já respondeu.
+      if (status === undefined) return reply
       return reply.code(status).send(corpo)
     })
   }
@@ -858,8 +876,7 @@ export default async function rotasPainel(app, {
       banco: app.banco,
       trava,
       verificarSenha: hash.verificar,
-      consumirFalha: () => consumirPorConta({ limitador, request, reply, rota: 'senhaCaixaReautenticacao', contaId: conta.id }),
-      zerarFalhas: () => limitador.limpar('senhaCaixaReautenticacao', 'conta', conta.id),
+      ...falhasDaSenha(request, reply, conta),
       skymail,
       hmacDaCaixa,
       auditoria: registrar,

@@ -157,6 +157,16 @@ test('CIT-84 dados: o papel da aplicação não altera as colunas de identidade 
   assert.equal(await codigoDe(app.query('UPDATE caixa_operacao SET valor_esperado_centavos = 1 WHERE id = $1', [operacaoId])), '42501');
 });
 
+test('CIT-84 dados: a baixa só cabe numa cobranca_sem_caixa e o papel da aplicação não a grava', TAG, async () => {
+  await limpar();
+  const operacaoId = await inserirOperacao(admin, { estado: 'falhou' });
+  const darBaixa = (pool) => pool.query('UPDATE caixa_operacao SET baixa_em = now() WHERE id = $1', [operacaoId]);
+  assert.equal(await codigoDe(darBaixa(admin)), '23514', 'outro código');
+  await admin.query("UPDATE caixa_operacao SET codigo = 'cobranca_sem_caixa' WHERE id = $1", [operacaoId]);
+  assert.equal(await codigoDe(darBaixa(app)), '42501');
+  assert.equal((await darBaixa(admin)).rowCount, 1);
+});
+
 // Banco próprio; o pool fecha antes de o banco ser removido (ordem do try/finally).
 async function comBancoMigrado(fn) {
   const outro = await criarBancoTemporario();

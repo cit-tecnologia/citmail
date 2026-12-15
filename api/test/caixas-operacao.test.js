@@ -15,7 +15,7 @@ import assert from 'node:assert/strict';
 import { criarClienteAsaas } from '../src/asaas/cliente.js';
 import { avaliarCriacao } from '../src/caixas/calculo.js';
 import { executarCicloCaixas } from '../src/caixas/laco.js';
-import { criarHandlerCaixaOperacao } from '../src/caixas/operacao.js';
+import { criarHandlerCaixaOperacao, REALERTA_MS } from '../src/caixas/operacao.js';
 import { JOB_CAIXA_OPERACAO } from '../src/caixas/vocabulario.js';
 import { carregarConfigWorker } from '../src/config.js';
 import { JOB_INADIMPLENCIA } from '../src/inadimplencia/vocabulario.js';
@@ -347,6 +347,23 @@ test('CIT-84 F2: valor esperado diferente do recalculado: falhou valor_mudou, se
   assert.equal(asaas.chamadasDe(PUT).length, 0);
 });
 
+test('CIT-84 F2: sem licença alerta a equipe, na pré-checagem e antes do POST, uma vez a cada 24 h por conta', TAG, async () => {
+  sky.semearLicenca({ productId: PRODUTO, amount: 2, count: 2 });
+  const m = await semear({ pagas: 2 });
+  const op = await abrirOperacao(m);
+  await executar(op);
+  assert.deepEqual(alertasDe(op).map((a) => a.data), [{ tipo: 'caixa_operacao', operacaoId: op.id, codigo: 'sem_licenca' }]);
+  const repetida = await abrirOperacao(m, { local: 'repetida' });
+  await executar(repetida);
+  assert.equal((await lerOp(repetida)).codigo, 'sem_licenca');
+  assert.equal(alertasDe(repetida).length, 0);
+  await avancar(REALERTA_MS + 60000);
+  const antesDoPost = await abrirOperacao(m, { local: 'outra', estado: 'criando_caixa' });
+  await executar(antesDoPost);
+  await confere(m, antesDoPost, { operacao: 'falhou', caixa: 'falhou', codigo: 'sem_licenca', pago: 2, nPosts: 0, naSkymail: false });
+  assert.equal(alertasDe(antesDoPost).length, 1);
+});
+
 // ---------------------------------------------------------------------------
 // F3 a F5: a cobrança
 // ---------------------------------------------------------------------------
@@ -359,6 +376,38 @@ test('CIT-84 F3: PUT recusado (4xx): falhou cobranca_recusada, alerta, nenhuma c
   await confere(m, op, { operacao: 'falhou', caixa: 'falhou', codigo: 'cobranca_recusada', pago: 2, nPosts: 0, naSkymail: false });
   assert.equal(alertasDe(op).length, 1);
   assert.equal(alertasDe(op)[0].data.codigo, 'cobranca_recusada');
+});
+
+test('CIT-84 F3: cobranca_recusada alerta uma vez a cada 24 h por conta, mesmo com o cliente repetindo o pedido', TAG, async () => {
+  const m = await semear({ pagas: 2, adicionais: 1 });
+  asaas.definir(PUT, { status: 400 });
+  const tentar = async (local) => {
+    const op = await abrirOperacao(m, { local });
+    await executar(op);
+    assert.equal((await lerOp(op)).codigo, 'cobranca_recusada');
+    return alertasDe(op).length;
+  };
+  assert.equal(await tentar('primeira'), 1);
+  assert.equal(await tentar('segunda'), 0);
+  await avancar(REALERTA_MS + 60000);
+  assert.equal(await tentar('terceira'), 1);
+});
+
+test('CIT-84 F3: valor do PUT diferente do confirmado pelo cliente, já em cobrando: falhou valor_mudou, sem PUT, sem POST e sem alerta', TAG, async () => {
+  const m = await semear({ pagas: 2, adicionais: 1 });
+  const op = await abrirOperacao(m, { estado: 'cobrando', valorErrado: true });
+  await executar(op);
+  await confere(m, op, { operacao: 'falhou', caixa: 'falhou', codigo: 'valor_mudou', pago: 2, nPosts: 0, naSkymail: false });
+  assert.equal(asaas.chamadasDe(PUT).length, 0);
+  assert.equal(alertasDe(op).length, 0);
+});
+
+test('CIT-84 F3: com a quantidade já cobrada em para, o valor esperado não fecha a operação: conclui sem novo PUT', TAG, async () => {
+  const m = await semear({ pagas: 3, adicionais: 1 });
+  const op = await abrirOperacao(m, { estado: 'cobrando', de: 2, para: 3, valorErrado: true });
+  await executar(op);
+  await confere(m, op, { operacao: 'concluida', caixa: 'ativa', pago: 3, nPosts: 1, naSkymail: true });
+  assert.equal(asaas.chamadasDe(PUT).length, 0);
 });
 
 test('CIT-84 F4a: PUT sem resposta e o valor não valeu: a 1ª execução fica em cobrando sem POST; a repetição refaz o PUT e cria', TAG, async () => {
@@ -534,6 +583,29 @@ test('CIT-84 F9b: cancelamento solicitado na volta: cobranca_sem_caixa com alert
   assert.deepEqual(nova.recusa, { status: 409, corpo: { erro: 'cobranca_bloqueada' } });
 });
 
+test('CIT-84 F9: cobranca_sem_caixa volta a alertar a cada 24 h até a baixa da equipe', TAG, async () => {
+  const m = await semear({ pagas: 3, adicionais: 1, assinatura: 'cancelamento_solicitado' });
+  const op = await abrirOperacao(m, { estado: 'desfazendo', de: 2, para: 3, postEnviado: true });
+  const ciclo = () => executarCicloCaixas({ pool: banco.app, filas, log, relogio: relogio.relogio });
+  const nAlertas = () => alertasDe(op).filter((a) => a.data.codigo === 'cobranca_sem_caixa').length;
+  await executar(op);
+  assert.equal(nAlertas(), 1);
+  await avancar(REALERTA_MS - 60000);
+  await ciclo();
+  assert.equal(nAlertas(), 1, 'antes de 24 h');
+  await avancar(2 * 60000);
+  await ciclo();
+  await ciclo();
+  assert.equal(nAlertas(), 2, 'um por intervalo');
+  await avancar(REALERTA_MS + 60000);
+  await ciclo();
+  assert.equal(nAlertas(), 3);
+  await banco.admin.query('UPDATE caixa_operacao SET baixa_em = now() WHERE id = $1', [op.id]);
+  await avancar(REALERTA_MS + 60000);
+  await ciclo();
+  assert.equal(nAlertas(), 3, 'com a baixa, o alerta para');
+});
+
 // ---------------------------------------------------------------------------
 // F10 a F12: a Skymail incerta
 // ---------------------------------------------------------------------------
@@ -577,6 +649,31 @@ for (const [nome, preparar, esperado] of RAMOS_F11) {
     }
   });
 }
+
+test('CIT-84 F11: Skymail fora entre a cobrança e o POST: depois de 8 falhas a cobrança volta e a operação falha com servico_indisponivel', TAG, async () => {
+  const m = await semear({ pagas: 2, adicionais: 1 });
+  const op = await abrirOperacao(m);
+  asaas.definir(PUT, () => { sky.definir(GET_CAIXA, { semResposta: true }); });
+  await executar(op);
+  const cobrada = await lerOp(op);
+  assert.equal(cobrada.estado, 'criando_caixa');
+  assert.equal(cobrada.post_enviado_em, null);
+  assert.equal(await pagoNoBanco(m), 3);
+  await avancar(UMA_HORA_MS);
+  await ateFechar(op, { max: 8 });
+  await confere(m, op, { operacao: 'falhou', caixa: 'falhou', codigo: 'servico_indisponivel', pago: 2, nPosts: 0, naSkymail: false });
+  assert.deepEqual(puts(), [recorrente(3), recorrente(2)]);
+  assert.ok(alertasDe(op).some((a) => a.data.codigo === 'servico_indisponivel'));
+});
+
+test('CIT-84: duas execuções simultâneas da mesma operação fazem 1 PUT e 1 POST e concluem uma vez', TAG, async () => {
+  const m = await semear({ pagas: 2, adicionais: 1 });
+  const op = await abrirOperacao(m);
+  await Promise.all([executar(op, montarHandler()), executar(op, montarHandler())]);
+  await confere(m, op, { operacao: 'concluida', caixa: 'ativa', pago: 3, nPosts: 1, naSkymail: true });
+  assert.deepEqual(puts(), [recorrente(3)]);
+  assert.equal((await auditorias(m)).length, 1);
+});
 
 test('CIT-84 F12 (na repetição): caixa criada e o banco falha ao concluir; a repetição conclui com 1 caixa na Skymail e 1 auditoria', TAG, async () => {
   const m = await semear({ pagas: 2, adicionais: 1 });

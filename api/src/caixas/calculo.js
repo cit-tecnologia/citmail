@@ -47,7 +47,8 @@ export async function avaliarCriacao(executor, { clienteId, tipo, operacao = nul
     `SELECT (SELECT a.id FROM assinatura a WHERE a.pedido_id = $2 AND a.cliente_id = $1 AND a.tipo = 'contas') AS assinatura_id,
             EXISTS (SELECT 1 FROM caixa_operacao o WHERE o.cliente_id = $1 AND o.estado NOT IN ('concluida', 'falhou')
                        AND o.id IS DISTINCT FROM $3::uuid) AS operacao_aberta,
-            (SELECT count(*)::int FROM caixa_adicional c WHERE c.cliente_id = $1 AND c.estado = ANY($5::text[])
+            (SELECT count(*)::int FROM caixa_adicional c JOIN pedido p ON p.id = c.pedido_id
+              WHERE c.cliente_id = $1 AND p.estado = 'ativo' AND c.estado = ANY($5::text[])
                 AND c.id IS DISTINCT FROM $4::uuid) AS total,
             (SELECT count(*)::int FROM caixa_adicional c WHERE c.pedido_id = $2 AND c.estado = ANY($5::text[])
                 AND c.tamanho = $6 AND c.id IS DISTINCT FROM $4::uuid) AS do_tipo`,
