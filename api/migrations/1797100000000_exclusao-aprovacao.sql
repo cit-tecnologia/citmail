@@ -55,6 +55,9 @@ BEGIN
     RAISE EXCEPTION 'solicitação de exclusão com conta e cliente de titulares diferentes' USING ERRCODE = 'P0001';
   END IF;
 
+  -- Pagamento em curso (o webhook trava o pedido): espera o fim dele, e os bloqueios abaixo leem o estado novo.
+  PERFORM 1 FROM public.pedido p WHERE p.cliente_id = alvo.cliente_id ORDER BY p.id FOR UPDATE;
+
   -- Marco (D3): o mais recente entre a efetivação do cancelamento e a decisão da equipe.
   SELECT GREATEST(alvo.decidido_em, max(sc.efetivada_em)) INTO marco
     FROM public.solicitacao_cancelamento sc WHERE sc.cliente_id = alvo.cliente_id;

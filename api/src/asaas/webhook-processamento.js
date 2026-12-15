@@ -12,7 +12,7 @@ import { planosDeAssinatura } from '../pedidos/servico.js'
 import { ErroAsaas } from './cliente.js'
 import {
   buscarAssinaturaPorAsaasId, buscarBruto, buscarValoresDaAssinatura, buscarEstadoDoPedido, buscarNaoEnfileirados, buscarParados,
-  marcarAlertadoPendente, marcarDominioPago, pagamentoJaAplicado, marcarEnfileirados, marcarResultado, mudarEstadoDoPedido,
+  clienteAnonimizado, marcarAlertadoPendente, marcarDominioPago, pagamentoJaAplicado, marcarEnfileirados, marcarResultado, mudarEstadoDoPedido,
   travarBruto, travarPedido
 } from './webhook-repositorio.js'
 
@@ -203,11 +203,13 @@ export function criarHandlerWebhook({ pool, asaas, filas, log: logRaiz }) {
         ? { situacao: 'ignorado', codigo: 'pedido_expirado', alerta: alertaDoExpirado(bruto.evento) ? 'pedido_expirado' : null }
         : ESTADOS_SEM_EFEITO.has(pedido.estado)
           ? { situacao: 'ignorado', codigo: `pedido_${pedido.estado}`, alerta: `pedido_${pedido.estado}` }
-          : decisao.efeito === 'vencido'
-          ? await aplicarVencido(cliente, contexto, pedido)
-          : assinatura.tipo === 'contas'
-            ? await aplicarContasPagas(cliente, contexto, pedido)
-            : await aplicarDominiosPagos(cliente, contexto, pedido)
+          : await clienteAnonimizado(cliente, pedido.cliente_id)
+            ? resultadoDoAnonimizado(decisao.efeito)
+            : decisao.efeito === 'vencido'
+              ? await aplicarVencido(cliente, contexto, pedido)
+              : assinatura.tipo === 'contas'
+                ? await aplicarContasPagas(cliente, contexto, pedido)
+                : await aplicarDominiosPagos(cliente, contexto, pedido)
       await marcarResultado(cliente, brutoId, resultado.situacao, resultado.codigo)
       const fim = await cliente.query('COMMIT')
       if (fim.command === 'ROLLBACK') throw new Error('transação do webhook abortada')
@@ -226,6 +228,14 @@ export function criarHandlerWebhook({ pool, asaas, filas, log: logRaiz }) {
     }
     if (alerta) await enfileirarAlerta({ filas, log }, { codigo: alerta, brutoId, pedidoId })
   }
+}
+
+// Titular com os dados já excluídos (CIT-382): nenhum efeito (conta, caixa, e-mail, suspensão). O pagamento
+// fica no bruto e a equipe é avisada para estornar; o vencimento não pede ação.
+function resultadoDoAnonimizado(efeito) {
+  return efeito === 'pago'
+    ? { situacao: 'ignorado', codigo: 'pagamento_apos_anonimizacao', alerta: 'pagamento_apos_anonimizacao' }
+    : { situacao: 'ignorado', codigo: 'cliente_anonimizado' }
 }
 
 // Efeito de pago já aplicado: o mesmo pagamento (outro evento do Asaas, ex.: CONFIRMED e

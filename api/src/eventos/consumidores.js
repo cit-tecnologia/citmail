@@ -47,8 +47,9 @@ export const consumidoresPadrao = Object.freeze({
  * pede o e-mail da data calculada a cada `cancelamento_data_calculada`, e `email_exclusao_solicitada` (CIT-101), que
  * pede o e-mail de recebimento a cada `exclusao_dados_solicitada` (os três não usam fila
  * própria: independem de `filas`); com a flag **e** `filas` (as do publicador), `alerta_cancelamento` (CIT-88), que
- * avisa a equipe a cada `cancelamento_solicitado`, e `alerta_exclusao` (CIT-101), a cada `exclusao_dados_solicitada`, e
- * `alerta_exclusao_aprovada` (CIT-382), a cada `exclusao_dados_aprovada`. Desligada, nenhum deles. Com
+ * avisa a equipe a cada `cancelamento_solicitado`, e `alerta_exclusao` (CIT-101), a cada `exclusao_dados_solicitada`. Desligada, nenhum deles. Só
+ * com `filas`, sem depender de flag, `alerta_exclusao_aprovada` (CIT-382), a cada `exclusao_dados_aprovada`: a aprovação sai
+ * da CLI ou do banco mesmo com o painel desligado. Com
  * `servicoEmailHabilitado` (`CITMAIL_SERVICO_EMAIL_HABILITADO`) **e** `filas`, `provisionamento_conta` e
  * `provisionamento_titular` (CIT-68), que enfileiram o provisionamento na Skymail; com ela, `dnsHabilitado`
  * (`CITMAIL_DNS_HABILITADO`) **e** `filas`, `dns_dominio` (CIT-333), que enfileira o DNS e o DKIM do domínio a
@@ -68,7 +69,7 @@ export function consumidoresDoAmbiente({
   painelHabilitado, filas, servicoEmailHabilitado = false, dnsHabilitado = false, inadimplenciaHabilitado = false
 }) {
   const comInadimplencia = inadimplenciaHabilitado && Boolean(filas)
-  if (!painelHabilitado && !dnsHabilitado && !inadimplenciaHabilitado && !(servicoEmailHabilitado && filas)) return consumidoresPadrao
+  if (!painelHabilitado && !dnsHabilitado && !inadimplenciaHabilitado && !filas) return consumidoresPadrao
   return Object.freeze({
     ...consumidoresPadrao,
     ...(painelHabilitado
@@ -81,12 +82,12 @@ export function consumidoresDoAmbiente({
         ...(filas
           ? {
             alerta_cancelamento: criarAlertaCancelamento({ filas }),
-            alerta_exclusao: criarAlertaExclusao({ filas }),
-            alerta_exclusao_aprovada: criarAlertaExclusaoAprovada({ filas })
+            alerta_exclusao: criarAlertaExclusao({ filas })
           }
           : {})
       }
       : {}),
+    ...(filas ? { alerta_exclusao_aprovada: criarAlertaExclusaoAprovada({ filas }) } : {}),
     ...(servicoEmailHabilitado && filas ? criarConsumidoresProvisionamento({ filas }) : {}),
     ...(servicoEmailHabilitado && dnsHabilitado && filas ? criarConsumidoresDns({ filas }) : {}),
     ...(dnsHabilitado ? { email_dns_instrucoes: emailDnsInstrucoes, email_dominio_verificado: emailDominioVerificado } : {}),
