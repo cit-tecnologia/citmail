@@ -235,7 +235,7 @@ const SELETORES_TIPO_BODY = [
 ];
 // Passo 3 (add-ons), incluindo o cabeçalho das seções da sanfona, o indicador de subtotal e o aviso de desconto (CIT-21).
 const SELETORES_TIPO_SMALL_PASSO3 = [
-  '.addon-desc', '.addon-price', '.addon-price-tabela', '.addon-period', '.sky-opts-title', '.sky-opt-name', '.sky-opt-price', '.sky-opt-price-tabela', '.sky-qty-label', '.addon-sub-line', '.addons-subtotal-head',
+  '.addon-desc', '.addon-price', '.addon-price-tabela', '.addon-period', '.addon-sub-line', '.addons-subtotal-head',
   '.addon-sec-ind', '.aviso-desconto-texto',
 ];
 const SELETORES_TIPO_BODY_PASSO3 = ['.addon-name', '.addon-sub-val', '.addon-sec-nome', '.aviso-desconto-titulo'];
@@ -1013,12 +1013,12 @@ test.describe('checkout — add-ons: sanfona', { tag: '@CIT-21' }, () => {
         });
         const ctx = `largura ${largura}px, seções ${estado}`;
         expect(m.docOverflow, `${ctx}: rolagem horizontal do documento`).toBeLessThanOrEqual(0);
-        expect(m.medidos, `${ctx}: elementos medidos`).toBe(estado === 'abertas' ? 12 : 8);
+        expect(m.medidos, `${ctx}: elementos medidos`).toBe(estado === 'abertas' ? 3 : 2);
         expect(m.transbordando, `${ctx}: botão ou painel transbordando`).toEqual([]);
         expect(m.foraDoBotao, `${ctx}: conteúdo fora do botão`).toEqual([]);
         expect(m.indicadores, `${ctx}: indicadores`).toEqual(estado === 'abertas'
-          ? ['', '', '', '']
-          : ['R$ 12.760,00/mês', 'R$ 188,00/mês', 'R$ 1.000,00/mês', 'R$ 1.580,00/ano']);
+          ? ['']
+          : ['R$ 1.580,00/ano']);
       }
     });
   }
@@ -1513,7 +1513,7 @@ test.describe('checkout — CIT-22: fonte única de preços, sem valor fixo no H
       return { contadores, achados };
     }, html);
 
-    expect(resultado.contadores, 'contagem de contêineres do checkout').toEqual({ '.mini-calc-row': 3, '.addon-row': 6, '.sky-opt': 3 });
+    expect(resultado.contadores, 'contagem de contêineres do checkout').toEqual({ '.mini-calc-row': 3, '.addon-row': 2, '.sky-opt': 0 });
     expect(resultado.achados, 'preço fixo no HTML bruto do checkout (sem executar JS)').toEqual([]);
 
     // Chaves antigas removidas; domínio principal e extra derivam da mesma PRECOS.dominio (CIT-31).

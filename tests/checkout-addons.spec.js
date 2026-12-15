@@ -71,6 +71,7 @@ async function mockarOrcamento(page) {
 /** @param {import('@playwright/test').Page} page @param {string} url */
 async function abrirPasso3(page, url = 'checkout.html?qty5=5') {
   await page.goto(url);
+  await page.waitForLoadState('networkidle'); // evita a recarga do Vite na 1ª carga a frio (como em checkout-pedido.spec.js)
   await page.evaluate(() => goStep(3));
   await expect(page.locator('#step3')).toHaveClass(/active/);
 }
