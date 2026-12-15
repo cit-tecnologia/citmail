@@ -7,7 +7,27 @@ import { test as base, expect } from '@playwright/test';
  * Recursos de terceiros (Google Fonts, ViaCEP) ficam de fora para os testes não dependerem de rede externa;
  * APIs externas usadas em fluxos devem ser mockadas com page.route.
  */
+/**
+ * CIT-455: a homologação fica atrás do Cloudflare Access. Com CF_ACCESS_CLIENT_ID e CF_ACCESS_CLIENT_SECRET
+ * (service token, só no smoke do workflow), os cabeçalhos vão apenas às requisições da origem do site:
+ * `extraHTTPHeaders` os mandaria também a terceiros (ViaCEP etc.). Sem as duas variáveis, não faz nada.
+ * @param {import('@playwright/test').BrowserContext} context
+ * @param {string} origem
+ * @param {string | undefined} id
+ * @param {string | undefined} segredo
+ */
+export async function enviarCredencialAccess(context, origem, id, segredo) {
+  if (!id || !segredo) return;
+  await context.route(url => url.origin === origem, route =>
+    route.continue({ headers: { ...route.request().headers(), 'cf-access-client-id': id, 'cf-access-client-secret': segredo } }));
+}
+
 export const test = base.extend({
+  context: async ({ context, baseURL }, use) => {
+    await enviarCredencialAccess(context, new URL(/** @type {string} */ (baseURL)).origin, process.env.CF_ACCESS_CLIENT_ID, process.env.CF_ACCESS_CLIENT_SECRET);
+    await use(context);
+  },
+
   erros: async ({ page, baseURL }, use) => {
     const origem = new URL(/** @type {string} */ (baseURL)).origin;
     const propria = url => new URL(url).origin === origem;
