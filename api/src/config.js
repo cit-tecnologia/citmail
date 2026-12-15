@@ -523,14 +523,16 @@ function lerInadimplencia(env, { skymailHabilitado, webhookAsaasHabilitado, asaa
 }
 
 // Aviso de fatura nova por e-mail (CIT-102): flag própria, desligada por padrão em todos os ambientes. Ligada, exige
-// o serviço de e-mail e `ASAAS_API_KEY` (a varredura lê `listarFaturas`); não exige o webhook.
-function lerAvisoFatura(env, { skymailHabilitado, asaasApiKey }) {
+// `ASAAS_API_KEY` (a varredura lê `listarFaturas`) e, fora de development e test, `EMAIL_TRANSPORTE=smtp` (com o
+// transporte desligado o aviso viraria `nao_enviado` sem sinal). Não exige o webhook nem a Skymail: o enfileirador e
+// o handler do e-mail transacional rodam sempre no worker e a varredura só usa `listarFaturas` e `buscarPagamento`.
+function lerAvisoFatura(env, { asaasApiKey, nodeEnv }) {
   const avisoFaturaHabilitado = lerBooleano(env, 'CITMAIL_AVISO_FATURA_HABILITADO', false)
   if (!avisoFaturaHabilitado) return { avisoFaturaHabilitado }
-  if (!skymailHabilitado) {
-    throw new Error('CITMAIL_AVISO_FATURA_HABILITADO inválida: exige CITMAIL_SERVICO_EMAIL_HABILITADO=true')
-  }
   if (!asaasApiKey) throw new Error('CITMAIL_AVISO_FATURA_HABILITADO inválida: exige ASAAS_API_KEY')
+  if (nodeEnv !== 'development' && nodeEnv !== 'test' && (env.EMAIL_TRANSPORTE ?? '').trim() !== 'smtp') {
+    throw new Error('CITMAIL_AVISO_FATURA_HABILITADO inválida: fora de development e test, exige EMAIL_TRANSPORTE=smtp')
+  }
   return { avisoFaturaHabilitado }
 }
 
@@ -586,7 +588,7 @@ export function carregarConfigWorker(env = process.env) {
   const dnsVerificacaoIntervaloMs = lerInteiro(env, 'DNS_VERIFICACAO_INTERVALO_MS', 300000, 60000, 3600000)
   return {
     ...lerInadimplencia(env, { skymailHabilitado, webhookAsaasHabilitado, asaasApiKey: asaas.asaasApiKey }),
-    ...lerAvisoFatura(env, { skymailHabilitado, asaasApiKey: asaas.asaasApiKey }),
+    ...lerAvisoFatura(env, { asaasApiKey: asaas.asaasApiKey, nodeEnv: config.nodeEnv }),
     ...config, databaseUrl, outboxIntervaloMs, dominioTarefasIntervaloMs, telegramBotToken, telegramChatId,
     webhookAsaasHabilitado, ...asaas,
     painelHabilitado,

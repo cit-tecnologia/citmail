@@ -1,18 +1,20 @@
 import { urlFaturaDoAmbiente } from '../../pedidos/fatura.js'
 import { destinatarioValido, html, texto } from '../html.js'
-import { formatarData, formatarReais, lerCobranca } from './cobranca.js'
+import { formatarData, formatarReais, lerCobranca, vencePosEncerramento } from './cobranca.js'
 
 // E-mail de fatura nova (CIT-102; ADR 0010): `fatura_nova`, pedido pela varredura do worker
 // (`varredura-faturas.js`) na mesma transação que grava `cobranca_aviso`, com a chave
 // `fatura_nova-<cobrancaAsaasId>`. `refs = { contaId, assinaturaId, cobrancaAsaasId }`. Destinatário: só
 // `conta_titular.email`. Estado da conta, da assinatura e `fatura_retida` são lidos no envio e de novo depois do GET
 // da cobrança (`buscarPagamento`); valor e vencimento vêm desse GET e o link só passa por `urlFaturaDoAmbiente`.
-// Só `PENDING` e `AWAITING_RISK_ANALYSIS` enviam. Sem cliente Asaas, erro do GET na última tentativa ou outro
-// status: `COBRANCA_INDISPONIVEL` (sem valor, não há o que avisar). `ErroAsaas` que não seja 404 relança fora da
-// última tentativa. Logs só com ids e booleanos. Não cita o e-mail do Asaas (`notificationDisabled`).
+// Só `PENDING` envia (`AWAITING_RISK_ANALYSIS` não: o cliente já pagou no cartão). Sem cliente Asaas, outro status,
+// cobrança de outra assinatura ou sem vencimento: `COBRANCA_INDISPONIVEL` (sem valor, não há o que avisar). Com
+// cancelamento solicitado, vencimento em ou depois do `encerra_em` (ou `encerra_em` nulo): `COBRANCA_APOS_ENCERRAMENTO`
+// (a efetivação remove a cobrança). `ErroAsaas` que não seja 404 relança sempre, também na última tentativa: a linha
+// fica `pendente` e o `email_parado` alerta. Logs só com ids e booleanos. Não cita o e-mail do Asaas (`notificationDisabled`).
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const COBRANCA = /^[A-Za-z0-9_]{1,64}$/
-const STATUS_AVISAVEL = ['PENDING', 'AWAITING_RISK_ANALYSIS']
+const STATUS_AVISAVEL = ['PENDING']
 
 export const ASSUNTO_FATURA_NOVA = 'Sua fatura CITMail está disponível'
 
@@ -20,7 +22,8 @@ const frase = (v) => `Uma nova fatura do seu CITMail está disponível, no valor
 const PAGAR_COM_LINK = 'Para pagar, use o link da fatura:'
 const PAGAR_SEM_LINK = 'Para pagar, acesse o painel do CITMail, na área Financeiro.'
 
-const SQL_ESTADO = `SELECT c.email, c.estado AS conta_estado, a.estado AS assinatura_estado, p.fatura_retida
+const SQL_ESTADO = `SELECT c.email, c.estado AS conta_estado, a.estado AS assinatura_estado, a.asaas_assinatura_id,
+       to_char(a.encerra_em, 'YYYY-MM-DD') AS encerra_em, p.fatura_retida
   FROM conta_titular c
   JOIN assinatura a ON a.id = $2 AND a.cliente_id = c.cliente_id
   JOIN pedido p ON p.id = a.pedido_id
@@ -46,12 +49,14 @@ export const faturaNova = {
     if (!antes) return { semEnvio: 'SEM_CONTA' }
     if (bloqueio(antes)) return { semEnvio: bloqueio(antes) }
 
-    const leitura = await lerCobranca(cobrancaAsaasId, contexto)
+    const leitura = await lerCobranca(cobrancaAsaasId, contexto, { relancarNaUltima: true })
     if (leitura.semEnvio) return { semEnvio: leitura.semEnvio }
     if (leitura.falhou) return { semEnvio: 'COBRANCA_INDISPONIVEL' }
     const { pagamento } = leitura
     if (pagamento.status === 'OVERDUE') return { semEnvio: 'COBRANCA_VENCIDA' }
-    if (!STATUS_AVISAVEL.includes(pagamento.status)) return { semEnvio: 'COBRANCA_INDISPONIVEL' }
+    if (!STATUS_AVISAVEL.includes(pagamento.status) || pagamento.subscription !== antes.asaas_assinatura_id) {
+      return { semEnvio: 'COBRANCA_INDISPONIVEL' }
+    }
 
     // Releitura depois do GET: conta, assinatura ou retenção podem ter mudado durante a chamada (e o e-mail do titular).
     const { rows: [atual] } = await cliente.query(SQL_ESTADO, [contaId, assinaturaId])
@@ -63,6 +68,9 @@ export const faturaNova = {
     const valor = formatarReais(pagamento.value)
     const vencimento = formatarData(pagamento.dueDate)
     if (vencimento === null) return { semEnvio: 'COBRANCA_INDISPONIVEL' }
+    if (vencePosEncerramento(atual.assinatura_estado, atual.encerra_em, pagamento.dueDate)) {
+      return { semEnvio: 'COBRANCA_APOS_ENCERRAMENTO' }
+    }
     contexto.log?.info({ contaId, comLink: link !== null }, 'fatura nova montada')
     return { destinatario: atual.email, variaveis: { valor, vencimento, link } }
   },

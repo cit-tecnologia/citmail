@@ -1322,16 +1322,38 @@ test('CIT-102 CA5: a flag ligada com o conjunto completo é aceita', TAG_102, ()
   assert.equal(carregarConfigWorker(AMBIENTE_AVISO_FATURA).avisoFaturaHabilitado, true);
 });
 
-test('CIT-102 CA5: a flag ligada sem CITMAIL_SERVICO_EMAIL_HABILITADO lança erro citando as duas variáveis', TAG_102, () => {
-  const { CITMAIL_SERVICO_EMAIL_HABILITADO: _descartado, ...semEmail } = AMBIENTE_AVISO_FATURA;
+test('CIT-102 CA5: a flag ligada em desenvolvimento aceita EMAIL_TRANSPORTE desligado', TAG_102, () => {
+  assert.equal(carregarConfigWorker({ ...AMBIENTE_AVISO_FATURA, EMAIL_TRANSPORTE: 'desligado' }).avisoFaturaHabilitado, true);
+});
+
+test('CIT-102 CA5: a flag ligada não exige CITMAIL_SERVICO_EMAIL_HABILITADO (a varredura não usa a Skymail)', TAG_102, () => {
+  const { CITMAIL_SERVICO_EMAIL_HABILITADO: _descartado, ...semSkymail } = AMBIENTE_AVISO_FATURA;
+  assert.equal(carregarConfigWorker(semSkymail).avisoFaturaHabilitado, true);
+});
+
+const AMBIENTE_AVISO_FATURA_PRODUCAO = {
+  ...AMBIENTE_WORKER_PRODUCAO,
+  ASAAS_API_KEY: 'CHAVE-FICTICIA-ASAAS',
+  ASAAS_BASE_URL: 'https://api.asaas.com/v3',
+  CITMAIL_AVISO_FATURA_HABILITADO: 'true',
+};
+
+test('CIT-102 CA5: em produção, a flag ligada sem EMAIL_TRANSPORTE=smtp lança erro citando as duas variáveis', TAG_102, () => {
   assert.throws(
-    () => carregarConfigWorker(semEmail),
+    () => carregarConfigWorker(AMBIENTE_AVISO_FATURA_PRODUCAO),
     (erro) => {
       assert.match(erro.message, /CITMAIL_AVISO_FATURA_HABILITADO/);
-      assert.match(erro.message, /CITMAIL_SERVICO_EMAIL_HABILITADO/);
+      assert.match(erro.message, /EMAIL_TRANSPORTE=smtp/);
       return true;
     },
   );
+});
+
+test('CIT-102 CA5: em produção, a flag ligada com EMAIL_TRANSPORTE=smtp é aceita', TAG_102, () => {
+  const config = carregarConfigWorker({
+    ...AMBIENTE_AVISO_FATURA_PRODUCAO, ...AMBIENTE_EMAIL_SMTP, SMTP_HOST: 'smtp.exemplo.test',
+  });
+  assert.equal(config.avisoFaturaHabilitado, true);
 });
 
 test('CIT-102 CA5: a flag ligada sem ASAAS_API_KEY lança erro citando a variável, sem outros valores', TAG_102, () => {
