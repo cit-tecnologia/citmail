@@ -2,7 +2,7 @@
 
 Roteiro de 100 usuários virtuais contra a API local: login, `sessao`, `resumo` (dashboard), `caixas` e `faturas`. O Asaas é trocado por um stub em 127.0.0.1; a Skymail e o worker não sobem. O resultado de referência está em [`linha-de-base.md`](linha-de-base.md). Fora do CI: nenhum workflow roda isto.
 
-Só o loopback é aceito: `run` recusa `--base-url` e `seed`/`cleanup` recusam `DATABASE_URL` fora dele. A homologação fica para depois da #405 (a trava do painel em produção, `src/config.js`, ainda impede o painel lá).
+Só o loopback é aceito: `run` recusa `--base-url` e `seed`/`cleanup` recusam `DATABASE_URL` fora dele, com banco diferente de `citmail_carga` ou com `host`/`hostaddr` na query. Todos os subcomandos recusam `NODE_ENV=production`. O `cleanup` do Redis exige `FILA_PREFIXO` começando com `carga` (ex.: `FILA_PREFIXO=carga`, o mesmo valor da API durante a carga), para nunca apagar chaves de outro uso. A homologação fica para depois da #405 (a trava do painel em produção, `src/config.js`, ainda impede o painel lá).
 
 ## Ambiente (tudo na linha de comando, valores fictícios, sem `.env`)
 
@@ -18,6 +18,7 @@ Variáveis do `seed`, do `cleanup` e da API (as mesmas):
 ```
 DATABASE_URL=postgres://postgres@127.0.0.1:55433/citmail_carga
 REDIS_URL=redis://127.0.0.1:56379
+FILA_PREFIXO=carga
 NODE_ENV=development  PORT=3200  HOST=127.0.0.1
 CORS_ORIGENS=http://127.0.0.1:4200  PAINEL_ORIGENS=http://127.0.0.1:4200
 PAINEL_HABILITADO=true

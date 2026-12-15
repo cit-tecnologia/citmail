@@ -9,6 +9,7 @@ import os from 'node:os'
 import { dirname, join } from 'node:path'
 import { performance } from 'node:perf_hooks'
 import { fileURLToPath } from 'node:url'
+import { parse as lerUrlPg } from 'pg-connection-string'
 import { LIMITES } from '../src/limite/limitador.js'
 
 const PASTA = dirname(fileURLToPath(import.meta.url))
@@ -20,6 +21,8 @@ const HOSTS_LOOPBACK = ['127.0.0.1', 'localhost', '::1', '[::1]']
 const LIMITE_P95_MS = 2000
 const LIMITE_ERRO = 0.01
 const TIMEOUT_MS = 10000
+const BANCO_CARGA = 'citmail_carga'
+const PREFIXO_REDIS_CARGA = 'carga'
 const ID_ASSINATURA = /^[A-Za-z0-9_]{1,64}$/
 
 /** Percentil por posição (nearest-rank) de uma lista de números; lista vazia → null. */
@@ -52,10 +55,39 @@ function hostEhLoopback(url) {
   }
 }
 
-/** Recusa (lança) `--base-url` ou `DATABASE_URL` fora do loopback. Os dois são opcionais. */
-export function validarDestino({ baseUrl, databaseUrl } = {}) {
+/** Host efetivo e banco da URL do Postgres, lidos como o `pg` lê (`pg-connection-string`); inválida → null. */
+function destinoPg(url) {
+  try {
+    const { host, database } = lerUrlPg(url)
+    return { host: host ?? '', database }
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Recusa (lança) destino fora do que a carga pode tocar: `--base-url` e `DATABASE_URL` no loopback, banco
+ * `citmail_carga`, sem `host`/`hostaddr` na query, `NODE_ENV` diferente de production e prefixo do Redis
+ * começando com `carga`. Todos opcionais.
+ */
+export function validarDestino({ baseUrl, databaseUrl, filaPrefixo, nodeEnv = process.env.NODE_ENV } = {}) {
+  if (nodeEnv === 'production') throw new Error('NODE_ENV=production recusado')
   if (baseUrl !== undefined && !hostEhLoopback(baseUrl)) throw new Error('--base-url recusada: só o loopback é aceito')
-  if (databaseUrl !== undefined && !hostEhLoopback(databaseUrl)) throw new Error('DATABASE_URL recusada: só o loopback é aceito')
+  if (databaseUrl !== undefined) {
+    let consulta
+    try {
+      consulta = new URL(databaseUrl).searchParams
+    } catch {
+      throw new Error('DATABASE_URL recusada: URL inválida')
+    }
+    if (consulta.has('host') || consulta.has('hostaddr')) throw new Error('DATABASE_URL recusada: host/hostaddr na query')
+    const destino = destinoPg(databaseUrl)
+    if (!destino || !HOSTS_LOOPBACK.includes(destino.host)) throw new Error('DATABASE_URL recusada: só o loopback é aceito')
+    if (destino.database !== BANCO_CARGA) throw new Error(`DATABASE_URL recusada: o banco precisa ser ${BANCO_CARGA}`)
+  }
+  if (filaPrefixo !== undefined && !filaPrefixo.startsWith(PREFIXO_REDIS_CARGA)) {
+    throw new Error(`FILA_PREFIXO recusado: precisa começar com "${PREFIXO_REDIS_CARGA}"`)
+  }
 }
 
 /** Corpo da lista de pagamentos do stub para a assinatura `id`; `status` filtra os itens. Valores fictícios. */
@@ -200,8 +232,8 @@ async function apagarLinhas(banco) {
 
 async function limparRedis() {
   const url = exigirEnv('REDIS_URL')
-  validarDestino({ baseUrl: url })
-  const prefixo = process.env.FILA_PREFIXO || 'citmail'
+  const prefixo = (process.env.FILA_PREFIXO ?? '').trim()
+  validarDestino({ baseUrl: url, filaPrefixo: prefixo })
   const { Redis } = await import('ioredis')
   const redis = new Redis(url)
   let apagadas = 0
@@ -323,6 +355,12 @@ async function usuarioVirtual(n, parametros, amostras) {
   }
 }
 
+/** Veredito das metas (p95 < 2 s e erro < 1% por rota, erro total < 1%); compartilhado por `run` e `mediana`. */
+function julgar(rotas, total) {
+  const reprovadas = ROTAS.filter((r) => rotas[r].n > 0 && (rotas[r].p95 >= LIMITE_P95_MS || rotas[r].taxaErro >= LIMITE_ERRO))
+  return { reprovadas, veredito: reprovadas.length === 0 && total.taxaErro < LIMITE_ERRO ? 'APROVADO' : 'REPROVADO' }
+}
+
 async function run(opcoes) {
   const baseUrl = String(opcoes['base-url'] ?? 'http://127.0.0.1:3200')
   validarDestino({ baseUrl })
@@ -337,6 +375,7 @@ async function run(opcoes) {
     pausaMax: numero(opcoes, 'pausa-max', 12),
     rajada
   }
+  if (parametros.pausaMax < parametros.pausaMin) throw new Error('--pausa-max menor que --pausa-min')
   if (!rajada) parametros.orcamento = conferirOrcamento(parametros)
   if (!existsSync(ARQUIVO_CREDENCIAIS)) throw new Error('credenciais ausentes: rode o subcomando seed antes')
   const credenciais = JSON.parse(readFileSync(ARQUIVO_CREDENCIAIS, 'utf8'))
@@ -352,8 +391,7 @@ async function run(opcoes) {
   const rotas = {}
   for (const rota of ROTAS) rotas[rota] = estatisticas(amostras.filter((a) => a.rota === rota), segundos)
   const total = estatisticas(amostras, segundos)
-  const reprovadas = ROTAS.filter((r) => rotas[r].n > 0 && (rotas[r].p95 >= LIMITE_P95_MS || rotas[r].taxaErro >= LIMITE_ERRO))
-  const veredito = reprovadas.length === 0 && total.taxaErro < LIMITE_ERRO ? 'APROVADO' : 'REPROVADO'
+  const { reprovadas, veredito } = julgar(rotas, total)
   const resultado = {
     data: new Date().toISOString(),
     maquina: { cpus: os.cpus().length, modelo: os.cpus()[0]?.model, memoriaMb: Math.round(os.totalmem() / 1048576) },
@@ -379,11 +417,17 @@ function mediana(arquivos) {
   if (arquivos.length === 0) throw new Error('informe os arquivos JSON das rodadas')
   const rodadas = arquivos.map((a) => JSON.parse(readFileSync(a, 'utf8')))
   const med = (valores) => percentil(valores, 50)
+  const rotas = {}
   for (const rota of ROTAS) {
     const dados = rodadas.map((r) => r.rotas[rota])
+    rotas[rota] = { n: med(dados.map((d) => d.n)), p95: med(dados.map((d) => d.p95)), taxaErro: med(dados.map((d) => d.taxaErro)) }
     console.log(`${rota}: p50=${med(dados.map((d) => d.p50))} p95=${med(dados.map((d) => d.p95))} p99=${med(dados.map((d) => d.p99))} max=${med(dados.map((d) => d.max))} taxaErro=${(med(dados.map((d) => d.taxaErro)) * 100).toFixed(2)}%`)
   }
-  console.log(`total: taxaErro=${(med(rodadas.map((r) => r.total.taxaErro)) * 100).toFixed(2)}%`)
+  const total = { taxaErro: med(rodadas.map((r) => r.total.taxaErro)) }
+  console.log(`total: taxaErro=${(total.taxaErro * 100).toFixed(2)}%`)
+  const { reprovadas, veredito } = julgar(rotas, total)
+  console.log(`rotas fora da meta: ${reprovadas.join(', ') || 'nenhuma'}`)
+  console.log(`veredito: ${veredito}`)
 }
 
 const AJUDA = `uso: node carga/carga.js <subcomando> [opções]

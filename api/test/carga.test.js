@@ -27,6 +27,16 @@ test('CA5: validarDestino recusa --base-url e DATABASE_URL fora do loopback', ()
   assert.throws(() => validarDestino({ baseUrl: 'isto-nao-e-url' }), /base-url/);
 });
 
+test('CA5: validarDestino recusa banco com outro nome, host/hostaddr na query, NODE_ENV=production e prefixo que não é de carga', () => {
+  assert.throws(() => validarDestino({ databaseUrl: 'postgres://postgres@127.0.0.1:55433/citmail_teste' }), /citmail_carga/);
+  assert.throws(() => validarDestino({ databaseUrl: 'postgres://postgres@127.0.0.1:55433/citmail_carga?host=remoto' }), /host/);
+  assert.throws(() => validarDestino({ databaseUrl: 'postgres://postgres@127.0.0.1:55433/citmail_carga?hostaddr=10.0.0.5' }), /host/);
+  assert.throws(() => validarDestino({ databaseUrl: 'postgres://postgres@127.0.0.1:55433/citmail_carga', nodeEnv: 'production' }), /production/);
+  assert.throws(() => validarDestino({ filaPrefixo: 'citmail' }), /FILA_PREFIXO/);
+  assert.throws(() => validarDestino({ filaPrefixo: '' }), /FILA_PREFIXO/);
+  assert.doesNotThrow(() => validarDestino({ filaPrefixo: 'carga', nodeEnv: 'development' }));
+});
+
 test('CA5: o corpo do stub passa por listarFaturas e proximaCobranca do adaptador real', async () => {
   const id = 'sub_carga_001_c';
   const fetchStub = async (url) => {
