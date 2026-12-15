@@ -6,3 +6,5 @@ playwright-report/
 .env.*
 .envrc
 !.env.example
+api/carga/.credenciais.json
+api/carga/resultados/

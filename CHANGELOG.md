@@ -7,6 +7,7 @@ Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). 
 Ambiente de desenvolvimento e processo: história CIT-12 no Taiga.
 
 ### Adicionado
+- Teste de carga local do painel com 100 usuários (`api/carga/`), com stub do Asaas, teste rápido das funções puras e linha de base em `api/carga/linha-de-base.md` (CIT-97).
 - Vite como servidor de desenvolvimento (`npm run dev`), no mesmo subcaminho `/citmail/` do GitHub Pages.
 - Testes E2E com Playwright (`npm test`), em desktop e mobile: páginas sem erros, ícones do sprite existentes e recursos locais com caminho relativo.
 - Workflow de CI que roda os testes em PRs para `develop` e `main`.

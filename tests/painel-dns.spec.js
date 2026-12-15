@@ -627,3 +627,25 @@ test.describe('CIT-345 painel: aba DNS', { tag: '@CIT-345' }, () => {
     });
   });
 });
+
+// CIT-288 (CA4): nome e tipo do registro também chegam do servidor e entram na lista só como texto (o valor, no CA2 acima).
+test.describe('CIT-288 painel: aba DNS, texto hostil no registro', { tag: '@CIT-288' }, () => {
+  test.use({ baseURL: BASE_API });
+  test.skip(CONTRA_SITE_PUBLICADO, 'modo API só existe em http://localhost:4200 (Vite local)');
+
+  test('CA4 nome com marcação HTML aparece como texto e não cria img', async ({ page, erros }) => {
+    await abrirDns(page, { corpo: corpoDns({ registros: [MX, { ...SPF, nome: XSS }] }) });
+    await expect(page.locator('#dnsLista li[data-registro]')).toHaveCount(2);
+    await expect(page.locator('#dnsLista .dns-nome').nth(1)).toHaveText(XSS);
+    await expect(page.locator('#dnsLista img')).toHaveCount(0);
+    descartar(erros);
+  });
+
+  test('CA4 tipo com marcação HTML aparece como texto e não cria img', async ({ page, erros }) => {
+    await abrirDns(page, { corpo: corpoDns({ registros: [MX, { ...SPF, tipo: XSS }] }) });
+    await expect(page.locator('#dnsLista li[data-registro]')).toHaveCount(2);
+    await expect(page.locator('#dnsLista .dns-tipo').nth(1)).toHaveText(XSS);
+    await expect(page.locator('#dnsLista img')).toHaveCount(0);
+    descartar(erros);
+  });
+});
