@@ -28,6 +28,7 @@ import { criarHandlerEmail, JOB_EMAIL } from './email/servico.js'
 import { iniciarEnfileiradorEmail } from './email/enfileirador.js'
 import { modelosDoAmbiente } from './email/modelos/index.js'
 import { criarTransporte } from './email/transporte.js'
+import { iniciarVarreduraFaturas } from './email/varredura-faturas.js'
 import { iniciarTarefasDominio } from './dominios/laco.js'
 import { criarHandlersSenha } from './senhas/job-esqueci.js'
 import { criarTrava } from './painel/trava.js'
@@ -111,6 +112,8 @@ const handlersEmail = {
     responderPara: config.emailResponderPara,
     // Base do link de senha (CIT-72): só com `PAINEL_HABILITADO`; sem ela, `SEM_URL_PAINEL`.
     painelUrlBase: config.painelUrlBase,
+    // Webmail do e-mail de conta ativada (CIT-227): só com `CITMAIL_SERVICO_EMAIL_HABILITADO`.
+    webmailUrl: config.webmailUrl,
     // E-mails de inadimplência (CIT-80): valor e link da fatura lidos no Asaas no envio.
     asaas,
     asaasBaseUrl: config.asaasBaseUrl,
@@ -187,6 +190,9 @@ const enfileiradorEmail = iniciarEnfileiradorEmail({
 })
 const lacoVerificacaoDns = verificacaoDns.iniciarLaco?.() ?? null
 const varreduraInadimplencia = inadimplencia.iniciarLaco?.() ?? null
+// Aviso de fatura nova (CIT-102): varredura de `listarFaturas` só com `CITMAIL_AVISO_FATURA_HABILITADO` (que
+// exige o e-mail e `ASAAS_API_KEY`).
+const varreduraFaturas = config.avisoFaturaHabilitado ? iniciarVarreduraFaturas({ pool, asaas, log }) : null
 const tarefasDominio = iniciarTarefasDominio({
   pool,
   filas: filasPublicador,
@@ -261,6 +267,7 @@ for (const sinal of ['SIGTERM', 'SIGINT']) {
       await tarefasDominio.close()
       await lacoVerificacaoDns?.close()
       await varreduraInadimplencia?.close()
+      await varreduraFaturas?.close()
       await reconciliacaoAssinaturas?.close()
       await datasCancelamento?.close()
       await efetivacaoCancelamentos?.close()

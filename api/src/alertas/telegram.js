@@ -5,7 +5,7 @@
 // CIT-83) e cancelamento sem data de encerramento (`tipo: 'cancelamento_sem_data'`, CIT-289) e efetivação do
 // cancelamento (`tipo: 'cancelamento_efetivacao'` e `'cancelamento_pendencia_financeira'`, CIT-290) e expiração
 // do pedido não pago (`tipo: 'expiracao_pedido'`, `'expiracao_fatura_paga'` e `'expiracao_pagamento_parcial'`,
-// CIT-291) e provisionamento parado (`tipo: 'provisionamento'`, CIT-68) e DNS do domínio (`tipo: 'dns'`, CIT-333) e inadimplência parada (`tipo: 'inadimplencia'`, CIT-79) e pedido de exclusão de dados (`tipo: 'exclusao'`, CIT-101). O texto leva só ids e códigos, nunca dado pessoal (nem o nome do
+// CIT-291) e provisionamento parado (`tipo: 'provisionamento'`, CIT-68) e DNS do domínio (`tipo: 'dns'`, CIT-333) e inadimplência parada (`tipo: 'inadimplencia'`, CIT-79) e pedido de exclusão de dados (`tipo: 'exclusao'`, CIT-101) e queda ou normalização de alvo monitorado (`tipo: 'disponibilidade'`, CIT-96, enviado direto pelo monitor, fora da fila). O texto leva só ids e códigos, nunca dado pessoal (nem o nome do
 // domínio: o detalhe é pela CLI `npm run dominio`; nem o motivo ou o comentário do cancelamento).
 // O token vai na URL: nunca entra em log nem no erro lançado (erro novo, sem `cause`,
 // porque a `cause` do `fetch` pode repetir a URL).
@@ -104,6 +104,17 @@ const CODIGOS_INADIMPLENCIA = new Set([
 ])
 const codigoInadimplenciaSeguro = (codigo) => CODIGOS_INADIMPLENCIA.has(codigo) ? codigo : '-'
 
+// Alerta de disponibilidade (CIT-96): listas fechadas; outro valor vira `-`. Nunca URL, IP nem corpo da resposta.
+const ALVOS_DISPONIBILIDADE = new Set(['api', 'landing'])
+const AMBIENTES_DISPONIBILIDADE = new Set(['producao', 'homologacao'])
+const ESTADOS_DISPONIBILIDADE = new Set(['fora', 'normalizado'])
+const CODIGO_DISPONIBILIDADE = /^(rede|timeout|corpo_invalido|http_[1-5][0-9]{2})$/
+const daLista = (lista) => (valor) => lista.has(valor) ? valor : '-'
+const alvoDisponibilidadeSeguro = daLista(ALVOS_DISPONIBILIDADE)
+const ambienteDisponibilidadeSeguro = daLista(AMBIENTES_DISPONIBILIDADE)
+const estadoDisponibilidadeSeguro = daLista(ESTADOS_DISPONIBILIDADE)
+const codigoDisponibilidadeSeguro = (codigo) => typeof codigo === 'string' && CODIGO_DISPONIBILIDADE.test(codigo) ? codigo : '-'
+
 // Sete formatos: `{ jobId, job, pedidoId }` (job esgotado),
 // `{ tipo: 'webhook', codigo, brutoId, pedidoId }` (webhook do Asaas),
 // `{ tipo: 'email_parado', envioId }` (e-mail pendente há mais de `EMAIL_PARADO_HORAS`),
@@ -112,6 +123,13 @@ const codigoInadimplenciaSeguro = (codigo) => CODIGOS_INADIMPLENCIA.has(codigo) 
 // solicitado pelo titular; `encerraEm` `pendente` quando registrado sem data, CIT-289) e `{ tipo: 'assinatura', codigo, alteracaoId, assinaturaId }` (alteração
 // da quantidade de contas pendente ou falha, CIT-83), com os ids validados.
 export function montarTextoAlerta(dados = {}) {
+  // `{ tipo: 'disponibilidade', alvo, ambiente, estado, codigo, minutos, simulado }` (CIT-96): queda ou normalização.
+  if (dados.tipo === 'disponibilidade') {
+    return `Disponibilidade: alvo=${alvoDisponibilidadeSeguro(dados.alvo)} ` +
+      `ambiente=${ambienteDisponibilidadeSeguro(dados.ambiente)} estado=${estadoDisponibilidadeSeguro(dados.estado)} ` +
+      `codigo=${codigoDisponibilidadeSeguro(dados.codigo)} minutos=${contagemSegura(dados.minutos)}` +
+      (dados.simulado === true ? ' (simulado)' : '')
+  }
   // `{ tipo: 'dns', pedidoId, codigo }` (CIT-333): DNS do domínio parado em `falha` ou zona divergente.
   if (dados.tipo === 'dns') {
     return `DNS do domínio: pedido=${pedidoSeguro(dados.pedidoId)} codigo=${codigoDnsSeguro(dados.codigo)}`
@@ -198,6 +216,15 @@ export function montarTextoAlerta(dados = {}) {
 
 // Campos do log sem Telegram, com os mesmos ids validados do texto.
 function camposDoLog(dados) {
+  if (dados.tipo === 'disponibilidade') {
+    return {
+      tipo: 'disponibilidade',
+      alvo: alvoDisponibilidadeSeguro(dados.alvo),
+      ambiente: ambienteDisponibilidadeSeguro(dados.ambiente),
+      estado: estadoDisponibilidadeSeguro(dados.estado),
+      codigo: codigoDisponibilidadeSeguro(dados.codigo)
+    }
+  }
   if (dados.tipo === 'dns') {
     return { tipo: 'dns', codigo: codigoDnsSeguro(dados.codigo), pedido: pedidoSeguro(dados.pedidoId) }
   }

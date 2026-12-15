@@ -497,3 +497,10 @@ test('CIT-291 CA8: sem EXPIRACAO_HABILITADA o worker não cria a varredura da ex
   assert.ok(saida.includes('"worker iniciado"'), 'o worker subiu até o fim da configuração');
   assert.doesNotMatch(saida, /expiração/);
 });
+
+// CIT-102 CA5: sem CITMAIL_AVISO_FATURA_HABILITADO o worker não inicia a varredura de faturas novas.
+test('CIT-102 CA5: sem CITMAIL_AVISO_FATURA_HABILITADO o worker não inicia a varredura de faturas', { timeout: 25000, tag: '@CIT-102' }, async (t) => {
+  const saida = await subirWorkerComExpiracao(t, {});
+  assert.ok(saida.includes('"worker iniciado"'), 'o worker subiu até o fim da configuração');
+  assert.doesNotMatch(saida, /varredura de faturas/);
+});

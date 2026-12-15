@@ -283,6 +283,43 @@ export function lerPainelUrlBase(env, nodeEnv) {
   return url.href
 }
 
+const WEBMAIL_URL_DEV = 'https://webmail.exemplo.invalid/'
+
+/**
+ * URL fixa do webmail da marca branca, do e-mail de conta ativada (CIT-227; só o worker lê, e só com
+ * `CITMAIL_SERVICO_EMAIL_HABILITADO`). Mesmo formato de `lerPainelUrlBase`, mas só `https:`. Ausente: padrão
+ * `.invalid` em `development` e `test`; fora deles, obrigatória.
+ */
+export function lerWebmailUrl(env, nodeEnv) {
+  const valor = (env.CITMAIL_WEBMAIL_URL ?? '').trim()
+  if (!valor) {
+    if (nodeEnv === 'development' || nodeEnv === 'test') return WEBMAIL_URL_DEV
+    throw new Error('CITMAIL_WEBMAIL_URL não definida')
+  }
+  const invalida = new Error(
+    'CITMAIL_WEBMAIL_URL inválida: use URL https absoluta com / no fim, sem query, fragmento nem credenciais (fora de development e test, ' +
+    'sem loopback nem .invalid)'
+  )
+  let url
+  try {
+    url = new URL(valor)
+  } catch {
+    throw invalida
+  }
+  if (url.protocol !== 'https:' || url.username || url.password || !url.pathname.endsWith('/') ||
+      valor.includes('?') || valor.includes('#')) {
+    throw invalida
+  }
+  // Fora de development e test o e-mail iria a clientes: sem loopback nem `.invalid` (o padrão de dev).
+  const host = url.hostname.replace(/^\[|\]$/g, '')
+  if (!(nodeEnv === 'development' || nodeEnv === 'test') &&
+      (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.invalid') || host === '::1' ||
+       host === '0.0.0.0' || /^127\./.test(host))) {
+    throw invalida
+  }
+  return url.href
+}
+
 // Adaptador da Skymail (CIT-67; só o worker a usa). Só com `CITMAIL_SERVICO_EMAIL_HABILITADO` lê e valida as
 // variáveis, todas obrigatórias. Em produção a base é só `https://api.skymail.net.br` (sem `/v1`).
 const HOST_SKYMAIL = 'api.skymail.net.br'
@@ -485,6 +522,18 @@ function lerInadimplencia(env, { skymailHabilitado, webhookAsaasHabilitado, asaa
   }
 }
 
+// Aviso de fatura nova por e-mail (CIT-102): flag própria, desligada por padrão em todos os ambientes. Ligada, exige
+// o serviço de e-mail e `ASAAS_API_KEY` (a varredura lê `listarFaturas`); não exige o webhook.
+function lerAvisoFatura(env, { skymailHabilitado, asaasApiKey }) {
+  const avisoFaturaHabilitado = lerBooleano(env, 'CITMAIL_AVISO_FATURA_HABILITADO', false)
+  if (!avisoFaturaHabilitado) return { avisoFaturaHabilitado }
+  if (!skymailHabilitado) {
+    throw new Error('CITMAIL_AVISO_FATURA_HABILITADO inválida: exige CITMAIL_SERVICO_EMAIL_HABILITADO=true')
+  }
+  if (!asaasApiKey) throw new Error('CITMAIL_AVISO_FATURA_HABILITADO inválida: exige ASAAS_API_KEY')
+  return { avisoFaturaHabilitado }
+}
+
 // Configuração do worker: a da fila, o banco (outbox de eventos, CIT-166) e o Telegram
 // (ADR 0011), obrigatório em produção. Só este processo recebe o token (menor privilégio).
 // Com `WEBHOOK_ASAAS_HABILITADO` (mesmo padrão da API), lê também chave, URL e timeout do
@@ -509,7 +558,10 @@ export function carregarConfigWorker(env = process.env) {
     if (!telegramChatId) throw new Error('TELEGRAM_CHAT_ID não definida')
   }
   const webhookAsaasHabilitado = lerBooleano(env, 'WEBHOOK_ASAAS_HABILITADO', config.nodeEnv !== 'production')
-  const asaas = webhookAsaasHabilitado ? lerCredenciaisAsaas(env, config.nodeEnv === 'production', true) : {}
+  const avisoFaturaLigado = lerBooleano(env, 'CITMAIL_AVISO_FATURA_HABILITADO', false)
+  const asaas = webhookAsaasHabilitado || avisoFaturaLigado
+    ? lerCredenciaisAsaas(env, config.nodeEnv === 'production', true)
+    : {}
   const painelHabilitado = lerPainelHabilitado(env, config.nodeEnv)
   // Expiração do pedido não pago (CIT-291): desligada por padrão em todos os ambientes; só roda com
   // o adaptador do Asaas (independe de `PAINEL_HABILITADO`).
@@ -539,6 +591,7 @@ export function carregarConfigWorker(env = process.env) {
   const dnsVerificacaoIntervaloMs = lerInteiro(env, 'DNS_VERIFICACAO_INTERVALO_MS', 300000, 60000, 3600000)
   return {
     ...lerInadimplencia(env, { skymailHabilitado, webhookAsaasHabilitado, asaasApiKey: asaas.asaasApiKey }),
+    ...lerAvisoFatura(env, { skymailHabilitado, asaasApiKey: asaas.asaasApiKey }),
     ...config, databaseUrl, outboxIntervaloMs, dominioTarefasIntervaloMs, telegramBotToken, telegramChatId,
     webhookAsaasHabilitado, ...asaas,
     painelHabilitado,
@@ -550,6 +603,7 @@ export function carregarConfigWorker(env = process.env) {
     dnsVerificacaoIntervaloMs,
     ...(skymailHabilitado ? lerSkymail(env, config.nodeEnv === 'production') : {}),
     ...(painelHabilitado ? { painelUrlBase: lerPainelUrlBase(env, config.nodeEnv) } : {}),
+    ...(skymailHabilitado ? { webmailUrl: lerWebmailUrl(env, config.nodeEnv) } : {}),
     ...lerEmail(env, config.nodeEnv)
   }
 }
