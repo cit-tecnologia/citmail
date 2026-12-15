@@ -158,6 +158,7 @@ test.describe('checkout — link antigo com add-ons retirados', { tag: '@CIT-60'
   const LINK_ANTIGO = 'checkout.html?qty5=5&talk=2&skybox=1tb&backup90=1';
   const LINK_ATUAL = 'checkout.html?qty5=5';
 
+  // Sem API (mock), o CA9 é guarda de regressão: `init` nunca leu esses parâmetros.
   test('CA9 ?talk=, ?skybox= e ?backup90= são ignorados: mesmo total e mesmo subtotal de add-ons que ?qty5=5', async ({ page, erros }) => {
     /** @param {string} url */
     const ler = async url => {

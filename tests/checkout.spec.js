@@ -1212,7 +1212,7 @@ test.describe('checkout — CIT-22: rótulos com 15% e sem frases de urgência f
     for (const nome of SECOES_ADDONS) await abrirSecao(page, nome);
 
     const textos = await page.evaluate(() => {
-      const sels = ['#avisoDescontoAddons', '.mini-calc-row', '.addon-row', '.sky-opt', '#orderSummary'];
+      const sels = ['#avisoDescontoAddons', '.mini-calc-row', '.addon-row', '.addon-incluso', '#orderSummary'];
       return sels.map(sel => /** @type {[string, string]} */ ([sel, [...document.querySelectorAll(sel)].map(e => e.textContent).join(' ')]));
     });
     for (const [sel, texto] of textos) {
@@ -1500,11 +1500,11 @@ test.describe('checkout — CIT-22: fonte única de preços, sem valor fixo no H
       const contadores = {
         '.mini-calc-row': doc.querySelectorAll('.mini-calc-row').length,
         '.addon-row': doc.querySelectorAll('.addon-row').length,
-        '.sky-opt': doc.querySelectorAll('.sky-opt').length,
+        '.addon-incluso': doc.querySelectorAll('.addon-incluso').length,
       };
       const regex = /\d+,\d\d/g;
       const achados = [];
-      for (const sel of ['.mini-calc-row', '.addon-row', '.sky-opt', '#doptBr']) {
+      for (const sel of ['.mini-calc-row', '.addon-row', '.addon-incluso', '#doptBr']) {
         doc.querySelectorAll(sel).forEach(el => {
           const casados = (el.textContent.match(regex) || []).filter(v => v !== '0,00');
           if (casados.length) achados.push(`${sel}#${el.id || ''}: ${casados.join(',')}`);
@@ -1513,7 +1513,7 @@ test.describe('checkout — CIT-22: fonte única de preços, sem valor fixo no H
       return { contadores, achados };
     }, html);
 
-    expect(resultado.contadores, 'contagem de contêineres do checkout').toEqual({ '.mini-calc-row': 3, '.addon-row': 2, '.sky-opt': 0 });
+    expect(resultado.contadores, 'contagem de contêineres do checkout').toEqual({ '.mini-calc-row': 3, '.addon-row': 2, '.addon-incluso': 1 });
     expect(resultado.achados, 'preço fixo no HTML bruto do checkout (sem executar JS)').toEqual([]);
 
     // Chaves antigas removidas; domínio principal e extra derivam da mesma PRECOS.dominio (CIT-31).

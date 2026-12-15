@@ -1352,8 +1352,8 @@ async function mostrarStatusExistente(sessao) {
 }
 
 // `existing-domain addons <mailbox>` (mini-spike da CIT-60, 2026-12-11): Talk só
-// leitura (há o produto pago "Talk Add-on"); Deck GET, POST, GET, DELETE, GET,
-// terminando desligado. Contratos e período aberto da revenda lidos antes e
+// leitura (há o produto pago "Talk Add-on"); Deck GET, POST, GET, DELETE, GET;
+// tenta desligar com `DELETE`; na caixa o estado é herdado (ver o spike). Contratos e período aberto da revenda lidos antes e
 // depois: contrato novo, sumido ou com outro `amount`, ou período maior, → PARE (3).
 async function addonsExistente(sessao, { posicionais }) {
   const { manifesto, cliente, agora } = sessao
@@ -1382,7 +1382,7 @@ async function addonsExistente(sessao, { posicionais }) {
   sessao.salvar()
   await chamar('POST', FEATURES.deck)
   await chamar('GET', FEATURES.deck)
-  await chamar('DELETE', FEATURES.deck)
+  const remocao = await chamar('DELETE', FEATURES.deck)
   const final = await chamar('GET', FEATURES.deck)
   const depois = await fotografar(cliente, revenda, agora)
   const premiumDepois = await lerPremium(sessao)
@@ -1402,6 +1402,12 @@ async function addonsExistente(sessao, { posicionais }) {
   if (registro.variacoes.length > 0) {
     sessao.dizer(`PARE: variação na cobrança da revenda (${registro.variacoes.join('; ')}); avise o responsável e confira no painel`)
     return 3
+  }
+  const removido = remocao.status >= 200 && remocao.status < 300
+  const aindaLigado = dadosDe(final)?.isEnable === true
+  if (!removido || aindaLigado) {
+    sessao.dizer(`AVISO: o Deck não terminou desligado (DELETE HTTP ${remocao.status}; GET final ${aindaLigado ? 'com isEnable: true' : `HTTP ${final.status}`}); na caixa o estado é herdado (ver o spike)`)
+    return 1
   }
   return final.status === 200 || final.status === 404 ? 0 : 1
 }

@@ -169,9 +169,9 @@ const ROTAS = [
     controle: 200,
     montar: async () => ({
       method: 'POST', url: '/api/orcamento',
-      payload: { ciclo: 'mensal', contas: { '5gb': 5, '50gb': 1 }, dominio: { tipo: 'novo' } },
+      payload: { ciclo: 'mensal', contas: { '5gb': 5, '50gb': 1 }, addons: { grupoEmail: 0 }, dominio: { tipo: 'novo' } },
     }),
-    campos: [{ nome: 'ciclo' }, { nome: 'dominio.tipo' }],
+    campos: [{ nome: 'ciclo' }, { nome: 'dominio.tipo' }, { nome: 'addons.grupoEmail' }],
   },
   {
     id: 'GET /api/dominios/disponibilidade',

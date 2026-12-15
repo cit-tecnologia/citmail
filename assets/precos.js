@@ -85,7 +85,7 @@ function cascataCentavos(atualUnit, qtd, { conta = false, anual = false } = {}) 
 }
 
 // Teto de um add-on dado o total de contas (igual ao tetoAddon da API). Sem contas, nenhum add-on.
-// Por conta (talk, backups, grupo de e-mail; o Skybox legado não tem teto de venda): até o total de contas, nunca acima de addonsPorContaMax.
+// Por conta (`addonsPorConta`, legados inclusos): até o total de contas, nunca acima de `addonsPorContaMax`; `skybox` e chaves desconhecidas: 0.
 function tetoAddon(chave, totalContas) {
   const lim = PRECOS.limites;
   if (totalContas === 0) return 0;

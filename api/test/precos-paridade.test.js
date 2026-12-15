@@ -177,3 +177,26 @@ test('CIT-183 CA5: mutação do preço do domínio no front quebra a comparaçã
   assert.notEqual(mutado, CODIGO, 'a substituição precisa casar com o texto de precos.js');
   assert.throws(() => compararDominioPrincipal(carregar(mutado), tabela), assert.AssertionError);
 });
+
+test('CIT-60 D2: preços legados congelados e addonsAVenda contida em addonsPorConta', () => {
+  const MSG = 'reajuste exige regra de migração (ADR 0012 item 7)';
+  assert.deepEqual(
+    tabela.ADDONS,
+    { talk: 470, backup90: 600, backup365: 1900, grupoEmail: 200, skybox: { '50gb': 1770, '100gb': 2870, '1tb': 31900 } },
+    MSG,
+  );
+  const contas = { '5gb': 10 };
+  const subtotais = (addons) => calcularOrcamento({ ciclo: 'mensal', contas, addons }).itens
+    .filter((item) => item.tipo === 'addon')
+    .map((item) => [item.chave, item.plano, item.subtotal_centavos]);
+  assert.deepEqual(subtotais({ talk: 1 }), [['talk', undefined, 470]], MSG);
+  assert.deepEqual(subtotais({ backup90: 1 }), [['backup90', undefined, 600]], MSG);
+  assert.deepEqual(subtotais({ backup365: 1 }), [['backup365', undefined, 1900]], MSG);
+  assert.deepEqual(subtotais({ grupoEmail: 1 }), [['grupoEmail', undefined, 200]], MSG);
+  for (const [plano, valor] of [['50gb', 1770], ['100gb', 2870], ['1tb', 31900]]) {
+    assert.deepEqual(subtotais({ skybox: { plano, quantidade: 1 } }), [['skybox', plano, valor]], MSG);
+  }
+  for (const chave of tabela.LIMITES.addonsAVenda) {
+    assert.ok(tabela.LIMITES.addonsPorConta.includes(chave), `${chave} à venda precisa estar em addonsPorConta`);
+  }
+});
