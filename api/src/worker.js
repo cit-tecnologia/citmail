@@ -28,6 +28,7 @@ import { criarHandlerEmail, JOB_EMAIL } from './email/servico.js'
 import { iniciarEnfileiradorEmail } from './email/enfileirador.js'
 import { modelosDoAmbiente } from './email/modelos/index.js'
 import { criarTransporte } from './email/transporte.js'
+import { iniciarVarreduraFaturas } from './email/varredura-faturas.js'
 import { iniciarTarefasDominio } from './dominios/laco.js'
 import { criarHandlersSenha } from './senhas/job-esqueci.js'
 import { criarTrava } from './painel/trava.js'
@@ -183,6 +184,9 @@ const enfileiradorEmail = iniciarEnfileiradorEmail({
 })
 const lacoVerificacaoDns = verificacaoDns.iniciarLaco?.() ?? null
 const varreduraInadimplencia = inadimplencia.iniciarLaco?.() ?? null
+// Aviso de fatura nova (CIT-102): varredura de `listarFaturas` só com `CITMAIL_AVISO_FATURA_HABILITADO` (que
+// exige o e-mail e `ASAAS_API_KEY`).
+const varreduraFaturas = config.avisoFaturaHabilitado ? iniciarVarreduraFaturas({ pool, asaas, log }) : null
 const tarefasDominio = iniciarTarefasDominio({
   pool,
   filas: filasPublicador,
@@ -257,6 +261,7 @@ for (const sinal of ['SIGTERM', 'SIGINT']) {
       await tarefasDominio.close()
       await lacoVerificacaoDns?.close()
       await varreduraInadimplencia?.close()
+      await varreduraFaturas?.close()
       await reconciliacaoAssinaturas?.close()
       await datasCancelamento?.close()
       await efetivacaoCancelamentos?.close()

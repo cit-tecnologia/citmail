@@ -542,6 +542,20 @@ function lerInadimplencia(env, { skymailHabilitado, webhookAsaasHabilitado, asaa
   }
 }
 
+// Aviso de fatura nova por e-mail (CIT-102): flag própria, desligada por padrão em todos os ambientes. Ligada, exige
+// `ASAAS_API_KEY` (a varredura lê `listarFaturas`) e, fora de development e test, `EMAIL_TRANSPORTE=smtp` (com o
+// transporte desligado o aviso viraria `nao_enviado` sem sinal). Não exige o webhook nem a Skymail: o enfileirador e
+// o handler do e-mail transacional rodam sempre no worker e a varredura só usa `listarFaturas` e `buscarPagamento`.
+function lerAvisoFatura(env, { asaasApiKey, nodeEnv }) {
+  const avisoFaturaHabilitado = lerBooleano(env, 'CITMAIL_AVISO_FATURA_HABILITADO', false)
+  if (!avisoFaturaHabilitado) return { avisoFaturaHabilitado }
+  if (!asaasApiKey) throw new Error('CITMAIL_AVISO_FATURA_HABILITADO inválida: exige ASAAS_API_KEY')
+  if (nodeEnv !== 'development' && nodeEnv !== 'test' && (env.EMAIL_TRANSPORTE ?? '').trim() !== 'smtp') {
+    throw new Error('CITMAIL_AVISO_FATURA_HABILITADO inválida: fora de development e test, exige EMAIL_TRANSPORTE=smtp')
+  }
+  return { avisoFaturaHabilitado }
+}
+
 // Configuração do worker: a da fila, o banco (outbox de eventos, CIT-166) e o Telegram
 // (ADR 0011), obrigatório em produção. Só este processo recebe o token (menor privilégio).
 // Com `WEBHOOK_ASAAS_HABILITADO` (mesmo padrão da API), lê também chave, URL e timeout do
@@ -566,7 +580,10 @@ export function carregarConfigWorker(env = process.env) {
     if (!telegramChatId) throw new Error('TELEGRAM_CHAT_ID não definida')
   }
   const webhookAsaasHabilitado = lerBooleano(env, 'WEBHOOK_ASAAS_HABILITADO', config.nodeEnv !== 'production')
-  const asaas = webhookAsaasHabilitado ? lerCredenciaisAsaas(env, config.nodeEnv === 'production', true) : {}
+  const avisoFaturaLigado = lerBooleano(env, 'CITMAIL_AVISO_FATURA_HABILITADO', false)
+  const asaas = webhookAsaasHabilitado || avisoFaturaLigado
+    ? lerCredenciaisAsaas(env, config.nodeEnv === 'production', true)
+    : {}
   const email = lerEmail(env, config.nodeEnv)
   const painelHabilitado = lerPainelHabilitado(env, config.nodeEnv, {
     redisUrl: config.redisUrl,
@@ -595,6 +612,7 @@ export function carregarConfigWorker(env = process.env) {
   const dnsVerificacaoIntervaloMs = lerInteiro(env, 'DNS_VERIFICACAO_INTERVALO_MS', 300000, 60000, 3600000)
   return {
     ...lerInadimplencia(env, { skymailHabilitado, webhookAsaasHabilitado, asaasApiKey: asaas.asaasApiKey }),
+    ...lerAvisoFatura(env, { asaasApiKey: asaas.asaasApiKey, nodeEnv: config.nodeEnv }),
     ...config, databaseUrl, outboxIntervaloMs, dominioTarefasIntervaloMs, telegramBotToken, telegramChatId,
     webhookAsaasHabilitado, ...asaas,
     painelHabilitado,

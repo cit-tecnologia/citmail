@@ -1043,3 +1043,39 @@ describe('CIT-291 CA3: pedido expirado', { tag: '@CIT-291' }, () => {
     assert.equal((await estadoDoPedido(banco.admin, pedido.pedidoId)).estado, 'aguardando_pagamento');
   });
 });
+
+describe('CIT-102 CA3: PAYMENT_CREATED não ativa pedido', { concurrency: false }, () => {
+  test('CIT-102 CA3: PAYMENT_CREATED com o pagamento PENDING fica ignorado evento_fora_da_lista, com o pedido aguardando_pagamento e 0 eventos', { tag: '@CIT-102' }, async () => {
+    const pedido = await semearPedido(banco.admin, { assinaturas: { contas: 'sub_contas_1' } });
+    const referencia = `pedido:${pedido.pedidoId}:contas`;
+    semearPagamentoNoStub(stub, { status: 'PENDING', externalReference: referencia });
+    const brutoId = await semearBruto(banco.admin, {
+      evento: 'PAYMENT_CREATED', status: 'PENDING', referenciaExterna: referencia
+    });
+    await processar(brutoId);
+
+    const bruto = await leituraDoBruto(banco.admin, brutoId);
+    assert.deepEqual([bruto.situacao, bruto.codigo], ['ignorado', 'evento_fora_da_lista']);
+    const atual = await estadoDoPedido(banco.admin, pedido.pedidoId);
+    assert.equal(atual.estado, 'aguardando_pagamento');
+    assert.equal(atual.dominio_pago_em, null);
+    assert.deepEqual(await eventosPublicados(banco.admin), []);
+  });
+
+  test('CIT-102 CA3: PAYMENT_CREATED de domínios com o pagamento PENDING deixa dominio_pago_em nulo e 0 eventos', { tag: '@CIT-102' }, async () => {
+    const pedido = await semearPedido(banco.admin, {
+      assinaturas: { contas: 'sub_contas_1', dominios: 'sub_dom_1' }, dominios: [{ nome: 'exemplo-novo.com.br', tipo: 'novo', papel: 'principal' }]
+    });
+    const referencia = `pedido:${pedido.pedidoId}:dominios`;
+    semearPagamentoNoStub(stub, { id: 'pay_d1', subscription: 'sub_dom_1', status: 'PENDING', externalReference: referencia });
+    const brutoId = await semearBruto(banco.admin, {
+      evento: 'PAYMENT_CREATED', pagamentoId: 'pay_d1', assinaturaId: 'sub_dom_1', status: 'PENDING', referenciaExterna: referencia
+    });
+    await processar(brutoId);
+
+    const bruto = await leituraDoBruto(banco.admin, brutoId);
+    assert.deepEqual([bruto.situacao, bruto.codigo], ['ignorado', 'evento_fora_da_lista']);
+    assert.equal((await estadoDoPedido(banco.admin, pedido.pedidoId)).dominio_pago_em, null);
+    assert.deepEqual(await eventosPublicados(banco.admin), []);
+  });
+});
