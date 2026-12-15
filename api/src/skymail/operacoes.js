@@ -179,10 +179,10 @@ export function criarOperacoes(cliente, { timeoutEntradasPadraoMs = TIMEOUT_ENTR
     return null
   }
 
-  async function alterarCaixa(operacao, { endereco, nome }, campos, contexto) {
+  async function alterarCaixa(operacao, { endereco, nome }, campos, contexto, extras = {}) {
     const caixa = normalizarEndereco(endereco)
     const corpo = nome === undefined ? campos : { ...campos, displayname: exigirTexto(nome) }
-    await chamar(operacao, 'PUT', `/mailbox/${caixa.endereco}`, recursoCaixa(caixa), contexto, { corpo })
+    return chamar(operacao, 'PUT', `/mailbox/${caixa.endereco}`, recursoCaixa(caixa), contexto, { ...extras, corpo })
   }
 
   return {
@@ -351,9 +351,12 @@ export function criarOperacoes(cliente, { timeoutEntradasPadraoMs = TIMEOUT_ENTR
       return {}
     },
 
-    // PUT /mailbox/{m} com `password` (e `displayname`, se `nome` vier).
-    async trocarSenha({ endereco, senha, nome }, contexto) {
-      await alterarCaixa('trocarSenha', { endereco, nome }, { password: exigirTexto(senha) }, contexto)
+    // PUT /mailbox/{m} com `password` (e `displayname`, se `nome` vier). `opcoes` (CIT-82): `repetir`,
+    // `sinal` e `prazoMs` do transporte. 2xx com `success: false` não é troca: `resposta_invalida` com efeito incerto.
+    async trocarSenha({ endereco, senha, nome }, contexto, { repetir, sinal, prazoMs } = {}) {
+      const valor = exigirTexto(senha)
+      const { status, corpo } = await alterarCaixa('trocarSenha', { endereco, nome }, { password: valor }, contexto, { repetir, sinal, prazoMs })
+      if (corpo?.success === false) throw new ErroSkymail('resposta_invalida', { status, efeitoIncerto: true })
     },
 
     // PUT /mailbox/{m} com `accountstatus=disabled`.
