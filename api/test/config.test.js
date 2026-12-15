@@ -840,6 +840,24 @@ test('CIT-405 CA1: API em produção com o painel ligado, tabela das 8 combinaç
   );
 });
 
+test('CIT-405: em produção com o painel ligado, PAINEL_ORIGENS vazia ou sem https:// é recusada; desligado ou fora de produção, não', { tag: '@CIT-405' }, () => {
+  const completo = {
+    ...AMBIENTE_PRODUCAO, ...AMBIENTE_PAINEL, PAINEL_HABILITADO: 'true', PAINEL_LIMITE_SEGREDO: SEGREDO_32,
+    EMAIL_TRANSPORTE: 'smtp', PAINEL_PRODUCAO_LIBERADO: 'true',
+  };
+  const mensagem = 'PAINEL_ORIGENS inválida: em produção com o painel ligado, informe ao menos uma origem e só https://';
+  assert.equal(carregarConfig(completo).painelHabilitado, true);
+  assert.throws(() => carregarConfig({ ...completo, PAINEL_ORIGENS: '' }), { message: mensagem });
+  assert.throws(
+    () => carregarConfig({ ...completo, CORS_ORIGENS: 'http://painel.exemplo.test', PAINEL_ORIGENS: 'http://painel.exemplo.test' }),
+    { message: mensagem },
+  );
+  // Desligado em produção ou ligado fora dela: sem a exigência.
+  const { PAINEL_ORIGENS: _o, ...semOrigens } = completo;
+  assert.equal(carregarConfig({ ...semOrigens, PAINEL_HABILITADO: 'false' }).painelHabilitado, false);
+  assert.equal(carregarConfig({ ...AMBIENTE_BASE, PAINEL_ORIGENS: '' }).painelHabilitado, true);
+});
+
 test('CIT-405 CA3: PAINEL_PRODUCAO_LIBERADO é booleana em qualquer ambiente, padrão false, e não é exigida fora de produção', { tag: '@CIT-405' }, () => {
   for (const ambiente of [AMBIENTE_BASE, AMBIENTE_PRODUCAO]) {
     assert.throws(

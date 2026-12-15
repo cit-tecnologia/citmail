@@ -19,6 +19,7 @@
     "reprocessar": "node --env-file-if-exists=.env src/cli/reprocessar.js",
     "dominio": "node --env-file-if-exists=.env src/cli/dominio.js",
     "exclusao": "node --env-file-if-exists=.env src/cli/exclusao.js",
+    "email-teste": "node --env-file-if-exists=.env src/cli/email-teste.js",
     "lint": "eslint . --max-warnings=0",
     "test": "node --import ./test/sem-rede.js --test --test-concurrency=1"
   },

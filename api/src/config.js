@@ -260,8 +260,8 @@ const PAINEL_URL_BASE_DEV = 'http://127.0.0.1:4200/citmail/'
  * URL da pasta das páginas do painel, base do link de senha (CIT-72; só o worker lê).
  * Absoluta, com o caminho terminado em `/`, sem query, fragmento nem credenciais; `https:`
  * fora de `development` e `test` (lá também `http:`). Ausente: o padrão do Vite em
- * `development` e `test`; fora deles, obrigatória. Com o painel em
- * produção só sobe com as exigências de `lerPainelHabilitado` (CIT-405).
+ * `development` e `test`; fora deles, obrigatória (só o worker com o painel ligado a lê;
+ * em produção, o painel ligado exige as condições de `lerPainelHabilitado`, CIT-405).
  */
 export function lerPainelUrlBase(env, nodeEnv) {
   const desenvolvimento = nodeEnv === 'development' || nodeEnv === 'test'
@@ -389,6 +389,11 @@ function lerPainel(env, nodeEnv, corsOrigens, precisaSegredo, redisUrl) {
     emailTransporte: (env.EMAIL_TRANSPORTE ?? '').trim()
   })
   const painelOrigens = lerOrigens(env, 'PAINEL_ORIGENS')
+  // CIT-405: em produção, o painel ligado precisa de origem própria e só https (cookie `__Host-`).
+  if (painelHabilitado && nodeEnv === 'production' &&
+      (painelOrigens.length === 0 || !painelOrigens.every((origem) => origem.startsWith('https://')))) {
+    throw new Error('PAINEL_ORIGENS inválida: em produção com o painel ligado, informe ao menos uma origem e só https://')
+  }
   if (!painelOrigens.every((origem) => corsOrigens.includes(origem))) {
     throw new Error('PAINEL_ORIGENS inválida: cada origem deve estar também em CORS_ORIGENS')
   }
