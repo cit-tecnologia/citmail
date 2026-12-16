@@ -114,9 +114,10 @@ const codigoInadimplenciaSeguro = (codigo) => CODIGOS_INADIMPLENCIA.has(codigo) 
 // sem instalar dependências. Um teste confere as duas listas.
 export const CODIGOS_CAIXA = Object.freeze([
   'caixa_existente', 'sem_licenca', 'valor_mudou', 'conta_indisponivel', 'cobranca_recusada',
-  'servico_recusou', 'servico_indisponivel', 'assinatura_encerrada', 'cobranca_sem_caixa', 'cobranca_pendente',
-  'cobranca_indisponivel', 'cobranca_divergente', 'caixa_na_lixeira', 'caixa_sem_leitura',
-  'skymail_indisponivel', 'trava_ocupada', 'aguardando_incerto', 'prazo', 'erro_interno'
+  'servico_recusou', 'servico_indisponivel', 'assinatura_encerrada', 'cobranca_sem_caixa', 'minimo_do_tipo',
+  'limite_de_addons', 'cobranca_em_ajuste', 'cancelamento_solicitado', 'exclusao_indisponivel',
+  'cobranca_divergente', 'posse_divergente', 'cobranca_pendente', 'cobranca_indisponivel', 'caixa_na_lixeira',
+  'caixa_sem_leitura', 'skymail_indisponivel', 'trava_ocupada', 'aguardando_incerto', 'prazo', 'erro_interno'
 ])
 const codigoCaixaSeguro = (codigo) => CODIGOS_CAIXA.includes(codigo) ? codigo : '-'
 
