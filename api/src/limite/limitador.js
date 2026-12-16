@@ -45,6 +45,9 @@ export const LIMITES = {
   // serviço e os reenvios com a mesma chave também consomem a cota (o limitador fica antes do
   // banco) (ADR 0013, item 4; ADR 0014).
   pedido: { ip: 10, ip48: 30, global: 300 },
+  // CIT-100: orçamentos com `cupom` no corpo (`POST /api/orcamento`, só com `CUPOM_HABILITADO`); sem cupom
+  // não consome. Freia a tentativa de códigos. Cada recálculo do resumo com cupom gasta uma vaga.
+  cupom: { ip: 20, ip48: 60, global: 600 },
   // CIT-74: leituras do DNS do domínio (`GET /api/painel/dns`) por conta da sessão. Só banco: o teto (8 por
   // minuto) cobre a recarga da tela e um acompanhamento periódico do front sem deixar a rota ilimitada.
   dns: { conta: 120 },

@@ -305,13 +305,17 @@ const COLUNAS = {
     'expiracao_tentada_em', 'expiracao_falhas', 'expiracao_falha', 'expiracao_alertada_em', 'expiracao_parcial_alertada_em',
     'expiracao_vencimento', 'expiracao_cobrancas_removidas',
     // CIT-68: controle do provisionamento.
-    'provisionamento_tentado_em', 'provisionamento_incerto_em', 'provisionamento_incerto_recurso'
+    'provisionamento_tentado_em', 'provisionamento_incerto_em', 'provisionamento_incerto_recurso',
+    // CIT-100: cupom aplicado e valor da 1ª fatura de contas.
+    'cupom_id', 'primeira_fatura_contas_centavos'
   ],
   pedido_dominio: ['id', 'pedido_id', 'nome', 'tipo', 'papel', 'registrado_em', 'registro_expira_em', 'criado_em', 'atualizado_em', 'dns_estado', 'dns_falha_motivo', 'dkim_estado', 'dns_instrucoes', 'dns_tentado_em', 'dns_configurado_em', 'dns_incerto_em', 'dns_incerto_recurso', 'dns_post_entradas_em', 'dns_post_dkim_em', 'dns_verificado_em', 'dns_verificacao_iniciada_em', 'dns_verificacao_ultima_em', 'dns_verificacao_proxima_em', 'dns_verificacao_solicitada_em', 'dns_verificacao_resultado', 'dns_verificacao_registros', 'dns_alerta_estado'],
   assinatura: [
     'id', 'pedido_id', 'cliente_id', 'tipo', 'ciclo', 'valor_centavos', 'estado', 'asaas_assinatura_id',
     'url_primeira_fatura', 'criado_em', 'atualizado_em', 'solicitacao_cancelamento_id', 'encerra_em',
-    'asaas_encerrada_em', 'asaas_encerramento', 'pendencia_codigos', 'pendencia_alertada_em', 'asaas_put_recusado_em', 'expiracao_cobrancas', 'expiracao_cobrancas_confirmadas', 'faturas_varridas_em'
+    'asaas_encerrada_em', 'asaas_encerramento', 'pendencia_codigos', 'pendencia_alertada_em', 'asaas_put_recusado_em', 'expiracao_cobrancas', 'expiracao_cobrancas_confirmadas', 'faturas_varridas_em',
+    // CIT-100: cobrança que nasceu com o valor do cupom.
+    'cobranca_com_cupom_id'
   ]
 };
 
@@ -337,10 +341,10 @@ const INSERIVEIS = {
   pedido: [
     'cliente_id', 'chave_idempotencia', 'corpo_hash', 'estado', 'criando_desde', 'ciclo', 'itens', 'total_centavos',
     'versao_tabela_precos', 'contato_nome', 'contato_email', 'contato_telefone', 'request_id',
-    'aceite_em', 'versao_termos', 'versao_privacidade', 'ip_aceite'
+    'aceite_em', 'versao_termos', 'versao_privacidade', 'ip_aceite', 'cupom_id', 'primeira_fatura_contas_centavos'
   ],
   pedido_dominio: ['pedido_id', 'nome', 'tipo', 'papel'],
-  assinatura: ['pedido_id', 'cliente_id', 'tipo', 'ciclo', 'valor_centavos', 'asaas_assinatura_id', 'url_primeira_fatura']
+  assinatura: ['pedido_id', 'cliente_id', 'tipo', 'ciclo', 'valor_centavos', 'asaas_assinatura_id', 'url_primeira_fatura', 'cobranca_com_cupom_id']
 };
 
 test('CA7: o papel <banco>_aplicacao insere exatamente as colunas que o serviço grava', async () => {
@@ -391,8 +395,8 @@ test('CIT-87 CA3: o papel <banco>_aplicacao atualiza nome e telefone do cliente,
   const { nomeBanco, url } = await criarBancoTemporario();
   try {
     await aplicarMigracoes(url);
-    // A solicitação de cancelamento (CIT-88), a quantidade da assinatura (CIT-83) e a data pendente (CIT-289), vazias, vêm depois e descem antes.
-    await aplicarMigracoes(url, 'down', 15);
+    // O cupom (CIT-100), a solicitação de cancelamento (CIT-88), a quantidade da assinatura (CIT-83) e a data pendente (CIT-289), vazias, vêm depois e descem antes.
+    await aplicarMigracoes(url, 'down', 16);
     const cliente = new Client({ connectionString: url });
     await cliente.connect();
     try {
@@ -456,7 +460,7 @@ test('CA7: o down com registros é recusado com P0001 e as tabelas continuam', a
       // CIT-64, o token, CIT-69, o e-mail, CIT-65, a tarefa de domínio, CIT-77, a solicitação de senha, CIT-71,
       // os dados cadastrais, CIT-87, a solicitação de cancelamento, CIT-88, a quantidade da assinatura, CIT-83, e a
       // data pendente, CIT-289, que desfazem sem erro com `pedido` vazio): o down de 11 passos chega a ela.
-      await assert.rejects(aplicarMigracoes(url, 'down', 22), /pedidos com registros: down recusado/);
+      await assert.rejects(aplicarMigracoes(url, 'down', 23), /pedidos com registros: down recusado/);
       const { rows } = await pool.query("SELECT to_regclass('cliente') AS cliente, to_regclass('assinatura') AS assinatura");
       assert.notEqual(rows[0].cliente, null);
       assert.notEqual(rows[0].assinatura, null);
@@ -472,7 +476,7 @@ test('CA7: o down com as tabelas vazias remove as 4 tabelas e o up seguinte as r
   const { nomeBanco, url } = await criarBancoTemporario();
   try {
     await aplicarMigracoes(url);
-    await aplicarMigracoes(url, 'down', 22);
+    await aplicarMigracoes(url, 'down', 23);
     const pool = new Pool({ connectionString: url, max: 2 });
     try {
       const sem = await pool.query(
@@ -623,7 +627,7 @@ test('CA6: o down do aceite com um pedido é recusado (P0001) e as colunas conti
       [clienteId, randomUUID()]
     );
 
-    await assert.rejects(aplicarMigracoes(url, 'down', 21), (erro) => {
+    await assert.rejects(aplicarMigracoes(url, 'down', 22), (erro) => {
       assert.match(erro.message, /pedidos com aceite: down recusado/);
       assert.equal(erro.code, 'P0001');
       return true;
@@ -642,7 +646,7 @@ test('CA6: o aceite sobe e desce em banco vazio, e o up seguinte o recria', asyn
         WHERE table_name = 'pedido' AND column_name IN ('aceite_em', 'versao_termos', 'versao_privacidade', 'ip_aceite')`
     )).rows[0].n;
     assert.equal(await contarColunas(), 4);
-    await aplicarMigracoes(url, 'down', 21);
+    await aplicarMigracoes(url, 'down', 22);
     assert.equal(await contarColunas(), 0);
     await aplicarMigracoes(url, 'up', 1);
     assert.equal(await contarColunas(), 4);

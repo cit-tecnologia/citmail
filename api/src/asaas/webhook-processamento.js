@@ -59,9 +59,13 @@ async function enfileirarAlerta({ filas, log }, { codigo, brutoId, pedidoId }) {
 // quantidade de contas, o novo da pendente, um anterior aplicado na janela de um ciclo ou o do
 // retrato do pedido (só enquanto não houver alteração aplicada: depois, o retrato é o anterior da
 // 1ª aplicada e vale só na janela dela). Outro valor é `valor_divergente`.
-async function valorAceito(pool, assinatura, valorCentavos) {
+// Cupom (CIT-100): o valor da 1ª fatura só vale na cobrança gravada na criação (`cobranca_com_cupom_id`), paga em
+// qualquer ordem.
+async function valorAceito(executor, assinatura, valorCentavos, pagamentoId) {
   if (valorCentavos === assinatura.valor_centavos) return true
-  const valores = await buscarValoresDaAssinatura(pool, assinatura.id)
+  if (assinatura.cobranca_com_cupom_id !== null && pagamentoId === assinatura.cobranca_com_cupom_id &&
+      valorCentavos === assinatura.primeira_fatura_contas_centavos) return true
+  const valores = await buscarValoresDaAssinatura(executor, assinatura.id)
   if (!valores) return false
   if (valores.pendentes.includes(valorCentavos) || valores.anteriores.includes(valorCentavos)) return true
   if (valores.tem_aplicada) return false
@@ -176,7 +180,8 @@ export function criarHandlerWebhook({ pool, asaas, filas, log: logRaiz }) {
     if (!decisao.efeito) {
       return terminar(decisao.situacao, decisao.codigo, { alerta: decisao.alerta, pedidoId })
     }
-    if (decisao.efeito === 'pago' && !(await valorAceito(pool, assinatura, Math.round(pagamento.value * 100)))) {
+    const valorPago = Math.round(pagamento.value * 100)
+    if (decisao.efeito === 'pago' && !(await valorAceito(pool, assinatura, valorPago, bruto.pagamento_id))) {
       return terminar('divergente', 'valor_divergente', { alerta: true, pedidoId })
     }
 
@@ -199,17 +204,24 @@ export function criarHandlerWebhook({ pool, asaas, filas, log: logRaiz }) {
       // Estado relido depois da trava: o pedido pode ter mudado desde a leitura sem trava.
       // `criando` lança (o ROLLBACK abaixo); cancelado ou falho não tem efeito.
       if (pedido.estado === 'criando') throw new Error('pedido em criação')
+      // Assinatura com cupom: o valor é conferido de novo com a linha relida sob a trava do pedido.
+      const valorMudou = async () => decisao.efeito === 'pago' && assinatura.cobranca_com_cupom_id !== null &&
+        !(await valorAceito(
+          cliente, await buscarAssinaturaPorAsaasId(cliente, assinatura.asaas_assinatura_id), valorPago, bruto.pagamento_id
+        ))
       const resultado = pedido.estado === 'expirado'
         ? { situacao: 'ignorado', codigo: 'pedido_expirado', alerta: alertaDoExpirado(bruto.evento) ? 'pedido_expirado' : null }
         : ESTADOS_SEM_EFEITO.has(pedido.estado)
           ? { situacao: 'ignorado', codigo: `pedido_${pedido.estado}`, alerta: `pedido_${pedido.estado}` }
           : await clienteAnonimizado(cliente, pedido.cliente_id)
             ? resultadoDoAnonimizado(decisao.efeito)
-            : decisao.efeito === 'vencido'
-              ? await aplicarVencido(cliente, contexto, pedido)
-              : assinatura.tipo === 'contas'
-                ? await aplicarContasPagas(cliente, contexto, pedido)
-                : await aplicarDominiosPagos(cliente, contexto, pedido)
+            : await valorMudou()
+              ? { situacao: 'divergente', codigo: 'valor_divergente', alerta: 'valor_divergente' }
+              : decisao.efeito === 'vencido'
+                ? await aplicarVencido(cliente, contexto, pedido)
+                : assinatura.tipo === 'contas'
+                  ? await aplicarContasPagas(cliente, contexto, pedido)
+                  : await aplicarDominiosPagos(cliente, contexto, pedido)
       await marcarResultado(cliente, brutoId, resultado.situacao, resultado.codigo)
       const fim = await cliente.query('COMMIT')
       if (fim.command === 'ROLLBACK') throw new Error('transação do webhook abortada')

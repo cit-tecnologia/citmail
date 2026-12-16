@@ -147,6 +147,61 @@ Backup diário do banco da homologação (CIT-95; ADR 0006), no recorte do MVP: 
   Depois, `dropdb ensaio_restauracao`. Repetir o ensaio mensalmente.
 - **Tempo de recuperação.** A duração de uma restauração com dados de teste aparece no log da spec `CIT-95 CA7` (`api/test/backup-restauracao.test.js`, que roda no CI a cada PR). O RTO de referência é de 4 h; não há medição formal.
 
+## Cupom de desconto (CIT-100)
+
+Nenhum código real, host ou chave neste documento, em PR ou no Taiga. Ordem: confirmar a P13, cadastrar o cupom, ligar a flag.
+
+### [roteiro] CIT-100: confirmar P13 no sandbox
+
+Com a chave do **sandbox** do Asaas, lida do gerenciador de senhas (nunca colada em log):
+
+1. Criar um cliente fictício e uma assinatura mensal de R$ 16,46 (`POST /subscriptions`, `value: 16.46`, `billingType: UNDEFINED`, `nextDueDate` em +3 dias).
+2. **Logo em seguida, sem pausa** (é o que a API faz): `GET /subscriptions/{id}/payments`. Anotar se a cobrança já aparece ou quantos segundos leva; a API espera até cerca de 7,5 s e, sem ela, desfaz o pedido.
+3. Assim que a cobrança aparecer, mudar o valor: `PUT /subscriptions/{id}` com `{ "value": 20.00, "updatePendingPayments": false }`.
+4. Conferir **todas** as cobranças em `GET /subscriptions/{id}/payments?limit=100`: uma só, com o mesmo id do passo 2 e R$ 16,46. `GET /subscriptions/{id}` mostra R$ 20,00. Repetir a consulta depois de 10 minutos.
+5. Conferir a 2ª fatura: quando o Asaas a gerar (pagar a 1ª no sandbox ou usar vencimento próximo, para adiantar), ela sai em **R$ 20,00** e a 1ª continua em R$ 16,46. Sem ver a 2ª fatura, a P13 não está confirmada.
+6. Repetir os passos 1 a 4 com uma assinatura anual.
+7. Remover as assinaturas e o cliente de teste.
+8. Registrar o resultado na wiki `pendencias-validacao-2`, sem host nem chave.
+
+Resultado diferente: a flag fica desligada e a alternativa (criar com o valor cheio e editar a 1ª cobrança) vira issue.
+
+### [roteiro] Cadastrar cupom
+
+Com a migração `1797200000000_cupom` aplicada (`npm run migrar`), no `psql` com o papel de migração (o da aplicação só lê a tabela). O código tem de 8 a 32 caracteres (a tabela recusa menos), difíceis de adivinhar, só com `A-Z`, `0-9`, `_` e `-`. Nunca com nome, documento ou outro dado de uma pessoa: a anonimização (CIT-382) não altera a tabela `cupom`. `valor` é o percentual (1 a 90) ou os centavos (`fixo`); `valido_ate` e `limite_usos` nulos significam sem validade e sem limite.
+
+```sql
+INSERT INTO cupom (codigo, tipo, valor, valido_ate, limite_usos)
+VALUES ('EXEMPLO-FICTICIO', 'percentual', 30, '2027-01-31 23:59:59-03', 100);
+
+-- Desativar (passa a responder como inexistente)
+UPDATE cupom SET ativo = false WHERE codigo = 'EXEMPLO-FICTICIO';
+
+-- Usos que contam no limite (pedido não pago há mais de 7 dias não conta)
+SELECT c.codigo, c.limite_usos, count(p.id) AS usos
+  FROM cupom c
+  LEFT JOIN pedido p ON p.cupom_id = c.id AND p.estado NOT IN ('falhou_na_criacao', 'expirado')
+   AND NOT (p.estado = 'aguardando_pagamento' AND p.criado_em < now() - interval '7 days')
+ GROUP BY c.id ORDER BY c.codigo;
+```
+
+O cadastro por SQL não passa pela auditoria. Para **cada** cupom, registrar na wiki `pendencias-validacao-2`, sem o código inteiro (só os 3 primeiros caracteres): quem cadastrou, data, `tipo`, `valor`, validade e limite, e quem conferiu. A conferência é de uma **segunda pessoa**, que lê a linha gravada (`SELECT tipo, valor, valido_ate, limite_usos, ativo FROM cupom WHERE codigo = ...`) antes da divulgação: em `fixo`, o `valor` é em centavos (R$ 5,00 = `500`).
+
+Não mudar `tipo` nem `valor` de um cupom em uso: desativar e criar outro.
+
+### [roteiro] Ligar o cupom
+
+1. Só com a P13 confirmada: pôr `CUPOM_P13_CONFIRMADA=true` e `CUPOM_HABILITADO=true` nos arquivos de ambiente da API **e** do worker (`chmod 600`) e reiniciar os dois.
+2. Conferir no log do worker a linha `varredura da criação abandonada iniciada`.
+3. Checklist, antes de divulgar qualquer código:
+   - [ ] P13 confirmada, com a 2ª fatura no valor cheio.
+   - [ ] **Worker** com `CUPOM_HABILITADO=true` (não só a API) e a linha do passo 2 no log.
+   - [ ] `EXPIRACAO_HABILITADA=true` no worker e a linha `expiração dos pedidos iniciada` no log: sem ela, o pedido não pago nunca libera o uso do cliente, e um cupom com limite pode passar dele quando um pedido antigo é pago.
+   - [ ] Cada cupom com o registro de quem cadastrou e o valor conferido por uma segunda pessoa.
+4. Para desligar: `CUPOM_HABILITADO=false` nos dois, depois de conferir que `SELECT count(*) FROM pedido WHERE estado = 'criando' AND cupom_id IS NOT NULL` é 0.
+
+Risco conhecido: se o comprador pagar a 1ª fatura entre uma queda do processo e a varredura, o webhook alerta `pedido_falhou_na_criacao` ou falha até esgotar as tentativas; conferir o pagamento no Asaas e tratar à mão.
+
 ## Runbook
 
 O job `publicar-api` mostra só as linhas `etapa: ...` e `resultado: <código>` (o Actions do repositório é público). O detalhe de cada etapa (saída do `npm`, do `node-pg-migrate`, do `systemctl` e do `curl`) fica na VPS, em `implantacoes/<sha>-<run_id>.log` (`/srv/citmail-homolog/implantacoes/`), legível só pelo usuário de deploy. Não copiar esse log para PR, Taiga ou issue sem antes tirar dados da VPS.

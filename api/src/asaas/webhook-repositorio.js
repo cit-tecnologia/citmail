@@ -94,11 +94,12 @@ export async function marcarAlertadoPendente(executor, ids) {
   await executor.query('UPDATE asaas_webhook_evento SET alertado_pendente_em = now() WHERE id = ANY($1)', [ids])
 }
 
-// Assinatura local pelo id do Asaas, com o estado do pedido (leitura sem trava).
+// Assinatura local pelo id do Asaas, com o estado do pedido (leitura sem trava) e, com cupom (CIT-100), o valor da
+// 1ª fatura e o id da única cobrança em que ele vale.
 export async function buscarAssinaturaPorAsaasId(executor, asaasAssinaturaId) {
   const resultado = await executor.query(
     `SELECT a.id, a.pedido_id, a.cliente_id, a.tipo, a.ciclo, a.valor_centavos, a.asaas_assinatura_id,
-            p.estado AS pedido_estado
+            a.cobranca_com_cupom_id, p.primeira_fatura_contas_centavos, p.estado AS pedido_estado
        FROM assinatura a JOIN pedido p ON p.id = a.pedido_id
       WHERE a.asaas_assinatura_id = $1`,
     [asaasAssinaturaId]

@@ -98,7 +98,7 @@ const colunasNovas = async (pool) => (await pool.query(
 test('CIT-74 CA1: o down com coluna nova preenchida é recusado (P0001) e as colunas continuam', TAG, async () => {
   await comBancoMigrado(async (url, pool) => {
     const { dominioId } = await semearDominio(pool);
-    await aplicarMigracoes(url, 'down', 5); // exclusao-aprovacao (CIT-382), pedido_addon (CIT-76), cobranca_aviso (CIT-102), solicitacao_exclusao (CIT-101) e inadimplencia (CIT-79), vazias, saem antes da migração testada
+    await aplicarMigracoes(url, 'down', 6); // cupom (CIT-100), exclusao-aprovacao (CIT-382), pedido_addon (CIT-76), cobranca_aviso (CIT-102), solicitacao_exclusao (CIT-101) e inadimplencia (CIT-79), vazias, saem antes da migração testada
     for (const coluna of COLUNAS) {
       const valor = coluna === 'dns_verificacao_resultado' ? "'pendente'"
         : coluna === 'dns_verificacao_registros' ? "'[]'"
@@ -118,7 +118,7 @@ test('CIT-74 CA1: o down com coluna nova preenchida é recusado (P0001) e as col
 test('CIT-74 CA1: o down limpo remove as 8 colunas, o da 333 continua funcionando e o up recria', TAG, async () => {
   await comBancoMigrado(async (url, pool) => {
     await semearDominio(pool);
-    await aplicarMigracoes(url, 'down', 5); // exclusao-aprovacao (CIT-382), pedido_addon (CIT-76), cobranca_aviso (CIT-102), solicitacao_exclusao (CIT-101) e inadimplencia (CIT-79), vazias, saem antes da migração testada
+    await aplicarMigracoes(url, 'down', 6); // cupom (CIT-100), exclusao-aprovacao (CIT-382), pedido_addon (CIT-76), cobranca_aviso (CIT-102), solicitacao_exclusao (CIT-101) e inadimplencia (CIT-79), vazias, saem antes da migração testada
     await aplicarMigracoes(url, 'down', 1);
     assert.equal(await colunasNovas(pool), 0);
     await assert.doesNotReject(aplicarMigracoes(url, 'down', 1), 'down da dns-dominio (CIT-333)');
