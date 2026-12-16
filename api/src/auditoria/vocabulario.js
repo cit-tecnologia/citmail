@@ -7,7 +7,7 @@ export const ACOES = Object.freeze([
   'cadastro_alterado', 'assinatura_cancelada', 'dados_excluidos', 'conta_suspensa', 'conta_reativada',
   'dominio_registrado_manualmente', 'dados_titular_consultados', 'cancelamento_solicitado', 'assinatura_alterada',
   'cancelamento_data_calculada', 'pedido_expirado', 'exclusao_solicitada', 'exclusao_recusada', 'addon_ativado',
-  'exclusao_aprovada', 'pedido_liberado'
+  'exclusao_aprovada', 'pedido_retido', 'pedido_liberado'
 ])
 
 export const AUTORES = Object.freeze(['cliente', 'sistema', 'equipe'])

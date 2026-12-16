@@ -994,7 +994,7 @@ test('CIT-75 CA10: tudo desligado devolve consumidoresPadrao; com filas, só mai
   }), consumidoresPadrao);
   assert.deepEqual(Object.keys(consumidoresDoAmbiente({
     painelHabilitado: false, filas: criarFilasFalsas(), servicoEmailHabilitado: false
-  })), [...Object.keys(consumidoresPadrao), 'alerta_exclusao_aprovada']);
+  })), [...Object.keys(consumidoresPadrao), 'alerta_exclusao_aprovada', 'alerta_estorno']);
 });
 
 test('CIT-75 CA10: cada consumidor assina só o seu evento', TAG, () => {

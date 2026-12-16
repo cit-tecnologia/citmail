@@ -22,8 +22,9 @@ export class FalhaProvisionamento extends Error {
 /**
  * Adiamento sem efeito (repetível): `trava_ocupada` (outro job do pedido em curso),
  * `trava_licenca_ocupada` (outra consulta de licença do mesmo `accounttype` em curso),
- * `aguardando_incerto` (menos de 30 s desde um efeito incerto) ou `prazo` (orçamento de tempo da
- * trava esgotado antes da chamada). Todos seguem a regra da última tentativa (`esgotado` com alerta).
+ * `aguardando_incerto` (menos de 30 s desde um efeito incerto), `prazo` (orçamento de tempo da
+ * trava esgotado antes da chamada) ou `estorno_pendente` (webhook de estorno ou contestação ainda não
+ * processado, CIT-481). Todos seguem a regra da última tentativa (`esgotado` com alerta).
  */
 export class ProvisionamentoAdiado extends Error {
   constructor(codigo) {

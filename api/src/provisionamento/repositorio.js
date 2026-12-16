@@ -1,5 +1,6 @@
 // Acesso ao banco do provisionamento (CIT-68). `executor` é o pool (fora de transação) ou o client da
 // transação do chamador. Nenhuma função grava domínio ou endereço em claro: a reserva usa o HMAC.
+import { ESTORNO_PENDENTE } from '../asaas/webhook-repositorio.js'
 import { hmacCaixa } from '../skymail/registro.js'
 
 // Nome normalizado do recurso (minúsculas, sem ponto final) → HMAC-SHA256 hex com o segredo do log.
@@ -98,18 +99,26 @@ export async function gravarIncerto(executor, pedidoId, recurso, instante) {
   )
 }
 
-/** Pedido retido por estorno ou contestação (CIT-481), relido antes de cada criação na Skymail. */
-export async function pedidoRetido(executor, pedidoId) {
-  const { rows } = await executor.query('SELECT retido_em IS NOT NULL AS retido FROM pedido WHERE id = $1', [pedidoId])
-  return rows[0].retido
+/**
+ * Retenção por estorno ou contestação (CIT-481), relida antes de cada criação na Skymail: `{ estado, retido,
+ * estorno_pendente }`. `estorno_pendente`: o webhook já chegou e ainda não foi processado. Um comando só: o webhook
+ * grava a retenção e o resultado do bruto na mesma transação, e não há instante sem nenhum dos dois.
+ */
+export async function lerRetencao(executor, pedidoId) {
+  const { rows } = await executor.query(
+    `SELECT p.estado, p.retido_em IS NOT NULL AS retido, ${ESTORNO_PENDENTE} AS estorno_pendente FROM pedido p WHERE p.id = $1`,
+    [pedidoId]
+  )
+  return rows[0]
 }
 
-/** CAS para `ativo` (de `pago` ou `falha_no_provisionamento`, sem retenção), limpando o motivo e o incerto. */
+/** CAS para `ativo` (de `pago` ou `falha_no_provisionamento`, sem retenção nem estorno pendente), limpando o motivo e o incerto. */
 export async function ativarPedido(cliente, pedidoId) {
   const { rowCount } = await cliente.query(
-    `UPDATE pedido SET estado = 'ativo', falha_motivo = NULL,
+    `UPDATE pedido p SET estado = 'ativo', falha_motivo = NULL,
                        provisionamento_incerto_em = NULL, provisionamento_incerto_recurso = NULL
-      WHERE id = $1 AND estado IN ('pago', 'falha_no_provisionamento') AND retido_em IS NULL`,
+      WHERE id = $1 AND estado IN ('pago', 'falha_no_provisionamento') AND retido_em IS NULL
+        AND NOT ${ESTORNO_PENDENTE}`,
     [pedidoId]
   )
   return rowCount === 1

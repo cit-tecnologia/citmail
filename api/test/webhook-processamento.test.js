@@ -10,12 +10,12 @@ import { criarHandlerWebhook } from '../src/asaas/webhook-processamento.js';
 import { mudarEstadoDoPedido, travarPedido } from '../src/asaas/webhook-repositorio.js';
 import { executarDominio } from '../src/cli/dominio.js';
 import { destinatarioValido } from '../src/email/html.js';
-import { consumidoresPadrao, processarEvento } from '../src/eventos/consumidores.js';
+import { consumidoresDoAmbiente, consumidoresPadrao, processarEvento } from '../src/eventos/consumidores.js';
 import { criarLogger } from '../src/log.js';
 import { criarCapturaDeLog } from './auxiliares.js';
 import { criarStubAsaas } from './stub-asaas.js';
 import {
-  contasDoTitular, criarBancoWebhook, criarFilasFalsas, estadoDoPedido, eventosPublicados, leituraDoBruto,
+  contasDoTitular, criarBancoWebhook, criarFilasFalsas, estadoDoPedido, eventosPublicados as todosOsEventos, leituraDoBruto,
   semearBruto, semearCliente, semearPagamentoNoStub, semearPedido
 } from './webhook-fixtures.js';
 
@@ -48,9 +48,26 @@ beforeEach(async () => {
   });
 });
 
-function processar(brutoId) {
+function processarSemAlerta(brutoId) {
   return handler({ log }, { brutoId, requestId: 'req-teste' });
 }
+
+// Os alertas de estorno saem pelo outbox (`estorno_sinalizado`, CIT-481): roda o consumidor deles, como o worker.
+async function entregarAlertas() {
+  const { rows } = await banco.admin.query("SELECT id FROM evento WHERE nome = 'estorno_sinalizado' ORDER BY ocorrido_em");
+  const { alerta_estorno: { tratar } } = consumidoresDoAmbiente({ painelHabilitado: false, filas });
+  for (const { id } of rows) {
+    await processarEvento({ pool: banco.app, consumidor: 'alerta_estorno', tratar, log }, { eventoId: id });
+  }
+}
+
+async function processar(brutoId) {
+  await processarSemAlerta(brutoId);
+  await entregarAlertas();
+}
+
+// Eventos de negócio: sem o do alerta de estorno, conferido pelo alerta entregue.
+const eventosPublicados = async (admin) => (await todosOsEventos(admin)).filter((e) => e.nome !== 'estorno_sinalizado');
 
 // Bruto + pagamento no stub (RECEIVED, 49,90) para o pedido de contas semeado.
 async function brutoDeContas(pedido, { bruto = {}, pagamento = {} } = {}) {
@@ -83,8 +100,12 @@ async function verificarSemEfeito(pedido, estadoEsperado = 'aguardando_pagamento
   assert.deepEqual(await contasDoTitular(banco.admin), []);
 }
 
+const PELO_OUTBOX = /^(pedido_retido_|estorno_|contestacao_|pagamento_de_pedido_retido$)/;
+
 function alertaEsperado(codigo, brutoId, pedidoId) {
-  return { name: 'webhook', data: { tipo: 'webhook', codigo, brutoId, pedidoId }, opts: { jobId: `alerta-wh-${brutoId}` } };
+  // Os de estorno vêm do outbox, com o código no jobId.
+  const jobId = PELO_OUTBOX.test(codigo) ? `alerta-wh-${brutoId}-${codigo}` : `alerta-wh-${brutoId}`;
+  return { name: 'webhook', data: { tipo: 'webhook', codigo, brutoId, pedidoId }, opts: { jobId } };
 }
 
 describe('CA4: pagamento das contas', () => {
@@ -702,6 +723,68 @@ describe('CIT-481: estorno e contestação', () => {
     const semAsaas = criarHandlerWebhook({ pool: banco.app, asaas: null, filas, log });
     await assert.rejects(semAsaas({ log }, { brutoId }));
     assert.equal((await leituraDoBruto(banco.admin, brutoId)).situacao, 'pendente');
+  });
+});
+
+describe('CIT-481: alerta de estorno pelo outbox', () => {
+  for (const [estado, status, codigo] of [
+    ['pago', 'REFUNDED', 'pedido_retido_estorno'],
+    ['ativo', 'REFUNDED', 'estorno_conta_ativa'],
+    ['pago', 'RECEIVED', 'estorno_nao_confirmado']
+  ]) {
+    test(`CIT-481: com a fila fora depois do COMMIT, ${codigo} não se perde nem duplica`, async () => {
+      const pedido = await semearPedido(banco.admin, { estado });
+      const brutoId = await brutoDeContas(pedido, { bruto: { evento: 'PAYMENT_REFUNDED', status }, pagamento: { status } });
+      const add = filas.alertas.add;
+      filas.alertas.add = async () => { throw new Error('redis fora'); };
+      await processarSemAlerta(brutoId);
+      assert.equal((await leituraDoBruto(banco.admin, brutoId)).codigo, codigo);
+      await assert.rejects(entregarAlertas(), /redis fora/);
+
+      filas.alertas.add = add;
+      await processarSemAlerta(brutoId);
+      await entregarAlertas();
+      await entregarAlertas();
+      assert.deepEqual(filas.estado.alertas, [alertaEsperado(codigo, brutoId, pedido.pedidoId)]);
+    });
+  }
+
+  test('CIT-481: evento que não grava desfaz a retenção, e o bruto segue pendente', async () => {
+    const pedido = await semearPedido(banco.admin, { estado: 'pago' });
+    const brutoId = await brutoDeContas(pedido, { bruto: { evento: 'PAYMENT_REFUNDED' }, pagamento: { status: 'REFUNDED' } });
+    await banco.admin.query('ALTER TABLE evento ADD CONSTRAINT recusa_teste CHECK (nome <> \'estorno_sinalizado\') NOT VALID');
+    try {
+      await assert.rejects(processarSemAlerta(brutoId), { code: '23514' });
+    } finally {
+      await banco.admin.query('ALTER TABLE evento DROP CONSTRAINT recusa_teste');
+    }
+    assert.equal((await leituraDoBruto(banco.admin, brutoId)).situacao, 'pendente');
+    const { rows: [{ retido_em: retidoEm }] } = await banco.admin.query('SELECT retido_em FROM pedido WHERE id = $1', [pedido.pedidoId]);
+    assert.equal(retidoEm, null);
+  });
+
+  test('CIT-481: pagamento de pedido retido com alerta próprio envia os dois, com jobId distintos', async () => {
+    const pedido = await semearPedido(banco.admin, { faturaRetida: true });
+    await banco.admin.query(
+      "UPDATE pedido SET retido_em = now(), retido_motivo = 'estorno', retencao_id = gen_random_uuid() WHERE id = $1", [pedido.pedidoId]
+    );
+    await processar(await brutoDeContas(pedido));
+    assert.deepEqual(filas.estado.alertas.map((a) => a.data.codigo), ['contato_divergente', 'pagamento_de_pedido_retido']);
+    assert.equal(new Set(filas.estado.alertas.map((a) => a.opts.jobId)).size, 2);
+  });
+
+  test('CIT-481: evento com payload fora do formato vai a failed sem alerta', async () => {
+    const { alerta_estorno: { tratar } } = consumidoresDoAmbiente({ painelHabilitado: false, filas });
+    const id = randomUUID();
+    const valido = { agregado_tipo: 'pedido', agregado_id: id, payload: { pedidoId: id, brutoId: randomUUID(), codigo: 'estorno_conta_ativa' } };
+    for (const evento of [
+      { ...valido, agregado_tipo: 'assinatura' }, { ...valido, agregado_id: randomUUID() },
+      { ...valido, payload: { ...valido.payload, brutoId: 'x' } }, { ...valido, payload: { ...valido.payload, codigo: 'Texto livre' } },
+      { ...valido, payload: null }
+    ]) {
+      await assert.rejects(tratar({ evento, log }), UnrecoverableError);
+    }
+    assert.deepEqual(filas.estado.alertas, []);
   });
 });
 

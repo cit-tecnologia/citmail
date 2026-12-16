@@ -13,7 +13,9 @@
 //   6. transação curta: CAS para `ativo`, `conta_ativada` e auditoria `caixa_criada`.
 // Pedido retido por estorno ou contestação (CIT-481): não começa; se a retenção chega no meio, o job a vê antes de
 // criar o domínio e antes de criar a caixa, e o CAS do passo 6 a recusa. O alerta já saiu do webhook; a liberação
-// (`npm run retidos`) enfileira de novo, e o que já foi criado é aceito por `post_enviado_em`.
+// (`npm run retidos`) enfileira de novo, e o que já foi criado é aceito por `post_enviado_em`. Webhook de estorno ainda
+// não processado (a fila roda um job por vez, e o dele espera este): nos mesmos pontos, o job é adiado; se não se
+// resolver até a última tentativa, para em `esgotado` com alerta, como todo adiamento.
 // Parada (molde do e-mail, CIT-65): erro irrecuperável, ou repetível na última tentativa, grava
 // `falha_no_provisionamento` com o código e enfileira o alerta `provisionamento` antes de relançar.
 // A senha inicial vive só numa variável local até o POST: nunca vai a banco, log, evento, job ou erro.
@@ -30,7 +32,7 @@ import { LOCAL_TITULAR, normalizarDominio, planoDoPedido, TIPOS_CONTA } from './
 export { LOCAL_TITULAR, normalizarDominio, planoDoPedido, TIPOS_CONTA }
 import {
   ativarPedido, gravarIncerto, hmacRecurso, lerPedidoParaProvisionar, marcarFalha, marcarPostEnviado, marcarTentativa,
-  motivoInelegivel, pedidoRetido, reservarRecurso
+  motivoInelegivel, lerRetencao, reservarRecurso
 } from './repositorio.js'
 
 export const JOB_PROVISIONAMENTO = 'provisionar_pedido'
@@ -105,6 +107,14 @@ export async function emTransacao(pool, fn) {
   }
 }
 
+// Barreira do estorno (CIT-481): retido encerra o job; webhook de estorno ainda não processado o adia.
+async function exigirSemRetencao(executor, pedidoId) {
+  const retencao = await lerRetencao(executor, pedidoId)
+  if (retencao.retido) throw new ProvisionamentoRetido()
+  if (retencao.estorno_pendente) throw new ProvisionamentoAdiado('estorno_pendente')
+  return retencao
+}
+
 // `jobId` com a tentativa e o instante: um `job.retry()` que pare de novo com o mesmo código volta a alertar.
 async function enfileirarAlerta({ filas, log }, pedidoId, codigo, sufixo) {
   try {
@@ -172,6 +182,7 @@ export function criarHandlerProvisionamento({ pool, adaptador, trava, filas, log
       log.info({ pedidoId, motivo: inelegivel }, 'pedido não provisionado')
       return
     }
+    await exigirSemRetencao(pool, pedidoId)
     const incertoEm = pedido.provisionamento_incerto_em
     if (incertoEm && relogio() - incertoEm.getTime() < ATRASO_INCERTO_MS) throw new ProvisionamentoAdiado('aguardando_incerto')
 
@@ -194,10 +205,6 @@ export function criarHandlerProvisionamento({ pool, adaptador, trava, filas, log
       return { dominio: doDominio, caixa: daCaixa }
     })
 
-    const exigirSemRetencao = async () => {
-      if (await pedidoRetido(pool, pedidoId)) throw new ProvisionamentoRetido()
-    }
-
     const comIncerto = async (recurso, fn) => {
       try {
         return await fn()
@@ -213,9 +220,9 @@ export function criarHandlerProvisionamento({ pool, adaptador, trava, filas, log
         if (await chamar(1, () => ouNulo(adaptador.obterDominio({ dominio }, contexto)))) {
           throw new FalhaProvisionamento('conflito_dominio')
         }
-        await exigirSemRetencao()
-        await marcarPostEnviado(pool, hmacDominio, pedidoId)
       }
+      await exigirSemRetencao(pool, pedidoId)
+      if (!reservas.dominio.postEnviadoEm) await marcarPostEnviado(pool, hmacDominio, pedidoId)
       await chamar(4, () => adaptador.criarDominio({ dominio, clientId }, contexto))
     })
 
@@ -233,9 +240,9 @@ export function criarHandlerProvisionamento({ pool, adaptador, trava, filas, log
         const licenca = await chamar(1, () => adaptador.consultarLicenca({ clientId, productId: accounttype }, contexto))
         if (licenca.contratadas - licenca.emUso < 1) throw new FalhaProvisionamento('sem_licenca')
         estado.etapa = 'caixa'
-        await exigirSemRetencao()
-        await marcarPostEnviado(pool, hmacCaixaTitular, pedidoId)
       }
+      await exigirSemRetencao(pool, pedidoId)
+      if (!reservas.caixa.postEnviadoEm) await marcarPostEnviado(pool, hmacCaixaTitular, pedidoId)
       await comIncerto('caixa', () => chamar(5, () =>
         adaptador.criarCaixa({ endereco: caixa, senha: senhaInicial(), accounttype }, contexto)))
     } finally {
@@ -248,7 +255,12 @@ export function criarHandlerProvisionamento({ pool, adaptador, trava, filas, log
 
     estado.etapa = 'ativacao'
     const ativado = await emTransacao(pool, async (cliente) => {
-      if (!(await ativarPedido(cliente, pedidoId))) return false
+      if (!(await ativarPedido(cliente, pedidoId))) {
+        const { estado: atual } = await exigirSemRetencao(cliente, pedidoId)
+        // O estorno pendente foi resolvido entre os dois comandos: a próxima tentativa ativa o pedido.
+        if (ESTADOS_DO_JOB.includes(atual)) throw new ProvisionamentoAdiado('estorno_pendente')
+        return false
+      }
       await registrarEvento(cliente, {
         nome: 'conta_ativada',
         agregado: { tipo: 'pedido', id: pedidoId },

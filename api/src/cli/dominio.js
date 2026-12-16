@@ -267,6 +267,9 @@ export async function executarDominio({
   } else {
     saida.write(`tarefa ${tarefaId} concluída: registro gravado\n`)
   }
+  if (operacao === 'registro' && resultado.retido) {
+    saida.write('atenção: pedido retido por estorno ou contestação; a conta não será criada até a liberação (npm run retidos)\n')
+  }
   return 0
 }
 

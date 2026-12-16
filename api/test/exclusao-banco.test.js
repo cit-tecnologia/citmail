@@ -153,12 +153,12 @@ test('CIT-101 CA7: uma solicitação viva por conta (23505); depois de recusada,
   assert.equal(await codigoDeErro(solicitar(banco.app, outra.contaId, PROTOCOLO)), '23505', 'protocolo duplicado');
 });
 
-test('CIT-101 CA7: o CHECK da auditoria lista as 22 ações de vocabulario.js e recusa ação fora dele (23514)', TAG, async () => {
+test('CIT-101 CA7: o CHECK da auditoria lista as 23 ações de vocabulario.js e recusa ação fora dele (23514)', TAG, async () => {
   const { rows: [{ definicao }] } = await banco.admin.query(
     "SELECT pg_get_constraintdef(oid) AS definicao FROM pg_constraint WHERE conname = 'auditoria_acao_check'",
   );
   const doBanco = [...definicao.matchAll(/'([a-z_]+)'/g)].map((m) => m[1]).sort();
-  assert.equal(ACOES.length, 22);
+  assert.equal(ACOES.length, 23);
   assert.deepEqual(doBanco, [...ACOES].sort());
   const inserir = (acao) => banco.admin.query(
     `INSERT INTO auditoria (autor_tipo, autor_id, acao, alvo_tipo, alvo_id, resultado, ip, detalhes)

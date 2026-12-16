@@ -9,9 +9,10 @@ import { comPrazo } from '../fila/prazo.js'
 import { registrarEvento } from '../eventos/servico.js'
 import { buscarContaPorClienteOuEmail, inserirContaSeNova } from '../contas/repositorio.js'
 import { planosDeAssinatura } from '../pedidos/servico.js'
+import { emTransacao } from '../provisionamento/job.js'
 import { ErroAsaas } from './cliente.js'
 import {
-  buscarAssinaturaPorAsaasId, buscarBruto, buscarValoresDaAssinatura, buscarEstadoDoPedido, buscarNaoEnfileirados, buscarParados,
+  EVENTO_ESTORNO, buscarAssinaturaPorAsaasId, buscarBruto, buscarValoresDaAssinatura, buscarEstadoDoPedido, buscarNaoEnfileirados, buscarParados,
   clienteAnonimizado, marcarAlertadoPendente, marcarDominioPago, pagamentoJaAplicado, marcarEnfileirados, marcarResultado, mudarEstadoDoPedido,
   reterPedido, travarBruto, travarPedido
 } from './webhook-repositorio.js'
@@ -25,8 +26,6 @@ const REFERENCIA_PEDIDO = /^pedido:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]
 
 const EVENTOS_PAGO = new Set(['PAYMENT_CONFIRMED', 'PAYMENT_RECEIVED'])
 const EVENTO_VENCIDO = 'PAYMENT_OVERDUE'
-// Estorno e contestação (CIT-481). Pelo começo do nome: evento novo da mesma família também é tratado.
-const EVENTO_ESTORNO = /^PAYMENT_(REFUND|PARTIALLY_REFUND|CHARGEBACK|AWAITING_CHARGEBACK|RECEIVED_IN_CASH_UNDONE)/
 // O estorno parcial não muda o status do pagamento, que segue pago.
 const EVENTO_ESTORNO_PARCIAL = 'PAYMENT_PARTIALLY_REFUNDED'
 const STATUS_PAGO = new Set(['CONFIRMED', 'RECEIVED', 'RECEIVED_IN_CASH'])
@@ -57,6 +56,18 @@ async function enfileirarAlerta({ filas, log }, { codigo, brutoId, pedidoId }) {
   } catch (err) {
     log.error({ erro: err?.name, brutoId, codigo }, 'alerta não enfileirado')
   }
+}
+
+// Alerta de estorno ou contestação (CIT-481): pelo outbox, na transação do resultado do bruto, porque a falha da fila
+// depois do COMMIT o perderia (o bruto já não é `pendente`). O consumidor `alerta_estorno` o enfileira.
+async function sinalizarEstorno(cliente, { codigo, brutoId, pedidoId, requestId }) {
+  await registrarEvento(cliente, {
+    nome: 'estorno_sinalizado',
+    agregado: { tipo: 'pedido', id: pedidoId },
+    chaveIdempotencia: `estorno_sinalizado-${brutoId}-${codigo}`,
+    payload: { pedidoId, brutoId, codigo },
+    requestId
+  })
 }
 
 // Valor do pagamento aceito (CIT-83, D20): o atual da assinatura ou, depois de uma alteração da
@@ -133,6 +144,16 @@ export function criarHandlerWebhook({ pool, asaas, filas, log: logRaiz }) {
       if (alerta) await enfileirarAlerta({ filas, log }, { codigo, brutoId, pedidoId })
     }
 
+    // Estorno ainda não confirmado no Asaas: resultado e alerta na mesma transação.
+    async function terminarSinalizado(situacao, codigo, pedidoId) {
+      const gravado = await emTransacao(pool, async (cliente) => {
+        if (!(await marcarResultado(cliente, brutoId, situacao, codigo))) return false
+        await sinalizarEstorno(cliente, { codigo, brutoId, pedidoId, requestId: bruto.request_id ?? requestId })
+        return true
+      })
+      log.info({ brutoId, situacao, codigo }, gravado ? 'webhook sem efeito' : 'webhook já processado por outra execução')
+    }
+
     const eventoEstorno = EVENTO_ESTORNO.test(bruto.evento)
     if (!(EVENTOS_PAGO.has(bruto.evento) || bruto.evento === EVENTO_VENCIDO || eventoEstorno) || !bruto.pagamento_id) {
       // Evento fora da lista de cobrança de pedido expirado: `pedido_expirado`, com alerta pela lista.
@@ -188,6 +209,7 @@ export function criarHandlerWebhook({ pool, asaas, filas, log: logRaiz }) {
 
     // (d) Matriz pelo status atual, não pelo do bruto.
     const decisao = decidirPelaMatriz(bruto.evento, pagamento.status)
+    if (decisao.codigo === 'estorno_nao_confirmado') return terminarSinalizado(decisao.situacao, decisao.codigo, pedidoId)
     if (!decisao.efeito) {
       return terminar(decisao.situacao, decisao.codigo, { alerta: decisao.alerta, pedidoId })
     }
@@ -236,12 +258,17 @@ export function criarHandlerWebhook({ pool, asaas, filas, log: logRaiz }) {
                     ? await aplicarContasPagas(cliente, contexto, pedido)
                     : await aplicarDominiosPagos(cliente, contexto, pedido)
       await marcarResultado(cliente, brutoId, resultado.situacao, resultado.codigo)
+      const sinalizar = (codigo) => sinalizarEstorno(cliente, { codigo, brutoId, pedidoId, requestId: contexto.requestId })
+      if (resultado.sinal) await sinalizar(resultado.sinal)
+      // Pagamento em pedido retido (contestação revertida, outra fatura paga): não solta; a equipe decide (CIT-481). Sai
+      // além do alerta próprio do pagamento, se houver.
+      if (decisao.efeito === 'pago' && pedido.retido_em !== null && !ESTADOS_SEM_EFEITO.has(pedido.estado) && pedido.estado !== 'expirado') {
+        await sinalizar('pagamento_de_pedido_retido')
+      }
       const fim = await cliente.query('COMMIT')
       if (fim.command === 'ROLLBACK') throw new Error('transação do webhook abortada')
       log.info({ brutoId, situacao: resultado.situacao, codigo: resultado.codigo }, 'webhook processado')
-      // Pagamento em pedido retido (contestação revertida, outra fatura paga): não solta; a equipe decide (CIT-481).
-      alerta = resultado.alerta ??
-        (decisao.efeito === 'pago' && pedido.retido_em !== null ? 'pagamento_de_pedido_retido' : null)
+      alerta = resultado.alerta
     } catch (err) {
       try {
         await cliente.query('ROLLBACK')
@@ -359,7 +386,7 @@ async function aplicarEstorno(cliente, { bruto, pedidoId, pagamento }, pedido) {
   const situacao = EVENTO_ESTORNO.test(bruto.evento) ? 'processado' : 'ignorado'
   const codigo = pedido.estado === 'ativo' ? `${motivo}_conta_ativa` : `pedido_retido_${motivo}`
   if (pedido.estado !== 'ativo') await reterPedido(cliente, pedidoId, motivo)
-  return { situacao, codigo, alerta: codigo }
+  return { situacao, codigo, sinal: codigo }
 }
 
 // Vencido: só o evento; pedido e conta não mudam.
