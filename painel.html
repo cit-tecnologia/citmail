@@ -2,827 +2,21 @@
 <html lang="pt-BR">
 <head>
   <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'">
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Painel do Cliente — CITMail</title>
   <link rel="icon" type="image/png" sizes="32x32" href="assets/brand/favicon-32.png" />
   <link rel="apple-touch-icon" sizes="180x180" href="assets/brand/apple-touch-icon.png" />
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@600;700;800&family=Poppins:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="assets/fonts.css" />
   <link rel="stylesheet" href="assets/tokens.css" />
-  <style>
-    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
-    :root {
-      /* Aliases legados -> tokens do Brandbook CIT (assets/tokens.css). */
-      --brand-900: var(--cit-navy-500);
-      --brand-800: var(--cit-navy-600);
-      --brand-700: var(--cit-blue-700);
-      --brand-600: var(--cit-blue-500);
-      --brand-500: var(--cit-blue-400);
-      --brand-400: var(--cit-blue-300);
-      --brand-300: var(--cit-blue-200);
-      --brand-200: var(--cit-blue-100);
-      --brand-100: var(--cit-blue-100);
-      --brand-50:  var(--cit-blue-50);
-      --accent:    var(--cit-turquoise-500);
-      --green:       var(--cit-success);
-      --green-bg:    var(--cit-success-subtle);
-      --green-light: var(--cit-success-subtle);
-      --green-dark:  var(--cit-success-strong);
-      --yellow:    var(--cit-warning);
-      --yellow-bg: var(--cit-warning-subtle);
-      --red:       var(--cit-error);
-      --red-bg:    var(--cit-error-subtle);
-      --gray-900:  var(--cit-text-primary);
-      --gray-700:  var(--cit-neutral-700);
-      --gray-600:  var(--cit-neutral-600);
-      --gray-500:  var(--cit-neutral-500);
-      --gray-400:  var(--cit-neutral-400);
-      --gray-300:  var(--cit-neutral-300);
-      --gray-200:  var(--cit-neutral-200);
-      --gray-100:  var(--cit-neutral-100);
-      --white:     #FFFFFF;
-      --font-title: var(--cit-font-display);
-      --font-body:  var(--cit-font-body);
-      --radius-sm: var(--cit-radius-sm);
-      --radius-md: var(--cit-radius-md);
-      --radius-lg: var(--cit-radius-lg);
-      --radius-xl: var(--cit-radius-xl);
-      --shadow-sm: var(--cit-shadow-sm);
-      --shadow-md: var(--cit-shadow-md);
-      --shadow-lg: var(--cit-shadow-lg);
-      --transition: var(--cit-duration-hover) var(--cit-ease);
-      --sidebar-w: 248px;
-      --topbar-h: 62px;
-    }
-
-    html { scroll-behavior: smooth; }
-    body {
-      font-family: var(--font-body);
-      background: var(--cit-bg-subtle);
-      color: var(--cit-text-primary);
-      line-height: var(--cit-leading-relaxed);
-      display: flex;
-      min-height: 100vh;
-      -webkit-font-smoothing: antialiased;
-    }
-    h1,h2,h3,h4 {
-      font-family: var(--font-title);
-      font-weight: 600;
-      line-height: 1.2;
-      letter-spacing: var(--cit-tracking-display);
-    }
-    input[type=radio], input[type=checkbox] { accent-color: var(--cit-primary); }
-
-    /* ── SIDEBAR — padrão .dash__rail do brandbook ── */
-    .sidebar {
-      width: var(--sidebar-w);
-      background: var(--cit-navy-500);
-      display: flex;
-      flex-direction: column;
-      position: fixed;
-      top: 0; left: 0; bottom: 0;
-      z-index: 200;
-      transition: transform var(--transition);
-    }
-    .sidebar-logo {
-      display: flex; align-items: center;
-      height: var(--topbar-h);
-      padding: 0 20px;
-      border-bottom: 1px solid var(--cit-border-color-dark);
-      flex-shrink: 0;
-    }
-    .sidebar-logo img { display: block; height: 30px; width: auto; }
-
-    .sidebar-nav {
-      flex: 1; overflow-y: auto;
-      padding: 12px;
-      display: flex; flex-direction: column; gap: 2px;
-    }
-    .nav-section-label {
-      font-family: var(--font-body);
-      font-size: .6875rem; font-weight: 600;
-      letter-spacing: var(--cit-tracking-eyebrow); text-transform: uppercase;
-      color: rgba(255,255,255,.62);
-      padding: 16px 10px 6px;
-    }
-    .nav-item {
-      display: flex; align-items: center; gap: 11px;
-      padding: 9px 10px;
-      color: rgba(255,255,255,.72);
-      font-size: .875rem; font-weight: 500;
-      text-decoration: none;
-      border-radius: 6px;
-      cursor: pointer;
-      position: relative;
-      transition: background var(--transition), color var(--transition);
-    }
-    .nav-item:hover { color: white; background: rgba(255,255,255,.06); }
-    .nav-item.active { color: white; font-weight: 600; background: rgba(255,255,255,.10); }
-    .nav-item.active::before {
-      content: ''; position: absolute; left: -12px; top: 8px; bottom: 8px;
-      width: 2px; background: var(--cit-turquoise-500);
-    }
-    .nav-item .icon { font-size: 1.05rem; }
-    .nav-badge {
-      margin-left: auto;
-      background: var(--cit-red-500);
-      color: white;
-      font-size: .6875rem; font-weight: 600;
-      height: 18px; padding: 0 6px; border-radius: var(--cit-radius-full);
-      min-width: 18px; display: inline-flex; align-items: center; justify-content: center;
-    }
-    .sidebar-footer {
-      padding: 16px 20px;
-      border-top: 1px solid var(--cit-border-color-dark);
-    }
-    .sidebar-user {
-      display: flex; align-items: center; gap: 10px;
-    }
-    .sidebar-avatar, .topbar-avatar {
-      width: 34px; height: 34px; border-radius: 50%;
-      background: var(--cit-primary);
-      display: flex; align-items: center; justify-content: center;
-      font-family: var(--font-title); font-weight: 700;
-      font-size: .8rem; color: white; flex-shrink: 0;
-    }
-    .sidebar-user-info { flex: 1; min-width: 0; }
-    .sidebar-user-name {
-      font-size: .8125rem; font-weight: 600; color: white;
-      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-    }
-    .sidebar-user-plan { font-size: .8125rem; color: rgba(255,255,255,.72); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .sidebar-logout {
-      color: rgba(255,255,255,.72);
-      background: none; border: none; border-radius: 6px;
-      cursor: pointer; font-size: .85rem;
-      width: 32px; height: 32px;
-      transition: color var(--transition), background var(--transition);
-    }
-    .sidebar-logout:hover { color: white; background: rgba(255,255,255,.08); }
-
-    /* ── ÁREA PRINCIPAL ── */
-    .main-wrap {
-      margin-left: var(--sidebar-w);
-      flex: 1; min-width: 0;
-      display: flex;
-      flex-direction: column;
-      min-height: 100vh;
-    }
-
-    /* ── TOPBAR ── */
-    .topbar {
-      height: var(--topbar-h);
-      background: white;
-      border-bottom: 1px solid var(--cit-border-color);
-      display: flex; align-items: center;
-      padding: 0 clamp(16px,3vw,32px);
-      gap: 12px;
-      position: sticky; top: 0; z-index: 100;
-    }
-    .topbar-logo { display: none; height: 30px; width: auto; flex-shrink: 0; }
-    .topbar-title {
-      font-family: var(--font-title);
-      font-weight: 600; font-size: 1.0625rem;
-      color: var(--cit-text-primary); flex: 1; min-width: 0;
-      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-    }
-    .topbar-search {
-      display: flex; align-items: center; gap: 8px;
-      background: var(--cit-bg-subtle);
-      border: 1px solid var(--cit-border-color);
-      border-radius: var(--cit-radius-sm);
-      padding: 0 12px;
-      height: 40px;
-      max-width: 240px; flex: 1;
-      transition: border-color var(--transition), box-shadow var(--transition);
-    }
-    .topbar-search:focus-within { border-color: var(--cit-turquoise-500); box-shadow: 0 0 0 3px rgba(0,198,192,.28); background: white; }
-    .topbar-search .icon { color: var(--cit-text-muted); font-size: .8rem; }
-    .topbar-search input {
-      border: none; background: none; outline: none;
-      font-family: var(--font-body); font-size: .8125rem;
-      color: var(--cit-text-primary); width: 100%;
-    }
-    .topbar-search input::placeholder { color: var(--cit-neutral-500); }
-    .dns-search { max-width: 220px; flex: none; }
-    .topbar-actions { display: flex; align-items: center; gap: 4px; }
-    .topbar-btn {
-      width: 36px; height: 36px; border-radius: var(--cit-radius-sm);
-      border: none; background: none; cursor: pointer;
-      display: flex; align-items: center; justify-content: center;
-      color: var(--cit-text-secondary); font-size: .9rem;
-      transition: background var(--transition), color var(--transition); position: relative;
-    }
-    .topbar-btn:hover { background: var(--cit-bg-muted); color: var(--cit-text-primary); }
-    .topbar-notif-dot {
-      position: absolute; top: 6px; right: 6px;
-      width: 7px; height: 7px; border-radius: 50%;
-      background: var(--cit-red-500); border: 1.5px solid white;
-    }
-    .topbar-avatar { cursor: pointer; margin-left: 4px; font-size: .78rem; }
-    .sidebar-toggle {
-      display: none;
-      width: 36px; height: 36px;
-      border: none; background: none; cursor: pointer;
-      align-items: center; justify-content: center;
-      color: var(--cit-neutral-700); font-size: 1.1rem;
-      border-radius: var(--cit-radius-sm);
-    }
-    .sidebar-toggle:hover { background: var(--cit-bg-muted); }
-
-    /* ── TOOLTIP — padrão .tip do brandbook ── */
-    [data-tip] { position: relative; }
-    [data-tip]::after {
-      content: attr(data-tip);
-      position: absolute; bottom: calc(100% + 8px); left: 50%; transform: translateX(-50%);
-      width: max-content; max-width: 230px; padding: 6px 10px; border-radius: 6px;
-      background: var(--cit-navy-500); color: white;
-      font-family: var(--font-body); font-size: .75rem; font-weight: 500; line-height: 1.4;
-      opacity: 0; visibility: hidden; pointer-events: none; z-index: 300;
-      transition: opacity var(--transition);
-    }
-    [data-tip]:hover::after, [data-tip]:focus-visible::after { opacity: 1; visibility: visible; }
-    .topbar-btn[data-tip]::after { bottom: auto; top: calc(100% + 8px); }
-    .sidebar-logout[data-tip]::after { left: auto; right: 0; transform: none; }
-    .dns-btn[data-tip]::after, .table-wrap [data-tip]::after { bottom: auto; left: auto; top: 50%; right: calc(100% + 8px); transform: translateY(-50%); }
-
-    /* ── CONTEÚDO ── */
-    .page-content {
-      flex: 1;
-      padding: clamp(20px,3vw,32px) clamp(16px,3vw,32px);
-    }
-    .section { display: none; }
-    .section.active { display: block; }
-
-    /* ── CARDS ── */
-    .card {
-      background: white;
-      border: 1px solid var(--cit-border-color);
-      border-radius: var(--cit-radius-lg);
-      padding: clamp(18px,3vw,28px);
-      min-width: 0;
-    }
-    .card-header {
-      display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
-      margin-bottom: 20px;
-      padding-bottom: 16px;
-      border-bottom: 1px solid var(--cit-divider);
-    }
-    .card-title {
-      font-family: var(--font-title);
-      font-weight: 600; font-size: 1rem;
-      display: flex; align-items: center; gap: 8px;
-      color: var(--cit-text-primary);
-    }
-    .card-title .icon { color: var(--cit-text-primary); }
-
-    /* ── ESTATÍSTICAS ── */
-    .stats-grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-      gap: 16px;
-      margin-bottom: 24px;
-    }
-    .stat-card {
-      background: white;
-      border: 1px solid var(--cit-border-color);
-      border-radius: var(--cit-radius-lg);
-      padding: 20px 22px;
-      display: flex; flex-direction: column; gap: 10px;
-    }
-    .stat-card-top {
-      display: flex; align-items: center; justify-content: space-between; gap: 8px;
-    }
-    .stat-icon {
-      width: 40px; height: 40px; border-radius: var(--cit-radius-md);
-      display: flex; align-items: center; justify-content: center;
-      font-size: 1rem; flex-shrink: 0;
-    }
-    .stat-icon--lg { width: 44px; height: 44px; font-size: 1.1rem; }
-    .stat-icon.blue   { background: var(--cit-blue-50);  color: var(--cit-primary); }
-    .stat-icon.turq   { background: var(--cit-turquoise-50); color: var(--cit-turquoise-800); }
-    .stat-icon.green  { background: var(--cit-green-50); color: var(--cit-green-700); }
-    .stat-icon.yellow { background: var(--cit-amber-50); color: var(--cit-amber-700); }
-    .stat-icon.red    { background: var(--cit-red-50);   color: var(--cit-red-700); }
-    .stat-value {
-      font-family: var(--font-title);
-      font-size: 1.65rem; font-weight: 800; letter-spacing: var(--cit-tracking-display);
-      color: var(--cit-text-primary); font-variant-numeric: tabular-nums;
-      line-height: 1;
-    }
-    .stat-label { font-size: .8125rem; color: var(--cit-text-secondary); font-weight: 500; }
-    .support-stat { display: flex; align-items: center; gap: 16px; }
-    .support-stat-label { font-size: .8125rem; color: var(--cit-text-secondary); }
-    .support-stat-value { font-family: var(--font-title); font-weight: 700; font-size: 1.2rem; color: var(--cit-text-primary); }
-
-    /* ── BOTÕES — altura 32/40, raio 8, Poppins 600 ── */
-    .btn {
-      display: inline-flex; align-items: center; justify-content: center; gap: 7px;
-      height: 40px; padding: 0 16px;
-      font-family: var(--font-body); font-weight: 600; font-size: .875rem;
-      border-radius: var(--cit-radius-sm);
-      border: 1px solid transparent; cursor: pointer; text-decoration: none; white-space: nowrap;
-      transition: background var(--transition), color var(--transition), border-color var(--transition);
-    }
-    .btn-primary { background: var(--cit-primary); color: white; }
-    .btn-primary:hover { background: var(--cit-primary-hover); }
-    .btn-outline { background: transparent; color: var(--cit-primary); border-color: var(--cit-blue-300); }
-    .btn-outline:hover { border-color: var(--cit-primary); background: var(--cit-blue-50); }
-    .btn-ghost { background: transparent; color: var(--cit-text-secondary); }
-    .btn-ghost:hover { background: var(--cit-bg-muted); color: var(--cit-text-primary); }
-    .btn-danger { background: var(--cit-red-500); color: white; }
-    .btn-danger:hover { background: var(--cit-red-700); }
-    .btn-sm { height: 32px; padding: 0 12px; font-size: .8125rem; }
-    .btn-block { width: 100%; }
-    .btn-push { width: 100%; margin-top: auto; }
-    .btn-row { display: flex; gap: 10px; }
-    .btn-row > .btn { flex: 1; }
-
-    /* ── GRIDS ── */
-    .grid-2 { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 20px; }
-    @media(max-width:900px) { .grid-2 { grid-template-columns:minmax(0,1fr); } }
-
-    /* ── TABELA — padrão .tbl do brandbook: sem zebra, filete neutro ── */
-    .table-wrap { overflow-x: auto; border: 1px solid var(--cit-border-color); border-radius: var(--cit-radius-lg); }
-    table { width: 100%; border-collapse: collapse; font-size: .875rem; }
-    thead th {
-      text-align: left; padding: 12px 16px;
-      background: var(--cit-bg-subtle);
-      font-family: var(--font-body); font-weight: 600;
-      font-size: .6875rem; text-transform: uppercase;
-      letter-spacing: .1em; color: var(--cit-text-secondary);
-      border-bottom: 1px solid var(--cit-border-color);
-      white-space: nowrap;
-    }
-    tbody td {
-      padding: 13px 16px;
-      border-bottom: 1px solid var(--cit-border-color);
-      vertical-align: middle;
-    }
-    tbody tr:last-child td { border-bottom: none; }
-    .cell-sub { font-size: .8125rem; color: var(--cit-text-secondary); white-space: nowrap; }
-    .cell-sm { font-size: .8125rem; white-space: nowrap; }
-    .row-actions { display: flex; gap: 6px; }
-
-    /* ── BADGES — padrão .badge do brandbook ── */
-    .badge, .stat-trend {
-      display: inline-flex; align-items: center; gap: 6px;
-      height: 24px; padding: 0 10px;
-      border: 1px solid; border-radius: 6px;
-      font-size: .6875rem; font-weight: 600; white-space: nowrap;
-    }
-    .badge-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex-shrink: 0; }
-    .badge-green, .stat-trend.up { background: var(--cit-green-50); color: var(--cit-green-700); border-color: rgba(30,142,78,.32); }
-    .badge-blue   { background: var(--cit-blue-50);  color: var(--cit-blue-700);  border-color: var(--cit-blue-200); }
-    .badge-yellow, .stat-trend.warn { background: var(--cit-amber-50); color: var(--cit-amber-700); border-color: rgba(184,121,26,.32); }
-    .badge-gray   { background: var(--cit-bg-muted); color: var(--cit-text-secondary); border-color: var(--cit-border-color-strong); }
-    .badge-row { display: flex; gap: 8px; margin-top: 6px; flex-wrap: wrap; }
-
-    /* ── PROGRESSO ── */
-    .progress-bar {
-      height: 6px; border-radius: var(--cit-radius-full);
-      background: var(--cit-neutral-200); overflow: hidden;
-    }
-    .progress-bar--lg { height: 8px; }
-    .progress-bar--table { width: 100px; }
-    .progress-fill {
-      height: 100%; border-radius: var(--cit-radius-full);
-      background: var(--cit-primary);
-      transition: width var(--cit-duration-enter) var(--cit-ease);
-    }
-    .progress-fill.warn { background: var(--cit-amber-500); }
-    .storage-bar-wrap { display: flex; flex-direction: column; gap: 4px; width: 180px; max-width: 100%; margin-top: 5px; }
-    .storage-bar-label { display: flex; justify-content: space-between; font-size: .8125rem; color: var(--cit-text-secondary); }
-    .storage-used { font-size: .8125rem; font-weight: 600; margin-bottom: 4px; white-space: nowrap; }
-
-    /* ── CAMPOS — padrão .field do brandbook ── */
-    .field { display: flex; flex-direction: column; gap: 6px; margin-bottom: 16px; min-width: 0; }
-    .field label { font-size: .8125rem; font-weight: 500; color: var(--cit-text-secondary); }
-    .req { color: var(--cit-error); margin-left: 2px; }
-    .field input, .field select, .field textarea, .select-sm {
-      height: 40px; padding: 0 12px;
-      border: 1px solid var(--cit-border-color-strong);
-      border-radius: var(--cit-radius-sm);
-      font-family: var(--font-body); font-size: .875rem;
-      color: var(--cit-text-primary); background: white; outline: none;
-      transition: border-color var(--transition), box-shadow var(--transition);
-    }
-    .field input::placeholder, .field textarea::placeholder { color: var(--cit-neutral-500); }
-    .field input:focus, .field select:focus, .field textarea:focus, .select-sm:focus {
-      border-color: var(--cit-turquoise-500);
-      box-shadow: 0 0 0 3px rgba(0,198,192,.28);
-    }
-    .field textarea { height: auto; padding: 10px 12px; resize: vertical; min-height: 90px; line-height: 1.5; }
-    .field textarea.textarea-sm { min-height: 70px; }
-    .field textarea.mono { font-family: var(--cit-font-mono); font-size: .8125rem; }
-    .select-sm { height: 32px; padding: 0 10px; font-size: .8125rem; }
-    .field-hint { font-size: .8125rem; color: var(--cit-text-secondary); }
-    .form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
-    @media(max-width:600px) { .form-row { grid-template-columns:1fr; } }
-
-    /* ── CABEÇALHO DE PÁGINA ── */
-    .page-hdr {
-      display: flex; align-items: flex-start; justify-content: space-between;
-      margin-bottom: 24px; gap: 16px; flex-wrap: wrap;
-    }
-    .page-hdr-left h1 { font-size: clamp(2rem, 3.4vw, 3rem); color: var(--cit-text-primary); }
-    .page-hdr-left p { font-size: 1rem; color: var(--cit-text-secondary); margin-top: 3px; }
-
-    /* ── ATIVIDADE ── */
-    .activity-list { display: flex; flex-direction: column; gap: 0; }
-    .activity-item {
-      display: flex; align-items: flex-start; gap: 12px;
-      padding: 12px 0;
-      border-bottom: 1px solid var(--cit-divider);
-    }
-    .activity-item:last-child { border-bottom: none; }
-    .activity-dot {
-      width: 32px; height: 32px; border-radius: 50%;
-      display: flex; align-items: center; justify-content: center;
-      font-size: .78rem; flex-shrink: 0; margin-top: 2px;
-    }
-    .activity-body { flex: 1; min-width: 0; }
-    .activity-text { font-size: .8125rem; color: var(--cit-neutral-700); }
-    .activity-text strong { color: var(--cit-text-primary); font-weight: 600; }
-    .activity-time { font-size: .8125rem; color: var(--cit-text-secondary); margin-top: 2px; }
-
-    /* ── CONTAS (dashboard) ── */
-    .account-list { display: flex; flex-direction: column; gap: 10px; }
-    .account-row {
-      display: flex; align-items: center; justify-content: space-between; gap: 12px;
-      padding: 10px 12px; background: var(--cit-bg-subtle);
-      border: 1px solid var(--cit-border-color); border-radius: var(--cit-radius-md);
-    }
-    .account-row > div { min-width: 0; }
-    .account-name { font-weight: 600; font-size: .8125rem; overflow-wrap: anywhere; }
-    .quick-actions { display: flex; flex-wrap: wrap; gap: 10px; }
-
-    /* ── PRODUTOS ── */
-    .product-grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr));
-      gap: 18px;
-    }
-    .product-card {
-      background: white;
-      border: 1px solid var(--cit-border-color);
-      border-radius: var(--cit-radius-lg);
-      padding: 22px;
-      display: flex; flex-direction: column; gap: 14px;
-      transition: border-color var(--transition);
-    }
-    .product-card:hover { border-color: var(--cit-blue-300); }
-    .product-card-top { display: flex; align-items: center; justify-content: space-between; }
-    .product-card-icon {
-      width: 48px; height: 48px; border-radius: var(--cit-radius-md);
-      display: flex; align-items: center; justify-content: center;
-      font-size: 1.3rem; background: var(--cit-blue-50);
-    }
-    .product-card-icon.pi-turq    { background: var(--cit-turquoise-50); }
-    .product-card-icon.pi-neutral { background: var(--cit-bg-muted); }
-    .product-card-name { font-family: var(--font-title); font-weight: 600; font-size: 1rem; }
-    .product-card-desc { font-size: .8125rem; color: var(--cit-text-secondary); line-height: 1.5; }
-    .product-card-price {
-      font-family: var(--font-title); font-weight: 800;
-      font-size: 1.2rem; color: var(--cit-primary);
-    }
-    .product-card-price span { font-family: var(--font-body); font-size: .8125rem; font-weight: 500; color: var(--cit-text-secondary); }
-    .product-card-features { display: flex; flex-direction: column; gap: 6px; }
-    .product-feat {
-      display: flex; align-items: center; gap: 7px;
-      font-size: .8125rem; color: var(--cit-neutral-700);
-    }
-    .product-feat .icon { color: var(--cit-text-primary); font-size: .8rem; }
-
-    /* ── FINANCEIRO ── */
-    .plan-banner {
-      background: var(--cit-navy-500); color: white;
-      border-radius: var(--cit-radius-md); padding: 20px; margin-bottom: 16px;
-    }
-    .plan-banner-label { font-size: .6875rem; font-weight: 600; color: rgba(255,255,255,.72); text-transform: uppercase; letter-spacing: var(--cit-tracking-eyebrow); margin-bottom: 4px; }
-    .plan-banner-name { font-family: var(--font-title); font-weight: 600; font-size: 1.2rem; }
-    .plan-banner-meta { font-size: .8125rem; color: rgba(255,255,255,.72); margin-top: 4px; }
-    .plan-banner-price { margin-top: 16px; display: flex; align-items: baseline; gap: 4px; }
-    .plan-banner-price strong { font-family: var(--font-title); font-weight: 800; font-size: 1.8rem; }
-    .plan-banner-price span { font-size: .8125rem; color: rgba(255,255,255,.72); }
-    .info-list { display: flex; flex-direction: column; gap: 10px; }
-    .info-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: .8125rem; }
-    .info-row > span:first-child { color: var(--cit-text-secondary); }
-    .info-row > span:last-child { font-weight: 600; }
-    .invoice-lines { display: flex; flex-direction: column; margin-bottom: 16px; }
-    .invoice-line { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: .8125rem; padding: 10px 0; border-bottom: 1px solid var(--cit-divider); }
-    .invoice-line:last-child { border-bottom: none; }
-    .invoice-line > span:first-child { color: var(--cit-neutral-700); }
-    .invoice-line > span:last-child { font-weight: 600; white-space: nowrap; }
-    .invoice-total {
-      display: flex; align-items: center; justify-content: space-between; gap: 12px;
-      background: var(--cit-blue-50); border: 1px solid var(--cit-blue-200);
-      border-radius: var(--cit-radius-md); padding: 14px 16px;
-    }
-    .invoice-total > span:first-child { font-family: var(--font-title); font-weight: 600; }
-    .invoice-total > span:last-child, .invoice-amount { font-family: var(--font-title); font-weight: 800; color: var(--cit-primary); white-space: nowrap; }
-    .invoice-total > span:last-child { font-size: 1.3rem; }
-    .invoice-amount { color: var(--cit-text-primary); }
-    .storage-summary { text-align: right; }
-    .storage-title { font-family: var(--font-title); font-weight: 600; font-size: .9375rem; }
-    .storage-value { font-family: var(--font-title); font-weight: 800; font-size: 1.1rem; color: var(--cit-primary); }
-
-    /* ── E-MAILS ── */
-    .email-chip {
-      display: inline-flex; align-items: center; gap: 6px;
-      background: var(--cit-bg-subtle); color: var(--cit-text-primary);
-      border: 1px solid var(--cit-border-color);
-      border-radius: 6px; padding: 3px 10px;
-      font-size: .8125rem; font-weight: 600; white-space: nowrap;
-    }
-    .email-chip .icon { font-size: .7rem; }
-
-    /* ── TICKETS ── */
-    .ticket-row { cursor: pointer; }
-    .ticket-row:hover .ticket-subject { color: var(--cit-primary); }
-    .ticket-subject { font-weight: 600; font-size: .8125rem; color: var(--cit-text-primary); transition: color var(--transition); }
-    .ticket-preview { font-size: .8125rem; color: var(--cit-text-secondary); margin-top: 2px; }
-    .msg-list { display: flex; flex-direction: column; gap: 14px; }
-    .msg { background: var(--cit-bg-subtle); border: 1px solid var(--cit-border-color); border-radius: var(--cit-radius-md); padding: 14px; }
-    .msg--mine { background: var(--cit-blue-50); border-color: var(--cit-blue-200); }
-    .msg-meta { font-size: .8125rem; color: var(--cit-text-secondary); font-weight: 600; margin-bottom: 6px; }
-    .msg--mine .msg-meta { color: var(--cit-blue-700); }
-    .msg-body { font-size: 1rem; color: var(--cit-neutral-700); }
-
-    /* ── DNS ── */
-    .domain-tabs {
-      display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 22px;
-    }
-    .domain-tab {
-      display: flex; align-items: center; gap: 8px;
-      height: 40px; padding: 0 16px;
-      border: 1px solid var(--cit-border-color); border-radius: var(--cit-radius-md);
-      background: white; cursor: pointer;
-      font-family: var(--font-body); font-size: .875rem; font-weight: 500; color: var(--cit-text-primary);
-      transition: border-color var(--transition), background var(--transition);
-    }
-    .domain-tab:hover { border-color: var(--cit-blue-300); }
-    .domain-tab.active {
-      border-color: var(--cit-primary);
-      background: var(--cit-blue-50);
-      box-shadow: inset 0 0 0 1px var(--cit-primary);
-      color: var(--cit-blue-700); font-weight: 600;
-    }
-    .domain-tab-status { font-size: .75rem; font-weight: 500; color: var(--cit-text-secondary); margin-left: 2px; }
-    .domain-status-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
-    .domain-status-dot.active      { background: var(--cit-success); }
-    .domain-status-dot.propagating { background: var(--cit-warning); }
-    .domain-status-dot.error       { background: var(--cit-error); }
-
-    .dns-prop-card { margin-bottom: 18px; padding: 16px 20px; }
-    .dns-prop { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
-    .dns-prop-info { flex: 1 1 200px; min-width: 0; } /* abaixo de 200px o botão desce de linha em vez de espremer o texto */
-    .dns-prop-title { font-family: var(--font-title); font-weight: 600; font-size: .9375rem; }
-    .dns-prop-sub { font-size: .8125rem; color: var(--cit-text-secondary); }
-    .dns-count { font-size: .8125rem; color: var(--cit-text-secondary); }
-    .dns-domain-label { color: var(--cit-primary); }
-
-    .dns-table-wrap {
-      border: 1px solid var(--cit-border-color); border-radius: var(--cit-radius-lg);
-      overflow-x: auto;
-    }
-    .dns-table-head, .dns-table-row { min-width: 620px; }
-    .dns-table-head {
-      display: grid;
-      grid-template-columns: 72px 120px 1fr 68px 68px 80px;
-      gap: 8px; padding: 12px 16px;
-      background: var(--cit-bg-subtle);
-      font-family: var(--font-body); font-weight: 600;
-      font-size: .6875rem; text-transform: uppercase;
-      letter-spacing: .1em; color: var(--cit-text-secondary);
-    }
-    .dns-table-head .center { text-align: center; }
-    .dns-table-row {
-      display: grid;
-      grid-template-columns: 72px 120px 1fr 68px 68px 80px;
-      gap: 8px; align-items: center;
-      padding: 11px 16px;
-      border-top: 1px solid var(--cit-border-color);
-      font-size: .8125rem;
-    }
-
-    /* Tipo de registro: badge em tokens */
-    .rt {
-      display: inline-flex; align-items: center; justify-content: center;
-      height: 22px; padding: 0 6px; border: 1px solid; border-radius: 6px;
-      font-family: var(--cit-font-mono); font-weight: 600; font-size: .6875rem;
-      justify-self: start; min-width: 40px;
-    }
-    .rt-A, .rt-AAAA { background: var(--cit-blue-50); color: var(--cit-blue-700); border-color: var(--cit-blue-200); }
-    .rt-CNAME       { background: var(--cit-turquoise-50); color: var(--cit-text-primary); border-color: var(--cit-turquoise-300); }
-    .rt-MX, .rt-TXT, .rt-NS, .rt-SRV, .rt-CAA { background: var(--cit-bg-muted); color: var(--cit-neutral-700); border-color: var(--cit-border-color-strong); }
-
-    .dns-host { font-family: var(--cit-font-mono); font-size: .8rem; color: var(--cit-text-primary); font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
-    .dns-val  { font-family: var(--cit-font-mono); font-size: .78rem; color: var(--cit-neutral-700);
-                white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .dns-ttl  { font-size: .8125rem; color: var(--cit-text-secondary); }
-    .dns-prio { font-size: .8125rem; color: var(--cit-text-secondary); text-align: center; }
-    .dns-actions { display: flex; gap: 4px; justify-content: flex-end; }
-    .dns-btn {
-      width: 30px; height: 30px; border-radius: 6px;
-      border: 1px solid transparent; background: transparent; cursor: pointer;
-      display: flex; align-items: center; justify-content: center; font-size: .78rem;
-      transition: background var(--transition), border-color var(--transition), color var(--transition);
-    }
-    .dns-btn-edit  { color: var(--cit-primary); }
-    .dns-btn-edit:hover  { background: var(--cit-blue-50); border-color: var(--cit-blue-200); }
-    .dns-btn-del   { color: var(--cit-red-700); }
-    .dns-btn-del:hover   { background: var(--cit-red-50); border-color: rgba(192,57,43,.32); }
-
-    .dns-search-row {
-      display: flex; align-items: center; gap: 10px; margin-bottom: 14px; flex-wrap: wrap;
-    }
-    .dns-filters { display: flex; gap: 6px; flex-wrap: wrap; }
-    .dns-filter-chip {
-      height: 30px; padding: 0 12px; border-radius: 6px;
-      border: 1px solid var(--cit-border-color-strong); background: white;
-      font-family: var(--font-body); font-size: .75rem; font-weight: 600; cursor: pointer;
-      color: var(--cit-text-secondary);
-      transition: border-color var(--transition), color var(--transition), background var(--transition);
-    }
-    .dns-filter-chip:hover { border-color: var(--cit-blue-300); color: var(--cit-primary); }
-    .dns-filter-chip.active { border-color: var(--cit-primary); background: var(--cit-blue-50); color: var(--cit-blue-700); }
-
-    /* ── ESTADO VAZIO — padrão .empty do brandbook ── */
-    .empty-state {
-      text-align: center;
-      margin-top: 14px; padding: 38px 26px;
-      border: 1px dashed var(--cit-border-color-strong); border-radius: var(--cit-radius-lg);
-      color: var(--cit-text-secondary); font-size: .875rem;
-    }
-    .empty-state .icon { font-size: 1.75rem; color: var(--cit-neutral-400); display: block; margin: 0 auto 8px; }
-
-    /* ── MODAL ── */
-    .modal-overlay {
-      display: none; position: fixed; inset: 0;
-      background: rgba(35,52,78,.6);
-      z-index: 500; align-items: center; justify-content: center; padding: 20px;
-    }
-    .modal-overlay.open { display: flex; }
-    .modal {
-      background: white; border-radius: var(--cit-radius-xl);
-      border: 1px solid var(--cit-border-color);
-      width: 100%; max-width: 480px; max-height: calc(100vh - 40px); overflow-y: auto;
-      box-shadow: 0 24px 64px rgba(18,42,52,.18);
-      animation: cit-fade-up var(--cit-duration-enter) var(--cit-ease) both;
-    }
-    .modal--md { max-width: 520px; }
-    .modal--lg { max-width: 580px; }
-    .modal-header {
-      display: flex; align-items: flex-start; justify-content: space-between; gap: 12px;
-      padding: 20px 24px 16px;
-      border-bottom: 1px solid var(--cit-divider);
-    }
-    .modal-header h3 { font-size: clamp(1.25rem, 1.8vw, 1.375rem); }
-    .modal-close {
-      width: 32px; height: 32px; border-radius: var(--cit-radius-sm); flex-shrink: 0;
-      border: none; background: transparent; cursor: pointer;
-      display: flex; align-items: center; justify-content: center;
-      color: var(--cit-text-secondary); font-size: .9rem;
-      transition: background var(--transition), color var(--transition);
-    }
-    .modal-close:hover { background: var(--cit-bg-muted); color: var(--cit-text-primary); }
-    .modal-body { padding: 20px 24px; }
-    .modal-body--scroll { max-height: 420px; overflow-y: auto; }
-    .modal-body > p { font-size: 1rem; color: var(--cit-neutral-700); margin-bottom: 16px; }
-    .modal-footer {
-      padding: 14px 24px 20px;
-      display: flex; gap: 10px; justify-content: flex-end;
-    }
-    .mt-field { margin-top: 14px; }
-
-    /* Opções de plano (modal servidor) */
-    .plan-opts { display: flex; flex-direction: column; gap: 10px; }
-    .plan-opt {
-      display: flex; align-items: center; gap: 14px; padding: 14px;
-      border: 1px solid var(--cit-border-color); border-radius: var(--cit-radius-md); cursor: pointer;
-      transition: border-color var(--transition), background var(--transition), box-shadow var(--transition);
-    }
-    .plan-opt:hover { border-color: var(--cit-blue-300); }
-    .plan-opt.selected { border-color: var(--cit-primary); background: var(--cit-blue-50); box-shadow: inset 0 0 0 1px var(--cit-primary); }
-    .plan-opt-info { flex: 1; min-width: 0; }
-    .plan-opt-name { font-weight: 600; font-size: .8125rem; }
-    .plan-opt-desc { font-size: .8125rem; color: var(--cit-text-secondary); }
-    .plan-opt-price { font-family: var(--font-title); font-weight: 800; color: var(--cit-primary); white-space: nowrap; }
-
-    /* ── TOAST ── */
-    .toast-wrap {
-      position: fixed; bottom: 24px; right: 24px; z-index: 9999;
-      display: flex; flex-direction: column; gap: 8px;
-    }
-    .toast {
-      background: var(--cit-navy-500); color: white;
-      padding: 12px 16px; border-radius: var(--cit-radius-md);
-      font-size: .8125rem; box-shadow: var(--shadow-lg);
-      display: flex; align-items: center; gap: 10px;
-      animation: cit-fade-up var(--cit-duration-enter) var(--cit-ease) both;
-      max-width: 320px;
-    }
-    .toast.success .icon { color: var(--cit-success); }
-    .toast.error   .icon { color: var(--cit-error); }
-    .toast.info    .icon { color: var(--cit-blue-300); }
-
-    /* ── MOBILE ── */
-    .sidebar-backdrop {
-      display: none; position: fixed; inset: 0;
-      background: rgba(35,52,78,.6); z-index: 190;
-    }
-    @media(max-width:768px) {
-      .sidebar { transform: translateX(-100%); }
-      .sidebar.open { transform: translateX(0); }
-      .sidebar-backdrop.open { display: block; }
-      .main-wrap { margin-left: 0; }
-      .sidebar-toggle { display: flex; }
-      .topbar .topbar-search { display: none; }
-      .topbar-logo { display: block; }
-      .stats-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
-    }
-    @media(max-width:480px) {
-      .stats-grid { grid-template-columns: minmax(0,1fr); }
-      .dns-search { max-width: none; flex: 1; }
-      .topbar { gap: 8px; }
-      .topbar-help { display: none; }
-      .account-row { flex-wrap: wrap; }
-    }
-
-    /* ── UTILITÁRIOS ── */
-    .divider { height: 1px; background: var(--cit-divider); margin: 20px 0; }
-    .flex-between { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-    .mb-0 { margin-bottom: 0 !important; }
-    .mb-16 { margin-bottom: 16px; }
-    .mb-20 { margin-bottom: 20px; }
-    .mt-20 { margin-top: 20px; }
-
-    /* ── ALERTAS — padrão .alert do brandbook ── */
-    .alert {
-      display: flex; align-items: flex-start; gap: 12px;
-      padding: 14px 16px; border: 1px solid; border-radius: var(--cit-radius-md);
-      font-size: 1rem; line-height: 1.6; margin-bottom: 20px;
-    }
-    .alert-blue   { background: var(--cit-blue-50); color: var(--cit-blue-800); border-color: var(--cit-blue-200); }
-    .alert .icon { margin-top: 3px; flex-shrink: 0; }
-    .alert--mt { margin-top: 18px; margin-bottom: 0; }
-
-    /* ── ABAS — padrão .tabs do brandbook ── */
-    .tabs { display: flex; gap: 26px; border-bottom: 1px solid var(--cit-border-color); margin-bottom: 24px; overflow-x: auto; }
-    .tab-btn {
-      padding: 0 0 12px; font-family: var(--font-body); font-size: .875rem; font-weight: 500;
-      color: var(--cit-text-secondary); background: none; border: none;
-      cursor: pointer; border-bottom: 2px solid transparent; white-space: nowrap;
-      margin-bottom: -1px; transition: color var(--transition), border-color var(--transition);
-    }
-    .tab-btn:hover { color: var(--cit-primary); }
-    .tab-btn.active { color: var(--cit-primary); font-weight: 600; border-bottom-color: var(--cit-primary); }
-    .tab-panel { display: none; }
-    .tab-panel.active { display: block; }
-
-    /* ── CONFIGURAÇÕES ── */
-    .session-list { display: flex; flex-direction: column; gap: 12px; }
-    .session-item {
-      display: flex; align-items: center; gap: 12px; padding: 12px;
-      background: var(--cit-bg-subtle); border: 1px solid var(--cit-border-color); border-radius: var(--cit-radius-md);
-    }
-    .session-item--current { background: var(--cit-blue-50); border-color: var(--cit-blue-200); }
-    .session-item > .icon { font-size: 1.1rem; }
-    .session-info { flex: 1; min-width: 0; }
-    .session-name { font-size: .8125rem; font-weight: 600; }
-    .session-meta { font-size: .8125rem; color: var(--cit-text-secondary); }
-    .pref-card { max-width: 560px; }
-    .pref-list { display: flex; flex-direction: column; }
-    .pref-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 14px 0; border-bottom: 1px solid var(--cit-divider); }
-    .pref-row:last-child { border-bottom: none; }
-    .pref-title { font-size: .8125rem; font-weight: 600; }
-    .pref-desc { font-size: .8125rem; color: var(--cit-text-secondary); }
-
-    /* Interruptor */
-    .toggle-switch { position: relative; display: inline-block; width: 40px; height: 22px; cursor: pointer; flex-shrink: 0; }
-    .toggle-switch input { opacity: 0; width: 0; height: 0; position: absolute; }
-    .toggle-knob {
-      position: absolute; inset: 0;
-      background: var(--cit-border-color-strong); border-radius: var(--cit-radius-full);
-      transition: background var(--transition);
-    }
-    .toggle-knob::before {
-      content: ''; position: absolute;
-      width: 16px; height: 16px; border-radius: 50%;
-      background: white; top: 3px; left: 3px;
-      transition: transform var(--transition);
-    }
-    .toggle-switch input:checked + .toggle-knob { background: var(--cit-primary); }
-    .toggle-switch input:checked + .toggle-knob::before { transform: translateX(18px); }
-    .toggle-switch input:focus-visible + .toggle-knob { box-shadow: 0 0 0 3px rgba(0,198,192,.45); }
-  </style>
+  <link rel="stylesheet" href="assets/painel.css?v=15" />
 </head>
-<body>
+<body class="sessao-pendente">
+
+<div class="app">
 
 <!-- SIDEBAR BACKDROP (mobile) -->
-<div class="sidebar-backdrop" id="sidebarBackdrop" onclick="closeSidebar()"></div>
+<div class="sidebar-backdrop" id="sidebarBackdrop"></div>
 
 <!-- SIDEBAR -->
 <aside class="sidebar" id="sidebar">
@@ -832,45 +26,37 @@
 
   <nav class="sidebar-nav">
     <div class="nav-section-label">Principal</div>
-    <a class="nav-item active" data-section="dashboard" onclick="navigate('dashboard')">
+    <a class="nav-item active" data-section="dashboard">
       <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#layout-dashboard"></use></svg> Dashboard
     </a>
-    <a class="nav-item" data-section="email" onclick="navigate('email')">
-      <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#mail"></use></svg> E-mail
+    <a class="nav-item" data-section="emails">
+      <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#mails"></use></svg> E-mails
     </a>
-
-    <div class="nav-section-label">Gestão</div>
-    <a class="nav-item" data-section="financeiro" onclick="navigate('financeiro')">
-      <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#file-text"></use></svg> Financeiro
+    <a class="nav-item" data-section="dns">
+      <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#globe"></use></svg> DNS
     </a>
-    <a class="nav-item" data-section="produtos" onclick="navigate('produtos')">
-      <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#package"></use></svg> Meus Produtos
+    <a class="nav-item" data-section="financeiro">
+      <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#receipt"></use></svg> Financeiro
     </a>
-    <a class="nav-item" data-section="marketplace" onclick="navigate('marketplace')">
-      <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#store"></use></svg> Marketplace
+    <a class="nav-item" data-section="dados">
+      <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#user"></use></svg> Dados cadastrais
     </a>
-    <a class="nav-item" data-section="dns" onclick="navigate('dns')">
-      <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#server"></use></svg> DNS
+    <a class="nav-item" data-section="cancelamento">
+      <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#circle-x"></use></svg> Cancelamento
     </a>
-
-    <div class="nav-section-label">Conta</div>
-    <a class="nav-item" data-section="configuracoes" onclick="navigate('configuracoes')">
-      <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#sliders-horizontal"></use></svg> Configurações
-    </a>
-    <a class="nav-item" data-section="suporte" onclick="navigate('suporte')">
-      <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#headset"></use></svg> Suporte
-      <span class="nav-badge" id="ticketBadge">2</span>
+    <a class="nav-item" data-section="configuracoes">
+      <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#settings"></use></svg> Configurações
     </a>
   </nav>
 
   <div class="sidebar-footer">
     <div class="sidebar-user">
-      <div class="sidebar-avatar" id="sidebarInitials">JS</div>
+      <div class="sidebar-avatar" id="sidebarInitials" aria-hidden="true"></div>
       <div class="sidebar-user-info">
-        <div class="sidebar-user-name" id="sidebarName">João da Silva</div>
-        <div class="sidebar-user-plan">E-mail 25 GB · Mensal</div>
+        <div class="sidebar-user-name" id="sidebarName"></div>
+        <div class="sidebar-user-plan">Titular da conta</div>
       </div>
-      <button class="sidebar-logout" aria-label="Sair" data-tip="Sair" onclick="showToast('Sessão encerrada.','info')">
+      <button class="sidebar-logout" id="btnSair" aria-label="Sair" data-tip="Sair">
         <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#log-out"></use></svg>
       </button>
     </div>
@@ -882,24 +68,13 @@
 
   <!-- TOPBAR -->
   <header class="topbar">
-    <button class="sidebar-toggle" aria-label="Abrir menu" onclick="toggleSidebar()">
+    <button class="sidebar-toggle" id="sidebarToggle" aria-label="Abrir menu">
       <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#menu"></use></svg>
     </button>
     <img class="topbar-logo" src="assets/brand/citmail-horizontal-claro.png" alt="CITMail" width="133" height="30">
     <div class="topbar-title" id="topbarTitle">Dashboard</div>
-    <div class="topbar-search">
-      <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#search"></use></svg>
-      <input type="text" placeholder="Buscar…" />
-    </div>
     <div class="topbar-actions">
-      <button class="topbar-btn" aria-label="Notificações" data-tip="Notificações" onclick="navigate('suporte')">
-        <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#bell"></use></svg>
-        <span class="topbar-notif-dot"></span>
-      </button>
-      <button class="topbar-btn topbar-help" aria-label="Ajuda" data-tip="Ajuda">
-        <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#circle-help"></use></svg>
-      </button>
-      <div class="topbar-avatar" id="topbarAvatar" onclick="navigate('configuracoes')">JS</div>
+      <div class="topbar-avatar" id="topbarAvatar" aria-hidden="true"></div>
     </div>
   </header>
 
@@ -911,1547 +86,479 @@
       <h1 class="sr-only">Dashboard</h1>
       <div class="alert alert-blue">
         <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#circle-check"></use></svg>
-        <span>Serviço ativo e operando normalmente. <strong>DNS configurado.</strong></span>
+        <span>Você entrou como <strong class="painel-email" id="painelEmail"></strong>.</span>
+      </div>
+      <div class="alert alert-error" id="resumoErro" role="alert" hidden>
+        <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#circle-x"></use></svg>
+        <span class="alerta-corpo">
+          <span id="resumoErroMsg">Não foi possível carregar o resumo agora.</span>
+          <button type="button" class="btn btn-primary" id="btnResumoTentar"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#refresh-cw"></use></svg> Tentar novamente</button>
+        </span>
       </div>
 
-      <!-- Stats -->
-      <div class="stats-grid">
-        <div class="stat-card">
-          <div class="stat-card-top">
-            <div class="stat-icon blue"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#mail"></use></svg></div>
-            <span class="stat-trend up">Ativo</span>
-          </div>
-          <div class="stat-value">5</div>
-          <div class="stat-label">Contas de e-mail ativas</div>
-        </div>
-        <div class="stat-card">
-          <div class="stat-card-top">
-            <div class="stat-icon turq"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#hard-drive"></use></svg></div>
-            <span class="stat-trend up">62%</span>
-          </div>
-          <div class="stat-value">15,5 GB</div>
-          <div class="stat-label">de 25 GB utilizados</div>
-        </div>
-        <div class="stat-card">
-          <div class="stat-card-top">
-            <div class="stat-icon yellow"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#calendar"></use></svg></div>
-            <span class="stat-trend warn">Em 8 dias</span>
-          </div>
-          <div class="stat-value">R$ 80,00</div>
-          <div class="stat-label">Próxima fatura · 08/jul</div>
-        </div>
-        <div class="stat-card">
-          <div class="stat-card-top">
-            <div class="stat-icon blue"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#headset"></use></svg></div>
-            <span class="stat-trend warn">2 abertos</span>
-          </div>
-          <div class="stat-value">2</div>
-          <div class="stat-label">Tickets de suporte</div>
-        </div>
+      <div class="alert" id="alertaEstado" role="status" hidden>
+        <svg class="icon" aria-hidden="true"><use id="alertaEstadoIcone" href="assets/icons.svg#info"></use></svg>
+        <span class="alerta-corpo">
+          <span id="alertaEstadoTexto"></span>
+          <span id="alertaEstadoAcaoLugar"></span>
+        </span>
       </div>
 
-      <div class="grid-2">
-        <!-- Contas de e-mail (resumo) -->
-        <div class="card">
-          <div class="card-header">
-            <div class="card-title"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#mail"></use></svg> Contas de E-mail</div>
-            <button class="btn btn-primary btn-sm" onclick="navigate('email')">Gerenciar</button>
-          </div>
-          <div class="account-list">
-            <div class="account-row">
-              <div>
-                <div class="account-name">joao@empresa.com.br</div>
-                <div class="storage-bar-wrap">
-                  <div class="storage-bar-label"><span>3,2 GB</span><span>25 GB</span></div>
-                  <div class="progress-bar"><div class="progress-fill" style="width:13%"></div></div>
-                </div>
-              </div>
-              <span class="badge badge-green">Ativo</span>
-            </div>
-            <div class="account-row">
-              <div>
-                <div class="account-name">contato@empresa.com.br</div>
-                <div class="storage-bar-wrap">
-                  <div class="storage-bar-label"><span>8,1 GB</span><span>25 GB</span></div>
-                  <div class="progress-bar"><div class="progress-fill warn" style="width:32%"></div></div>
-                </div>
-              </div>
-              <span class="badge badge-green">Ativo</span>
-            </div>
-            <div class="account-row">
-              <div>
-                <div class="account-name">financeiro@empresa.com.br</div>
-                <div class="storage-bar-wrap">
-                  <div class="storage-bar-label"><span>4,2 GB</span><span>25 GB</span></div>
-                  <div class="progress-bar"><div class="progress-fill" style="width:17%"></div></div>
-                </div>
-              </div>
-              <span class="badge badge-green">Ativo</span>
-            </div>
-            <button class="btn btn-outline btn-block" onclick="openModal('modalNovaContaEmail')">
-              <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#plus"></use></svg> Nova conta de e-mail
-            </button>
-          </div>
-        </div>
+      <div class="resumo-grid" id="resumo" hidden>
+        <article class="resumo-card" id="cardDominio">
+          <h2 class="resumo-card-titulo"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#globe"></use></svg> Domínio</h2>
+          <p class="resumo-destaque" id="resumoDominio"></p>
+          <p class="resumo-nota" id="resumoExtras" hidden></p>
+          <p class="resumo-nota" id="resumoDominioVence" hidden></p>
+        </article>
 
-        <!-- Atividade recente -->
-        <div class="card">
-          <div class="card-header">
-            <div class="card-title"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#history"></use></svg> Atividade Recente</div>
-          </div>
-          <div class="activity-list">
-            <div class="activity-item">
-              <div class="activity-dot" style="background:var(--cit-green-50);color:var(--cit-green-700)"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#check"></use></svg></div>
-              <div class="activity-body">
-                <div class="activity-text">Pagamento <strong>R$ 80,00</strong> confirmado via Pix</div>
-                <div class="activity-time">Hoje, 09:14</div>
-              </div>
-            </div>
-            <div class="activity-item">
-              <div class="activity-dot" style="background:var(--cit-blue-50);color:var(--cit-primary)"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#user-plus"></use></svg></div>
-              <div class="activity-body">
-                <div class="activity-text">Nova conta <strong>ti@empresa.com.br</strong> criada</div>
-                <div class="activity-time">Ontem, 15:32</div>
-              </div>
-            </div>
-            <div class="activity-item">
-              <div class="activity-dot" style="background:var(--cit-amber-50);color:var(--cit-amber-700)"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#headset"></use></svg></div>
-              <div class="activity-body">
-                <div class="activity-text">Ticket <strong>#1042</strong> respondido pelo suporte</div>
-                <div class="activity-time">28/jun, 11:07</div>
-              </div>
-            </div>
-            <div class="activity-item">
-              <div class="activity-dot" style="background:var(--cit-green-50);color:var(--cit-green-700)"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#shield-check"></use></svg></div>
-              <div class="activity-body">
-                <div class="activity-text">Certificado SSL renovado automaticamente</div>
-                <div class="activity-time">25/jun, 03:00</div>
-              </div>
-            </div>
-            <div class="activity-item">
-              <div class="activity-dot" style="background:var(--cit-blue-50);color:var(--cit-primary)"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#globe"></use></svg></div>
-              <div class="activity-body">
-                <div class="activity-text">DNS configurado para <strong>empresa.com.br</strong></div>
-                <div class="activity-time">20/jun, 14:18</div>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
+        <article class="resumo-card" id="cardContas">
+          <h2 class="resumo-card-titulo"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#mails"></use></svg> Contas de e-mail</h2>
+          <ul class="resumo-lista">
+            <li class="resumo-linha" data-tipo="5gb"><span class="rotulo"></span><span class="resumo-qtd">Contratadas: <span class="contratadas"></span></span><span class="resumo-nota">Em uso: <span class="em-uso"></span></span></li>
+            <li class="resumo-linha" data-tipo="25gb"><span class="rotulo"></span><span class="resumo-qtd">Contratadas: <span class="contratadas"></span></span><span class="resumo-nota">Em uso: <span class="em-uso"></span></span></li>
+            <li class="resumo-linha" data-tipo="50gb"><span class="rotulo"></span><span class="resumo-qtd">Contratadas: <span class="contratadas"></span></span><span class="resumo-nota">Em uso: <span class="em-uso"></span></span></li>
+          </ul>
+        </article>
 
-      <!-- Ações rápidas -->
-      <div class="card mt-20">
-        <div class="card-title mb-16"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#zap"></use></svg> Ações Rápidas</div>
-        <div class="quick-actions">
-          <button class="btn btn-outline" onclick="openModal('modalNovaContaEmail')"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#user-plus"></use></svg> Nova conta e-mail</button>
-          <button class="btn btn-outline" onclick="navigate('financeiro')"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#file-text"></use></svg> Ver faturas</button>
-          <button class="btn btn-outline" onclick="navigate('dns')"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#globe"></use></svg> Configurar DNS</button>
-          <button class="btn btn-outline" onclick="openModal('modalNovoTicket')"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#headset"></use></svg> Abrir ticket</button>
-          <button class="btn btn-outline" onclick="navigate('marketplace')"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#store"></use></svg> Contratar serviço</button>
-        </div>
+        <article class="resumo-card" id="cardAddons">
+          <h2 class="resumo-card-titulo"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#puzzle"></use></svg> Add-ons</h2>
+          <ul class="resumo-lista" id="resumoAddons"></ul>
+          <p class="resumo-nota" id="resumoSemAddons" hidden>Nenhum add-on contratado</p>
+        </article>
+
+        <article class="resumo-card" id="cardFatura">
+          <h2 class="resumo-card-titulo"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#receipt"></use></svg> Próxima fatura</h2>
+          <div id="faturaDados" hidden>
+            <p class="resumo-destaque" id="faturaValor"></p>
+            <p class="resumo-nota">Vencimento: <span id="faturaVencimento"></span></p>
+            <p><span class="resumo-status" id="faturaStatus"></span></p>
+          </div>
+          <p class="resumo-nota" id="faturaNenhuma" hidden>Nenhuma fatura em aberto.</p>
+          <p class="resumo-nota" id="faturaIndisponivel" hidden>Não foi possível consultar a fatura agora.</p>
+        </article>
       </div>
     </section>
 
-    <!-- ===================== E-MAIL ===================== -->
-    <section class="section" id="sec-email">
-      <div class="page-hdr">
-        <div class="page-hdr-left">
-          <h1>Contas de E-mail</h1>
-          <p>Gerencie suas caixas postais, aliases e configurações</p>
-        </div>
-        <button class="btn btn-primary" onclick="openModal('modalNovaContaEmail')">
-          <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#plus"></use></svg> Nova conta
-        </button>
+    <!-- ===================== E-MAILS (CIT-81) ===================== -->
+    <section class="section" id="sec-emails">
+      <h1 class="sr-only" id="emailsTitulo" tabindex="-1">E-mails</h1>
+      <p class="caixas-nota" id="emailsCarregando" role="status" hidden>Carregando caixas…</p>
+      <div class="alert alert-error" id="emailsErro" role="alert" hidden>
+        <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#circle-x"></use></svg>
+        <span class="alerta-corpo">
+          <span id="emailsErroMsg">Não foi possível consultar as caixas agora.</span>
+          <button type="button" class="btn btn-primary" id="btnTentarCaixas"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#refresh-cw"></use></svg> Tentar novamente</button>
+        </span>
       </div>
-
-      <!-- Storage total -->
-      <div class="card mb-20">
-        <div class="flex-between mb-16">
-          <div>
-            <div class="storage-title">Armazenamento total</div>
-            <div class="field-hint">Plano 25 GB por conta · 5 contas</div>
+      <div class="alert alert-success" id="emailsAviso" role="status" hidden>
+        <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#circle-check"></use></svg>
+        <span id="emailsAvisoTexto"></span>
+      </div>
+      <!-- CIT-84: só com a criação ligada (`podeCriar` na resposta); o script traz #btnCriarCaixa para cá. -->
+      <div class="caixas-acoes" id="emailsAcoes" hidden>
+        <button type="button" class="btn caixas-atualizar" id="btnAtualizarCaixas"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#refresh-cw"></use></svg> Atualizar</button>
+      </div>
+      <form class="dados-card caixa-form" id="formCriarCaixa" aria-labelledby="criarCaixaTitulo" novalidate hidden>
+        <h2 class="caixa-form-titulo" id="criarCaixaTitulo">Criar caixa</h2>
+        <div class="dados-campo">
+          <label for="fCaixaLocal">Nome da caixa</label>
+          <div class="caixa-endereco">
+            <input type="text" id="fCaixaLocal" maxlength="64" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="caixaDominio caixaLocalDica" />
+            <span class="caixa-dominio" id="caixaDominio"></span>
           </div>
-          <div class="storage-summary">
-            <div class="storage-value">15,5 GB</div>
-            <div class="field-hint">de 125 GB totais</div>
+          <span class="caixa-dica" id="caixaLocalDica">Letras sem acento, números, ponto, hífen e sublinhado.</span>
+        </div>
+        <fieldset class="caixa-tamanhos">
+          <legend>Tamanho</legend>
+          <div class="caixa-opcoes">
+            <label class="caixa-opcao"><input type="radio" name="caixaTamanho" value="5gb" /><span class="caixa-opcao-nome">5 GB</span><span class="caixa-opcao-preco" data-preco="5gb"></span></label>
+            <label class="caixa-opcao"><input type="radio" name="caixaTamanho" value="25gb" /><span class="caixa-opcao-nome">25 GB</span><span class="caixa-opcao-preco" data-preco="25gb"></span></label>
+            <label class="caixa-opcao"><input type="radio" name="caixaTamanho" value="50gb" /><span class="caixa-opcao-nome">50 GB</span><span class="caixa-opcao-preco" data-preco="50gb"></span></label>
           </div>
+        </fieldset>
+        <div class="caixa-previa" id="caixaPrevia" role="status" hidden></div>
+        <div class="dados-campo">
+          <label for="caixaSenhaAtual">Sua senha do painel</label>
+          <input type="password" id="caixaSenhaAtual" autocomplete="current-password" aria-describedby="caixaSenhaAtualDica" />
+          <span class="caixa-dica" id="caixaSenhaAtualDica">A que você usa para entrar aqui, não a da caixa.</span>
         </div>
-        <div class="progress-bar progress-bar--lg">
-          <div class="progress-fill" style="width:12.4%"></div>
+        <div class="alert alert-error" id="caixaErro" role="alert" hidden>
+          <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#circle-x"></use></svg>
+          <span id="caixaErroMsg"></span>
         </div>
+        <div class="caixa-form-acoes">
+          <button type="submit" class="btn btn-primary" id="caixaConfirmar" disabled>Criar caixa</button>
+          <button type="button" class="btn caixas-atualizar" id="caixaCancelar">Cancelar</button>
+        </div>
+      </form>
+      <div class="caixas-vazio" id="emailsVazio" hidden>
+        <p class="caixas-nota">Nenhuma caixa de e-mail até agora.</p>
+        <button type="button" class="btn btn-primary" id="btnCriarCaixa" disabled aria-describedby="criarCaixaNota"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#plus"></use></svg> Criar caixa</button>
+        <p class="caixas-nota" id="criarCaixaNota">A criação de caixas pelo painel chega na próxima versão.</p>
       </div>
-
-      <div class="card">
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>Endereço</th>
-                <th>Armazenamento</th>
-                <th>Aliases</th>
-                <th>Último acesso</th>
-                <th>Status</th>
-                <th>Ações</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <td><div class="email-chip"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#mail"></use></svg> joao@empresa.com.br</div></td>
-                <td>
-                  <div class="storage-used">3,2 / 25 GB</div>
-                  <div class="progress-bar progress-bar--table"><div class="progress-fill" style="width:13%"></div></div>
-                </td>
-                <td><span class="badge badge-blue">3 aliases</span></td>
-                <td class="cell-sub">Hoje, 08:41</td>
-                <td><span class="badge badge-green"><span class="badge-dot"></span> Ativo</span></td>
-                <td>
-                  <div class="row-actions">
-                    <button class="btn btn-ghost btn-sm" aria-label="Editar conta" data-tip="Editar" onclick="showToast('Abrindo configurações…','info')"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#pencil"></use></svg></button>
-                    <button class="btn btn-danger btn-sm" aria-label="Excluir conta" data-tip="Excluir" onclick="showToast('Conta removida.','error')"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#trash-2"></use></svg></button>
-                  </div>
-                </td>
-              </tr>
-              <tr>
-                <td><div class="email-chip"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#mail"></use></svg> contato@empresa.com.br</div></td>
-                <td>
-                  <div class="storage-used">8,1 / 25 GB</div>
-                  <div class="progress-bar progress-bar--table"><div class="progress-fill warn" style="width:32%"></div></div>
-                </td>
-                <td><span class="badge badge-blue">1 alias</span></td>
-                <td class="cell-sub">Hoje, 10:15</td>
-                <td><span class="badge badge-green"><span class="badge-dot"></span> Ativo</span></td>
-                <td>
-                  <div class="row-actions">
-                    <button class="btn btn-ghost btn-sm" aria-label="Editar conta" data-tip="Editar"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#pencil"></use></svg></button>
-                    <button class="btn btn-danger btn-sm" aria-label="Excluir conta" data-tip="Excluir"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#trash-2"></use></svg></button>
-                  </div>
-                </td>
-              </tr>
-              <tr>
-                <td><div class="email-chip"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#mail"></use></svg> financeiro@empresa.com.br</div></td>
-                <td>
-                  <div class="storage-used">4,2 / 25 GB</div>
-                  <div class="progress-bar progress-bar--table"><div class="progress-fill" style="width:17%"></div></div>
-                </td>
-                <td><span class="badge badge-gray">0 aliases</span></td>
-                <td class="cell-sub">29/jun, 16:02</td>
-                <td><span class="badge badge-green"><span class="badge-dot"></span> Ativo</span></td>
-                <td>
-                  <div class="row-actions">
-                    <button class="btn btn-ghost btn-sm" aria-label="Editar conta" data-tip="Editar"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#pencil"></use></svg></button>
-                    <button class="btn btn-danger btn-sm" aria-label="Excluir conta" data-tip="Excluir"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#trash-2"></use></svg></button>
-                  </div>
-                </td>
-              </tr>
-              <tr>
-                <td><div class="email-chip"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#mail"></use></svg> rh@empresa.com.br</div></td>
-                <td>
-                  <div class="storage-used">0,0 / 25 GB</div>
-                  <div class="progress-bar progress-bar--table"><div class="progress-fill" style="width:0%"></div></div>
-                </td>
-                <td><span class="badge badge-gray">0 aliases</span></td>
-                <td class="cell-sub">Nunca</td>
-                <td><span class="badge badge-yellow"><span class="badge-dot"></span> Pendente</span></td>
-                <td>
-                  <div class="row-actions">
-                    <button class="btn btn-ghost btn-sm" aria-label="Editar conta" data-tip="Editar"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#pencil"></use></svg></button>
-                    <button class="btn btn-danger btn-sm" aria-label="Excluir conta" data-tip="Excluir"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#trash-2"></use></svg></button>
-                  </div>
-                </td>
-              </tr>
-              <tr>
-                <td><div class="email-chip"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#mail"></use></svg> ti@empresa.com.br</div></td>
-                <td>
-                  <div class="storage-used">0,0 / 25 GB</div>
-                  <div class="progress-bar progress-bar--table"><div class="progress-fill" style="width:0%"></div></div>
-                </td>
-                <td><span class="badge badge-gray">0 aliases</span></td>
-                <td class="cell-sub">Nunca</td>
-                <td><span class="badge badge-green"><span class="badge-dot"></span> Ativo</span></td>
-                <td>
-                  <div class="row-actions">
-                    <button class="btn btn-ghost btn-sm" aria-label="Editar conta" data-tip="Editar"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#pencil"></use></svg></button>
-                    <button class="btn btn-danger btn-sm" aria-label="Excluir conta" data-tip="Excluir"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#trash-2"></use></svg></button>
-                  </div>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
+      <div class="caixas-cabecalho" id="emailsCabecalho" aria-hidden="true" hidden>
+        <span>Endereço</span><span>Tamanho</span><span>Estado</span><span>Criada em</span>
       </div>
+      <ul class="caixas-lista" id="emailsLista" aria-labelledby="emailsTitulo" hidden></ul>
     </section>
 
-    <!-- ===================== FINANCEIRO ===================== -->
-    <section class="section" id="sec-financeiro">
-      <div class="page-hdr">
-        <div class="page-hdr-left">
-          <h1>Financeiro</h1>
-          <p>Assinaturas, faturas e formas de pagamento</p>
-        </div>
-      </div>
-
-      <div class="grid-2 mb-20">
-        <!-- Assinatura ativa -->
-        <div class="card">
-          <div class="card-title mb-16"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#refresh-cw"></use></svg> Assinatura Ativa</div>
-          <div class="plan-banner">
-            <div class="plan-banner-label">Plano atual</div>
-            <div class="plan-banner-name">E-mail Corporativo 25 GB</div>
-            <div class="plan-banner-meta">5 contas · Cobrança mensal</div>
-            <div class="plan-banner-price">
-              <strong>R$ 80,00</strong>
-              <span>/mês</span>
-            </div>
-          </div>
-          <div class="info-list">
-            <div class="info-row">
-              <span>Próxima cobrança</span>
-              <span>08/jul/2026</span>
-            </div>
-            <div class="info-row">
-              <span>Método de pagamento</span>
-              <span><svg class="icon icon-pix" aria-hidden="true"><use href="assets/icons.svg#pix"></use></svg> Pix</span>
-            </div>
-            <div class="info-row">
-              <span>Status</span>
-              <span class="badge badge-green">Em dia</span>
-            </div>
-          </div>
-          <div class="divider"></div>
-          <div class="btn-row">
-            <button class="btn btn-outline" onclick="navigate('marketplace')"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#arrow-up"></use></svg> Upgrade</button>
-            <button class="btn btn-ghost" onclick="showToast('Para cancelar, abra um ticket no Suporte.','info')"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#x"></use></svg> Cancelar</button>
-          </div>
-        </div>
-
-        <!-- Próxima fatura -->
-        <div class="card">
-          <div class="card-title mb-16"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#file-text"></use></svg> Próxima Fatura</div>
-          <div class="invoice-lines">
-            <div class="invoice-line">
-              <span>5× E-mail 25 GB</span>
-              <span>R$ 80,00</span>
-            </div>
-            <div class="invoice-line">
-              <span>Talk — Videoconferência (5 contas)</span>
-              <span>R$ 23,50</span>
-            </div>
-            <div class="invoice-line">
-              <span>Backup 90 dias (5 contas)</span>
-              <span>R$ 30,00</span>
-            </div>
-          </div>
-          <div class="invoice-total">
-            <span>Total em 08/jul</span>
-            <span>R$ 133,50</span>
-          </div>
-          <div class="divider"></div>
-          <div class="btn-row">
-            <button class="btn btn-primary" onclick="showToast('Pix gerado. Escaneie o QR Code para pagar.','success')">
-              <svg class="icon icon-pix" aria-hidden="true"><use href="assets/icons.svg#pix"></use></svg> Pagar agora
-            </button>
-            <button class="btn btn-outline" style="flex:0 0 auto" aria-label="Baixar fatura" data-tip="Baixar fatura" onclick="showToast('Fatura baixada.','success')">
-              <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#download"></use></svg>
-            </button>
-          </div>
-        </div>
-      </div>
-
-      <!-- Histórico de faturas -->
-      <div class="card">
-        <div class="card-header">
-          <div class="card-title"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#history"></use></svg> Histórico de Faturas</div>
-        </div>
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>Nº</th>
-                <th>Período</th>
-                <th>Vencimento</th>
-                <th>Valor</th>
-                <th>Pagamento</th>
-                <th>Status</th>
-                <th>Ação</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <td class="cell-sub">#0012</td>
-                <td class="cell-sm">jun/2026</td>
-                <td class="cell-sm">08/jun/2026</td>
-                <td class="invoice-amount">R$ 133,50</td>
-                <td class="cell-sm"><svg class="icon icon-pix" aria-hidden="true"><use href="assets/icons.svg#pix"></use></svg> Pix</td>
-                <td><span class="badge badge-green">Pago</span></td>
-                <td><button class="btn btn-ghost btn-sm" aria-label="Baixar PDF da fatura" data-tip="Baixar PDF" onclick="showToast('Baixando PDF…','info')"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#download"></use></svg></button></td>
-              </tr>
-              <tr>
-                <td class="cell-sub">#0011</td>
-                <td class="cell-sm">mai/2026</td>
-                <td class="cell-sm">08/mai/2026</td>
-                <td class="invoice-amount">R$ 133,50</td>
-                <td class="cell-sm"><svg class="icon icon-pix" aria-hidden="true"><use href="assets/icons.svg#pix"></use></svg> Pix</td>
-                <td><span class="badge badge-green">Pago</span></td>
-                <td><button class="btn btn-ghost btn-sm" aria-label="Baixar PDF da fatura" data-tip="Baixar PDF" onclick="showToast('Baixando PDF…','info')"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#download"></use></svg></button></td>
-              </tr>
-              <tr>
-                <td class="cell-sub">#0010</td>
-                <td class="cell-sm">abr/2026</td>
-                <td class="cell-sm">08/abr/2026</td>
-                <td class="invoice-amount">R$ 80,00</td>
-                <td class="cell-sm"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#credit-card"></use></svg> Cartão</td>
-                <td><span class="badge badge-green">Pago</span></td>
-                <td><button class="btn btn-ghost btn-sm" aria-label="Baixar PDF da fatura" data-tip="Baixar PDF" onclick="showToast('Baixando PDF…','info')"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#download"></use></svg></button></td>
-              </tr>
-              <tr>
-                <td class="cell-sub">#0009</td>
-                <td class="cell-sm">mar/2026</td>
-                <td class="cell-sm">08/mar/2026</td>
-                <td class="invoice-amount">R$ 80,00</td>
-                <td class="cell-sm"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#credit-card"></use></svg> Cartão</td>
-                <td><span class="badge badge-green">Pago</span></td>
-                <td><button class="btn btn-ghost btn-sm" aria-label="Baixar PDF da fatura" data-tip="Baixar PDF" onclick="showToast('Baixando PDF…','info')"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#download"></use></svg></button></td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
-    </section>
-
-    <!-- ===================== PRODUTOS ===================== -->
-    <section class="section" id="sec-produtos">
-      <div class="page-hdr">
-        <div class="page-hdr-left">
-          <h1>Meus Produtos</h1>
-          <p>Serviços ativos na sua conta CITMail</p>
-        </div>
-        <button class="btn btn-primary" onclick="navigate('marketplace')">
-          <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#plus"></use></svg> Contratar mais
-        </button>
-      </div>
-
-      <div class="product-grid">
-        <div class="product-card">
-          <div class="product-card-top">
-            <div class="product-card-icon"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#mail"></use></svg></div>
-            <span class="badge badge-green">Ativo</span>
-          </div>
-          <div>
-            <div class="product-card-name">E-mail Corporativo 25 GB</div>
-            <div class="product-card-desc">5 contas · domínio empresa.com.br</div>
-          </div>
-          <div class="product-card-features">
-            <div class="product-feat"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#check"></use></svg> Webmail + IMAP/POP3/SMTP</div>
-            <div class="product-feat"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#check"></use></svg> Antispam e antivírus</div>
-            <div class="product-feat"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#check"></use></svg> Backup automático 30 dias</div>
-            <div class="product-feat"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#check"></use></svg> SSL/TLS grátis</div>
-          </div>
-          <div class="flex-between">
-            <div class="product-card-price">R$ 80,00 <span>/mês</span></div>
-            <button class="btn btn-outline btn-sm" onclick="navigate('email')">Gerenciar</button>
-          </div>
-        </div>
-
-        <div class="product-card">
-          <div class="product-card-top">
-            <div class="product-card-icon pi-turq"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#video"></use></svg></div>
-            <span class="badge badge-green">Ativo</span>
-          </div>
-          <div>
-            <div class="product-card-name">Talk — Videoconferência</div>
-            <div class="product-card-desc">5 licenças · integrado ao e-mail</div>
-          </div>
-          <div class="product-card-features">
-            <div class="product-feat"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#check"></use></svg> Reuniões, chamadas e webinars</div>
-            <div class="product-feat"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#check"></use></svg> Compartilhamento de tela</div>
-            <div class="product-feat"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#check"></use></svg> Gravação na nuvem</div>
-          </div>
-          <div class="flex-between">
-            <div class="product-card-price">R$ 23,50 <span>/mês</span></div>
-            <button class="btn btn-outline btn-sm" onclick="showToast('Abrindo Talk…','info')">Acessar</button>
-          </div>
-        </div>
-
-        <div class="product-card">
-          <div class="product-card-top">
-            <div class="product-card-icon pi-neutral"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#database"></use></svg></div>
-            <span class="badge badge-green">Ativo</span>
-          </div>
-          <div>
-            <div class="product-card-name">Backup 90 dias</div>
-            <div class="product-card-desc">5 contas · retenção de 90 dias</div>
-          </div>
-          <div class="product-card-features">
-            <div class="product-feat"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#check"></use></svg> Backup diário automático</div>
-            <div class="product-feat"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#check"></use></svg> Restauração por e-mail</div>
-            <div class="product-feat"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#check"></use></svg> Painel de controle</div>
-          </div>
-          <div class="flex-between">
-            <div class="product-card-price">R$ 30,00 <span>/mês</span></div>
-            <button class="btn btn-outline btn-sm" onclick="showToast('Abrindo Backup…','info')">Gerenciar</button>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- ===================== MARKETPLACE ===================== -->
-    <section class="section" id="sec-marketplace">
-      <div class="page-hdr">
-        <div class="page-hdr-left">
-          <h1>Marketplace</h1>
-          <p>Serviços de TI contratados pela sua conta CITMail</p>
-        </div>
-      </div>
-
-      <div class="alert alert-blue">
-        <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#tag"></use></svg>
-        <span>Os serviços contratados entram na mesma fatura mensal da assinatura.</span>
-      </div>
-
-      <div class="product-grid">
-        <div class="product-card">
-          <div class="product-card-icon"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#cloud"></use></svg></div>
-          <div>
-            <div class="product-card-name">Skybox — Armazenamento Cloud</div>
-            <div class="product-card-desc">Arquivos da equipe guardados e compartilhados na nuvem, integrados ao e-mail.</div>
-          </div>
-          <div class="product-card-features">
-            <div class="product-feat"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#check"></use></svg> 50 GB · R$ 17,70/conta/mês</div>
-            <div class="product-feat"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#check"></use></svg> 100 GB · R$ 28,70/conta/mês</div>
-            <div class="product-feat"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#check"></use></svg> 1 TB · R$ 319,00/conta/mês</div>
-          </div>
-          <button class="btn btn-primary btn-push" onclick="showToast('Redirecionando para contratação…','info')">
-            <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#shopping-cart"></use></svg> Contratar
-          </button>
-        </div>
-
-        <div class="product-card">
-          <div class="product-card-icon pi-turq"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#server"></use></svg></div>
-          <div>
-            <div class="product-card-name">Servidores Cloud</div>
-            <div class="product-card-desc">VPS e servidores dedicados na nuvem, com suporte técnico 24/7.</div>
-          </div>
-          <div class="product-card-features">
-            <div class="product-feat"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#check"></use></svg> vCPU dedicado</div>
-            <div class="product-feat"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#check"></use></svg> SSD NVMe</div>
-            <div class="product-feat"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#check"></use></svg> Tráfego incluso</div>
-            <div class="product-feat"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#check"></use></svg> Backup automático</div>
-          </div>
-          <button class="btn btn-primary btn-push" onclick="openModal('modalContratarServidor')">
-            <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#shopping-cart"></use></svg> Ver planos
-          </button>
-        </div>
-
-        <div class="product-card">
-          <div class="product-card-icon pi-neutral"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#database"></use></svg></div>
-          <div>
-            <div class="product-card-name">Backup em Nuvem</div>
-            <div class="product-card-desc">Cópias automáticas, criptografadas e redundantes dos dados críticos da empresa.</div>
-          </div>
-          <div class="product-card-features">
-            <div class="product-feat"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#check"></use></svg> Backup incremental</div>
-            <div class="product-feat"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#check"></use></svg> Criptografia AES-256</div>
-            <div class="product-feat"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#check"></use></svg> Retenção configurável</div>
-            <div class="product-feat"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#check"></use></svg> Restauração pelo painel</div>
-          </div>
-          <button class="btn btn-primary btn-push" onclick="showToast('Redirecionando para contratação…','info')">
-            <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#shopping-cart"></use></svg> Contratar
-          </button>
-        </div>
-
-        <div class="product-card">
-          <div class="product-card-icon pi-neutral"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#settings"></use></svg></div>
-          <div>
-            <div class="product-card-name">DevOps & Infraestrutura</div>
-            <div class="product-card-desc">Automação, CI/CD, containers e gestão de infraestrutura com especialistas certificados.</div>
-          </div>
-          <div class="product-card-features">
-            <div class="product-feat"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#check"></use></svg> Pipeline CI/CD</div>
-            <div class="product-feat"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#check"></use></svg> Docker / Kubernetes</div>
-            <div class="product-feat"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#check"></use></svg> Monitoramento 24/7</div>
-            <div class="product-feat"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#check"></use></svg> IaC com Terraform</div>
-          </div>
-          <button class="btn btn-primary btn-push" onclick="openModal('modalContratarConsultoria')">
-            <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#calendar-check"></use></svg> Agendar conversa
-          </button>
-        </div>
-
-        <div class="product-card">
-          <div class="product-card-icon"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#shield-check"></use></svg></div>
-          <div>
-            <div class="product-card-name">Consultoria em TI</div>
-            <div class="product-card-desc">Projetos personalizados de TI, segurança da informação, migração e gestão de ambientes.</div>
-          </div>
-          <div class="product-card-features">
-            <div class="product-feat"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#check"></use></svg> Diagnóstico gratuito</div>
-            <div class="product-feat"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#check"></use></svg> Plano de ação detalhado</div>
-            <div class="product-feat"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#check"></use></svg> Profissionais certificados</div>
-          </div>
-          <button class="btn btn-primary btn-push" onclick="openModal('modalContratarConsultoria')">
-            <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#calendar-check"></use></svg> Agendar conversa
-          </button>
-        </div>
-
-        <div class="product-card">
-          <div class="product-card-icon pi-turq"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#globe"></use></svg></div>
-          <div>
-            <div class="product-card-name">Domínio extra .com.br</div>
-            <div class="product-card-desc">Registre ou transfira domínios adicionais para sua conta. Gestão centralizada no painel.</div>
-          </div>
-          <div class="product-card-features">
-            <div class="product-feat"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#check"></use></svg> .com.br — R$ 79,00/ano</div>
-            <div class="product-feat"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#check"></use></svg> .com — R$ 150,00/ano</div>
-            <div class="product-feat"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#check"></use></svg> DNS gerenciado</div>
-            <div class="product-feat"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#check"></use></svg> WHOIS protegido</div>
-          </div>
-          <button class="btn btn-primary btn-push" onclick="showToast('Redirecionando…','info')">
-            <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#shopping-cart"></use></svg> Registrar domínio
-          </button>
-        </div>
-      </div>
-    </section>
-
-    <!-- ===================== CONFIGURAÇÕES ===================== -->
-    <!-- ===================== DNS ===================== -->
+    <!-- ===================== DNS (CIT-345) ===================== -->
     <section class="section" id="sec-dns">
-      <div class="page-hdr">
-        <div class="page-hdr-left">
-          <h1>DNS</h1>
-          <p>Gerencie os registros DNS dos seus domínios</p>
-        </div>
-        <button class="btn btn-primary" onclick="dnsOpenAddRecord()">
-          <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#plus"></use></svg> Adicionar registro
-        </button>
+      <h1 class="sr-only" id="dnsTitulo">DNS</h1>
+      <p class="dns-nota" id="dnsInstrucao" hidden>Copie cada valor e cole no painel onde você registrou o domínio.</p>
+      <p class="dns-nota" id="dnsCarregando" role="status" hidden>Carregando registros…</p>
+      <div class="alert alert-error" id="dnsErro" role="alert" hidden>
+        <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#circle-x"></use></svg>
+        <span class="alerta-corpo">
+          <span id="dnsErroMsg">Não foi possível consultar o DNS agora.</span>
+          <button type="button" class="btn btn-primary" id="btnTentarDns"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#refresh-cw"></use></svg> Tentar novamente</button>
+        </span>
       </div>
-
-      <!-- Domain selector -->
-      <div class="domain-tabs" id="dnsDomainTabs"></div>
-
-      <!-- Propagation status -->
-      <div class="card dns-prop-card" id="dnsPropCard">
-        <div class="dns-prop">
-          <div id="dnsPropIcon" class="stat-icon"></div>
-          <div class="dns-prop-info">
-            <div class="dns-prop-title" id="dnsPropTitle"></div>
-            <div class="dns-prop-sub" id="dnsPropSub"></div>
-          </div>
-          <button class="btn btn-outline btn-sm" onclick="dnsCheckProp()">
-            <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#refresh-cw"></use></svg> Verificar propagação
-          </button>
-        </div>
+      <div class="dns-estado" id="dnsEstado" role="status" hidden>
+        <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#globe"></use></svg>
+        <span id="dnsEstadoTexto"></span>
       </div>
-
-      <!-- Records card -->
-      <div class="card">
-        <div class="card-header">
-          <div class="card-title"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#list"></use></svg> Registros DNS — <span id="dnsActiveDomainLabel" class="dns-domain-label"></span></div>
-          <div class="dns-count" id="dnsRecordCount"></div>
-        </div>
-
-        <!-- Search + type filter -->
-        <div class="dns-search-row">
-          <div class="topbar-search dns-search">
-            <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#search"></use></svg>
-            <input type="text" id="dnsSearch" placeholder="Buscar registro…" oninput="dnsRender()" />
-          </div>
-          <div id="dnsTypeFilters" class="dns-filters"></div>
-        </div>
-
-        <!-- Table header -->
-        <div class="dns-table-wrap">
-          <div class="dns-table-head">
-            <div>Tipo</div>
-            <div>Host</div>
-            <div>Valor / Destino</div>
-            <div>TTL</div>
-            <div class="center">Prio.</div>
-            <div></div>
-          </div>
-          <div id="dnsTableBody"></div>
-        </div>
-
-        <!-- Empty state -->
-        <div id="dnsEmpty" class="empty-state" style="display:none">
-          <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#search"></use></svg>
-          Nenhum registro encontrado.
-        </div>
+      <p class="dns-aviso" id="dnsAviso" hidden></p>
+      <p class="dns-aviso is-alerta" id="dnsNs" hidden></p>
+      <div class="dns-acoes" id="dnsAcoes" hidden>
+        <button type="button" class="btn btn-primary" id="btnVerificarDns"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#refresh-cw"></use></svg> Verificar agora</button>
       </div>
+      <div class="dns-cabecalho" id="dnsCabecalho" aria-hidden="true" hidden>
+        <span>Tipo</span><span>Nome</span><span>Valor</span><span>Status</span><span></span>
+      </div>
+      <ul class="dns-lista" id="dnsLista" aria-labelledby="dnsTitulo" hidden></ul>
+    </section>
 
-      <!-- Recommended email records alert -->
-      <div class="alert alert-blue alert--mt" id="dnsEmailAlert">
+    <!-- ===================== FINANCEIRO (CIT-86) ===================== -->
+    <section class="section" id="sec-financeiro">
+      <h1 class="sr-only">Financeiro</h1>
+      <p class="faturas-nota" id="faturasCarregando" role="status" hidden>Carregando faturas…</p>
+      <div class="alert alert-error" id="faturasIndisponivel" role="alert" hidden>
+        <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#circle-x"></use></svg>
+        <span class="alerta-corpo">
+          <span id="faturasErroMsg">Não foi possível consultar as faturas agora.</span>
+          <button type="button" class="btn btn-primary" id="faturasTentar"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#refresh-cw"></use></svg> Tentar novamente</button>
+        </span>
+      </div>
+      <div class="alert alert-blue" id="faturasExcesso" hidden>
         <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#info"></use></svg>
-        <div>
-          <strong>Registros recomendados para e-mail:</strong>
-          MX entrega os e-mails. SPF e DMARC (TXT) bloqueiam spam e spoofing. CNAME webmail aponta para o webmail CITMail.
-          A CITMail já configurou todos esses registros.
-        </div>
+        <span class="alerta-corpo"><span>Não foi possível listar suas faturas aqui. <a href="mailto:comercial@citmail.com.br">Fale com o suporte</a>.</span></span>
+      </div>
+      <p class="faturas-nota" id="faturasVazia" hidden>Nenhuma fatura até agora.</p>
+      <div class="faturas-cabecalho" id="faturasCabecalho" aria-hidden="true" hidden>
+        <span>Emissão</span><span>Descrição</span><span>Valor</span><span>Vencimento</span><span>Estado</span><span></span>
+      </div>
+      <ul class="faturas-lista" id="faturasLista" hidden></ul>
+      <p class="faturas-nota" id="faturasMaisAntigas" hidden>Há faturas mais antigas; fale com o suporte.</p>
+    </section>
+
+    <!-- ===================== DADOS CADASTRAIS (CIT-87) ===================== -->
+    <section class="section" id="sec-dados">
+      <h1 class="sr-only">Dados cadastrais</h1>
+      <p class="dados-nota" id="dadosCarregando" role="status" hidden>Carregando seus dados…</p>
+      <div class="alert alert-error" id="dadosIndisponivel" role="alert" hidden>
+        <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#circle-x"></use></svg>
+        <span class="alerta-corpo">
+          <span id="dadosErroMsg">Não foi possível carregar seus dados agora.</span>
+          <button type="button" class="btn btn-primary" id="dadosTentar"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#refresh-cw"></use></svg> Tentar novamente</button>
+        </span>
+      </div>
+      <div class="alert alert-blue" id="dadosAviso" role="status" hidden>
+        <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#info"></use></svg>
+        <span class="alerta-corpo"><span><span id="dadosAvisoTexto"></span> <a href="mailto:comercial@citmail.com.br">Fale com o suporte</a>.</span></span>
+      </div>
+      <div class="dados-card" id="dadosConteudo" hidden>
+        <form class="dados-form" id="formDados" novalidate>
+          <div class="dados-campo">
+            <label for="dadosNome">Nome completo</label>
+            <input type="text" id="dadosNome" name="nome" autocomplete="name" maxlength="100" aria-describedby="err-dados-nome">
+            <p class="dados-erro" id="err-dados-nome" hidden>Informe nome e sobrenome.</p>
+          </div>
+          <div class="dados-campo">
+            <label for="dadosTelefone">Telefone</label>
+            <input type="tel" id="dadosTelefone" name="telefone" inputmode="tel" autocomplete="tel" maxlength="15" aria-describedby="err-dados-telefone">
+            <p class="dados-erro" id="err-dados-telefone" hidden>Telefone inválido.</p>
+          </div>
+          <button type="submit" class="btn btn-primary dados-salvar" id="dadosSalvar">Salvar</button>
+        </form>
+        <dl class="dados-leitura">
+          <div class="dados-item"><dt>E-mail</dt><dd id="dadosEmail"></dd></div>
+          <div class="dados-item"><dt id="dadosDocumentoRotulo">CPF</dt><dd id="dadosDocumento"></dd></div>
+        </dl>
       </div>
     </section>
 
-    <section class="section" id="sec-configuracoes">
-      <div class="page-hdr">
-        <div class="page-hdr-left">
-          <h1>Configurações</h1>
-          <p>Perfil, segurança e preferências</p>
-        </div>
+    <!-- ===================== CANCELAMENTO (CIT-88) ===================== -->
+    <section class="section" id="sec-cancelamento">
+      <h1 class="sr-only">Cancelamento</h1>
+      <p class="cancelamento-nota" id="cancelamento-carregando" role="status" hidden>Carregando…</p>
+      <div class="alert alert-error" id="cancelamento-indisponivel" role="alert" hidden>
+        <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#circle-x"></use></svg>
+        <span class="alerta-corpo">
+          <span id="cancelamento-erro-msg">Não foi possível consultar o cancelamento agora.</span>
+          <button type="button" class="btn btn-primary" id="cancelamento-tentar"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#refresh-cw"></use></svg> Tentar novamente</button>
+        </span>
       </div>
-
-      <div class="tabs">
-        <button class="tab-btn active" onclick="switchTab(this,'tab-perfil')">Perfil</button>
-        <button class="tab-btn" onclick="switchTab(this,'tab-seguranca')">Segurança</button>
-        <button class="tab-btn" onclick="switchTab(this,'tab-notif')">Notificações</button>
+      <div class="alert alert-blue" id="cancelamento-aviso" role="status" hidden>
+        <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#info"></use></svg>
+        <span class="alerta-corpo">
+          <span id="cancelamento-aviso-texto"></span>
+          <a id="cancelamento-aviso-suporte" href="mailto:comercial@citmail.com.br" hidden>comercial@citmail.com.br</a>
+        </span>
       </div>
-
-      <!-- TAB PERFIL -->
-      <div class="tab-panel active" id="tab-perfil">
-        <div class="grid-2">
-          <div class="card">
-            <div class="card-title mb-20"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#user"></use></svg> Dados Cadastrais</div>
-            <div class="form-row">
-              <div class="field">
-                <label>Nome completo</label>
-                <input type="text" value="João da Silva" />
-              </div>
-              <div class="field">
-                <label>E-mail de contato</label>
-                <input type="email" value="joao@empresa.com.br" />
-              </div>
-            </div>
-            <div class="form-row">
-              <div class="field">
-                <label>Telefone / WhatsApp</label>
-                <input type="tel" value="(11) 99999-9999" />
-              </div>
-              <div class="field">
-                <label>CNPJ</label>
-                <input type="text" value="12.345.678/0001-90" />
-              </div>
-            </div>
-            <div class="field">
-              <label>Razão Social</label>
-              <input type="text" value="Empresa Exemplo Ltda" />
-            </div>
-            <button class="btn btn-primary" onclick="showToast('Dados cadastrais salvos.','success')">
-              <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#save"></use></svg> Salvar alterações
-            </button>
-          </div>
-          <div class="card">
-            <div class="card-title mb-20"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#map-pin"></use></svg> Endereço</div>
-            <div class="form-row">
-              <div class="field">
-                <label>CEP</label>
-                <input type="text" value="01310-100" />
-              </div>
-              <div class="field">
-                <label>Estado</label>
-                <select><option>SP</option><option>RJ</option><option>MG</option></select>
-              </div>
-            </div>
-            <div class="field">
-              <label>Logradouro</label>
-              <input type="text" value="Av. Paulista" />
-            </div>
-            <div class="form-row">
-              <div class="field">
-                <label>Número</label>
-                <input type="text" value="1000" />
-              </div>
-              <div class="field">
-                <label>Bairro</label>
-                <input type="text" value="Bela Vista" />
-              </div>
-            </div>
-            <div class="field">
-              <label>Cidade</label>
-              <input type="text" value="São Paulo" />
-            </div>
-            <button class="btn btn-primary" onclick="showToast('Endereço salvo.','success')">
-              <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#save"></use></svg> Salvar
-            </button>
-          </div>
-        </div>
-      </div>
-
-      <!-- TAB SEGURANÇA -->
-      <div class="tab-panel" id="tab-seguranca">
-        <div class="grid-2">
-          <div class="card">
-            <div class="card-title mb-20"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#lock"></use></svg> Alterar Senha do Painel</div>
-            <div class="field">
-              <label>Senha atual</label>
-              <input type="password" placeholder="••••••••" />
-            </div>
-            <div class="field">
-              <label>Nova senha</label>
-              <input type="password" placeholder="Mínimo 8 caracteres" />
-            </div>
-            <div class="field">
-              <label>Confirmar nova senha</label>
-              <input type="password" placeholder="Repita a nova senha" />
-            </div>
-            <button class="btn btn-primary" onclick="showToast('Senha alterada. Use a nova senha no próximo acesso.','success')">
-              <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#lock"></use></svg> Alterar senha
-            </button>
-          </div>
-          <div class="card">
-            <div class="card-title mb-20"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#shield-check"></use></svg> Sessões Ativas</div>
-            <div class="session-list">
-              <div class="session-item session-item--current">
-                <svg class="icon" style="color:var(--cit-primary)" aria-hidden="true"><use href="assets/icons.svg#laptop"></use></svg>
-                <div class="session-info">
-                  <div class="session-name">Computador — São Paulo, BR</div>
-                  <div class="session-meta">Chrome 126 · Sessão atual</div>
-                </div>
-                <span class="badge badge-green">Ativa</span>
-              </div>
-              <div class="session-item">
-                <svg class="icon" style="color:var(--cit-text-secondary)" aria-hidden="true"><use href="assets/icons.svg#smartphone"></use></svg>
-                <div class="session-info">
-                  <div class="session-name">iPhone — São Paulo, BR</div>
-                  <div class="session-meta">Safari · Há 2 horas</div>
-                </div>
-                <button class="btn btn-danger btn-sm" onclick="showToast('Sessão encerrada.','success')">Encerrar</button>
-              </div>
-            </div>
-            <div class="divider"></div>
-            <button class="btn btn-danger" onclick="showToast('Todas as outras sessões foram encerradas.','success')">
-              <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#log-out"></use></svg> Encerrar todas as outras sessões
-            </button>
-          </div>
-        </div>
-      </div>
-
-      <!-- TAB NOTIFICAÇÕES -->
-      <div class="tab-panel" id="tab-notif">
-        <div class="card pref-card">
-          <div class="card-title mb-20"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#bell"></use></svg> Preferências de Notificação</div>
-          <div class="pref-list">
-            <div class="pref-row">
-              <div>
-                <div class="pref-title">Faturas e cobranças</div>
-                <div class="pref-desc">Lembretes de vencimento e confirmações</div>
-              </div>
-              <label class="toggle-switch">
-                <input type="checkbox" checked onchange="showToast('Preferência salva.','success')" />
-                <span class="toggle-knob"></span>
-              </label>
-            </div>
-            <div class="pref-row">
-              <div>
-                <div class="pref-title">Manutenções e atualizações</div>
-                <div class="pref-desc">Avisos de manutenção programada</div>
-              </div>
-              <label class="toggle-switch">
-                <input type="checkbox" checked onchange="showToast('Preferência salva.','success')" />
-                <span class="toggle-knob"></span>
-              </label>
-            </div>
-            <div class="pref-row">
-              <div>
-                <div class="pref-title">Respostas de tickets</div>
-                <div class="pref-desc">Notificar quando o suporte responder</div>
-              </div>
-              <label class="toggle-switch">
-                <input type="checkbox" checked onchange="showToast('Preferência salva.','success')" />
-                <span class="toggle-knob"></span>
-              </label>
-            </div>
-            <div class="pref-row">
-              <div>
-                <div class="pref-title">Novidades e promoções</div>
-                <div class="pref-desc">Lançamentos e ofertas especiais</div>
-              </div>
-              <label class="toggle-switch">
-                <input type="checkbox" onchange="showToast('Preferência salva.','success')" />
-                <span class="toggle-knob"></span>
-              </label>
-            </div>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- ===================== SUPORTE ===================== -->
-    <section class="section" id="sec-suporte">
-      <div class="page-hdr">
-        <div class="page-hdr-left">
-          <h1>Suporte</h1>
-          <p>Abra tickets e acompanhe seus chamados</p>
-        </div>
-        <button class="btn btn-primary" onclick="openModal('modalNovoTicket')">
-          <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#plus"></use></svg> Novo ticket
-        </button>
-      </div>
-
-      <div class="grid-2 mb-20">
-        <div class="card support-stat">
-          <div class="stat-icon stat-icon--lg green">
-            <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#circle-check"></use></svg>
-          </div>
-          <div>
-            <div class="support-stat-label">Tempo médio de resposta</div>
-            <div class="support-stat-value">≤ 2 horas</div>
-          </div>
-        </div>
-        <div class="card support-stat">
-          <div class="stat-icon stat-icon--lg blue">
-            <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#headset"></use></svg>
-          </div>
-          <div>
-            <div class="support-stat-label">Suporte disponível</div>
-            <div class="support-stat-value">Seg–Sex 8h–18h</div>
-          </div>
-        </div>
-      </div>
-
-      <div class="card">
-        <div class="card-header">
-          <div class="card-title"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#list"></use></svg> Meus Tickets</div>
-          <div>
-            <select class="select-sm" aria-label="Filtrar tickets">
-              <option>Todos</option>
-              <option>Abertos</option>
-              <option>Resolvidos</option>
+      <div class="cancelamento-card" id="cancelamento-conteudo" hidden>
+        <form class="cancelamento-etapa" id="cancelamento-form" novalidate>
+          <h2 class="cancelamento-titulo">Solicitar o cancelamento</h2>
+          <p class="cancelamento-texto">Seu serviço segue ativo até o fim do ciclo pago. Conte o motivo para continuar.</p>
+          <div class="cancelamento-campo">
+            <label for="cancelamento-motivo">Motivo</label>
+            <select id="cancelamento-motivo" name="motivo" aria-describedby="err-cancelamento-motivo">
+              <option value="">Selecione</option>
+              <option value="preco">Preço</option>
+              <option value="outro_provedor">Mudança para outro provedor</option>
+              <option value="encerrou_atividade">Encerramento da atividade</option>
+              <option value="insatisfacao">Insatisfação com o serviço</option>
+              <option value="problema_tecnico">Problema técnico</option>
+              <option value="outro">Outro motivo</option>
             </select>
+            <p class="cancelamento-erro" id="err-cancelamento-motivo" hidden>Selecione o motivo.</p>
+          </div>
+          <div class="cancelamento-campo">
+            <label for="cancelamento-comentario">Comentário <span class="cancelamento-dica">(obrigatório em “Outro motivo”)</span></label>
+            <textarea id="cancelamento-comentario" name="comentario" rows="4" maxlength="500" aria-describedby="cancelamento-contador err-cancelamento-comentario"></textarea>
+            <p class="cancelamento-contador" id="cancelamento-contador">0/500</p>
+            <p class="cancelamento-erro" id="err-cancelamento-comentario" hidden>Conte o motivo em poucas palavras.</p>
+          </div>
+          <div class="cancelamento-acoes">
+            <button type="submit" class="btn btn-primary cancelamento-botao" id="cancelamento-continuar">Continuar</button>
+          </div>
+        </form>
+
+        <div class="cancelamento-etapa" id="cancelamento-confirmacao" hidden>
+          <h2 class="cancelamento-titulo" id="cancelamento-confirmacao-titulo" tabindex="-1">Confirme o cancelamento</h2>
+          <p class="cancelamento-texto">Motivo: <strong id="cancelamento-resumo-motivo"></strong></p>
+          <p class="cancelamento-texto">Seu serviço segue ativo até o fim do ciclo pago. A data de encerramento aparece depois da confirmação ou chega por e-mail.</p>
+          <div class="cancelamento-acoes">
+            <button type="button" class="btn cancelamento-botao cancelamento-voltar" id="cancelamento-voltar">Voltar</button>
+            <button type="button" class="btn btn-primary cancelamento-botao" id="cancelamento-confirmar">Confirmar o cancelamento</button>
           </div>
         </div>
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>#</th>
-                <th>Assunto</th>
-                <th>Categoria</th>
-                <th>Aberto em</th>
-                <th>Última atualização</th>
-                <th>Status</th>
-                <th>Ação</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr class="ticket-row" onclick="openModal('modalVerTicket')">
-                <td class="cell-sub">#1044</td>
-                <td>
-                  <div class="ticket-subject">E-mail não chega no iPhone</div>
-                  <div class="ticket-preview">Configurei o IMAP mas não consigo receber…</div>
-                </td>
-                <td><span class="badge badge-blue">Técnico</span></td>
-                <td class="cell-sub">30/jun, 10:22</td>
-                <td class="cell-sub">30/jun, 14:08</td>
-                <td><span class="badge badge-yellow">Aguardando</span></td>
-                <td><button class="btn btn-ghost btn-sm" aria-label="Ver ticket" data-tip="Ver ticket" onclick="event.stopPropagation();openModal('modalVerTicket')"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#eye"></use></svg></button></td>
-              </tr>
-              <tr class="ticket-row">
-                <td class="cell-sub">#1042</td>
-                <td>
-                  <div class="ticket-subject">Configuração SPF / DKIM</div>
-                  <div class="ticket-preview">Preciso de ajuda para validar os registros DNS…</div>
-                </td>
-                <td><span class="badge badge-blue">Técnico</span></td>
-                <td class="cell-sub">28/jun, 09:15</td>
-                <td class="cell-sub">29/jun, 11:07</td>
-                <td><span class="badge badge-yellow">Em andamento</span></td>
-                <td><button class="btn btn-ghost btn-sm" aria-label="Ver ticket" data-tip="Ver ticket"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#eye"></use></svg></button></td>
-              </tr>
-              <tr class="ticket-row">
-                <td class="cell-sub">#1038</td>
-                <td>
-                  <div class="ticket-subject">Nota fiscal da fatura #0011</div>
-                  <div class="ticket-preview">Preciso da NF para prestação de contas…</div>
-                </td>
-                <td><span class="badge badge-gray">Financeiro</span></td>
-                <td class="cell-sub">15/jun, 16:40</td>
-                <td class="cell-sub">16/jun, 09:30</td>
-                <td><span class="badge badge-green">Resolvido</span></td>
-                <td><button class="btn btn-ghost btn-sm" aria-label="Ver ticket" data-tip="Ver ticket"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#eye"></use></svg></button></td>
-              </tr>
-            </tbody>
-          </table>
+
+        <div class="cancelamento-etapa" id="cancelamento-aberto" hidden>
+          <h2 class="cancelamento-titulo"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#circle-check"></use></svg> Cancelamento solicitado</h2>
+          <p class="cancelamento-texto">Protocolo: <strong class="cancelamento-protocolo" id="cancelamento-protocolo"></strong></p>
+          <p class="cancelamento-texto" id="cancelamento-encerra-texto">Recebemos sua solicitação: seu serviço segue ativo até <strong id="cancelamento-encerra-em"></strong>.</p>
+          <p class="cancelamento-texto" id="cancelamento-data-pendente" hidden></p>
+          <p class="cancelamento-texto" id="cancelamento-dominios" hidden></p>
+          <p class="cancelamento-nota-final">Para desistir, fale com o suporte: <a href="mailto:comercial@citmail.com.br">comercial@citmail.com.br</a>.</p>
         </div>
+      </div>
+    </section>
+
+    <!-- ===================== CONFIGURAÇÕES: PRIVACIDADE (CIT-101) ===================== -->
+    <section class="section" id="sec-configuracoes">
+      <h1 class="sr-only">Configurações</h1>
+      <p class="cancelamento-nota" id="exclusao-carregando" role="status" hidden>Carregando…</p>
+      <div class="alert alert-error" id="exclusao-indisponivel" role="alert" hidden>
+        <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#circle-x"></use></svg>
+        <span class="alerta-corpo">
+          <span>Não foi possível consultar seus dados de privacidade agora.</span>
+          <button type="button" class="btn btn-primary" id="exclusao-tentar"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#refresh-cw"></use></svg> Tentar novamente</button>
+        </span>
+      </div>
+      <div class="config-card" id="exclusao" hidden>
+        <p class="config-rotulo">Privacidade</p>
+        <h2 class="config-titulo"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#scale"></use></svg> Excluir meus dados pessoais</h2>
+        <p class="config-texto" id="exclusao-intro">Como titular dos seus dados, você pode pedir a exclusão dos dados pessoais que a CITMail guarda sobre você, conforme a LGPD (Lei 13.709/2018).</p>
+        <div class="config-listas">
+          <div class="config-bloco">
+            <p class="config-subtitulo">O que é removido</p>
+            <ul class="config-lista" id="exclusao-removido">
+              <li>E-mail e telefone no nosso cadastro: trocados por dados fictícios, a partir de 30 dias após a aprovação do pedido ou o encerramento do serviço, o que for mais recente.</li>
+              <li>Endereço IP do aceite dos termos e comentário do cancelamento: removidos no mesmo prazo.</li>
+              <li>Acesso ao painel: senha apagada e login desativado.</li>
+              <li>Caixas de e-mail e todo o conteúdo: disponíveis para exportação por 30 dias após o encerramento e depois apagados pela nossa equipe.</li>
+            </ul>
+          </div>
+          <div class="config-bloco">
+            <p class="config-subtitulo">O que é mantido</p>
+            <ul class="config-lista" id="exclusao-mantido">
+              <li>Nome, CPF ou CNPJ e faturas: guardados por 5 anos, como exige a lei.</li>
+              <li>E-mail e telefone no Asaas, empresa que processa os pagamentos: continuam no cadastro de cobrança.</li>
+              <li>Registros de acesso, com o endereço IP: guardados por no mínimo 6 meses, como exige o Marco Civil da Internet.</li>
+              <li>Registros de cobrança, dos domínios contratados e da trilha de auditoria.</li>
+            </ul>
+          </div>
+        </div>
+        <p class="config-texto" id="exclusao-pseudonimizacao">Os dados mantidos ainda podem ser ligados a você pelo CPF ou CNPJ. Por isso, o resultado é uma pseudonimização, e não o apagamento de tudo.</p>
+
+        <div class="alert alert-blue config-estado" id="exclusao-servico-ativo" role="status" hidden>
+          <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#info"></use></svg>
+          <span class="alerta-corpo">
+            <span>Você tem um serviço ativo. Para pedir a exclusão dos seus dados, cancele o serviço primeiro. Se já pediu o cancelamento, o pedido de exclusão fica disponível depois do encerramento.</span>
+            <button type="button" class="btn btn-primary" id="exclusao-ir-cancelamento">Ir para cancelamento do serviço</button>
+          </span>
+        </div>
+
+        <div class="alert alert-blue config-estado" id="exclusao-pedido-em-aberto" role="status" tabindex="-1" hidden>
+          <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#info"></use></svg>
+          <span class="alerta-corpo">
+            <span>Você tem um pedido aguardando pagamento. Se ele não for pago, é cancelado automaticamente e então você pode pedir a exclusão dos seus dados. Dúvidas: <a href="mailto:comercial@citmail.com.br">comercial@citmail.com.br</a>.</span>
+          </span>
+        </div>
+
+        <div class="config-estado config-pedir" id="exclusao-pedir" hidden>
+          <p class="config-texto">Ao confirmar, registramos seu pedido com um protocolo, enviamos a confirmação para o e-mail da sua conta e avisamos a nossa equipe, que analisa o pedido e responde por e-mail.</p>
+          <div class="config-acoes">
+            <button type="button" class="btn btn-primary config-botao" id="exclusao-solicitar">Solicitar exclusão dos meus dados</button>
+          </div>
+        </div>
+
+        <div class="config-estado config-aberto" id="exclusao-aberto" hidden>
+          <p class="config-titulo-aberto" id="exclusao-aberto-titulo" tabindex="-1"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#circle-check"></use></svg> Pedido de exclusão registrado <span class="config-badge" id="exclusao-situacao">Em análise</span></p>
+          <dl class="config-dados">
+            <div class="config-dado"><dt>Protocolo</dt><dd class="cancelamento-protocolo" id="exclusao-protocolo"></dd></div>
+            <div class="config-dado"><dt>Solicitado em</dt><dd id="exclusao-data"></dd></div>
+          </dl>
+          <p class="config-texto" id="exclusao-status">Recebido. Nossa equipe analisa o pedido e responde pelo e-mail da sua conta.</p>
+          <p class="cancelamento-nota-final">Para desistir, escreva para <a href="mailto:comercial@citmail.com.br">comercial@citmail.com.br</a>.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================== CONTA SUSPENSA (CIT-355) ===================== -->
+    <section class="section" id="sec-suspensao">
+      <div class="suspensao-card">
+        <h1 class="sr-only" id="suspensaoTitulo">Conta suspensa</h1>
+        <div class="alert alert-error" id="suspensaoAviso" role="alert">
+          <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#circle-alert"></use></svg>
+          <span>Sua conta está suspensa por falta de pagamento.</span>
+        </div>
+        <p class="suspensao-orientacao" id="suspensaoOrientacao">Pague as faturas de contas de e-mail em aberto para reativar o acesso. A reativação é automática depois da confirmação do pagamento; recarregue a página mais tarde.</p>
+        <p class="suspensao-nota" id="suspensaoCarregando" role="status" hidden>Carregando faturas…</p>
+        <div class="alert alert-error" id="suspensaoErro" role="alert" hidden>
+          <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#circle-x"></use></svg>
+          <span>Não foi possível carregar as faturas agora.</span>
+        </div>
+        <p class="suspensao-nota" id="suspensaoSemLink" hidden>Não foi possível carregar o link da fatura agora. Ela também foi enviada por e-mail.</p>
+        <p class="suspensao-nota" id="suspensaoSemFaturas" hidden>Não há fatura em aberto. Se você já pagou, a reativação é automática depois da confirmação; recarregue a página mais tarde.</p>
+        <ul class="suspensao-lista" id="suspensaoFaturas" aria-labelledby="suspensaoTitulo" hidden></ul>
+        <button type="button" class="btn btn-primary suspensao-tentar" id="btnSuspensaoTentar" hidden><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#refresh-cw"></use></svg> Tentar novamente</button>
       </div>
     </section>
 
   </main>
 </div>
 
-<!-- ===================== MODALS ===================== -->
+</div>
 
-<!-- Nova conta de e-mail -->
-<!-- ── MODAL DNS RECORD ── -->
-<div class="modal-overlay" id="modalDnsRecord">
-  <div class="modal modal--md">
-    <div class="modal-header">
-      <h3 id="modalDnsTitle"><svg class="icon" style="margin-right:8px" aria-hidden="true"><use href="assets/icons.svg#server"></use></svg>Adicionar Registro</h3>
-      <button class="modal-close" aria-label="Fechar" onclick="closeModal('modalDnsRecord')"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#x"></use></svg></button>
+<!-- ERRO AO CARREGAR A SESSÃO (fora de .app: visível enquanto o painel está oculto) -->
+<div class="painel-erro is-hidden" id="painelErro" role="alert">
+  <div class="painel-erro-card">
+    <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#circle-x"></use></svg>
+    <p>Não foi possível carregar o painel agora.</p>
+    <button type="button" class="btn btn-primary" id="btnPainelTentar"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#refresh-cw"></use></svg> Tentar novamente</button>
+  </div>
+</div>
+
+<!-- DIÁLOGO DE CONFIRMAÇÃO DA EXCLUSÃO (CIT-101; fora de .app para o JS tornar o fundo inerte) -->
+<div class="dialogo-fundo" id="exclusao-fundo" hidden>
+  <div class="dialogo" id="exclusao-dialogo" role="dialog" aria-modal="true" aria-labelledby="exclusao-dialogo-titulo">
+    <h2 class="dialogo-titulo" id="exclusao-dialogo-titulo" tabindex="-1">Confirmar exclusão dos seus dados</h2>
+    <div class="alert alert-error dialogo-alerta">
+      <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#triangle-alert"></use></svg>
+      <span>Essa ação não pode ser desfeita. Se o pedido for aceito, seu e-mail e telefone são trocados por dados fictícios no nosso cadastro, o acesso ao painel é desativado e nossa equipe apaga suas caixas de e-mail; nome, CPF ou CNPJ, registros de acesso e registros fiscais e de cobrança continuam guardados.</span>
     </div>
-    <div class="modal-body">
-      <div class="form-row">
-        <div class="field">
-          <label>Tipo</label>
-          <select id="dnsRType" onchange="dnsTogglePriority()">
-            <option>A</option>
-            <option>AAAA</option>
-            <option>CNAME</option>
-            <option>MX</option>
-            <option>TXT</option>
-            <option>NS</option>
-            <option>SRV</option>
-            <option>CAA</option>
-          </select>
-        </div>
-        <div class="field">
-          <label>TTL</label>
-          <select id="dnsRTtl">
-            <option value="300">5 min (300)</option>
-            <option value="1800">30 min (1800)</option>
-            <option value="3600" selected>1 hora (3600)</option>
-            <option value="21600">6 horas (21600)</option>
-            <option value="86400">24 horas (86400)</option>
-          </select>
-        </div>
-      </div>
-      <div class="form-row">
-        <div class="field">
-          <label>Host / Nome</label>
-          <input type="text" id="dnsRHost" placeholder="@ ou subdomínio" />
-          <span class="field-hint">Use @ para o domínio raiz</span>
-        </div>
-        <div class="field" id="dnsRPrioField" style="display:none">
-          <label>Prioridade</label>
-          <input type="number" id="dnsRPrio" value="10" min="0" max="65535" />
-        </div>
-      </div>
-      <div class="field">
-        <label>Valor / Destino</label>
-        <textarea id="dnsRValue" class="mono textarea-sm" rows="3" placeholder="IP, hostname ou texto…"></textarea>
-        <span class="field-hint" id="dnsRValueHint">Ex: 177.126.48.201</span>
-      </div>
-      <input type="hidden" id="dnsREditId" value="" />
+    <label class="dialogo-ciente" for="exclusao-ciente">
+      <input type="checkbox" id="exclusao-ciente" />
+      <span>Entendo que essa ação não pode ser desfeita e quero prosseguir.</span>
+    </label>
+    <div class="alert alert-error dialogo-aviso" id="exclusao-aviso" role="alert" hidden>
+      <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#circle-x"></use></svg>
+      <span class="alerta-corpo">
+        <span id="exclusao-aviso-texto"></span>
+        <a id="exclusao-aviso-suporte" href="mailto:comercial@citmail.com.br" hidden>comercial@citmail.com.br</a>
+      </span>
     </div>
-    <div class="modal-footer">
-      <button class="btn btn-ghost" onclick="closeModal('modalDnsRecord')">Cancelar</button>
-      <button class="btn btn-primary" onclick="dnsSaveRecord()"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#save"></use></svg> Salvar registro</button>
+    <div class="cancelamento-acoes dialogo-acoes">
+      <button type="button" class="btn cancelamento-botao cancelamento-voltar" id="exclusao-cancelar">Cancelar</button>
+      <button type="button" class="btn btn-primary cancelamento-botao" id="exclusao-confirmar" disabled>Confirmar exclusão</button>
     </div>
   </div>
 </div>
 
-<div class="modal-overlay" id="modalNovaContaEmail">
-  <div class="modal">
-    <div class="modal-header">
-      <h3><svg class="icon" style="margin-right:8px" aria-hidden="true"><use href="assets/icons.svg#user-plus"></use></svg>Nova Conta de E-mail</h3>
-      <button class="modal-close" aria-label="Fechar" onclick="closeModal('modalNovaContaEmail')"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#x"></use></svg></button>
-    </div>
-    <div class="modal-body">
-      <div class="form-row">
-        <div class="field mb-0">
-          <label>Nome do usuário <span class="req">*</span></label>
-          <input type="text" placeholder="joao.silva" id="newEmailUser" />
-          <span class="field-hint">Será: joao.silva@empresa.com.br</span>
-        </div>
-        <div class="field mb-0">
-          <label>Nome completo</label>
-          <input type="text" placeholder="João Silva" />
-        </div>
+<!-- DIÁLOGO DE TROCA DE SENHA DA CAIXA (CIT-82; fora de .app para o JS tornar o fundo inerte) -->
+<div class="dialogo-fundo" id="senha-caixa-fundo" hidden>
+  <div class="dialogo" id="senha-caixa-dialogo" role="dialog" aria-modal="true" aria-labelledby="senha-caixa-titulo" aria-describedby="senha-caixa-endereco">
+    <h2 class="dialogo-titulo" id="senha-caixa-titulo">Trocar senha da caixa</h2>
+    <p class="senha-caixa-endereco" id="senha-caixa-endereco"></p>
+    <form class="senha-caixa-form" id="senha-caixa-form" novalidate>
+      <div class="dados-campo">
+        <label for="senha-caixa-nova">Nova senha da caixa</label>
+        <input type="password" id="senha-caixa-nova" autocomplete="new-password" aria-describedby="senha-caixa-dica senha-caixa-erro">
+        <p class="senha-caixa-dica" id="senha-caixa-dica">De 12 a 128 caracteres.</p>
       </div>
-      <div class="field mt-field">
-        <label>Senha <span class="req">*</span></label>
-        <input type="password" placeholder="Mínimo 8 caracteres" />
+      <div class="dados-campo">
+        <label for="senha-caixa-confirmacao">Confirme a nova senha da caixa</label>
+        <input type="password" id="senha-caixa-confirmacao" autocomplete="new-password" aria-describedby="senha-caixa-erro">
       </div>
-      <div class="field">
-        <label>Quota de armazenamento</label>
-        <select>
-          <option>25 GB (padrão do plano)</option>
-          <option>10 GB</option>
-          <option>5 GB</option>
-        </select>
+      <div class="dados-campo">
+        <label for="senha-caixa-atual">Sua senha do painel</label>
+        <input type="password" id="senha-caixa-atual" autocomplete="current-password" aria-describedby="senha-caixa-atual-dica senha-caixa-erro">
+        <p class="senha-caixa-dica" id="senha-caixa-atual-dica">A que você usa para entrar aqui, não a da caixa.</p>
       </div>
-    </div>
-    <div class="modal-footer">
-      <button class="btn btn-ghost" onclick="closeModal('modalNovaContaEmail')">Cancelar</button>
-      <button class="btn btn-primary" onclick="closeModal('modalNovaContaEmail');showToast('Conta de e-mail criada.','success')">
-        <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#plus"></use></svg> Criar conta
-      </button>
-    </div>
+      <div class="alert alert-error dialogo-aviso" id="senha-caixa-aviso" role="alert" hidden>
+        <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#circle-x"></use></svg>
+        <span id="senha-caixa-erro"></span>
+      </div>
+      <div class="cancelamento-acoes dialogo-acoes">
+        <button type="button" class="btn cancelamento-botao cancelamento-voltar" id="senha-caixa-cancelar">Cancelar</button>
+        <button type="submit" class="btn btn-primary cancelamento-botao" id="senha-caixa-confirmar">Trocar senha</button>
+      </div>
+    </form>
   </div>
 </div>
 
-<!-- Novo ticket -->
-<div class="modal-overlay" id="modalNovoTicket">
-  <div class="modal modal--md">
-    <div class="modal-header">
-      <h3><svg class="icon" style="margin-right:8px" aria-hidden="true"><use href="assets/icons.svg#headset"></use></svg>Novo Ticket de Suporte</h3>
-      <button class="modal-close" aria-label="Fechar" onclick="closeModal('modalNovoTicket')"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#x"></use></svg></button>
-    </div>
-    <div class="modal-body">
-      <div class="form-row">
-        <div class="field mb-0">
-          <label>Categoria <span class="req">*</span></label>
-          <select>
-            <option>Técnico — E-mail</option>
-            <option>Técnico — DNS</option>
-            <option>Financeiro</option>
-            <option>Acesso ao Painel</option>
-            <option>Outro</option>
-          </select>
+<!-- DIÁLOGO DE EXCLUSÃO DE CAIXA (CIT-85; fora de .app para o JS tornar o fundo inerte) -->
+<div class="dialogo-fundo" id="excluirCaixaFundo" hidden>
+  <div class="dialogo dialogo-excluir" id="dlgExcluirCaixa" role="dialog" aria-modal="true" aria-labelledby="excluirCaixaTitulo" aria-describedby="excluirCaixaEndereco">
+    <h2 class="dialogo-titulo" id="excluirCaixaTitulo" tabindex="-1">Excluir caixa</h2>
+    <p class="senha-caixa-endereco" id="excluirCaixaEndereco"></p>
+    <p class="caixa-dica" id="excluirCaixaCarregando" role="status" hidden>Calculando o novo valor…</p>
+    <form class="senha-caixa-form" id="formExcluirCaixa" novalidate>
+      <div class="excluir-dados" id="excluirCaixaDados" hidden>
+        <p class="excluir-aviso">As mensagens desta caixa serão apagadas na hora e não podem ser recuperadas.</p>
+        <div class="caixa-previa">
+          <p class="caixa-previa-linha"><span>Valor atual</span> <span id="excluirValorAtual"></span></p>
+          <p class="caixa-previa-linha caixa-previa-novo"><span>Novo valor</span> <span id="excluirValorNovo"></span></p>
+          <p class="caixa-previa-nota">A partir da próxima fatura. Faturas já emitidas não mudam.</p>
         </div>
-        <div class="field mb-0">
-          <label>Prioridade</label>
-          <select>
-            <option>Normal</option>
-            <option>Alta</option>
-            <option>Urgente</option>
-          </select>
+        <div class="dados-campo">
+          <label for="fConfirmaEndereco">Digite o endereço da caixa para confirmar</label>
+          <input type="text" id="fConfirmaEndereco" maxlength="320" inputmode="email" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="excluirCaixaErroMsg">
+        </div>
+        <div class="dados-campo">
+          <label for="fExcluirSenha">Sua senha do painel</label>
+          <input type="password" id="fExcluirSenha" autocomplete="current-password" aria-describedby="fExcluirSenhaDica excluirCaixaErroMsg">
+          <p class="senha-caixa-dica" id="fExcluirSenhaDica">A que você usa para entrar aqui, não a da caixa.</p>
         </div>
       </div>
-      <div class="field mt-field">
-        <label>Assunto <span class="req">*</span></label>
-        <input type="text" placeholder="Descreva brevemente o problema" />
+      <div class="alert alert-error dialogo-aviso" id="excluirCaixaErro" role="alert" hidden>
+        <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#circle-x"></use></svg>
+        <span id="excluirCaixaErroMsg"></span>
       </div>
-      <div class="field">
-        <label>Descrição <span class="req">*</span></label>
-        <textarea placeholder="Descreva o problema com o máximo de detalhes possível. Inclua mensagens de erro, horário do ocorrido e passos para reproduzir…"></textarea>
+      <div class="cancelamento-acoes dialogo-acoes">
+        <button type="button" class="btn cancelamento-botao cancelamento-voltar" id="btnCancelarExclusao">Cancelar</button>
+        <button type="submit" class="btn btn-primary cancelamento-botao" id="btnConfirmarExclusao" disabled>Excluir caixa</button>
       </div>
-    </div>
-    <div class="modal-footer">
-      <button class="btn btn-ghost" onclick="closeModal('modalNovoTicket')">Cancelar</button>
-      <button class="btn btn-primary" onclick="closeModal('modalNovoTicket');showToast('Ticket #1045 aberto. Tempo médio de resposta: até 2 horas.','success')">
-        <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#send"></use></svg> Abrir ticket
-      </button>
-    </div>
-  </div>
-</div>
-
-<!-- Ver ticket -->
-<div class="modal-overlay" id="modalVerTicket">
-  <div class="modal modal--lg">
-    <div class="modal-header">
-      <div>
-        <h3>Ticket #1044 — E-mail não chega no iPhone</h3>
-        <div class="badge-row">
-          <span class="badge badge-yellow">Aguardando sua resposta</span>
-          <span class="badge badge-blue">Técnico</span>
-        </div>
-      </div>
-      <button class="modal-close" aria-label="Fechar" onclick="closeModal('modalVerTicket')"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#x"></use></svg></button>
-    </div>
-    <div class="modal-body modal-body--scroll">
-      <div class="msg-list">
-        <div class="msg msg--mine">
-          <div class="msg-meta">VOCÊ — 30/jun, 10:22</div>
-          <div class="msg-body">Configurei o IMAP no iPhone mas não consigo receber mensagens. Já tentei com as configurações padrão do guia mas não funciona. O servidor é mail.empresa.com.br?</div>
-        </div>
-        <div class="msg">
-          <div class="msg-meta">Suporte CITMail — 30/jun, 14:08</div>
-          <div class="msg-body">João, as configurações IMAP corretas são:<br><br>
-            <strong>Servidor:</strong> imap.citmail.com.br<br>
-            <strong>Porta:</strong> 993 (SSL)<br>
-            <strong>Usuário:</strong> endereço completo de e-mail<br><br>
-            Teste com esses dados e responda aqui com o resultado.
-          </div>
-        </div>
-      </div>
-      <div class="field mt-field">
-        <label>Sua resposta</label>
-        <textarea class="textarea-sm" placeholder="Digite sua resposta aqui…"></textarea>
-      </div>
-    </div>
-    <div class="modal-footer">
-      <button class="btn btn-ghost" onclick="closeModal('modalVerTicket')">Fechar</button>
-      <button class="btn btn-primary" onclick="closeModal('modalVerTicket');showToast('Resposta enviada ao suporte.','success')">
-        <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#send"></use></svg> Responder
-      </button>
-    </div>
-  </div>
-</div>
-
-<!-- Contratar consultoria -->
-<div class="modal-overlay" id="modalContratarConsultoria">
-  <div class="modal">
-    <div class="modal-header">
-      <h3><svg class="icon" style="margin-right:8px" aria-hidden="true"><use href="assets/icons.svg#calendar-check"></use></svg>Agendar Conversa</h3>
-      <button class="modal-close" aria-label="Fechar" onclick="closeModal('modalContratarConsultoria')"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#x"></use></svg></button>
-    </div>
-    <div class="modal-body">
-      <p>Um especialista CITMail retorna em até 1 dia útil com uma proposta para a sua necessidade.</p>
-      <div class="field">
-        <label>Serviço de interesse</label>
-        <select><option>DevOps & Infraestrutura</option><option>Consultoria em TI</option><option>Servidores Cloud</option></select>
-      </div>
-      <div class="field">
-        <label>Melhor horário para contato</label>
-        <select>
-          <option>Manhã (8h–12h)</option>
-          <option>Tarde (13h–18h)</option>
-        </select>
-      </div>
-      <div class="field mb-0">
-        <label>Descreva brevemente sua necessidade</label>
-        <textarea class="textarea-sm" placeholder="Ex.: Precisamos configurar um pipeline CI/CD para 3 microserviços…"></textarea>
-      </div>
-    </div>
-    <div class="modal-footer">
-      <button class="btn btn-ghost" onclick="closeModal('modalContratarConsultoria')">Cancelar</button>
-      <button class="btn btn-primary" onclick="closeModal('modalContratarConsultoria');showToast('Solicitação enviada. Um especialista retorna em até 1 dia útil.','success')">
-        <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#send"></use></svg> Enviar solicitação
-      </button>
-    </div>
-  </div>
-</div>
-
-<!-- Contratar servidor -->
-<div class="modal-overlay" id="modalContratarServidor">
-  <div class="modal modal--md">
-    <div class="modal-header">
-      <h3><svg class="icon" style="margin-right:8px" aria-hidden="true"><use href="assets/icons.svg#server"></use></svg>Planos de Servidor Cloud</h3>
-      <button class="modal-close" aria-label="Fechar" onclick="closeModal('modalContratarServidor')"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#x"></use></svg></button>
-    </div>
-    <div class="modal-body">
-      <div class="plan-opts">
-        <label class="plan-opt" onclick="selectPlanOpt(this)">
-          <input type="radio" name="server" />
-          <div class="plan-opt-info">
-            <div class="plan-opt-name">VPS Starter</div>
-            <div class="plan-opt-desc">2 vCPU · 4 GB RAM · 80 GB SSD</div>
-          </div>
-          <div class="plan-opt-price">R$ 89/mês</div>
-        </label>
-        <label class="plan-opt" onclick="selectPlanOpt(this)">
-          <input type="radio" name="server" />
-          <div class="plan-opt-info">
-            <div class="plan-opt-name">VPS Pro</div>
-            <div class="plan-opt-desc">4 vCPU · 8 GB RAM · 160 GB SSD</div>
-          </div>
-          <div class="plan-opt-price">R$ 169/mês</div>
-        </label>
-        <label class="plan-opt" onclick="selectPlanOpt(this)">
-          <input type="radio" name="server" />
-          <div class="plan-opt-info">
-            <div class="plan-opt-name">Dedicado</div>
-            <div class="plan-opt-desc">8 vCPU · 32 GB RAM · 500 GB NVMe</div>
-          </div>
-          <div class="plan-opt-price">R$ 499/mês</div>
-        </label>
-      </div>
-    </div>
-    <div class="modal-footer">
-      <button class="btn btn-ghost" onclick="closeModal('modalContratarServidor')">Cancelar</button>
-      <button class="btn btn-primary" onclick="closeModal('modalContratarServidor');showToast('Servidor contratado. Ativação em até 5 minutos.','success')">
-        <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#check"></use></svg> Contratar plano
-      </button>
-    </div>
+    </form>
   </div>
 </div>
 
 <!-- TOAST CONTAINER -->
-<div class="toast-wrap" id="toastWrap"></div>
+<div class="toast-wrap" id="toastWrap" role="status" aria-live="polite"></div>
 
-
-<script>
-  /* ── NAVIGATION ── */
-  const SECTION_TITLES = {
-    dashboard: 'Dashboard',
-    email: 'E-mail',
-    financeiro: 'Financeiro',
-    produtos: 'Meus Produtos',
-    marketplace: 'Marketplace',
-    dns: 'DNS',
-    configuracoes: 'Configurações',
-    suporte: 'Suporte',
-  };
-
-  function navigate(id) {
-    document.querySelectorAll('.section').forEach(s => s.classList.remove('active'));
-    document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
-    document.getElementById('sec-' + id).classList.add('active');
-    const navItem = document.querySelector(`.nav-item[data-section="${id}"]`);
-    if (navItem) navItem.classList.add('active');
-    document.getElementById('topbarTitle').textContent = SECTION_TITLES[id] || id;
-    closeSidebar();
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  }
-
-  /* ── SIDEBAR (mobile) ── */
-  function toggleSidebar() {
-    document.getElementById('sidebar').classList.toggle('open');
-    document.getElementById('sidebarBackdrop').classList.toggle('open');
-  }
-  function closeSidebar() {
-    document.getElementById('sidebar').classList.remove('open');
-    document.getElementById('sidebarBackdrop').classList.remove('open');
-  }
-
-  /* ── TABS ── */
-  function switchTab(btn, panelId) {
-    const section = btn.closest('.section');
-    section.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
-    section.querySelectorAll('.tab-panel').forEach(p => p.classList.remove('active'));
-    btn.classList.add('active');
-    document.getElementById(panelId).classList.add('active');
-  }
-
-  /* ── MODALS ── */
-  function openModal(id) {
-    document.getElementById(id).classList.add('open');
-    document.body.style.overflow = 'hidden';
-  }
-  function closeModal(id) {
-    document.getElementById(id).classList.remove('open');
-    document.body.style.overflow = '';
-  }
-  document.querySelectorAll('.modal-overlay').forEach(overlay => {
-    overlay.addEventListener('click', e => {
-      if (e.target === overlay) closeModal(overlay.id);
-    });
-  });
-  document.addEventListener('keydown', e => {
-    if (e.key !== 'Escape') return;
-    document.querySelectorAll('.modal-overlay.open').forEach(overlay => closeModal(overlay.id));
-    closeSidebar();
-  });
-
-  /* ── SELEÇÃO DE PLANO (modal servidor) ── */
-  function selectPlanOpt(label) {
-    label.parentElement.querySelectorAll('.plan-opt').forEach(o => o.classList.toggle('selected', o === label));
-  }
-
-  /* ── TOAST ── */
-  function showToast(msg, type = 'info') {
-    const icons = { success: 'circle-check', error: 'circle-x', info: 'info' };
-    const wrap = document.getElementById('toastWrap');
-    const toast = document.createElement('div');
-    toast.className = `toast ${type}`;
-    toast.innerHTML = `<svg class="icon" aria-hidden="true"><use href="assets/icons.svg#${icons[type]}"></use></svg><span>${msg}</span>`;
-    wrap.appendChild(toast);
-    setTimeout(() => {
-      toast.style.opacity = '0';
-      toast.style.transition = 'opacity .3s';
-      setTimeout(() => toast.remove(), 300);
-    }, 3800);
-  }
-
-  /* ── DEMO: personalize sidebar with URL name param ── */
-  (function init() {
-    const params = new URLSearchParams(window.location.search);
-    const name = params.get('nome') || 'João da Silva';
-    const initials = name.split(' ').map(w => w[0]).slice(0,2).join('').toUpperCase();
-    document.getElementById('sidebarName').textContent = name;
-    document.getElementById('sidebarInitials').textContent = initials;
-    document.getElementById('topbarAvatar').textContent = initials;
-  })();
-
-  /* ── DNS MANAGEMENT ── */
-  const dnsData = {
-    'empresa.com.br': {
-      status: 'active',
-      lastCheck: '5 minutos atrás',
-      records: [
-        { id:1,  type:'A',     host:'@',            value:'177.126.48.201',                                          ttl:'300',  priority:null },
-        { id:2,  type:'MX',    host:'@',            value:'mail.citmail.com.br',                                     ttl:'3600', priority:'10' },
-        { id:3,  type:'MX',    host:'@',            value:'mail2.citmail.com.br',                                    ttl:'3600', priority:'20' },
-        { id:4,  type:'TXT',   host:'@',            value:'v=spf1 include:citmail.com.br ~all',                      ttl:'3600', priority:null },
-        { id:5,  type:'TXT',   host:'_dmarc',       value:'v=DMARC1; p=quarantine; rua=mailto:dmarc@citmail.com.br',ttl:'3600', priority:null },
-        { id:6,  type:'TXT',   host:'_domainkey',   value:'v=DKIM1; k=rsa; p=MIGfMA0GCSqGSIb3DQEBAQUAA4G…',        ttl:'3600', priority:null },
-        { id:7,  type:'CNAME', host:'webmail',      value:'webmail.citmail.com.br',                                  ttl:'3600', priority:null },
-        { id:8,  type:'CNAME', host:'autodiscover', value:'autodiscover.citmail.com.br',                             ttl:'3600', priority:null },
-      ]
-    },
-    'empresa.com': {
-      status: 'propagating',
-      lastCheck: '10 minutos atrás',
-      records: [
-        { id:9,  type:'A',     host:'@',   value:'177.126.48.201',                     ttl:'300',  priority:null },
-        { id:10, type:'MX',    host:'@',   value:'mail.citmail.com.br',                ttl:'3600', priority:'10' },
-        { id:11, type:'TXT',   host:'@',   value:'v=spf1 include:citmail.com.br ~all', ttl:'3600', priority:null },
-        { id:12, type:'CNAME', host:'www', value:'empresa.com.br',                     ttl:'3600', priority:null },
-      ]
-    }
-  };
-  let activeDnsDomain = 'empresa.com.br';
-  let dnsActiveTypeFilter = 'Todos';
-  let dnsNextId = 30;
-
-  function dnsInit() {
-    const tabsEl = document.getElementById('dnsDomainTabs');
-    tabsEl.innerHTML = Object.keys(dnsData).map(d => {
-      const s = dnsData[d].status;
-      const dotClass = s === 'active' ? 'active' : s === 'propagating' ? 'propagating' : 'error';
-      const label = s === 'active' ? 'Ativo' : s === 'propagating' ? 'Propagando' : 'Erro';
-      return `<button class="domain-tab ${d === activeDnsDomain ? 'active' : ''}" onclick="dnsSwitchDomain('${d}')">
-        <span class="domain-status-dot ${dotClass}"></span>
-        <span>${d}</span>
-        <span class="domain-tab-status">${label}</span>
-      </button>`;
-    }).join('');
-    dnsRenderTypeFilters();
-    dnsUpdatePropCard();
-    dnsRender();
-  }
-
-  function dnsSwitchDomain(domain) {
-    activeDnsDomain = domain;
-    dnsActiveTypeFilter = 'Todos';
-    dnsInit();
-  }
-
-  function dnsUpdatePropCard() {
-    const d = dnsData[activeDnsDomain];
-    const iconEl  = document.getElementById('dnsPropIcon');
-    const titleEl = document.getElementById('dnsPropTitle');
-    const subEl   = document.getElementById('dnsPropSub');
-    if (d.status === 'active') {
-      iconEl.className = 'stat-icon green';
-      iconEl.innerHTML = '<svg class="icon" aria-hidden="true"><use href="assets/icons.svg#circle-check"></use></svg>';
-      titleEl.textContent = 'DNS Ativo e Propagado';
-      subEl.textContent   = `Todos os registros estão respondendo corretamente. Última verificação: ${d.lastCheck}.`;
-    } else if (d.status === 'propagating') {
-      iconEl.className = 'stat-icon yellow';
-      iconEl.innerHTML = '<svg class="icon" aria-hidden="true"><use href="assets/icons.svg#clock"></use></svg>';
-      titleEl.textContent = 'Propagação em andamento';
-      subEl.textContent   = `Alterações recentes ainda podem estar propagando (até 48h). Última verificação: ${d.lastCheck}.`;
-    } else {
-      iconEl.className = 'stat-icon red';
-      iconEl.innerHTML = '<svg class="icon" aria-hidden="true"><use href="assets/icons.svg#circle-alert"></use></svg>';
-      titleEl.textContent = 'Problema detectado';
-      subEl.textContent   = `Um ou mais registros não estão respondendo. Última verificação: ${d.lastCheck}.`;
-    }
-  }
-
-  function dnsRenderTypeFilters() {
-    const records = dnsData[activeDnsDomain].records;
-    const types = ['Todos', ...new Set(records.map(r => r.type))];
-    document.getElementById('dnsTypeFilters').innerHTML = types.map(t =>
-      `<button class="dns-filter-chip ${t === dnsActiveTypeFilter ? 'active' : ''}" onclick="dnsSetFilter('${t}')">${t}</button>`
-    ).join('');
-  }
-
-  function dnsSetFilter(type) {
-    dnsActiveTypeFilter = type;
-    dnsRenderTypeFilters();
-    dnsRender();
-  }
-
-  function dnsRender() {
-    const search  = (document.getElementById('dnsSearch')?.value || '').toLowerCase();
-    const records = dnsData[activeDnsDomain].records;
-    document.getElementById('dnsActiveDomainLabel').textContent = activeDnsDomain;
-    const filtered = records.filter(r => {
-      const matchType   = dnsActiveTypeFilter === 'Todos' || r.type === dnsActiveTypeFilter;
-      const matchSearch = !search || r.host.toLowerCase().includes(search) || r.value.toLowerCase().includes(search) || r.type.toLowerCase().includes(search);
-      return matchType && matchSearch;
-    });
-    document.getElementById('dnsRecordCount').textContent = `${filtered.length} de ${records.length} registro${records.length !== 1 ? 's' : ''}`;
-    const body  = document.getElementById('dnsTableBody');
-    const empty = document.getElementById('dnsEmpty');
-    if (!filtered.length) {
-      body.innerHTML = '';
-      empty.style.display = 'block';
-      return;
-    }
-    empty.style.display = 'none';
-    body.innerHTML = filtered.map(r => {
-      const ttlLabel = r.ttl === '300' ? '5min' : r.ttl === '1800' ? '30min' : r.ttl === '3600' ? '1h' : r.ttl === '21600' ? '6h' : r.ttl === '86400' ? '24h' : r.ttl;
-      return `<div class="dns-table-row">
-        <span class="rt rt-${r.type}">${r.type}</span>
-        <span class="dns-host" title="${r.host}">${r.host}</span>
-        <span class="dns-val" title="${r.value}">${r.value}</span>
-        <span class="dns-ttl">${ttlLabel}</span>
-        <span class="dns-prio">${r.priority || '—'}</span>
-        <div class="dns-actions">
-          <button class="dns-btn dns-btn-edit" aria-label="Editar" data-tip="Editar" onclick="dnsOpenEditRecord(${r.id})"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#pencil"></use></svg></button>
-          <button class="dns-btn dns-btn-del" aria-label="Excluir" data-tip="Excluir" onclick="dnsDeleteRecord(${r.id})"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#trash-2"></use></svg></button>
-        </div>
-      </div>`;
-    }).join('');
-  }
-
-  function dnsOpenAddRecord() {
-    document.getElementById('modalDnsTitle').innerHTML = '<svg class="icon" style="margin-right:8px" aria-hidden="true"><use href="assets/icons.svg#plus"></use></svg>Adicionar Registro';
-    document.getElementById('dnsRType').value  = 'A';
-    document.getElementById('dnsRHost').value  = '';
-    document.getElementById('dnsRValue').value = '';
-    document.getElementById('dnsRTtl').value   = '3600';
-    document.getElementById('dnsRPrio').value  = '10';
-    document.getElementById('dnsREditId').value = '';
-    dnsTogglePriority();
-    openModal('modalDnsRecord');
-  }
-
-  function dnsOpenEditRecord(id) {
-    const records = dnsData[activeDnsDomain].records;
-    const r = records.find(x => x.id === id);
-    if (!r) return;
-    document.getElementById('modalDnsTitle').innerHTML = '<svg class="icon" style="margin-right:8px" aria-hidden="true"><use href="assets/icons.svg#pencil"></use></svg>Editar Registro';
-    document.getElementById('dnsRType').value  = r.type;
-    document.getElementById('dnsRHost').value  = r.host;
-    document.getElementById('dnsRValue').value = r.value;
-    document.getElementById('dnsRTtl').value   = r.ttl;
-    document.getElementById('dnsRPrio').value  = r.priority || '10';
-    document.getElementById('dnsREditId').value = id;
-    dnsTogglePriority();
-    openModal('modalDnsRecord');
-  }
-
-  function dnsTogglePriority() {
-    const type = document.getElementById('dnsRType').value;
-    const show = type === 'MX' || type === 'SRV';
-    document.getElementById('dnsRPrioField').style.display = show ? 'block' : 'none';
-    const hints = { A:'Ex: 177.126.48.201', AAAA:'Ex: 2001:db8::1', CNAME:'Ex: destino.exemplo.com.br', MX:'Ex: mail.citmail.com.br', TXT:'Ex: v=spf1 include:... ~all', NS:'Ex: ns1.citmail.com.br', SRV:'Ex: 10 20 443 srv.exemplo.com', CAA:'Ex: 0 issue "letsencrypt.org"' };
-    document.getElementById('dnsRValueHint').textContent = hints[type] || '';
-  }
-
-  function dnsSaveRecord() {
-    const type  = document.getElementById('dnsRType').value.trim();
-    const host  = document.getElementById('dnsRHost').value.trim();
-    const value = document.getElementById('dnsRValue').value.trim();
-    const ttl   = document.getElementById('dnsRTtl').value;
-    const prio  = document.getElementById('dnsRPrio').value;
-    const editId = parseInt(document.getElementById('dnsREditId').value) || null;
-    if (!host || !value) { showToast('Preencha Host e Valor.', 'error'); return; }
-    const records = dnsData[activeDnsDomain].records;
-    const priority = (type === 'MX' || type === 'SRV') ? prio : null;
-    if (editId) {
-      const idx = records.findIndex(r => r.id === editId);
-      if (idx > -1) records[idx] = { id: editId, type, host, value, ttl, priority };
-      showToast('Registro DNS atualizado.', 'success');
-    } else {
-      records.push({ id: dnsNextId++, type, host, value, ttl, priority });
-      showToast('Registro DNS adicionado. A propagação leva até 48h.', 'success');
-    }
-    closeModal('modalDnsRecord');
-    dnsRenderTypeFilters();
-    dnsRender();
-  }
-
-  function dnsDeleteRecord(id) {
-    const records = dnsData[activeDnsDomain].records;
-    const idx = records.findIndex(r => r.id === id);
-    if (idx === -1) return;
-    const r = records[idx];
-    if (!confirm(`Excluir registro ${r.type} "${r.host}" → ${r.value}?`)) return;
-    records.splice(idx, 1);
-    dnsRenderTypeFilters();
-    dnsRender();
-    showToast('Registro excluído.', 'success');
-  }
-
-  function dnsCheckProp() {
-    showToast('Verificando propagação DNS…', 'info');
-    const d = dnsData[activeDnsDomain];
-    d.lastCheck = 'agora mesmo';
-    setTimeout(() => {
-      d.status = 'active';
-      dnsUpdatePropCard();
-      dnsInit();
-      showToast('DNS propagado. Todos os registros estão respondendo.', 'success');
-    }, 2200);
-  }
-
-  // Init DNS when section becomes visible
-  const _origNavigate = navigate;
-  navigate = function(id) {
-    _origNavigate(id);
-    if (id === 'dns') dnsInit();
-  };
-</script>
+<script src="assets/painel.js?v=22"></script>
 </body>
 </html>

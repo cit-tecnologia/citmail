@@ -2,738 +2,24 @@
 <html lang="pt-BR">
 <head>
   <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; connect-src 'self' https://viacep.com.br; object-src 'none'; base-uri 'none'; form-action 'self'">
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Contratar Plano — CITMail</title>
   <link rel="icon" type="image/png" sizes="32x32" href="assets/brand/favicon-32.png" />
   <link rel="apple-touch-icon" sizes="180x180" href="assets/brand/apple-touch-icon.png" />
 
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@600;700;800&family=Poppins:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="assets/fonts.css" />
   <link rel="stylesheet" href="assets/tokens.css" />
 
-  <style>
-    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
-    :root {
-      /* Aliases legados -> tokens do Brandbook CIT (assets/tokens.css). */
-      --brand-900: var(--cit-navy-500);
-      --brand-800: var(--cit-navy-600);
-      --brand-700: var(--cit-blue-700);
-      --brand-600: var(--cit-blue-500);
-      --brand-500: var(--cit-blue-400);
-      --brand-400: var(--cit-blue-300);
-      --brand-300: var(--cit-blue-200);
-      --brand-200: var(--cit-blue-100);
-      --brand-100: var(--cit-blue-100);
-      --brand-50:  var(--cit-blue-50);
-      --accent:    var(--cit-turquoise-500);
-      --green:       var(--cit-success);
-      --green-bg:    var(--cit-success-subtle);
-      --green-light: var(--cit-success-subtle);
-      --green-dark:  var(--cit-success-strong);
-      --yellow:    var(--cit-warning);
-      --yellow-bg: var(--cit-warning-subtle);
-      --red:       var(--cit-error);
-      --red-bg:    var(--cit-error-subtle);
-      --gray-900:  var(--cit-text-primary);
-      --gray-700:  var(--cit-neutral-700);
-      --gray-600:  var(--cit-neutral-600);
-      --gray-500:  var(--cit-neutral-500);
-      --gray-400:  var(--cit-neutral-400);
-      --gray-300:  var(--cit-neutral-300);
-      --gray-200:  var(--cit-neutral-200);
-      --gray-100:  var(--cit-neutral-100);
-      --white:     #FFFFFF;
-      --font-title: var(--cit-font-display);
-      --font-body:  var(--cit-font-body);
-      --radius-sm: var(--cit-radius-sm);
-      --radius-md: var(--cit-radius-md);
-      --radius-lg: var(--cit-radius-lg);
-      --radius-xl: var(--cit-radius-xl);
-      --shadow-sm: var(--cit-shadow-sm);
-      --shadow-md: var(--cit-shadow-md);
-      --shadow-lg: var(--cit-shadow-lg);
-      --transition: var(--cit-duration-hover) var(--cit-ease);
-    }
-    html { scroll-behavior: smooth; }
-    body {
-      font-family: var(--font-body);
-      background: var(--cit-bg-subtle);
-      color: var(--cit-text-primary);
-      min-height: 100vh;
-      line-height: var(--cit-leading-relaxed);
-      -webkit-font-smoothing: antialiased;
-    }
-    h1,h2,h3,h4 {
-      font-family: var(--font-title);
-      font-weight: 600;
-      line-height: 1.2;
-      letter-spacing: var(--cit-tracking-display);
-    }
-    input[type=radio], input[type=checkbox] { accent-color: var(--cit-primary); }
-
-    /* ---- HEADER ---- */
-    .checkout-header {
-      background: var(--cit-navy-500);
-      padding: 0 clamp(16px, 4vw, 48px);
-      height: 60px;
-      display: flex; align-items: center; justify-content: space-between; gap: 24px;
-      position: sticky; top: 0; z-index: 100;
-    }
-    .checkout-header .logo {
-      display: flex; align-items: center; gap: 10px;
-      text-decoration: none;
-    }
-    .header-secure {
-      display: flex; align-items: center; gap: 6px;
-      font-size: .8125rem; color: var(--cit-text-inverse-secondary);
-    }
-    .header-secure .icon { color: inherit; }
-
-    /* ---- LAYOUT ---- */
-    .checkout-wrapper {
-      max-width: 1100px;
-      margin: 0 auto;
-      padding: clamp(20px, 4vw, 48px) clamp(16px, 4vw, 24px);
-      display: grid;
-      grid-template-columns: minmax(0, 1fr) 380px;
-      gap: 28px;
-      align-items: start;
-    }
-    .main-col, .order-summary { min-width: 0; }
-    @media (max-width: 900px) {
-      .checkout-wrapper { grid-template-columns: minmax(0, 1fr); }
-      .order-summary { order: -1; }
-    }
-
-    /* ---- BARRA DE PASSOS ---- */
-    .steps-bar {
-      display: flex; align-items: center;
-      margin-bottom: 28px; gap: 0;
-    }
-    .step-item {
-      display: flex; align-items: center; gap: 10px;
-      flex: 1;
-    }
-    .step-item:last-child { flex: 0; }
-    .step-circle {
-      width: 32px; height: 32px; border-radius: 50%;
-      background: var(--white); color: var(--cit-text-secondary);
-      border: 1px solid var(--cit-border-color-strong);
-      display: flex; align-items: center; justify-content: center;
-      font-family: var(--cit-font-mono); font-weight: 600; font-size: .8125rem;
-      flex-shrink: 0; transition: background var(--transition), color var(--transition), border-color var(--transition);
-    }
-    .step-circle.active { background: var(--cit-primary); border-color: var(--cit-primary); color: var(--white); }
-    .step-circle.done   { background: var(--cit-blue-50); border-color: var(--cit-blue-300); color: var(--cit-primary); }
-    .step-label {
-      font-size: .8125rem; font-weight: 500; color: var(--cit-text-secondary);
-      transition: color var(--transition); white-space: nowrap;
-    }
-    .step-label.active { color: var(--cit-primary); font-weight: 600; }
-    .step-label.done   { color: var(--cit-text-primary); }
-    .step-connector {
-      flex: 1; height: 1px; background: var(--cit-border-color-strong);
-      margin: 0 10px; transition: background var(--transition);
-    }
-    .step-connector.done { background: var(--cit-blue-300); }
-    @media (max-width: 520px) {
-      .step-label { display: none; }
-      .step-connector { margin: 0 4px; }
-    }
-
-    /* ---- CARD ---- */
-    .card {
-      background: var(--white);
-      border-radius: var(--cit-radius-lg);
-      border: 1px solid var(--cit-border-color);
-      padding: clamp(20px, 4vw, 32px);
-    }
-    .card-title {
-      font-family: var(--font-title); font-weight: 600;
-      font-size: 1.125rem; margin-bottom: 20px;
-      padding-bottom: 16px; border-bottom: 1px solid var(--cit-divider);
-      display: flex; align-items: center; gap: 10px;
-    }
-    .card-title--plain { border-bottom: none; padding-bottom: 0; margin-bottom: 16px; }
-    .card-title .icon { color: var(--cit-text-primary); }
-    .step-intro { font-size: 1rem; color: var(--cit-text-secondary); margin-bottom: 20px; }
-
-    /* ---- CAMPOS — padrão .field do brandbook ---- */
-    .form-row {
-      display: grid; grid-template-columns: 1fr 1fr; gap: 16px;
-      margin-bottom: 16px;
-    }
-    .form-row.full { grid-template-columns: 1fr; }
-    @media (max-width: 580px) { .form-row { grid-template-columns: 1fr; } }
-
-    .field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-    .field label {
-      font-size: .8125rem; font-weight: 500; color: var(--cit-text-secondary);
-    }
-    .field label .req { color: var(--cit-error); margin-left: 2px; }
-    .field input, .field select, .installments-select {
-      width: 100%; height: 42px; padding: 0 14px;
-      border: 1px solid var(--cit-border-color-strong);
-      border-radius: var(--cit-radius-sm);
-      font-family: var(--font-body); font-size: .875rem; color: var(--cit-text-primary);
-      background: white; outline: none;
-      transition: border-color var(--transition), box-shadow var(--transition);
-    }
-    .field input::placeholder { color: var(--cit-neutral-400); }
-    .field input:focus, .field select:focus, .installments-select:focus {
-      border-color: var(--cit-turquoise-500);
-      box-shadow: 0 0 0 3px rgba(0,198,192,.28);
-    }
-    .field input:disabled, .field select:disabled { background: var(--cit-bg-muted); opacity: .7; cursor: not-allowed; }
-    .field-hint {
-      font-size: .8125rem; color: var(--cit-text-muted);
-    }
-    .field-error {
-      font-size: .8125rem; color: var(--cit-red-700);
-      display: none;
-    }
-    .field-error.visible { display: block; }
-
-    /* Seletor CPF/CNPJ */
-    .doc-type-toggle {
-      display: flex; gap: 0; margin-bottom: 16px;
-    }
-    .doc-type-btn {
-      flex: 1; height: 40px; padding: 0 10px;
-      display: flex; align-items: center; justify-content: center; text-align: center;
-      font-size: .8125rem; font-weight: 600;
-      border: 1px solid var(--cit-border-color-strong); cursor: pointer;
-      background: white; color: var(--cit-text-secondary);
-      transition: background var(--transition), color var(--transition), border-color var(--transition);
-    }
-    .doc-type-btn:first-child { border-radius: var(--cit-radius-sm) 0 0 var(--cit-radius-sm); border-right: none; }
-    .doc-type-btn:last-child  { border-radius: 0 var(--cit-radius-sm) var(--cit-radius-sm) 0; }
-    .doc-type-btn.active { background: var(--cit-blue-50); color: var(--cit-blue-700); border-color: var(--cit-primary); }
-    .doc-type-btn:first-child.active + .doc-type-btn { border-left-color: var(--cit-primary); }
-
-    /* Nome de domínio com prefixo e TLD */
-    .domain-row {
-      display: flex; gap: 0;
-      border: 1px solid var(--cit-border-color-strong); border-radius: var(--cit-radius-sm);
-      overflow: hidden; transition: border-color var(--transition), box-shadow var(--transition);
-    }
-    .domain-row:focus-within {
-      border-color: var(--cit-turquoise-500);
-      box-shadow: 0 0 0 3px rgba(0,198,192,.28);
-    }
-    .domain-at {
-      display: flex; align-items: center;
-      padding: 0 12px; background: var(--cit-bg-subtle);
-      border-right: 1px solid var(--cit-border-color);
-      font-size: .85rem; font-weight: 600; color: var(--cit-text-secondary);
-      white-space: nowrap;
-    }
-    .field .domain-row input {
-      flex: 1; min-width: 0; border: none; border-radius: 0; padding: 0 12px;
-      height: 40px; box-shadow: none;
-    }
-    .domain-tld {
-      display: flex; align-items: center;
-      padding: 0 12px; background: var(--cit-bg-subtle);
-      border-left: 1px solid var(--cit-border-color);
-      font-size: .8125rem; font-weight: 600; color: var(--cit-primary);
-    }
-
-    /* ---- OPÇÕES SELECIONÁVEIS (contas, domínio, add-ons, pagamento) ---- */
-    .payment-methods {
-      display: flex; flex-direction: column; gap: 10px; margin-bottom: 24px;
-    }
-    .payment-option, .domain-opt-card, .addon-row, .mini-calc-row, .sky-opt {
-      border: 1px solid var(--cit-border-color);
-      border-radius: var(--cit-radius-md);
-      background: var(--white);
-      transition: border-color var(--transition), background var(--transition), box-shadow var(--transition);
-    }
-    .payment-option { cursor: pointer; overflow: hidden; }
-    .payment-option:hover, .domain-opt-card:hover, .addon-row:hover, .mini-calc-row:hover, .sky-opt:hover { border-color: var(--cit-blue-300); }
-    .payment-option.selected, .domain-opt-card.selected, .addon-row.active, .mini-calc-row.has-qty, .sky-opt.selected {
-      border-color: var(--cit-primary);
-      background: var(--cit-blue-50);
-      box-shadow: inset 0 0 0 1px var(--cit-primary);
-    }
-
-    /* Sobre azul 50, texto esmaecido usa neutro 600 para manter contraste AA */
-    .payment-option.selected, .domain-opt-card.selected, .addon-row.active, .mini-calc-row.has-qty,
-    .sky-opt.selected, .pix-box, .addons-subtotal, .access-card { --cit-text-muted: var(--cit-neutral-600); }
-
-    .payment-option-header {
-      display: flex; align-items: center; gap: 14px;
-      padding: 16px 18px;
-    }
-    .payment-radio, .domain-opt-radio {
-      width: 20px; height: 20px; border-radius: 50%;
-      border: 1px solid var(--cit-border-color-strong); background: white;
-      display: flex; align-items: center; justify-content: center;
-      flex-shrink: 0; transition: border-color var(--transition);
-    }
-    .payment-option.selected .payment-radio,
-    .domain-opt-card.selected .domain-opt-radio { border: 2px solid var(--cit-primary); }
-    .payment-radio-dot, .domain-opt-dot {
-      width: 10px; height: 10px; border-radius: 50%;
-      background: var(--cit-primary); opacity: 0;
-      transition: opacity var(--transition);
-    }
-    .payment-option.selected .payment-radio-dot,
-    .domain-opt-card.selected .domain-opt-dot { opacity: 1; }
-    .payment-icon { font-size: 1.4rem; width: 28px; text-align: center; }
-    .payment-name {
-      font-weight: 600; font-size: 1rem; color: var(--cit-text-primary);
-    }
-    .payment-desc { font-size: .8125rem; color: var(--cit-text-muted); }
-
-    /* Badge do brandbook: raio 6, borda 1px */
-    .payment-badge, .save-tag {
-      display: inline-flex; align-items: center; height: 22px; padding: 0 8px;
-      border: 1px solid; border-radius: 6px;
-      font-size: .6875rem; font-weight: 600; white-space: nowrap;
-    }
-    .payment-badge { margin-left: auto; }
-    .save-tag { background: var(--cit-green-50); color: var(--cit-green-700); border-color: rgba(30,142,78,.32); }
-    .badge-blue  { background: var(--cit-blue-50); color: var(--cit-blue-700); border-color: var(--cit-blue-200); }
-    .badge-neutral { background: var(--cit-bg-muted); color: var(--cit-text-secondary); border-color: var(--cit-border-color-strong); }
-
-    /* Painel Pix */
-    .pix-panel {
-      display: none; padding: 0 18px 18px;
-    }
-    .payment-option.selected.pix-method .pix-panel { display: block; }
-
-    .pix-inner {
-      background: white; border-radius: var(--cit-radius-md);
-      border: 1px solid var(--cit-border-color);
-      padding: 24px; text-align: center;
-    }
-    .pix-inner > p { font-size: 1rem; color: var(--cit-text-secondary); margin-bottom: 14px; }
-    .pix-qr {
-      width: 160px; height: 160px; margin: 0 auto 16px;
-      background: var(--cit-bg-subtle); border-radius: var(--cit-radius-sm);
-      display: flex; align-items: center; justify-content: center;
-      border: 1px solid var(--cit-border-color-strong);
-    }
-    .pix-qr--sm { width: 120px; height: 120px; margin-bottom: 12px; }
-    .pix-qr-placeholder { font-size: 3rem; }
-    .pix-code-box {
-      display: flex; gap: 0; margin-top: 14px;
-    }
-    .pix-code {
-      flex: 1; min-width: 0; padding: 0 12px; height: 40px; line-height: 38px;
-      border: 1px solid var(--cit-border-color-strong); border-right: none;
-      border-radius: var(--cit-radius-sm) 0 0 var(--cit-radius-sm);
-      font-size: .75rem; color: var(--cit-neutral-700); font-family: var(--cit-font-mono);
-      background: var(--cit-bg-subtle); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-    }
-    .pix-copy {
-      height: 40px; padding: 0 16px; background: var(--cit-primary); color: white;
-      border: none; cursor: pointer; font-family: var(--font-body); font-weight: 600; font-size: .8125rem;
-      border-radius: 0 var(--cit-radius-sm) var(--cit-radius-sm) 0;
-      transition: background var(--transition); white-space: nowrap;
-    }
-    .pix-copy:hover { background: var(--cit-primary-hover); }
-    .pix-copy-label { font-size: .8125rem; color: var(--cit-text-muted); margin-bottom: 6px; }
-    .pix-timer {
-      display: inline-flex; align-items: center; gap: 6px;
-      margin-top: 12px; font-size: .8125rem; color: var(--cit-amber-700);
-      font-weight: 600;
-    }
-    .pix-note { font-size: .8125rem; color: var(--cit-text-muted); margin-top: 10px; }
-
-    /* Caixa de Pix do domínio (passos 2 e 3) */
-    .pix-box {
-      background: var(--cit-blue-50); border: 1px solid var(--cit-blue-200);
-      border-radius: var(--cit-radius-md); padding: 18px; text-align: center;
-    }
-    .pix-box--sm { padding: 16px; }
-    .pix-box-title {
-      font-family: var(--font-title); font-weight: 600; font-size: .9rem;
-      color: var(--cit-text-primary); margin-bottom: 4px;
-    }
-    .pix-box--sm .pix-box-title { font-size: .85rem; margin-bottom: 10px; }
-    .pix-box-desc { font-size: .8125rem; color: var(--cit-text-secondary); margin-bottom: 14px; }
-    .pix-box .pix-qr { margin: 0 auto 14px; }
-    .pix-box .pix-qr--sm { margin-bottom: 12px; }
-    .pix-box .pix-code-box { max-width: 340px; margin: 0 auto 10px; }
-    .pix-box .pix-note { margin-top: 6px; }
-    .pix-status { margin-top: 10px; font-size: .8125rem; font-weight: 600; color: var(--cit-green-700); min-height: 20px; }
-
-    /* Painel boleto */
-    .boleto-panel {
-      display: none; padding: 0 18px 18px;
-    }
-    .payment-option.selected.boleto-method .boleto-panel { display: block; }
-    .boleto-inner {
-      background: white; border-radius: var(--cit-radius-md);
-      border: 1px solid var(--cit-border-color); padding: 20px;
-    }
-    .boleto-barcode {
-      background: var(--cit-bg-subtle); border-radius: var(--cit-radius-sm);
-      padding: 16px; text-align: center; margin-bottom: 14px;
-      font-size: .7rem; letter-spacing: 2px; font-family: var(--cit-font-mono);
-      color: var(--cit-neutral-700); word-break: break-all;
-      border: 1px dashed var(--cit-border-color-strong);
-    }
-    .boleto-actions { display: flex; gap: 10px; margin-bottom: 12px; }
-    .boleto-actions .btn { flex: 1; }
-
-    /* ---- ALERTAS — padrão .alert do brandbook ---- */
-    .alert-box {
-      display: flex; gap: 10px; align-items: flex-start;
-      padding: 12px 14px; border: 1px solid; border-radius: var(--cit-radius-md);
-      font-size: .8125rem; line-height: 1.5;
-    }
-    /* Alertas com explicação mais longa usam o corpo de leitura (16px/1.6) */
-    #domainExistPanel .alert-box, .boleto-inner .alert-box {
-      font-size: 1rem; line-height: 1.6;
-    }
-    .alert-box > .icon { margin-top: 3px; flex-shrink: 0; }
-    .alert-warn { background: var(--cit-amber-50); color: var(--cit-amber-700); border-color: rgba(184,121,26,.28); }
-    .alert-err { background: var(--cit-red-50); color: var(--cit-red-700); border-color: rgba(192,57,43,.28); }
-    .alert-box.alert-warn { margin-top: 8px; }
-    .step-error { margin-bottom: 12px; }
-    #step2Error { margin: 12px 0 0; }
-
-    /* Painel cartão */
-    .card-panel {
-      display: none; padding: 0 18px 18px;
-    }
-    .payment-option.selected.card-method .card-panel { display: block; }
-    .card-number-field {
-      position: relative;
-    }
-    .card-brand-icon {
-      position: absolute; right: 12px; bottom: 11px;
-      display: inline-flex; align-items: center; gap: 6px;
-      font-size: 1.25rem; line-height: 1; color: var(--cit-text-secondary); pointer-events: none;
-    }
-    .card-brand-icon[data-brand]:not([data-brand=""])::before {
-      content: attr(data-brand); font-size: .6875rem; font-weight: 600;
-      text-transform: uppercase; letter-spacing: var(--cit-tracking-eyebrow); color: var(--cit-text-primary);
-    }
-
-    /* ---- BOTÕES — altura 40/48, raio 8, Poppins 600 ---- */
-    .btn {
-      display: inline-flex; align-items: center; justify-content: center;
-      gap: 8px; height: 48px; padding: 0 24px; width: 100%;
-      font-family: var(--font-body); font-weight: 600; font-size: 1rem;
-      border: 1px solid transparent; border-radius: var(--cit-radius-sm);
-      cursor: pointer; text-decoration: none;
-      transition: background var(--transition), color var(--transition), border-color var(--transition), opacity var(--transition);
-    }
-    .btn-sm { height: 40px; padding: 0 16px; font-size: .875rem; }
-    .btn-primary { background: var(--cit-primary); color: var(--cit-on-primary); }
-    .btn-primary:hover { background: var(--cit-primary-hover); }
-    .btn:disabled { opacity: .45; cursor: not-allowed; }
-    .btn-outline {
-      background: transparent; color: var(--cit-primary);
-      border-color: var(--cit-blue-300);
-    }
-    .btn-outline:hover { border-color: var(--cit-primary); background: var(--cit-blue-50); }
-
-    .btn-row {
-      display: flex; flex-direction: column; gap: 10px;
-      margin-top: 24px;
-    }
-    .btn-back-row {
-      display: flex; align-items: center; justify-content: center;
-      gap: 6px; margin: 10px auto 0; height: 36px; padding: 0 12px;
-      font-size: .8125rem; color: var(--cit-text-secondary); cursor: pointer;
-      background: none; border: none; border-radius: var(--cit-radius-sm); font-family: var(--font-body);
-      transition: color var(--transition), background var(--transition);
-    }
-    .btn-back-row:hover { color: var(--cit-text-primary); background: var(--cit-bg-muted); }
-
-    /* ---- RESUMO DO PEDIDO ---- */
-    .order-summary {
-      position: sticky; top: 76px;
-    }
-    /* Uma coluna: o resumo fica acima do formulário e, fixo, cobriria os campos ao rolar. */
-    @media (max-width: 900px) { .order-summary { position: static; } }
-    .summary-plan {
-      display: flex; align-items: flex-start; gap: 14px;
-      padding-bottom: 16px; margin-bottom: 16px;
-      border-bottom: 1px solid var(--cit-divider);
-    }
-    .summary-plan-icon {
-      width: 48px; height: 48px; border-radius: var(--cit-radius-md);
-      background: var(--cit-primary);
-      display: flex; align-items: center; justify-content: center;
-      flex-shrink: 0;
-    }
-    .summary-plan-icon .icon { color: white; font-size: 1.2rem; }
-    .summary-plan-name {
-      font-family: var(--font-title); font-weight: 600; font-size: 1rem;
-    }
-    .summary-plan-cycle { font-size: .8125rem; color: var(--cit-text-muted); }
-    .sum-lines { font-size: .8125rem; display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px; }
-    .sum-line { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
-    .sum-line span:first-child { color: var(--cit-text-secondary); }
-    .sum-line span:last-child { font-weight: 600; white-space: nowrap; }
-    .sum-disc { padding-left: 8px; font-size: .8125rem; color: var(--cit-green-700); font-weight: 600; }
-    .sum-empty { color: var(--cit-text-muted); font-size: .8125rem; text-align: center; padding: 8px 0; }
-    .summary-divider { height: 1px; background: var(--cit-divider); margin: 12px 0; }
-    .summary-total {
-      display: flex; justify-content: space-between; align-items: baseline;
-    }
-    .summary-total .label {
-      font-family: var(--font-title); font-weight: 600; font-size: 1rem;
-    }
-    .summary-total-value { text-align: right; }
-    .summary-total .price {
-      font-family: var(--font-title); font-weight: 800; letter-spacing: var(--cit-tracking-display);
-      font-size: 1.6rem; color: var(--cit-primary); font-variant-numeric: tabular-nums;
-    }
-    .summary-total .period { font-size: .8125rem; color: var(--cit-text-muted); }
-    .summary-features {
-      margin-top: 18px; padding-top: 16px;
-      border-top: 1px solid var(--cit-divider);
-      display: flex; flex-direction: column; gap: 8px;
-    }
-    .summary-feature {
-      display: flex; align-items: center; gap: 8px;
-      font-size: .8125rem; color: var(--cit-neutral-700);
-    }
-    .summary-feature .icon { color: var(--cit-text-primary); font-size: .8rem; }
-
-    .secure-badges {
-      margin-top: 16px; padding-top: 14px;
-      border-top: 1px solid var(--cit-divider);
-      display: flex; flex-direction: column; gap: 6px;
-    }
-    .secure-badge {
-      display: flex; align-items: center; gap: 8px;
-      font-size: .8125rem; color: var(--cit-text-muted);
-    }
-    .secure-badge .icon { font-size: .8rem; }
-
-    /* ---- PASSO 1: CONTAS ---- */
-    .mini-calc-row {
-      display: flex; align-items: center; gap: 12px;
-      padding: 14px 16px;
-      margin-bottom: 10px;
-    }
-    .mini-row-icon { font-size: 1.3rem; flex-shrink: 0; }
-    .mini-row-info { flex: 1; min-width: 0; }
-    .mini-row-name { font-family: var(--font-title); font-weight: 600; font-size: .9375rem; color: var(--cit-text-primary); }
-    .mini-row-price { font-size: .8125rem; color: var(--cit-text-muted); }
-    .mini-row-disc { font-size: .8125rem; color: var(--cit-green-700); font-weight: 600; min-height: 14px; }
-    .mini-qty-ctrl {
-      display: flex; align-items: center; gap: 0;
-      border: 1px solid var(--cit-border-color-strong); border-radius: var(--cit-radius-sm);
-      overflow: hidden; flex-shrink: 0; background: white;
-    }
-    .mini-calc-row.has-qty .mini-qty-ctrl, .addon-row.active .mini-qty-ctrl { border-color: var(--cit-blue-300); }
-    .mini-qty-btn {
-      width: 32px; height: 32px; background: var(--cit-bg-subtle); border: none;
-      cursor: pointer; font-size: 1rem; color: var(--cit-text-secondary);
-      display: flex; align-items: center; justify-content: center;
-      transition: background var(--transition), color var(--transition);
-    }
-    .mini-qty-btn:hover { background: var(--cit-blue-100); color: var(--cit-blue-700); }
-    .mini-qty-val {
-      width: 44px; height: 32px; border: none; outline: none;
-      text-align: center; font-family: var(--font-title); font-weight: 700;
-      font-size: .9rem; color: var(--cit-text-primary); background: white; font-variant-numeric: tabular-nums;
-    }
-    .mini-qty-val::-webkit-inner-spin-button,
-    .mini-qty-val::-webkit-outer-spin-button { -webkit-appearance: none; }
-    .mini-row-sub { font-family: var(--font-title); font-weight: 700; font-size: .9rem; color: var(--cit-primary); min-width: 90px; text-align: right; }
-
-    /* Ciclo anual */
-    .cycle-toggle {
-      display: flex; align-items: center; justify-content: space-between; gap: 12px;
-      background: var(--cit-bg-subtle); border: 1px solid var(--cit-border-color); border-radius: var(--cit-radius-md);
-      padding: 12px 16px; margin-bottom: 20px; cursor: pointer;
-    }
-    .cycle-toggle .left { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; font-size: .8125rem; font-weight: 600; }
-    .toggle-mini {
-      width: 40px; height: 22px; border-radius: var(--cit-radius-full); flex-shrink: 0;
-      background: var(--cit-border-color-strong); position: relative; transition: background var(--transition);
-    }
-    .toggle-mini.on { background: var(--cit-primary); }
-    .toggle-mini-knob {
-      position: absolute; top: 3px; left: 3px;
-      width: 16px; height: 16px; border-radius: 50%; background: white;
-      transition: transform var(--transition);
-    }
-    .toggle-mini.on .toggle-mini-knob { transform: translateX(18px); }
-
-    /* ---- PASSO 2: OPÇÕES DE DOMÍNIO ---- */
-    .opt-list { display: flex; flex-direction: column; gap: 10px; margin-bottom: 20px; }
-    .domain-opt-card {
-      display: flex; align-items: center; gap: 14px;
-      padding: 14px 16px;
-      cursor: pointer;
-    }
-    .opt-info { flex: 1; min-width: 0; }
-    .opt-name { font-family: var(--font-title); font-weight: 600; font-size: .9375rem; }
-    .opt-desc { font-size: .8125rem; color: var(--cit-text-muted); }
-    .opt-price-col { text-align: right; }
-    .opt-price { font-family: var(--font-title); font-weight: 800; font-size: 1rem; color: var(--cit-primary); white-space: nowrap; }
-    .opt-price--free { color: var(--cit-green-700); font-weight: 700; }
-    .opt-price-note { font-size: .8125rem; color: var(--cit-text-muted); }
-
-    /* ---- PASSO 3: ADD-ONS ---- */
-    .addon-list { display: flex; flex-direction: column; gap: 8px; margin-bottom: 20px; }
-    .addon-row {
-      display: flex; align-items: center; gap: 14px;
-      padding: 12px 14px;
-      cursor: pointer;
-    }
-    .addon-row--stack { flex-direction: column; align-items: stretch; gap: 10px; }
-    .addon-head { display: flex; align-items: center; gap: 10px; }
-    .addon-icon { font-size: 1.2rem; flex-shrink: 0; }
-    .addon-info { flex: 1; min-width: 0; }
-    .addon-name { font-family: var(--font-title); font-weight: 600; font-size: .9rem; }
-    .addon-desc { font-size: .8125rem; color: var(--cit-text-muted); }
-    .addon-price { font-size: .8125rem; color: var(--cit-primary); font-weight: 600; margin-top: 2px; }
-    .addon-ctrl { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
-    .addon-sub { min-width: 80px; text-align: right; flex-shrink: 0; }
-    .addon-sub-val { font-family: var(--font-title); font-weight: 800; font-size: .9rem; color: var(--cit-primary); }
-    .addon-period { font-size: .8125rem; color: var(--cit-text-muted); }
-
-    .sky-opts { padding-left: 32px; display: flex; flex-direction: column; gap: 6px; }
-    .sky-opts-title { font-size: .8125rem; font-weight: 600; color: var(--cit-text-secondary); margin-bottom: 2px; }
-    .sky-opt { display: flex; align-items: center; gap: 10px; cursor: pointer; padding: 8px 12px; border-radius: var(--cit-radius-sm); }
-    .sky-opt-name { flex: 1; font-size: .8125rem; font-weight: 600; }
-    .sky-opt-price { font-weight: 600; font-size: .8125rem; color: var(--cit-primary); white-space: nowrap; }
-    .sky-qty { display: flex; align-items: center; gap: 10px; margin-top: 4px; }
-    .sky-qty-label { font-size: .8125rem; font-weight: 600; color: var(--cit-text-secondary); }
-
-    .addons-subtotal {
-      background: var(--cit-blue-50); border: 1px solid var(--cit-blue-200);
-      border-radius: var(--cit-radius-md); padding: 14px 16px; margin-bottom: 4px;
-    }
-    .addons-subtotal-head {
-      display: flex; justify-content: space-between; gap: 12px;
-      font-family: var(--font-title); font-weight: 600; font-size: .9rem; margin-bottom: 8px;
-    }
-    .addons-subtotal-head span:last-child { color: var(--cit-primary); white-space: nowrap; }
-    .addons-subtotal-lines { display: flex; flex-direction: column; gap: 4px; }
-    .addon-sub-line { display: flex; justify-content: space-between; gap: 12px; font-size: .8125rem; color: var(--cit-text-secondary); }
-
-    /* ---- PASSO 6: ACESSO ---- */
-    .success-page {
-      display: none;
-      text-align: center; padding: 40px 20px;
-    }
-    .success-icon {
-      width: 80px; height: 80px; border-radius: 50%;
-      background: var(--cit-green-50); color: var(--cit-green-500);
-      border: 1px solid rgba(30,142,78,.32);
-      display: flex; align-items: center; justify-content: center;
-      font-size: 2.25rem; margin: 0 auto 24px;
-      animation: cit-fade-up var(--cit-duration-enter) var(--cit-ease) both;
-    }
-    .success-page h2 { font-size: clamp(1.625rem, 2.5vw, 2.25rem); margin-bottom: 10px; }
-    .success-page p { color: var(--cit-text-secondary); margin-bottom: 6px; }
-    .access-card {
-      margin: 28px auto; max-width: 400px;
-      background: var(--cit-blue-50); border: 1px solid var(--cit-blue-200);
-      border-radius: var(--cit-radius-lg); padding: 24px;
-      text-align: left;
-    }
-    .access-card h4 {
-      font-size: .9375rem; color: var(--cit-blue-700); margin-bottom: 14px;
-    }
-    .access-item {
-      display: flex; align-items: center; gap: 10px;
-      font-size: .875rem; padding: 8px 0;
-      border-bottom: 1px solid var(--cit-blue-200);
-    }
-    .access-item:last-child { border-bottom: none; }
-    .access-item .icon { color: var(--cit-primary); font-size: 1.05rem; }
-    .access-label { font-weight: 600; font-size: .8125rem; }
-    .access-value { font-size: .8125rem; color: var(--cit-text-secondary); }
-    .success-actions { display: flex; flex-direction: column; gap: 12px; max-width: 360px; margin: 0 auto; }
-    .success-page .success-help { font-size: .8125rem; color: var(--cit-text-muted); margin-top: 24px; }
-    .success-help a { color: var(--cit-text-link); font-weight: 600; }
-
-    /* ---- MISC ---- */
-    .step-panel { display: none; }
-    .step-panel.active { display: block; }
-
-    /* Rótulo de grupo de campos (eyebrow) */
-    .field-group-title {
-      font-family: var(--font-body); font-weight: 600;
-      font-size: .6875rem; text-transform: uppercase;
-      letter-spacing: var(--cit-tracking-eyebrow); color: var(--cit-text-secondary);
-      margin: 24px 0 12px; display: flex; align-items: center; gap: 12px;
-    }
-    .field-group-title::after {
-      content: ''; flex: 1; height: 1px; background: var(--cit-divider);
-    }
-
-    .terms-check {
-      display: flex; align-items: flex-start; gap: 10px;
-      margin-top: 16px; font-size: .8125rem; color: var(--cit-neutral-700);
-    }
-    .terms-check input[type=checkbox] { margin-top: 3px; width: 16px; height: 16px; cursor: pointer; flex-shrink: 0; }
-    .terms-check a { color: var(--cit-text-link); font-weight: 600; }
-
-    .loading-overlay {
-      display: none; position: fixed; inset: 0;
-      background: rgba(35,52,78,.85);
-      z-index: 9999; flex-direction: column;
-      align-items: center; justify-content: center; gap: 18px;
-    }
-    .loading-overlay.active { display: flex; }
-    .spinner {
-      width: 48px; height: 48px; border-radius: 50%;
-      border: 3px solid rgba(255,255,255,.2);
-      border-top-color: var(--cit-turquoise-500); animation: spin .8s linear infinite;
-    }
-    @keyframes spin { to { transform: rotate(360deg); } }
-    .loading-text { color: white; font-family: var(--font-title); font-weight: 600; font-size: 1rem; }
-
-    /* Aviso Asaas */
-    .asaas-notice {
-      display: flex; align-items: center; flex-wrap: wrap; gap: 6px;
-      font-size: .8125rem; color: var(--cit-text-muted);
-      margin-top: 12px; justify-content: center; text-align: center;
-    }
-    .asaas-notice strong { color: var(--cit-neutral-700); }
-
-    /* Responsivo */
-    @media (max-width: 520px) {
-      .mini-calc-row { flex-wrap: wrap; }
-      .mini-row-info { flex-basis: calc(100% - 44px); }
-      .mini-qty-ctrl { margin-left: 34px; }
-      .mini-row-sub { margin-left: auto; }
-      .addon-row:not(.addon-row--stack), .addon-head { flex-wrap: wrap; }
-      .addon-row:not(.addon-row--stack) > .addon-info, .addon-head > .addon-info { flex-basis: calc(100% - 44px); }
-      .addon-row .addon-ctrl { margin-left: auto; }
-      .sky-opts { padding-left: 0; }
-      .domain-opt-card { flex-wrap: wrap; }
-      .domain-opt-card .opt-info { flex-basis: calc(100% - 44px); }
-      .domain-opt-card .opt-price-col { margin-left: 34px; text-align: left; }
-      .payment-option-header { flex-wrap: wrap; }
-      .boleto-actions { flex-direction: column; }
-      .boleto-actions .btn { flex: none; }
-    }
-    @media (max-width: 480px) {
-      .pix-qr { width: 130px; height: 130px; }
-      .header-secure-extra { display: none; }
-    }
-  </style>
+  <link rel="stylesheet" href="assets/checkout.css?v=10" />
 </head>
 
 <body>
 
-  <!-- LOADING OVERLAY -->
-  <div class="loading-overlay" id="loadingOverlay">
-    <div class="spinner"></div>
-    <div class="loading-text" id="loadingText">Processando pagamento…</div>
-  </div>
-
   <!-- HEADER -->
   <header class="checkout-header">
     <a href="index.html" class="logo">
-      <img src="assets/brand/citmail-horizontal-escuro.png" alt="CITMail" width="160" height="36">
+      <img src="assets/brand/citmail-horizontal-escuro.webp" alt="CITMail" width="160" height="36">
     </a>
     <div class="header-secure">
       <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#lock"></use></svg> Ambiente seguro<span class="header-secure-extra"> — SSL/TLS</span>
@@ -745,6 +31,8 @@
 
     <!-- LEFT COLUMN -->
     <div class="main-col">
+
+      <h1 class="checkout-title">Contrate o CITMail</h1>
 
       <!-- STEPS BAR -->
       <div class="steps-bar" id="stepsBar">
@@ -770,21 +58,25 @@
         <div class="step-connector" id="conn4"></div>
         <div class="step-item">
           <div class="step-circle" id="sc5">5</div>
-          <span class="step-label" id="sl5">Pagamento</span>
-        </div>
-        <div class="step-connector" id="conn5"></div>
-        <div class="step-item" style="flex:0">
-          <div class="step-circle" id="sc6"><svg class="icon" style="font-size:.7rem" aria-hidden="true"><use href="assets/icons.svg#check"></use></svg></div>
-          <span class="step-label" id="sl6">Acesso</span>
+          <span class="step-label" id="sl5">Revisão</span>
         </div>
       </div>
 
+      <!-- Aviso de reajuste: os add-ons descem ao teto quando o total de contas diminui (vazio sem reajuste).
+           Fora dos painéis de passo para o aria-live anunciar em qualquer passo. -->
+      <p class="addons-ajuste-aviso" id="addonsAjusteAviso" aria-live="polite"></p>
+
       <!-- ========== STEP 1: PLANO ========== -->
       <div class="step-panel active card" id="step1">
-        <div class="card-title"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#calculator"></use></svg> Selecione suas Contas de E-mail</div>
+        <h2 class="card-title"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#calculator"></use></svg> Selecione suas Contas de E-mail</h2>
+
+        <div class="alert-box alert-warn" id="avisoEmBreve" hidden>
+          <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#info"></use></svg>
+          <span><strong>Contratação online em breve.</strong> Para contratar agora, fale com a nossa equipe em <a href="mailto:comercial@citmail.com.br">comercial@citmail.com.br</a>.</span>
+        </div>
 
         <p class="step-intro">
-          Escolha a quantidade de contas de cada tipo. Mínimo de 2 contas por tipo. Desconto de 5% a partir de 5 contas do mesmo tipo (não se aplica ao plano anual).
+          Escolha a quantidade de contas de cada tipo. Mínimo de 2 contas no plano de 5 GB. Desconto de 5% a partir de 5 contas do mesmo tipo (não se aplica ao plano anual).
         </p>
 
         <!-- E-mail 5 GB -->
@@ -792,15 +84,19 @@
           <div class="mini-row-icon"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#mail"></use></svg></div>
           <div class="mini-row-info">
             <div class="mini-row-name">E-mail 5 GB</div>
-            <div class="mini-row-price">R$ <span id="ckUnit5">10,00</span>/conta/mês</div>
+            <div class="mini-row-tabela"><span class="sr-only">de </span><s data-preco-tabela="conta:5gb"></s></div>
+            <div class="mini-row-price">R$ <span id="ckUnit5"></span>/conta/mês</div>
             <div class="mini-row-disc" id="ckDisc5"></div>
           </div>
           <div class="mini-qty-ctrl">
-            <button class="mini-qty-btn" onclick="ckChangeQty('5gb',-1)">−</button>
-            <input class="mini-qty-val" id="ckQty5" type="number" value="0" min="0" onchange="ckUpdateQty('5gb',this.value)" />
-            <button class="mini-qty-btn" onclick="ckChangeQty('5gb', 1)">+</button>
+            <button class="mini-qty-btn" data-qtd-conta="5gb" data-qtd-delta="-1">−</button>
+            <input class="mini-qty-val" id="ckQty5" type="number" value="0" min="0" max="500" data-qtd-conta="5gb" />
+            <button class="mini-qty-btn" data-qtd-conta="5gb" data-qtd-delta="1">+</button>
           </div>
-          <div class="mini-row-sub" id="ckSub5">R$ 0,00</div>
+          <div class="mini-row-sub-col">
+            <div class="mini-row-sub-tabela"><span class="sr-only">de </span><s data-preco-tabela="sub:5gb"></s></div>
+            <div class="mini-row-sub" id="ckSub5">R$ 0,00</div>
+          </div>
         </div>
 
         <!-- E-mail 25 GB -->
@@ -808,15 +104,19 @@
           <div class="mini-row-icon"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#inbox"></use></svg></div>
           <div class="mini-row-info">
             <div class="mini-row-name">E-mail 25 GB</div>
-            <div class="mini-row-price">R$ <span id="ckUnit25">16,00</span>/conta/mês</div>
+            <div class="mini-row-tabela"><span class="sr-only">de </span><s data-preco-tabela="conta:25gb"></s></div>
+            <div class="mini-row-price">R$ <span id="ckUnit25"></span>/conta/mês</div>
             <div class="mini-row-disc" id="ckDisc25"></div>
           </div>
           <div class="mini-qty-ctrl">
-            <button class="mini-qty-btn" onclick="ckChangeQty('25gb',-1)">−</button>
-            <input class="mini-qty-val" id="ckQty25" type="number" value="0" min="0" onchange="ckUpdateQty('25gb',this.value)" />
-            <button class="mini-qty-btn" onclick="ckChangeQty('25gb', 1)">+</button>
+            <button class="mini-qty-btn" data-qtd-conta="25gb" data-qtd-delta="-1">−</button>
+            <input class="mini-qty-val" id="ckQty25" type="number" value="0" min="0" max="500" data-qtd-conta="25gb" />
+            <button class="mini-qty-btn" data-qtd-conta="25gb" data-qtd-delta="1">+</button>
           </div>
-          <div class="mini-row-sub" id="ckSub25">R$ 0,00</div>
+          <div class="mini-row-sub-col">
+            <div class="mini-row-sub-tabela"><span class="sr-only">de </span><s data-preco-tabela="sub:25gb"></s></div>
+            <div class="mini-row-sub" id="ckSub25">R$ 0,00</div>
+          </div>
         </div>
 
         <!-- E-mail 50 GB -->
@@ -824,18 +124,22 @@
           <div class="mini-row-icon"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#mails"></use></svg></div>
           <div class="mini-row-info">
             <div class="mini-row-name">E-mail 50 GB</div>
-            <div class="mini-row-price">R$ <span id="ckUnit50">25,00</span>/conta/mês</div>
+            <div class="mini-row-tabela"><span class="sr-only">de </span><s data-preco-tabela="conta:50gb"></s></div>
+            <div class="mini-row-price">R$ <span id="ckUnit50"></span>/conta/mês</div>
             <div class="mini-row-disc" id="ckDisc50"></div>
           </div>
           <div class="mini-qty-ctrl">
-            <button class="mini-qty-btn" onclick="ckChangeQty('50gb',-1)">−</button>
-            <input class="mini-qty-val" id="ckQty50" type="number" value="0" min="0" onchange="ckUpdateQty('50gb',this.value)" />
-            <button class="mini-qty-btn" onclick="ckChangeQty('50gb', 1)">+</button>
+            <button class="mini-qty-btn" data-qtd-conta="50gb" data-qtd-delta="-1">−</button>
+            <input class="mini-qty-val" id="ckQty50" type="number" value="0" min="0" max="500" data-qtd-conta="50gb" />
+            <button class="mini-qty-btn" data-qtd-conta="50gb" data-qtd-delta="1">+</button>
           </div>
-          <div class="mini-row-sub" id="ckSub50">R$ 0,00</div>
+          <div class="mini-row-sub-col">
+            <div class="mini-row-sub-tabela"><span class="sr-only">de </span><s data-preco-tabela="sub:50gb"></s></div>
+            <div class="mini-row-sub" id="ckSub50">R$ 0,00</div>
+          </div>
         </div>
 
-        <div class="cycle-toggle" id="cycleToggle" onclick="toggleCycle()">
+        <div class="cycle-toggle" id="cycleToggle">
           <div class="left">
             <span id="cycleLabel">Cobrar anualmente</span>
             <span class="save-tag">−20%</span>
@@ -845,12 +149,12 @@
           </div>
         </div>
 
-        <div id="step1Error" class="alert-box alert-err step-error" style="display:none">
+        <div id="step1Error" class="alert-box alert-err step-error is-hidden">
           <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#triangle-alert"></use></svg> Adicione pelo menos uma conta para continuar.
         </div>
 
         <div class="btn-row">
-          <button class="btn btn-primary" onclick="goStep1Next()">
+          <button class="btn btn-primary" id="btnStep1Next">
             Continuar <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#arrow-right"></use></svg>
           </button>
         </div>
@@ -858,42 +162,34 @@
 
       <!-- ========== STEP 2: DOMÍNIO ========== -->
       <div class="step-panel card" id="step2">
-        <div class="card-title"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#globe"></use></svg> Configuração de Domínio</div>
+        <h2 class="card-title" id="step2Titulo" tabindex="-1"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#globe"></use></svg> Configuração de Domínio</h2>
+
+        <div class="alert-box alert-warn" id="avisoEmBreveDominio" hidden>
+          <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#info"></use></svg>
+          <span><strong>Contratação online em breve.</strong> Para contratar agora, fale com a nossa equipe em <a href="mailto:comercial@citmail.com.br">comercial@citmail.com.br</a>.</span>
+        </div>
         <p class="step-intro">
-          O domínio é registrado anualmente e pago separadamente via Pix. Se já tiver um domínio, basta conectá-lo.
+          O domínio é registrado anualmente e cobrado em fatura própria. Se já tiver um domínio, basta conectá-lo.
         </p>
 
         <!-- Domain type selector -->
         <div class="opt-list">
 
           <!-- .com.br -->
-          <label class="domain-opt-card" id="doptBr" onclick="selectDomainOpt('new-br')">
+          <label class="domain-opt-card" id="doptBr" data-dominio-opcao="new-br">
             <div class="domain-opt-radio"><div class="domain-opt-dot"></div></div>
             <div class="opt-info">
               <div class="opt-name">Registrar domínio .com.br</div>
               <div class="opt-desc">Extensão brasileira, para empresas que atendem no Brasil</div>
             </div>
             <div class="opt-price-col">
-              <div class="opt-price">R$ 79,00</div>
-              <div class="opt-price-note">/ano · pagamento via Pix</div>
-            </div>
-          </label>
-
-          <!-- .com -->
-          <label class="domain-opt-card" id="doptCom" onclick="selectDomainOpt('new-com')">
-            <div class="domain-opt-radio"><div class="domain-opt-dot"></div></div>
-            <div class="opt-info">
-              <div class="opt-name">Registrar domínio .com</div>
-              <div class="opt-desc">Extensão internacional, para operar também fora do Brasil</div>
-            </div>
-            <div class="opt-price-col">
-              <div class="opt-price">R$ 150,00</div>
-              <div class="opt-price-note">/ano · pagamento via Pix</div>
+              <div class="opt-price" id="doptBrPreco"></div>
+              <div class="opt-price-note">/ano · cobrado na fatura</div>
             </div>
           </label>
 
           <!-- Existing domain -->
-          <label class="domain-opt-card" id="doptExist" onclick="selectDomainOpt('existing')">
+          <label class="domain-opt-card" id="doptExist" data-dominio-opcao="existing">
             <div class="domain-opt-radio"><div class="domain-opt-dot"></div></div>
             <div class="opt-info">
               <div class="opt-name">Usar domínio existente</div>
@@ -905,48 +201,39 @@
           </label>
         </div>
 
-        <!-- Panel: new domain name input + PIX -->
-        <div id="domainNewPanel" style="display:none">
-          <div class="field" style="margin-bottom:16px">
-            <label>Nome do domínio desejado <span class="req">*</span></label>
+        <!-- Panel: new domain name input -->
+        <div id="domainNewPanel" class="is-hidden">
+          <div class="field mb-16">
+            <label for="fDomNew">Nome do domínio desejado <span class="req">*</span></label>
             <div class="domain-row">
-              <div class="domain-at"><svg class="icon" style="margin-right:4px" aria-hidden="true"><use href="assets/icons.svg#at-sign"></use></svg></div>
-              <input type="text" id="fDomNew" placeholder="minhaempresa" oninput="onDomNewInput()" />
+              <div class="domain-at"><svg class="icon mr-4" aria-hidden="true"><use href="assets/icons.svg#at-sign"></use></svg></div>
+              <input type="text" id="fDomNew" placeholder="minhaempresa" inputmode="text" autocapitalize="none" autocorrect="off" spellcheck="false" aria-describedby="domNewHint err-dom-new" />
               <div class="domain-tld" id="domNewTld">.com.br</div>
             </div>
             <span class="field-hint" id="domNewHint">Ex.: minhaempresa → minhaempresa.com.br</span>
-            <span class="field-error" id="err-dom-new">Informe o nome do domínio.</span>
+            <span class="field-error" id="err-dom-new"></span>
+            <div class="dominio-status is-hidden" id="dominioStatus" role="status" aria-live="polite">
+              <span id="dominioStatusTexto"></span>
+              <button class="btn btn-outline dominio-usar-existente is-hidden" id="usarExistenteBtn" type="button">Usar domínio existente</button>
+            </div>
           </div>
 
-          <!-- PIX for domain -->
-          <div class="pix-box" id="domPixBox">
-            <div class="pix-box-title">
-              <svg class="icon icon-pix" style="margin-right:6px" aria-hidden="true"><use href="assets/icons.svg#pix"></use></svg>Pagamento anual do domínio via Pix
-            </div>
-            <div class="pix-box-desc" id="domPixDesc">Registrar domínio — R$ 79,00/ano</div>
-            <div class="pix-qr">
-              <span class="pix-qr-placeholder"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#qr-code"></use></svg></span>
-            </div>
-            <div class="pix-copy-label">Ou copie o código Pix:</div>
-            <div class="pix-code-box">
-              <div class="pix-code" id="domPixCode">aguardando geração…</div>
-              <button class="pix-copy" onclick="copyDomPix()"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#copy"></use></svg> Copiar</button>
-            </div>
-            <div class="pix-timer">
-              <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#clock"></use></svg>
-              <span id="domPixCountdown">Pix válido por 30:00</span>
-            </div>
-            <div class="pix-status" id="domPixStatus"></div>
-            <p class="pix-note">O serviço será habilitado após a confirmação do Pix. Continue enquanto aguarda.</p>
+          <div class="alert-box alert-warn" id="avisoDominioNovo">
+            <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#info"></use></svg>
+            <span>O registro do domínio .com.br é feito pela nossa equipe depois do pagamento e pode levar alguns dias úteis. Seu e-mail é ativado quando o domínio estiver registrado.</span>
           </div>
         </div>
 
         <!-- Panel: existing domain input -->
-        <div id="domainExistPanel" style="display:none">
-          <div class="field" style="margin-bottom:10px">
-            <label>Seu domínio atual <span class="req">*</span></label>
-            <input type="text" id="fDomExist" placeholder="minhaempresa.com.br" />
-            <span class="field-error" id="err-dom-exist">Informe seu domínio.</span>
+        <div id="domainExistPanel" class="is-hidden">
+          <div class="field mb-10">
+            <label for="fDomExist">Seu domínio atual <span class="req">*</span></label>
+            <input type="text" id="fDomExist" placeholder="minhaempresa.com.br" inputmode="url" autocapitalize="none" autocorrect="off" spellcheck="false" aria-describedby="err-dom-exist" />
+            <span class="field-error" id="err-dom-exist"></span>
+          </div>
+          <div class="alert-box alert-warn" id="avisoDominioUrl" hidden>
+            <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#info"></use></svg>
+            <span>Continue só se este domínio já for seu. Se não for, escolha outro nome.</span>
           </div>
           <div class="alert-box alert-warn">
             <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#info"></use></svg>
@@ -954,15 +241,15 @@
           </div>
         </div>
 
-        <div id="step2Error" class="alert-box alert-err step-error" style="display:none">
+        <div id="step2Error" class="alert-box alert-err step-error is-hidden">
           <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#triangle-alert"></use></svg> Selecione uma opção de domínio para continuar.
         </div>
 
         <div class="btn-row">
-          <button class="btn btn-primary" onclick="goStep2Next()">
+          <button class="btn btn-primary" id="btnStep2Next">
             Continuar <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#arrow-right"></use></svg>
           </button>
-          <button class="btn-back-row" onclick="goStep(1)">
+          <button class="btn-back-row" data-ir-passo="1">
             <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#arrow-left"></use></svg> Voltar
           </button>
         </div>
@@ -970,76 +257,63 @@
 
       <!-- ========== STEP 3: ADD-ONS ========== -->
       <div class="step-panel card" id="step3">
-        <div class="card-title"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#puzzle"></use></svg> Add-ons e Serviços Extras</div>
+        <h2 class="card-title"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#puzzle"></use></svg> Add-ons e Serviços Extras</h2>
         <p class="step-intro">
-          Serviços cobrados por conta, somados à mesma fatura. Use <strong>+</strong> e <strong>−</strong> para ajustar a quantidade. O total é atualizado automaticamente.
+          Serviços opcionais, somados à fatura. Use <strong>+</strong> e <strong>−</strong> para ajustar a quantidade. O total é atualizado automaticamente.
         </p>
 
-        <!-- Add-on rows with qty controls -->
+        <div class="aviso-desconto" id="avisoDescontoAddons">
+          <svg class="icon aviso-desconto-icone" aria-hidden="true"><use href="assets/icons.svg#tag"></use></svg>
+          <div class="aviso-desconto-corpo">
+            <p class="aviso-desconto-titulo">GARANTA 15% DE DESCONTO NESTA CONTRATAÇÃO</p>
+            <p class="aviso-desconto-texto">Condição exclusiva desta contratação</p>
+          </div>
+        </div>
+
+        <!-- Add-ons em seções recolhíveis (sanfona, só o Domínio); Talk incluso e Grupo de E-mail ficam fora, sempre visíveis -->
         <div class="addon-list">
 
-          <!-- Talk -->
-          <div class="addon-row" id="adTalk">
-            <span class="addon-icon"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#video"></use></svg></span>
-            <div class="addon-info">
-              <div class="addon-name">Talk — Videoconferência</div>
-              <div class="addon-desc">Reuniões, chamadas e webinars integrados ao e-mail</div>
-              <div class="addon-price">R$ 4,70/conta/mês</div>
-            </div>
-            <div class="addon-ctrl">
-              <div class="mini-qty-ctrl" id="qcTalk">
-                <button class="mini-qty-btn" onclick="addonChange('talk',-1)">−</button>
-                <input class="mini-qty-val" id="aqTalk" type="number" value="0" min="0" onchange="addonInput('talk',this.value)" />
-                <button class="mini-qty-btn" onclick="addonChange('talk',1)">+</button>
-              </div>
-              <div class="addon-sub">
-                <div class="addon-sub-val" id="asTalk">R$ 0,00</div>
-                <div class="addon-period">/mês</div>
-              </div>
-            </div>
-          </div>
-
-          <!-- Backup 90d -->
-          <div class="addon-row" id="adBackup90">
-            <span class="addon-icon"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#database"></use></svg></span>
-            <div class="addon-info">
-              <div class="addon-name">Backup 90 dias</div>
-              <div class="addon-desc">Retenção e restauração de e-mails por 90 dias</div>
-              <div class="addon-price">R$ 6,00/conta/mês</div>
-            </div>
-            <div class="addon-ctrl">
-              <div class="mini-qty-ctrl" id="qcBackup90">
-                <button class="mini-qty-btn" onclick="addonChange('backup90',-1)">−</button>
-                <input class="mini-qty-val" id="aqBackup90" type="number" value="0" min="0" onchange="addonInput('backup90',this.value)" />
-                <button class="mini-qty-btn" onclick="addonChange('backup90',1)">+</button>
-              </div>
-              <div class="addon-sub">
-                <div class="addon-sub-val" id="asBackup90">R$ 0,00</div>
-                <div class="addon-period">/mês</div>
+          <div class="addon-sec">
+            <h3 class="addon-sec-head">
+              <button type="button" class="addon-sec-btn" id="secDominio" aria-expanded="false" aria-controls="secDominioPainel" data-secao="Dominio">
+                <span class="addon-sec-nome">Domínio secundário</span>
+                <span class="addon-sec-ind" id="secDominioInd" hidden><span class="sr-only">subtotal </span><span class="addon-sec-ind-val"></span></span>
+                <svg class="icon addon-sec-chevron" aria-hidden="true"><use href="assets/icons.svg#chevron-up"></use></svg>
+              </button>
+            </h3>
+            <div class="addon-sec-painel" id="secDominioPainel" role="region" aria-labelledby="secDominio" hidden>
+              <!-- Domínio extra -->
+              <div class="addon-row addon-row--stack" id="adExtraDom">
+                <div class="addon-head">
+                  <span class="addon-icon"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#globe"></use></svg></span>
+                  <div class="addon-info">
+                    <div class="addon-name">Domínio .com.br extra</div>
+                    <div class="addon-desc">Domínios adicionais — cobrança anual na fatura de domínios</div>
+                    <div class="addon-price" data-preco="extraDom"></div>
+                  </div>
+                  <div class="addon-ctrl">
+                    <div class="mini-qty-ctrl" id="qcExtraDom">
+                      <button class="mini-qty-btn" data-acao="menos" data-addon="extraDom" data-addon-delta="-1">−</button>
+                      <input class="mini-qty-val" id="aqExtraDom" type="number" value="0" min="0" data-addon="extraDom" />
+                      <button class="mini-qty-btn" data-acao="mais" data-addon="extraDom" data-addon-delta="1">+</button>
+                    </div>
+                    <div class="addon-sub">
+                      <div class="addon-sub-val" id="asExtraDom">R$ 0,00</div>
+                      <div class="addon-period">/ano</div>
+                    </div>
+                  </div>
+                </div>
+                <!-- Nomes dos domínios extras (um campo por unidade, criados pelo JS) -->
+                <div class="dom-extras" id="domExtrasCampos" hidden></div>
               </div>
             </div>
           </div>
 
-          <!-- Backup 365d -->
-          <div class="addon-row" id="adBackup365">
-            <span class="addon-icon"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#shield-check"></use></svg></span>
-            <div class="addon-info">
-              <div class="addon-name">Backup 365 dias</div>
-              <div class="addon-desc">Retenção e restauração de e-mails por 1 ano</div>
-              <div class="addon-price">R$ 19,00/conta/mês</div>
-            </div>
-            <div class="addon-ctrl">
-              <div class="mini-qty-ctrl" id="qcBackup365">
-                <button class="mini-qty-btn" onclick="addonChange('backup365',-1)">−</button>
-                <input class="mini-qty-val" id="aqBackup365" type="number" value="0" min="0" onchange="addonInput('backup365',this.value)" />
-                <button class="mini-qty-btn" onclick="addonChange('backup365',1)">+</button>
-              </div>
-              <div class="addon-sub">
-                <div class="addon-sub-val" id="asBackup365">R$ 0,00</div>
-                <div class="addon-period">/mês</div>
-              </div>
-            </div>
-          </div>
+          <!-- Talk incluso em toda caixa (informativo, sem preço nem controle) -->
+          <p class="addon-incluso" id="addonTalkIncluso">
+            <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#circle-check"></use></svg>
+            <span>Incluso em toda caixa: Talk (videoconferência).</span>
+          </p>
 
           <!-- Grupo de email -->
           <div class="addon-row" id="adGrupo">
@@ -1047,13 +321,14 @@
             <div class="addon-info">
               <div class="addon-name">Grupo de E-mail</div>
               <div class="addon-desc">Listas de distribuição para equipes e departamentos</div>
-              <div class="addon-price">R$ 2,00/conta/mês</div>
+              <div class="addon-price-tabela"><span class="sr-only">de </span><s data-preco-tabela="grupoEmail"></s></div>
+              <div class="addon-price" data-preco="grupoEmail"></div>
             </div>
             <div class="addon-ctrl">
               <div class="mini-qty-ctrl" id="qcGrupo">
-                <button class="mini-qty-btn" onclick="addonChange('grupoEmail',-1)">−</button>
-                <input class="mini-qty-val" id="aqGrupo" type="number" value="0" min="0" onchange="addonInput('grupoEmail',this.value)" />
-                <button class="mini-qty-btn" onclick="addonChange('grupoEmail',1)">+</button>
+                <button class="mini-qty-btn" data-acao="menos" data-addon="grupoEmail" data-addon-delta="-1">−</button>
+                <input class="mini-qty-val" id="aqGrupo" type="number" value="0" min="0" data-addon="grupoEmail" />
+                <button class="mini-qty-btn" data-acao="mais" data-addon="grupoEmail" data-addon-delta="1">+</button>
               </div>
               <div class="addon-sub">
                 <div class="addon-sub-val" id="asGrupo">R$ 0,00</div>
@@ -1062,90 +337,10 @@
             </div>
           </div>
 
-          <!-- Skybox -->
-          <div class="addon-row addon-row--stack" id="adSkybox">
-            <div class="addon-head">
-              <span class="addon-icon"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#cloud"></use></svg></span>
-              <div class="addon-info">
-                <div class="addon-name">Skybox — Armazenamento em Nuvem</div>
-                <div class="addon-desc">Guarde arquivos com segurança na nuvem CITCloud</div>
-              </div>
-              <div class="addon-sub">
-                <div class="addon-sub-val" id="asSkybox">R$ 0,00</div>
-                <div class="addon-period">/mês</div>
-              </div>
-            </div>
-            <!-- Plan selector -->
-            <div class="sky-opts" id="skyboxOpts">
-              <div class="sky-opts-title">Selecione o plano e a quantidade de licenças:</div>
-              <label class="sky-opt" id="skyOpt50" onclick="selectSkybox('50gb')">
-                <input type="radio" name="skybox" value="50gb" />
-                <div class="sky-opt-name">50 GB / conta</div>
-                <div class="sky-opt-price">R$ 17,70/conta/mês</div>
-              </label>
-              <label class="sky-opt" id="skyOpt100" onclick="selectSkybox('100gb')">
-                <input type="radio" name="skybox" value="100gb" />
-                <div class="sky-opt-name">100 GB / conta</div>
-                <div class="sky-opt-price">R$ 28,70/conta/mês</div>
-              </label>
-              <label class="sky-opt" id="skyOpt1tb" onclick="selectSkybox('1tb')">
-                <input type="radio" name="skybox" value="1tb" />
-                <div class="sky-opt-name">1 TB / conta</div>
-                <div class="sky-opt-price">R$ 319,00/conta/mês</div>
-              </label>
-              <!-- Skybox qty -->
-              <div class="sky-qty">
-                <span class="sky-qty-label">Quantidade de licenças:</span>
-                <div class="mini-qty-ctrl" id="qcSkybox">
-                  <button class="mini-qty-btn" onclick="addonChange('skybox',-1)">−</button>
-                  <input class="mini-qty-val" id="aqSkybox" type="number" value="0" min="0" onchange="addonInput('skybox',this.value)" />
-                  <button class="mini-qty-btn" onclick="addonChange('skybox',1)">+</button>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <!-- Domínio extra -->
-          <div class="addon-row addon-row--stack" id="adExtraDom">
-            <div class="addon-head">
-              <span class="addon-icon"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#globe"></use></svg></span>
-              <div class="addon-info">
-                <div class="addon-name">Domínio .com.br extra</div>
-                <div class="addon-desc">Domínios adicionais — cobrança anual via Pix separado</div>
-                <div class="addon-price">R$ 79,00/domínio/ano</div>
-              </div>
-              <div class="addon-ctrl">
-                <div class="mini-qty-ctrl" id="qcExtraDom">
-                  <button class="mini-qty-btn" onclick="addonChange('extraDom',-1)">−</button>
-                  <input class="mini-qty-val" id="aqExtraDom" type="number" value="0" min="0" onchange="addonInput('extraDom',this.value)" />
-                  <button class="mini-qty-btn" onclick="addonChange('extraDom',1)">+</button>
-                </div>
-                <div class="addon-sub">
-                  <div class="addon-sub-val" id="asExtraDom">R$ 0,00</div>
-                  <div class="addon-period">/ano</div>
-                </div>
-              </div>
-            </div>
-            <!-- Extra domain PIX panel -->
-            <div id="extraDomPixPanel" class="pix-box pix-box--sm" style="display:none">
-              <div class="pix-box-title">
-                <svg class="icon icon-pix" style="margin-right:6px" aria-hidden="true"><use href="assets/icons.svg#pix"></use></svg>Pix para domínios extras — <span id="extraDomPixTotal">R$ 0,00</span>/ano
-              </div>
-              <div class="pix-qr pix-qr--sm">
-                <span class="pix-qr-placeholder"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#qr-code"></use></svg></span>
-              </div>
-              <div class="pix-code-box">
-                <div class="pix-code" id="extraDomPixCode">aguardando geração…</div>
-                <button class="pix-copy" onclick="copyExtraDomPix()"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#copy"></use></svg> Copiar</button>
-              </div>
-              <p class="pix-note">Continue para a próxima etapa enquanto o Pix é processado.</p>
-            </div>
-          </div>
-
         </div>
 
         <!-- Add-ons subtotal -->
-        <div id="addonsSubtotal" class="addons-subtotal" style="display:none">
+        <div id="addonsSubtotal" class="addons-subtotal is-hidden">
           <div class="addons-subtotal-head">
             <span>Add-ons selecionados</span>
             <span id="addonsSubtotalVal">+ R$ 0,00/mês</span>
@@ -1154,10 +349,10 @@
         </div>
 
         <div class="btn-row">
-          <button class="btn btn-primary" onclick="goStep(4)">
+          <button class="btn btn-primary" id="btnStep3Next">
             Continuar para Cadastro <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#arrow-right"></use></svg>
           </button>
-          <button class="btn-back-row" onclick="goStep(2)">
+          <button class="btn-back-row" data-ir-passo="2">
             <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#arrow-left"></use></svg> Voltar
           </button>
         </div>
@@ -1165,7 +360,7 @@
 
       <!-- ========== STEP 4: CADASTRO ========== -->
       <div class="step-panel card" id="step4">
-        <div class="card-title"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#user"></use></svg> Dados Cadastrais</div>
+        <h2 class="card-title"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#user"></use></svg> Dados Cadastrais</h2>
 
         <div class="field-group-title">Informações Pessoais</div>
 
@@ -1188,19 +383,13 @@
             <input type="tel" id="fTelefone" placeholder="(11) 99999-9999" maxlength="15" autocomplete="tel" />
             <span class="field-error" id="err-telefone">Informe um telefone válido.</span>
           </div>
-          <div class="field">
-            <label>Senha de acesso ao Painel <span class="req">*</span></label>
-            <input type="password" id="fSenha" placeholder="Mínimo 8 caracteres" autocomplete="new-password" />
-            <span class="field-hint">Use letras, números e símbolos.</span>
-            <span class="field-error" id="err-senha">Mínimo 8 caracteres.</span>
-          </div>
         </div>
 
         <div class="field-group-title">Dados Fiscais</div>
 
         <div class="doc-type-toggle">
-          <div class="doc-type-btn active" id="btnCPF" onclick="setDocType('cpf')">Pessoa Física (CPF)</div>
-          <div class="doc-type-btn" id="btnCNPJ" onclick="setDocType('cnpj')">Pessoa Jurídica (CNPJ)</div>
+          <div class="doc-type-btn active" id="btnCPF" data-doc-tipo="cpf">Pessoa Física (CPF)</div>
+          <div class="doc-type-btn" id="btnCNPJ" data-doc-tipo="cnpj">Pessoa Jurídica (CNPJ)</div>
         </div>
 
         <div class="form-row" id="cpfRow">
@@ -1216,7 +405,7 @@
           </div>
         </div>
 
-        <div class="form-row" id="cnpjRow" style="display:none">
+        <div class="form-row is-hidden" id="cnpjRow">
           <div class="field">
             <label>CNPJ <span class="req">*</span></label>
             <input type="text" id="fCNPJ" placeholder="00.000.000/0001-00" maxlength="18" />
@@ -1276,7 +465,7 @@
               <option selected>SP</option><option>SE</option><option>TO</option>
             </select>
           </div>
-          <div class="field" style="align-self:flex-end">
+          <div class="field self-end">
             <!-- spacer -->
           </div>
         </div>
@@ -1284,218 +473,102 @@
         <div class="terms-check">
           <input type="checkbox" id="termsCheck" />
           <label for="termsCheck">
-            Li e concordo com os <a href="#">Termos de Uso</a>, a
-            <a href="#">Política de Privacidade</a> e com o tratamento dos meus dados conforme a LGPD.
+            Li e concordo com os <a href="termos.html" target="_blank" rel="noopener">Termos de Uso<span class="sr-only"> (abre em nova aba)</span></a>, a
+            <a href="https://privacidade.cittecnologia.com.br/" target="_blank" rel="noopener noreferrer">Política de Privacidade<span class="sr-only"> (abre em nova aba)</span></a> e com o tratamento dos meus dados conforme a LGPD.
           </label>
         </div>
 
+        <div class="alert-box alert-warn" id="avisoEmBreveCadastro" hidden>
+          <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#info"></use></svg>
+          <span><strong>Contratação online em breve.</strong> Para contratar agora, fale com a nossa equipe em <a href="mailto:comercial@citmail.com.br">comercial@citmail.com.br</a>.</span>
+        </div>
+
         <div class="btn-row">
-          <button class="btn btn-primary" onclick="submitCadastro()">
-            Continuar para Pagamento <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#arrow-right"></use></svg>
+          <button class="btn btn-primary" id="btnSubmitCadastro">
+            Continuar para revisão <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#arrow-right"></use></svg>
           </button>
-          <button class="btn-back-row" onclick="goStep(3)">
+          <button class="btn-back-row" data-ir-passo="3">
             <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#arrow-left"></use></svg> Voltar
           </button>
         </div>
       </div>
 
-      <!-- ========== STEP 5: PAGAMENTO ========== -->
+      <!-- ========== STEP 5: REVISÃO ========== -->
       <div class="step-panel card" id="step5">
-        <div class="card-title"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#credit-card"></use></svg> Forma de Pagamento</div>
+        <h2 class="card-title"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#receipt"></use></svg> Revisão do pedido</h2>
+        <p class="step-intro">
+          Confira os dados abaixo e o total no resumo do pedido.
+        </p>
 
-        <div class="payment-methods">
+        <dl class="revisao-resumo" id="revisaoResumo"></dl>
 
-          <!-- PIX -->
-          <div class="payment-option pix-method selected" id="payPix" onclick="selectPayment('pix')">
-            <div class="payment-option-header">
-              <div class="payment-radio"><div class="payment-radio-dot"></div></div>
-              <div class="payment-icon">
-                <svg class="icon icon-pix" aria-hidden="true"><use href="assets/icons.svg#pix"></use></svg>
-              </div>
-              <div>
-                <div class="payment-name">Pix</div>
-                <div class="payment-desc">Confirmação em segundos</div>
-              </div>
-              <span class="payment-badge badge-blue">Recomendado</span>
-            </div>
-            <div class="pix-panel">
-              <div class="pix-inner">
-                <p>
-                  Escaneie o QR Code ou copie o código Pix. O pagamento é confirmado em segundos.
-                </p>
-                <div class="pix-qr">
-                  <span class="pix-qr-placeholder"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#qr-code"></use></svg></span>
-                </div>
-                <div class="pix-copy-label">Ou copie o código Pix:</div>
-                <div class="pix-code-box">
-                  <div class="pix-code" id="pixCode">00020126580014br.gov.bcb.pix0136…aguardando geração</div>
-                  <button class="pix-copy" onclick="copyPix()">
-                    <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#copy"></use></svg> Copiar
-                  </button>
-                </div>
-                <div class="pix-timer" id="pixTimer">
-                  <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#clock"></use></svg> <span id="pixCountdown">QR Code válido por 30:00</span>
-                </div>
-                <p class="pix-note">
-                  Após confirmar o pagamento, seu serviço será ativado automaticamente em até 5 minutos.
-                </p>
-              </div>
+        <div class="alert-box alert-warn" id="revisaoAvisoDominio" hidden>
+          <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#info"></use></svg>
+          <span>O registro do domínio .com.br é feito pela nossa equipe depois do pagamento e pode levar alguns dias úteis. Seu e-mail é ativado quando o domínio estiver registrado.</span>
+        </div>
+
+        <div class="alert-box alert-warn" id="revisaoEmBreve" hidden>
+          <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#info"></use></svg>
+          <span><strong>Contratação online em breve.</strong> Para contratar agora, fale com a nossa equipe em <a href="mailto:comercial@citmail.com.br">comercial@citmail.com.br</a>.</span>
+        </div>
+
+        <!-- Regiões vivas do pedido: sempre no DOM, vazias até o JS escrever o texto (sem texto, não ocupam espaço). -->
+        <p class="pedido-progresso" id="pedidoProgresso" role="status"></p>
+
+        <div class="alert-box alert-err pedido-erro" id="pedidoErro" role="alert">
+          <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#triangle-alert"></use></svg>
+          <div class="pedido-erro-corpo">
+            <span id="pedidoErroTexto"></span>
+            <span class="pedido-ambiguo" id="pedidoAmbiguoAviso"></span>
+            <div class="pedido-erro-acoes">
+              <button class="btn btn-outline pedido-acao" id="btnPedidoRetry" type="button" hidden>
+                <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#refresh-cw"></use></svg> Tentar novamente
+              </button>
+              <button class="btn btn-outline pedido-acao" id="btnPedidoRevisar" type="button" hidden>
+                <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#pencil"></use></svg> Revisar dados
+              </button>
             </div>
           </div>
+        </div>
 
-          <!-- BOLETO -->
-          <div class="payment-option boleto-method" id="payBoleto" onclick="selectPayment('boleto')">
-            <div class="payment-option-header">
-              <div class="payment-radio"><div class="payment-radio-dot"></div></div>
-              <div class="payment-icon"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#receipt"></use></svg></div>
-              <div>
-                <div class="payment-name">Boleto Bancário</div>
-                <div class="payment-desc">Compensação em até 3 dias úteis</div>
-              </div>
-              <span class="payment-badge badge-neutral">3 dias úteis</span>
-            </div>
-            <div class="boleto-panel">
-              <div class="boleto-inner">
-                <div class="boleto-barcode" id="boletoCode">
-                  34191.09008 05487.010103 08000.000000 5 00000000000000
-                </div>
-                <div class="boleto-actions">
-                  <button class="btn btn-outline btn-sm" onclick="copyBoleto()">
-                    <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#copy"></use></svg> Copiar código
-                  </button>
-                  <button class="btn btn-outline btn-sm" id="downloadBoleto" onclick="downloadBoleto()">
-                    <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#file-down"></use></svg> Baixar PDF
-                  </button>
-                </div>
-                <div class="alert-box alert-warn">
-                  <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#triangle-alert"></use></svg>
-                  <span>O serviço será ativado <strong>após a compensação do boleto</strong> (1–3 dias úteis). Pelo Pix, a ativação ocorre em até 5 minutos.</span>
-                </div>
-              </div>
-            </div>
+        <p class="alert-box alert-info" id="pedidoAviso" role="status"></p>
+
+        <div class="pedido-faturas" id="pedidoFaturas" hidden>
+          <p class="pedido-faturas-texto" id="pedidoFaturasTexto">Pedido recebido. Abra as faturas abaixo para pagar; a que não aparecer foi enviada para o seu e-mail.</p>
+          <a class="btn btn-primary" id="linkFaturaContas" target="_blank" rel="noopener noreferrer" hidden>
+            Fatura das contas de e-mail<span class="sr-only"> (abre em nova aba)</span> <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#external-link"></use></svg>
+          </a>
+          <a class="btn btn-outline" id="linkFaturaDominios" target="_blank" rel="noopener noreferrer" hidden>
+            Fatura do domínio<span class="sr-only"> (abre em nova aba)</span> <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#external-link"></use></svg>
+          </a>
+        </div>
+
+        <!-- CIT-69: fora das regiões role="status"; o JS mostra com um token válido no 201. -->
+        <div class="acompanhar-pedido" id="acompanharPedido" hidden>
+          <p class="acompanhar-pedido-texto">Guarde este link para acompanhar o pedido.</p>
+          <div class="acompanhar-pedido-acoes">
+            <a class="btn btn-outline" id="linkAcompanharPedido">Acompanhar pedido</a>
+            <button class="btn btn-outline" id="btnCopiarAcompanhamento" type="button">
+              <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#copy"></use></svg> <span>Copiar link</span>
+            </button>
           </div>
-
-          <!-- CARTÃO -->
-          <div class="payment-option card-method" id="payCard" onclick="selectPayment('card')">
-            <div class="payment-option-header">
-              <div class="payment-radio"><div class="payment-radio-dot"></div></div>
-              <div class="payment-icon"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#credit-card"></use></svg></div>
-              <div>
-                <div class="payment-name">Cartão de Crédito</div>
-                <div class="payment-desc">Visa, Mastercard, Elo, Amex</div>
-              </div>
-              <span class="payment-badge badge-neutral">Parcelado</span>
-            </div>
-            <div class="card-panel">
-              <div class="form-row full" style="margin-bottom:14px">
-                <div class="field card-number-field">
-                  <label>Número do Cartão <span class="req">*</span></label>
-                  <input type="text" id="fCardNum" placeholder="0000 0000 0000 0000" maxlength="19" oninput="formatCard(this)" />
-                  <span class="card-brand-icon" id="cardBrandIcon" data-brand=""><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#credit-card"></use></svg></span>
-                </div>
-              </div>
-              <div class="form-row" style="margin-bottom:14px">
-                <div class="field">
-                  <label>Nome no Cartão <span class="req">*</span></label>
-                  <input type="text" id="fCardName" placeholder="JOAO DA SILVA" style="text-transform:uppercase" />
-                </div>
-              </div>
-              <div class="form-row" style="margin-bottom:14px">
-                <div class="field">
-                  <label>Validade <span class="req">*</span></label>
-                  <input type="text" id="fCardExp" placeholder="MM/AA" maxlength="5" oninput="formatExpiry(this)" />
-                </div>
-                <div class="field">
-                  <label>CVV <span class="req">*</span></label>
-                  <input type="text" id="fCardCvv" placeholder="123" maxlength="4" />
-                </div>
-              </div>
-              <div class="field" style="margin-bottom:14px">
-                <label>Parcelamento</label>
-                <select class="installments-select" id="fInstallments">
-                  <option value="1">1× de R$ 59,00 (sem juros)</option>
-                  <option value="2">2× de R$ 29,50 (sem juros)</option>
-                  <option value="3">3× de R$ 19,67 (sem juros)</option>
-                  <option value="6">6× de R$ 9,83 (sem juros)</option>
-                  <option value="12">12× de R$ 4,92 (sem juros)</option>
-                </select>
-              </div>
-            </div>
-          </div>
-
         </div>
 
         <div class="btn-row">
-          <button class="btn btn-primary" id="btnPagar" onclick="processPayment()">
-            <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#lock"></use></svg> <span id="btnPagarLabel">Confirmar Pagamento</span>
+          <button class="btn btn-primary" id="btnIrPagamento" type="button" hidden>
+            <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#lock"></use></svg> Ir para pagamento
           </button>
         </div>
 
-        <div class="asaas-notice">
-          <svg class="icon" style="color:var(--cit-success)" aria-hidden="true"><use href="assets/icons.svg#shield-check"></use></svg>
-          Pagamento processado com segurança pelo
-          <strong>Asaas</strong>
-          — PCI DSS Compliant
-        </div>
-
-        <button class="btn-back-row" onclick="goStep(4)">
+        <button class="btn-back-row" data-ir-passo="4">
           <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#arrow-left"></use></svg> Voltar ao cadastro
         </button>
-      </div>
-
-      <!-- ========== STEP 6: ACESSO ========== -->
-      <div class="step-panel card" id="step6">
-        <div class="success-page" style="display:block">
-          <div class="success-icon">
-            <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#check"></use></svg>
-          </div>
-          <h2>Pagamento Confirmado</h2>
-          <p>Seu e-mail corporativo está sendo configurado.<br/>Em até <strong>5 minutos</strong> você receberá as credenciais no e-mail cadastrado.</p>
-
-          <div class="access-card">
-            <h4><svg class="icon" style="margin-right:6px" aria-hidden="true"><use href="assets/icons.svg#key-round"></use></svg> Seus acessos</h4>
-            <div class="access-item">
-              <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#mail"></use></svg>
-              <div>
-                <div class="access-label">Webmail</div>
-                <div class="access-value" id="successWebmail">webmail.seudominio.com.br</div>
-              </div>
-            </div>
-            <div class="access-item">
-              <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#layout-dashboard"></use></svg>
-              <div>
-                <div class="access-label">Painel do Cliente</div>
-                <div class="access-value">painel.citmail.com.br</div>
-              </div>
-            </div>
-            <div class="access-item">
-              <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#mail-check"></use></svg>
-              <div>
-                <div class="access-label">Credenciais enviadas para</div>
-                <div class="access-value" id="successEmail">seu@email.com</div>
-              </div>
-            </div>
-          </div>
-
-          <div class="success-actions">
-            <a href="https://painel.citmail.com.br" class="btn btn-primary">
-              <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#layout-dashboard"></use></svg> Acessar Painel do Cliente
-            </a>
-            <a href="index.html" class="btn btn-outline">
-              <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#house"></use></svg> Voltar ao início
-            </a>
-          </div>
-
-          <p class="success-help">
-            Dúvidas? <a href="mailto:suporte@citmail.com.br">suporte@citmail.com.br</a>
-          </p>
-        </div>
       </div>
 
     </div><!-- /main-col -->
 
     <!-- RIGHT COLUMN: ORDER SUMMARY -->
-    <aside class="order-summary" id="orderSummary">
+    <aside class="order-summary" id="orderSummary" tabindex="0" role="region" aria-label="Resumo do pedido">
       <div class="card">
         <div class="card-title card-title--plain">
           <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#receipt"></use></svg> Resumo do Pedido
@@ -1518,7 +591,7 @@
 
         <div class="summary-divider"></div>
 
-        <div class="summary-total">
+        <div class="summary-total" id="summaryTotal">
           <span class="label">Total</span>
           <div class="summary-total-value">
             <div class="price" id="sumTotal">R$ 0,00</div>
@@ -1526,698 +599,63 @@
           </div>
         </div>
 
-        <div class="summary-features" style="margin-top:14px">
+        <div class="sum-economia" id="sumEconomia" hidden></div>
+
+        <!-- Cupom de desconto (CIT-100): só na 1ª fatura; o valor vem sempre da API. Nasce oculto; iniciarCupom o mostra. -->
+        <div class="cupom" id="cupomBloco" hidden>
+          <div class="sum-line cupom-linha" id="sumCupom" hidden><span></span><span></span></div>
+          <div class="sum-line cupom-linha" id="sumPrimeiraFatura" hidden><span>1ª fatura das contas</span><span></span></div>
+          <div class="sum-line cupom-linha" id="sumFaturaDominio" hidden><span>Fatura do domínio (à parte)</span><span></span></div>
+          <button class="cupom-abrir" id="btnCupomAbrir" type="button" aria-expanded="false" aria-controls="cupomPainel">
+            Tenho um cupom <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#chevron-up"></use></svg>
+          </button>
+          <div class="field" id="cupomPainel" hidden>
+            <label class="sr-only" for="fCupom">Cupom de desconto</label>
+            <div class="cupom-campo">
+              <input type="text" id="fCupom" maxlength="32" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-describedby="cupomMsg" />
+              <button class="btn btn-outline cupom-btn" id="btnCupom" type="button">
+                <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#tag"></use></svg> Aplicar
+              </button>
+            </div>
+            <p class="cupom-msg" id="cupomMsg" role="status"></p>
+            <button class="btn btn-outline cupom-btn" id="btnCupomRemover" type="button" hidden>Remover cupom</button>
+          </div>
+        </div>
+
+        <div class="orcamento-estado" id="orcamentoEstado" hidden>
+          <p class="orcamento-status" id="orcamentoStatus" role="status"></p>
+          <div class="alert-box alert-err orcamento-alerta" id="orcamentoAlerta" role="alert" hidden>
+            <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#triangle-alert"></use></svg>
+            <div class="orcamento-alerta-corpo">
+              <span id="orcamentoAlertaTexto">Não foi possível confirmar o valor.</span>
+              <button class="btn btn-outline orcamento-retry" id="btnOrcamentoRetry" type="button">
+                <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#refresh-cw"></use></svg> Tentar novamente
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div class="summary-features mt-14">
           <div class="summary-feature"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#check"></use></svg> Webmail + IMAP/POP3/SMTP</div>
           <div class="summary-feature"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#check"></use></svg> Antispam e antivírus</div>
           <div class="summary-feature"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#check"></use></svg> SSL/TLS grátis</div>
           <div class="summary-feature"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#check"></use></svg> Painel do cliente</div>
-          <div class="summary-feature"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#check"></use></svg> Ativação em até 5 min</div>
+          <div class="summary-feature"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#check"></use></svg> Ativação automática</div>
           <div class="summary-feature"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#check"></use></svg> Sem fidelidade</div>
         </div>
 
         <div class="secure-badges">
-          <div class="secure-badge"><svg class="icon" style="color:var(--cit-success)" aria-hidden="true"><use href="assets/icons.svg#shield-check"></use></svg> Pagamento processado pelo Asaas</div>
+          <div class="secure-badge"><svg class="icon text-success" aria-hidden="true"><use href="assets/icons.svg#shield-check"></use></svg> Pagamento processado pelo Asaas</div>
           <div class="secure-badge"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#rotate-ccw"></use></svg> Cancele quando quiser</div>
-          <div class="secure-badge"><svg class="icon icon-pix" aria-hidden="true"><use href="assets/icons.svg#pix"></use></svg> Pix, boleto e cartão</div>
+          <div class="secure-badge"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#credit-card"></use></svg> Pague na fatura: Pix, boleto ou cartão</div>
         </div>
       </div>
     </aside>
 
   </div><!-- /checkout-wrapper -->
 
-  <script>
-    /* ================================================================
-       DOMAIN & ADD-ONS STATE
-    ================================================================ */
-    let domainChoice  = null;   // 'new-br' | 'new-com' | 'existing'
-    let domPixSec     = 1800;
-    let domPixIntvl   = null;
-    const addonQtys   = { talk: 0, backup90: 0, backup365: 0, grupoEmail: 0, skybox: 0, extraDom: 0 };
-    let   skyboxPlan  = null; // '50gb' | '100gb' | '1tb'
-
-    /* ---- DOMAIN STEP ---- */
-    function selectDomainOpt(choice) {
-      domainChoice = choice;
-      ['doptBr','doptCom','doptExist'].forEach(id => document.getElementById(id).classList.remove('selected'));
-      const map = { 'new-br':'doptBr', 'new-com':'doptCom', 'existing':'doptExist' };
-      document.getElementById(map[choice]).classList.add('selected');
-      document.getElementById('domainNewPanel').style.display  = (choice === 'new-br' || choice === 'new-com') ? 'block' : 'none';
-      document.getElementById('domainExistPanel').style.display = choice === 'existing' ? 'block' : 'none';
-      document.getElementById('step2Error').style.display = 'none';
-      if (choice === 'new-br') {
-        document.getElementById('domNewTld').textContent = '.com.br';
-        document.getElementById('domPixDesc').textContent = 'Registrar domínio .com.br — R$ 79,00/ano';
-        document.getElementById('domPixCode').textContent = genFakePix(79);
-        startDomPixTimer();
-      } else if (choice === 'new-com') {
-        document.getElementById('domNewTld').textContent = '.com';
-        document.getElementById('domPixDesc').textContent = 'Registrar domínio .com — R$ 150,00/ano';
-        document.getElementById('domPixCode').textContent = genFakePix(150);
-        startDomPixTimer();
-      } else {
-        clearInterval(domPixIntvl);
-      }
-    }
-
-    function onDomNewInput() {
-      document.getElementById('err-dom-new').classList.remove('visible');
-    }
-
-    function genFakePix(val) {
-      return '00020126580014br.gov.bcb.pix0136a1b2c3d4-e5f6-7890-abcd-ef1234567890' +
-        '520400005303986540' + String(val).padStart(6,'0') +
-        '5802BR5912CITMail Ltda6009SaoPaulo62070503***6304' + Math.random().toString(36).slice(-4).toUpperCase();
-    }
-
-    function startDomPixTimer() {
-      clearInterval(domPixIntvl);
-      domPixSec = 1800;
-      domPixIntvl = setInterval(() => {
-        domPixSec--;
-        if (domPixSec <= 0) { clearInterval(domPixIntvl); document.getElementById('domPixCountdown').textContent = 'Pix expirado. Selecione novamente.'; return; }
-        const m = Math.floor(domPixSec/60).toString().padStart(2,'0');
-        const s = (domPixSec%60).toString().padStart(2,'0');
-        document.getElementById('domPixCountdown').textContent = `Pix válido por ${m}:${s}`;
-      }, 1000);
-    }
-
-    function copyDomPix() {
-      navigator.clipboard.writeText(document.getElementById('domPixCode').textContent).then(() => {
-        const btn = document.querySelector('#domPixBox .pix-copy');
-        if (btn) { btn.innerHTML = '<svg class="icon" aria-hidden="true"><use href="assets/icons.svg#check"></use></svg> Copiado'; setTimeout(() => btn.innerHTML = '<svg class="icon" aria-hidden="true"><use href="assets/icons.svg#copy"></use></svg> Copiar', 2000); }
-      });
-    }
-
-    function goStep2Next() {
-      const errEl = document.getElementById('step2Error');
-      if (!domainChoice) { errEl.style.display = 'flex'; return; }
-      if (domainChoice === 'new-br' || domainChoice === 'new-com') {
-        const name = document.getElementById('fDomNew').value.trim();
-        if (!name) { document.getElementById('err-dom-new').classList.add('visible'); return; }
-        const tld = domainChoice === 'new-br' ? '.com.br' : '.com';
-        document.getElementById('successWebmail').textContent = 'webmail.' + name + tld;
-      }
-      if (domainChoice === 'existing') {
-        const d = document.getElementById('fDomExist').value.trim();
-        if (!d) { document.getElementById('err-dom-exist').classList.add('visible'); return; }
-        document.getElementById('successWebmail').textContent = 'webmail.' + d;
-      }
-      errEl.style.display = 'none';
-      goStep(3);
-    }
-
-    /* ---- ADD-ONS STEP ---- */
-    const ADDON_PRICES = { talk: 4.70, backup90: 6.00, backup365: 19.00, grupoEmail: 2.00 };
-    const SKYBOX_PRICES = { '50gb': 17.70, '100gb': 28.70, '1tb': 319.00 };
-
-    function addonChange(key, delta) {
-      let q = (addonQtys[key] || 0) + delta;
-      if (q < 0) q = 0;
-      addonQtys[key] = q;
-      const inputMap = { talk:'aqTalk', backup90:'aqBackup90', backup365:'aqBackup365', grupoEmail:'aqGrupo', skybox:'aqSkybox', extraDom:'aqExtraDom' };
-      const inp = document.getElementById(inputMap[key]);
-      if (inp) inp.value = q;
-      refreshAddons();
-    }
-
-    function addonInput(key, raw) {
-      const q = Math.max(0, parseInt(raw) || 0);
-      addonQtys[key] = q;
-      refreshAddons();
-    }
-
-    function selectSkybox(plan) {
-      skyboxPlan = plan;
-      ['50gb','100gb','1tb'].forEach(p => {
-        const map = {'50gb':'skyOpt50','100gb':'skyOpt100','1tb':'skyOpt1tb'};
-        const el = document.getElementById(map[p]);
-        if (el) el.classList.toggle('selected', p === plan);
-        const radio = el && el.querySelector('input[type=radio]');
-        if (radio) radio.checked = p === plan;
-      });
-      refreshAddons();
-    }
-
-    function refreshAddons() {
-      // Update per-row subtotals and active state
-      const rowMap = {
-        talk:       { rowId:'adTalk',      subId:'asTalk',      price: ADDON_PRICES.talk,    perUnit:true  },
-        backup90:   { rowId:'adBackup90',  subId:'asBackup90',  price: ADDON_PRICES.backup90, perUnit:true },
-        backup365:  { rowId:'adBackup365', subId:'asBackup365', price: ADDON_PRICES.backup365,perUnit:true },
-        grupoEmail: { rowId:'adGrupo',     subId:'asGrupo',     price: ADDON_PRICES.grupoEmail,perUnit:true},
-      };
-      Object.entries(rowMap).forEach(([key, cfg]) => {
-        const q   = addonQtys[key] || 0;
-        const val = q * cfg.price;
-        const subEl = document.getElementById(cfg.subId);
-        if (subEl) subEl.textContent = `R$ ${fmtR(val)}`;
-        const rowEl = document.getElementById(cfg.rowId);
-        if (rowEl) rowEl.classList.toggle('active', q > 0);
-      });
-
-      // Skybox
-      const skyQ = addonQtys.skybox || 0;
-      const skyPrice = skyboxPlan ? (SKYBOX_PRICES[skyboxPlan] || 0) : 0;
-      const skyVal = skyQ * skyPrice;
-      const skySub = document.getElementById('asSkybox');
-      if (skySub) skySub.textContent = `R$ ${fmtR(skyVal)}`;
-      document.getElementById('adSkybox').classList.toggle('active', skyQ > 0 && !!skyboxPlan);
-
-      // Extra domain
-      const domQ  = addonQtys.extraDom || 0;
-      const domVal = domQ * 79;
-      const domSub = document.getElementById('asExtraDom');
-      if (domSub) domSub.textContent = `R$ ${fmtR(domVal)}`;
-      document.getElementById('adExtraDom').classList.toggle('active', domQ > 0);
-      const pixPanel = document.getElementById('extraDomPixPanel');
-      if (pixPanel) {
-        pixPanel.style.display = domQ > 0 ? 'block' : 'none';
-        if (domQ > 0) {
-          document.getElementById('extraDomPixTotal').textContent = `R$ ${fmtR(domVal)}`;
-          document.getElementById('extraDomPixCode').textContent  = genFakePix(domVal);
-        }
-      }
-
-      // Subtotal summary panel
-      const lines = [];
-      Object.entries(rowMap).forEach(([key, cfg]) => {
-        const q = addonQtys[key] || 0;
-        if (q > 0) lines.push({ label: cfg.rowId === 'adGrupo' ? 'Grupo E-mail' : key === 'talk' ? 'Talk' : key === 'backup90' ? 'Backup 90d' : 'Backup 365d', v: q * cfg.price });
-      });
-      if (skyQ > 0 && skyboxPlan) lines.push({ label: `Skybox ${skyboxPlan.toUpperCase()}`, v: skyVal });
-
-      const box = document.getElementById('addonsSubtotal');
-      if (lines.length) {
-        const total = lines.reduce((s,l) => s + l.v, 0);
-        document.getElementById('addonsSubtotalVal').textContent = `+ R$ ${fmtR(total)}/mês`;
-        document.getElementById('addonsSubtotalLines').innerHTML = lines.map(l =>
-          `<div class="addon-sub-line">
-            <span>${l.label}</span><span>R$ ${fmtR(l.v)}/mês</span>
-          </div>`).join('');
-        box.style.display = 'block';
-      } else {
-        box.style.display = 'none';
-      }
-
-      updateSummary();
-      updateInstallments();
-    }
-
-    function copyExtraDomPix() {
-      navigator.clipboard.writeText(document.getElementById('extraDomPixCode').textContent).then(() => {
-        const btn = document.querySelector('#extraDomPixPanel .pix-copy');
-        if (btn) { btn.innerHTML = '<svg class="icon" aria-hidden="true"><use href="assets/icons.svg#check"></use></svg> Copiado'; setTimeout(() => btn.innerHTML = '<svg class="icon" aria-hidden="true"><use href="assets/icons.svg#copy"></use></svg> Copiar', 2000); }
-      });
-    }
-
-    /* ================================================================
-       ACCOUNT TYPES DATA
-    ================================================================ */
-    const ACCOUNT_DEFS = {
-      '5gb':  { base: 10, label: 'E-mail 5 GB',  unitId:'ckUnit5',  qtyId:'ckQty5',  subId:'ckSub5',  discId:'ckDisc5',  cardId:'ckCard5'  },
-      '25gb': { base: 16, label: 'E-mail 25 GB', unitId:'ckUnit25', qtyId:'ckQty25', subId:'ckSub25', discId:'ckDisc25', cardId:'ckCard25' },
-      '50gb': { base: 25, label: 'E-mail 50 GB', unitId:'ckUnit50', qtyId:'ckQty50', subId:'ckSub50', discId:'ckDisc50', cardId:'ckCard50' },
-    };
-    const ckQtys      = { '5gb': 0, '25gb': 0, '50gb': 0 };
-    let annualBilling = false;
-    // domainOk removed — domain handled in step 2
-    let currentStep   = 1;
-    let pixInterval   = null;
-
-    /* ---- calc helpers ---- */
-    function calcDiscount(qty)   { return (!annualBilling && qty >= 5) ? 5 : 0; }
-    function fmtR(v)             { return v.toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2}); }
-    function unitPrice(type)     { const d = ACCOUNT_DEFS[type]; const b = annualBilling ? d.base*0.80 : d.base; const disc = calcDiscount(ckQtys[type]); return b*(1-disc/100); }
-    function addonsMonthly() {
-      let t = 0;
-      t += (addonQtys.talk       || 0) * 4.70;
-      t += (addonQtys.backup90   || 0) * 6.00;
-      t += (addonQtys.backup365  || 0) * 19.00;
-      t += (addonQtys.grupoEmail || 0) * 2.00;
-      t += (addonQtys.skybox     || 0) * (skyboxPlan ? (SKYBOX_PRICES[skyboxPlan] || 0) : 0);
-      return t;
-    }
-    function grandTotal()        { return Object.keys(ACCOUNT_DEFS).reduce((s,t) => s + ckQtys[t]*unitPrice(t), 0) + addonsMonthly(); }
-    function totalAccounts()     { return Object.values(ckQtys).reduce((a,b) => a+b, 0); }
-
-    function ckChangeQty(type, delta) {
-      const d = ACCOUNT_DEFS[type];
-      let q = ckQtys[type] + delta;
-      if (q < 0) q = 0;
-      if (q === 1) q = delta > 0 ? 2 : 0;   // skip 1: enforce min 2
-      ckQtys[type] = q;
-      document.getElementById(d.qtyId).value = q;
-      ckRefresh();
-    }
-    function ckUpdateQty(type, raw) {
-      const d = ACCOUNT_DEFS[type];
-      let q = Math.max(0, parseInt(raw)||0);
-      if (q === 1) q = 2;   // enforce min 2
-      ckQtys[type] = q;
-      document.getElementById(d.qtyId).value = q;
-      ckRefresh();
-    }
-
-    function ckRefresh() {
-      Object.entries(ACCOUNT_DEFS).forEach(([type, d]) => {
-        const qty  = ckQtys[type];
-        const unit = unitPrice(type);
-        const sub  = qty * unit;
-        const disc = calcDiscount(qty);
-        const annualDisc = annualBilling ? 20 : 0;
-        document.getElementById(d.unitId).textContent = fmtR(unit);
-        document.getElementById(d.subId).textContent  = qty > 0 ? `R$ ${fmtR(sub)}` : 'R$ 0,00';
-        document.getElementById(d.cardId).classList.toggle('has-qty', qty > 0);
-        const discEl = document.getElementById(d.discId);
-        if (qty > 0 && (disc > 0 || annualDisc > 0)) {
-          const parts = [];
-          if (annualDisc > 0) parts.push(`−${annualDisc}% anual`);
-          if (disc > 0)       parts.push(`−${disc}% volume`);
-          discEl.textContent = parts.join(' + ');
-        } else if (qty > 0 && !annualBilling) {
-          const need = 5 - qty;
-          discEl.textContent = need > 0 ? `Adicione mais ${need} conta(s) para −5% volume` : '';
-        } else {
-          discEl.textContent = '';
-        }
-      });
-      updateSummary();
-      updateInstallments();
-    }
-
-    function toggleCycle() {
-      annualBilling = !annualBilling;
-      document.getElementById('cycleMini').classList.toggle('on', annualBilling);
-      document.getElementById('cycleLabel').textContent = annualBilling ? 'Cobrado anualmente (ativo)' : 'Cobrar anualmente';
-      ckRefresh();
-    }
-
-    function goStep1Next() {
-      const errEl = document.getElementById('step1Error');
-      if (totalAccounts() === 0) { errEl.style.display = 'flex'; return; }
-      errEl.style.display = 'none';
-      goStep(2);
-    }
-
-    /* ================================================================
-       STEP NAVIGATION
-    ================================================================ */
-    function goStep(n) {
-      document.querySelectorAll('.step-panel').forEach(p => p.classList.remove('active'));
-      document.getElementById('step' + n).classList.add('active');
-      currentStep = n;
-      updateStepBar(n);
-      if (n === 5) generatePaymentData();
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-    }
-
-    function updateStepBar(n) {
-      for (let i = 1; i <= 6; i++) {
-        const sc = document.getElementById('sc' + i);
-        const sl = document.getElementById('sl' + i);
-        if (!sc) continue;
-        sc.className = 'step-circle' + (i < n ? ' done' : i === n ? ' active' : '');
-        if (i < n || i === 6) sc.innerHTML = '<svg class="icon" style="font-size:.7rem" aria-hidden="true"><use href="assets/icons.svg#check"></use></svg>';
-        else sc.textContent = i;
-        if (sl) sl.className = 'step-label' + (i < n ? ' done' : i === n ? ' active' : '');
-      }
-      for (let i = 1; i <= 5; i++) {
-        const conn = document.getElementById('conn' + i);
-        if (conn) conn.className = 'step-connector' + (i < n ? ' done' : '');
-      }
-    }
-
-    /* ================================================================
-       SUMMARY & INSTALLMENTS (account-based)
-    ================================================================ */
-    function updateSummary() {
-      const total = grandTotal();
-      const linesEl = document.getElementById('sumAccountLines');
-      document.getElementById('sumCycle').textContent = annualBilling ? 'Cobrança Anual' : 'Cobrança Mensal';
-      document.getElementById('sumTotal').textContent = `R$ ${fmtR(total)}`;
-      document.getElementById('sumPeriod').textContent = annualBilling
-        ? `/mês · R$ ${fmtR(total*12)}/ano`
-        : '/mês';
-
-      const names = {'5gb':'E-mail 5 GB','25gb':'E-mail 25 GB','50gb':'E-mail 50 GB'};
-      let html = '';
-      let hasAny = false;
-      Object.entries(ACCOUNT_DEFS).forEach(([type, d]) => {
-        const qty = ckQtys[type];
-        if (qty === 0) return;
-        hasAny = true;
-        const unit = unitPrice(type);
-        const sub  = qty * unit;
-        const disc = calcDiscount(qty);
-        html += `<div class="sum-line">
-          <span>${qty}× ${names[type]}</span>
-          <span>R$ ${fmtR(sub)}</span>
-        </div>`;
-        if (disc > 0 || annualBilling) {
-          const parts = [];
-          if (annualBilling) parts.push('−20% anual');
-          if (disc > 0)      parts.push(`−${disc}% vol.`);
-          html += `<div class="sum-disc">
-            <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#tag"></use></svg> ${parts.join(' + ')}
-          </div>`;
-        }
-      });
-      // Add-ons lines
-      const totalQ = totalAccounts();
-      const addonMap = [
-        { key:'talk',       label:'Talk',          v: 4.70  },
-        { key:'backup90',   label:'Backup 90d',    v: 6.00  },
-        { key:'backup365',  label:'Backup 365d',   v: 19.00 },
-        { key:'grupoEmail', label:'Grupo E-mail',  v: 2.00  },
-      ];
-      addonMap.forEach(a => {
-        const q = addonQtys[a.key] || 0;
-        if (!q) return;
-        hasAny = true;
-        html += `<div class="sum-line">
-          <span>${a.label} ×${q}</span>
-          <span>R$ ${fmtR(a.v * q)}</span>
-        </div>`;
-      });
-      if (addonQtys.skybox && skyboxPlan && SKYBOX_PRICES[skyboxPlan]) {
-        hasAny = true;
-        const sv = SKYBOX_PRICES[skyboxPlan] * addonQtys.skybox;
-        html += `<div class="sum-line">
-          <span>Skybox ${skyboxPlan.toUpperCase()} ×${addonQtys.skybox}</span>
-          <span>R$ ${fmtR(sv)}</span>
-        </div>`;
-      }
-      linesEl.innerHTML = hasAny ? html
-        : '<div class="sum-empty">Nenhuma conta selecionada</div>';
-    }
-
-    function updateInstallments() {
-      const total = grandTotal();
-      const sel   = document.getElementById('fInstallments');
-      if (!sel) return;
-      sel.innerHTML = '';
-      const maxInst = annualBilling ? 12 : 3;
-      for (let n = 1; n <= maxInst; n++) {
-        if (![1,2,3,6,12].includes(n)) continue;
-        const val = total > 0 ? fmtR(total / n) : '0,00';
-        const opt = document.createElement('option');
-        opt.value = n;
-        opt.textContent = `${n}× de R$ ${val} (sem juros)`;
-        sel.appendChild(opt);
-      }
-    }
-
-    /* ================================================================
-       FORM — DOCUMENT TYPE
-    ================================================================ */
-    function setDocType(type) {
-      document.getElementById('btnCPF').classList.toggle('active', type === 'cpf');
-      document.getElementById('btnCNPJ').classList.toggle('active', type === 'cnpj');
-      document.getElementById('cpfRow').style.display  = type === 'cpf'  ? 'grid' : 'none';
-      document.getElementById('cnpjRow').style.display = type === 'cnpj' ? 'grid' : 'none';
-    }
-
-    /* ================================================================
-       FORM — MASKS
-    ================================================================ */
-    function maskCPF(v) {
-      return v.replace(/\D/g,'').slice(0,11)
-        .replace(/(\d{3})(\d)/,'$1.$2')
-        .replace(/(\d{3})(\d)/,'$1.$2')
-        .replace(/(\d{3})(\d{1,2})$/,'$1-$2');
-    }
-    function maskCNPJ(v) {
-      return v.replace(/\D/g,'').slice(0,14)
-        .replace(/(\d{2})(\d)/,'$1.$2')
-        .replace(/(\d{3})(\d)/,'$1.$2')
-        .replace(/(\d{3})(\d)/,'$1/$2')
-        .replace(/(\d{4})(\d{1,2})$/,'$1-$2');
-    }
-    function maskPhone(v) {
-      const n = v.replace(/\D/g,'').slice(0,11);
-      if (n.length <= 10) return n.replace(/(\d{2})(\d{4})(\d{0,4})/,'($1) $2-$3');
-      return n.replace(/(\d{2})(\d{5})(\d{0,4})/,'($1) $2-$3');
-    }
-    function maskCEP(v) {
-      return v.replace(/\D/g,'').slice(0,8).replace(/(\d{5})(\d{0,3})/,'$1-$2');
-    }
-
-    document.getElementById('fCPF').addEventListener('input', e => { e.target.value = maskCPF(e.target.value); });
-    document.getElementById('fCNPJ').addEventListener('input', e => { e.target.value = maskCNPJ(e.target.value); });
-    document.getElementById('fTelefone').addEventListener('input', e => { e.target.value = maskPhone(e.target.value); });
-    document.getElementById('fCEP').addEventListener('input', e => {
-      e.target.value = maskCEP(e.target.value);
-      if (e.target.value.replace(/\D/g,'').length === 8) fetchCEP(e.target.value);
-    });
-
-    async function fetchCEP(cep) {
-      try {
-        const r = await fetch(`https://viacep.com.br/ws/${cep.replace(/\D/g,'')}/json/`);
-        const d = await r.json();
-        if (!d.erro) {
-          document.getElementById('fLogradouro').value = d.logradouro || '';
-          document.getElementById('fBairro').value     = d.bairro     || '';
-          document.getElementById('fCidade').value     = d.localidade || '';
-          document.getElementById('fEstado').value     = d.uf         || '';
-          document.getElementById('fNumero').focus();
-        }
-      } catch {}
-    }
-
-    /* ================================================================
-       CARD FORMATTING
-    ================================================================ */
-    function formatCard(el) {
-      let v = el.value.replace(/\D/g,'').slice(0,16);
-      el.value = v.replace(/(.{4})/g,'$1 ').trim();
-      const brands = { visa:'^4', master:'^5[1-5]', elo:'^(4011|4312|4389|4514|4576|5041|5066|5090|6277|6362|6363|6516)', amex:'^3[47]' };
-      const icon   = document.getElementById('cardBrandIcon');
-      for (const [brand, pattern] of Object.entries(brands)) {
-        if (new RegExp(pattern).test(v)) { icon.dataset.brand = brand; return; }
-      }
-      icon.dataset.brand = '';
-    }
-    function formatExpiry(el) {
-      let v = el.value.replace(/\D/g,'').slice(0,4);
-      if (v.length >= 2) v = v.slice(0,2) + '/' + v.slice(2);
-      el.value = v;
-    }
-
-    /* ================================================================
-       STEP 4 — VALIDATE & SUBMIT (Cadastro)
-    ================================================================ */
-    function showErr(id, msg) {
-      const el = document.getElementById(id);
-      if (el) { el.textContent = msg; el.classList.add('visible'); }
-    }
-    function clearErr(id) {
-      const el = document.getElementById(id);
-      if (el) el.classList.remove('visible');
-    }
-
-    function submitCadastro() {
-      let ok = true;
-      const nome  = document.getElementById('fNome').value.trim();
-      const email = document.getElementById('fEmail').value.trim();
-      const tel   = document.getElementById('fTelefone').value.trim();
-      const senha = document.getElementById('fSenha').value;
-      const isCPF = document.getElementById('btnCPF').classList.contains('active');
-      const cep   = document.getElementById('fCEP').value.trim();
-      const terms = document.getElementById('termsCheck').checked;
-
-      clearErr('err-nome'); clearErr('err-email'); clearErr('err-telefone');
-      clearErr('err-senha'); clearErr('err-cpf'); clearErr('err-cnpj');
-      clearErr('err-razao'); clearErr('err-cep');
-
-      if (nome.split(' ').length < 2) { showErr('err-nome','Informe nome e sobrenome.'); ok = false; }
-      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { showErr('err-email','E-mail inválido.'); ok = false; }
-      if (tel.replace(/\D/g,'').length < 10) { showErr('err-telefone','Telefone inválido.'); ok = false; }
-      if (senha.length < 8) { showErr('err-senha','Mínimo 8 caracteres.'); ok = false; }
-      if (cep.replace(/\D/g,'').length < 8) { showErr('err-cep','CEP inválido.'); ok = false; }
-      if (!terms) { alert('Aceite os Termos de Uso e a Política de Privacidade para continuar.'); ok = false; }
-
-      if (isCPF) {
-        const cpf = document.getElementById('fCPF').value.replace(/\D/g,'');
-        if (cpf.length !== 11) { showErr('err-cpf','CPF deve ter 11 dígitos.'); ok = false; }
-      } else {
-        const cnpj = document.getElementById('fCNPJ').value.replace(/\D/g,'');
-        if (cnpj.length !== 14) { showErr('err-cnpj','CNPJ deve ter 14 dígitos.'); ok = false; }
-        if (!document.getElementById('fRazao').value.trim()) { showErr('err-razao','Informe a razão social.'); ok = false; }
-      }
-
-      if (!ok) return;
-
-      document.getElementById('successEmail').textContent = email;
-      goStep(5);
-    }
-
-    /* ================================================================
-       PAYMENT SELECTION
-    ================================================================ */
-    function selectPayment(type) {
-      document.querySelectorAll('.payment-option').forEach(el => el.classList.remove('selected'));
-      const map = { pix:'payPix', boleto:'payBoleto', card:'payCard' };
-      document.getElementById(map[type]).classList.add('selected');
-      const labels = { pix:'Pagar com Pix', boleto:'Gerar Boleto', card:'Pagar com Cartão' };
-      document.getElementById('btnPagarLabel').textContent = labels[type];
-    }
-
-    /* ================================================================
-       GENERATE PAYMENT DATA (Asaas integration point)
-    ================================================================ */
-    function generatePaymentData() {
-      /*
-       * INTEGRAÇÃO ASAAS — substituir por chamadas reais ao backend:
-       *
-       * 1. POST /backend/create-customer
-       *    Body: { nome, email, cpfCnpj, phone, address }
-       *    Retorna: { asaasCustomerId }
-       *
-       * 2. POST /backend/create-subscription
-       *    Body: { customerId, planId, cycle, billingType, value }
-       *    Retorna: { subscriptionId, pixQrCode, pixCopiaECola, boletoUrl, boletoBarCode }
-       *
-       * 3. Webhook: POST /backend/asaas-webhook
-       *    Evento: PAYMENT_CONFIRMED → provisionar serviço + liberar painel
-       */
-
-      // Demo: populate with mock data
-      const price = grandTotal();
-
-      document.getElementById('pixCode').textContent =
-        '00020126580014br.gov.bcb.pix0136a1b2c3d4-e5f6-7890-abcd-ef1234567890' +
-        '520400005303986540' + String(price).padStart(7,'0') +
-        '5802BR5912CITMail Ltda6009Sao Paulo62070503***6304ABCD';
-
-      document.getElementById('boletoCode').textContent =
-        '34191.09008 05487.010103 0800' + price + '.000000 5 0000' + (price * 100).toString().padStart(14,'0');
-
-      startPixTimer();
-    }
-
-    let pixSeconds = 1800;
-    function startPixTimer() {
-      clearInterval(pixInterval);
-      pixSeconds = 1800;
-      pixInterval = setInterval(() => {
-        pixSeconds--;
-        if (pixSeconds <= 0) { clearInterval(pixInterval); document.getElementById('pixCountdown').textContent = 'QR Code expirado. Gere um novo.'; return; }
-        const m = Math.floor(pixSeconds / 60).toString().padStart(2,'0');
-        const s = (pixSeconds % 60).toString().padStart(2,'0');
-        document.getElementById('pixCountdown').textContent = `QR Code válido por ${m}:${s}`;
-      }, 1000);
-    }
-
-    /* ================================================================
-       PROCESS PAYMENT
-    ================================================================ */
-    async function processPayment() {
-      const overlay = document.getElementById('loadingOverlay');
-      const txt     = document.getElementById('loadingText');
-      const payPix  = document.getElementById('payPix').classList.contains('selected');
-      const payCard = document.getElementById('payCard').classList.contains('selected');
-
-      if (payCard) {
-        const num  = document.getElementById('fCardNum').value.replace(/\s/g,'');
-        const name = document.getElementById('fCardName').value.trim();
-        const exp  = document.getElementById('fCardExp').value;
-        const cvv  = document.getElementById('fCardCvv').value;
-        if (num.length < 16 || !name || exp.length < 5 || cvv.length < 3) {
-          alert('Preencha número, nome, validade e CVV do cartão.');
-          return;
-        }
-      }
-
-      txt.textContent = 'Processando pagamento…';
-      overlay.classList.add('active');
-
-      /*
-       * INTEGRAÇÃO ASAAS — ponto de chamada:
-       *
-       * Para PIX/Boleto: o pagamento foi gerado em generatePaymentData().
-       * Aqui apenas aguardamos confirmação via polling ou WebSocket.
-       *
-       * Para cartão:
-       * POST /backend/pay-with-card
-       * Body: { subscriptionId, cardNumber, holderName, expiryMonth, expiryYear, ccv, installments }
-       * Resposta: { success: true } ou { error: 'mensagem' }
-       *
-       * Após confirmação de qualquer método:
-       * POST /backend/provision-service
-       * Body: { customerId, subscriptionId, domain, planId }
-       * → cria domínio, caixas de e-mail, envia credenciais, libera acesso ao painel
-       */
-
-      // Demo: simulate API call delay
-      await new Promise(r => setTimeout(r, 2800));
-
-      txt.textContent = 'Ativando seu serviço…';
-      await new Promise(r => setTimeout(r, 1500));
-
-      overlay.classList.remove('active');
-      clearInterval(pixInterval);
-      goStep(6);
-    }
-
-    /* ================================================================
-       COPY HELPERS
-    ================================================================ */
-    function copyPix() {
-      const code = document.getElementById('pixCode').textContent;
-      navigator.clipboard.writeText(code).then(() => {
-        const btn = document.querySelector('.pix-copy');
-        btn.innerHTML = '<svg class="icon" aria-hidden="true"><use href="assets/icons.svg#check"></use></svg> Copiado';
-        setTimeout(() => { btn.innerHTML = '<svg class="icon" aria-hidden="true"><use href="assets/icons.svg#copy"></use></svg> Copiar'; }, 2000);
-      });
-    }
-    // Abre o boleto numa página própria e aciona a impressão, onde o cliente escolhe "Salvar como PDF".
-    function downloadBoleto() {
-      const code = document.getElementById('boletoCode').textContent.trim();
-      const total = document.getElementById('sumTotal').textContent.trim();
-      const w = window.open('', '_blank');
-      if (!w) { alert('Permita pop-ups deste site para baixar o boleto em PDF.'); return; }
-      w.document.write(`<!DOCTYPE html><html lang="pt-BR"><head><meta charset="UTF-8"><title>Boleto CITMail</title>
-        <style>body{font-family:Poppins,system-ui,sans-serif;color:#23344E;padding:40px;line-height:1.6}h1{font-family:Montserrat,system-ui,sans-serif;font-size:22px;font-weight:600}code{font-family:ui-monospace,Consolas,monospace;font-size:16px}</style>
-        </head><body><h1>Boleto CITMail</h1><p>Valor: ${total}</p><p>Linha digitável:<br><code>${code}</code></p>
-        <p>Compensação em até 3 dias úteis após o pagamento.</p></body></html>`);
-      w.document.close();
-      w.focus();
-      w.print();
-    }
-    function copyBoleto() {
-      const code = document.getElementById('boletoCode').textContent.trim();
-      navigator.clipboard.writeText(code).then(() => alert('Código do boleto copiado.'));
-    }
-
-    /* ================================================================
-       INIT — read qty5, qty25, qty50, cycle from URL params
-    ================================================================ */
-    (function init() {
-      const params = new URLSearchParams(window.location.search);
-      const qty5   = parseInt(params.get('qty5'))  || 0;
-      const qty25  = parseInt(params.get('qty25')) || 0;
-      const qty50  = parseInt(params.get('qty50')) || 0;
-      const cycle  = params.get('cycle');
-
-      ckQtys['5gb']  = qty5;
-      ckQtys['25gb'] = qty25;
-      ckQtys['50gb'] = qty50;
-
-      // Set input values
-      document.getElementById('ckQty5').value  = qty5;
-      document.getElementById('ckQty25').value = qty25;
-      document.getElementById('ckQty50').value = qty50;
-
-      if (cycle === 'annual') {
-        annualBilling = true;
-        document.getElementById('cycleMini').classList.add('on');
-        document.getElementById('cycleLabel').textContent = 'Cobrado anualmente (ativo)';
-      }
-
-      ckRefresh();
-      updateStepBar(1);
-    })();
-  </script>
+  <script src="assets/precos.js?v=27"></script>
+  <script src="assets/checkout.js?v=16"></script>
 
 </body>
 </html>

@@ -1,0 +1,47 @@
+{
+  "name": "citmail-api",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "API do CITMail (Fastify e PostgreSQL)",
+  "engines": {
+    "node": ">=20.19"
+  },
+  "scripts": {
+    "dev": "node --env-file=.env --watch src/servidor.js",
+    "start": "node src/servidor.js",
+    "migrar": "node --env-file-if-exists=.env node_modules/node-pg-migrate/bin/node-pg-migrate.js up -m migrations",
+    "migrar:reverter": "node --env-file-if-exists=.env node_modules/node-pg-migrate/bin/node-pg-migrate.js down -m migrations",
+    "nova-migracao": "node-pg-migrate create -m migrations --migration-file-language sql",
+    "banco:teste": "docker compose --profile teste up -d --wait banco-teste",
+    "servicos:teste": "docker compose --profile teste up -d --wait banco-teste redis-teste",
+    "worker": "node --env-file-if-exists=.env src/worker.js",
+    "reprocessar": "node --env-file-if-exists=.env src/cli/reprocessar.js",
+    "dominio": "node --env-file-if-exists=.env src/cli/dominio.js",
+    "addons": "node --env-file-if-exists=.env src/cli/addons.js",
+    "exclusao": "node --env-file-if-exists=.env src/cli/exclusao.js",
+    "email-teste": "node --env-file-if-exists=.env src/cli/email-teste.js",
+    "carga": "node carga/carga.js",
+    "monitor": "node src/cli/monitor.js",
+    "lint": "eslint . --max-warnings=0",
+    "test": "node --import ./test/sem-rede.js --test --test-concurrency=1"
+  },
+  "dependencies": {
+    "@fastify/ajv-compiler": "^4.0.6",
+    "@fastify/cookie": "11.1.5",
+    "@fastify/cors": "11.3.0",
+    "@node-rs/argon2": "2.2.2",
+    "bullmq": "6.3.11",
+    "fastify": "^5.12.5",
+    "ioredis": "6.0.0",
+    "node-pg-migrate": "^9.0.0",
+    "nodemailer": "10.5.0",
+    "pg": "^8.23.0",
+    "pino": "10.3.1"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.39.5",
+    "eslint": "^9.39.5",
+    "globals": "^17.12.0"
+  }
+}

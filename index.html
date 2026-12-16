@@ -2,1039 +2,18 @@
 <html lang="pt-BR">
 <head>
   <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'">
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta name="description" content="CITMail — E-mail corporativo com domínio próprio. Planos a partir de R$ 19,90/mês. Ativação em até 5 minutos após o pagamento." />
+  <meta name="description" content="CITMail: e-mail corporativo com o domínio da sua empresa. Contas de 5, 25 e 50 GB, com webmail, antispam e painel de gestão." />
   <title>CITMail — E-mail corporativo com domínio próprio</title>
   <link rel="icon" type="image/png" sizes="32x32" href="assets/brand/favicon-32.png" />
   <link rel="apple-touch-icon" sizes="180x180" href="assets/brand/apple-touch-icon.png" />
 
-  <!-- Google Fonts: Montserrat + Poppins (Brandbook CIT) -->
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@600;700;800&family=Poppins:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link rel="preload" href="assets/fonts/montserrat-700.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="stylesheet" href="assets/fonts.css" />
   <link rel="stylesheet" href="assets/tokens.css" />
 
-  <style>
-    /* =========================================================
-       RESET & TOKENS
-    ========================================================= */
-    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
-    :root {
-      /* Aliases legados -> tokens do Brandbook CIT (assets/tokens.css). */
-      --brand-900: var(--cit-navy-500);
-      --brand-800: var(--cit-navy-600);
-      --brand-700: var(--cit-blue-700);
-      --brand-600: var(--cit-blue-500);
-      --brand-500: var(--cit-blue-400);
-      --brand-400: var(--cit-blue-300);
-      --brand-300: var(--cit-blue-200);
-      --brand-200: var(--cit-blue-100);
-      --brand-100: var(--cit-blue-100);
-      --brand-50:  var(--cit-blue-50);
-      --accent:    var(--cit-turquoise-500);
-      --green:       var(--cit-success);
-      --green-bg:    var(--cit-success-subtle);
-      --green-light: var(--cit-success-subtle);
-      --green-dark:  var(--cit-success-strong);
-      --yellow:    var(--cit-warning);
-      --yellow-bg: var(--cit-warning-subtle);
-      --red:       var(--cit-error);
-      --red-bg:    var(--cit-error-subtle);
-      --gray-900:  var(--cit-text-primary);
-      --gray-700:  var(--cit-neutral-700);
-      --gray-600:  var(--cit-neutral-600);
-      --gray-500:  var(--cit-neutral-500);
-      --gray-400:  var(--cit-neutral-400);
-      --gray-300:  var(--cit-neutral-300);
-      --gray-200:  var(--cit-neutral-200);
-      --gray-100:  var(--cit-neutral-100);
-      --white:     #FFFFFF;
-      --font-title: var(--cit-font-display);
-      --font-body:  var(--cit-font-body);
-      --radius-sm: var(--cit-radius-sm);
-      --radius-md: var(--cit-radius-md);
-      --radius-lg: var(--cit-radius-lg);
-      --radius-xl: var(--cit-radius-xl);
-      --shadow-sm: var(--cit-shadow-sm);
-      --shadow-md: var(--cit-shadow-md);
-      --shadow-lg: var(--cit-shadow-lg);
-      --transition: var(--cit-duration-hover) var(--cit-ease);
-    }
-
-    html { scroll-behavior: smooth; }
-    body {
-      font-family: var(--font-body);
-      color: var(--cit-text-primary);
-      background: var(--white);
-      line-height: var(--cit-leading-relaxed);
-      overflow-x: hidden;
-      -webkit-font-smoothing: antialiased;
-    }
-
-    /* =========================================================
-       TYPOGRAPHY — escala do Brandbook CIT
-    ========================================================= */
-    h1, h2, h3, h4 {
-      font-family: var(--font-title);
-      font-weight: 600;
-      line-height: 1.15;
-      letter-spacing: var(--cit-tracking-display);
-    }
-    h1 { font-size: clamp(2rem, 4.2vw, 3rem); font-weight: 700; line-height: 1.1; }
-    h2 { font-size: clamp(1.625rem, 3vw, 2.25rem); }
-    h3 { font-size: clamp(1.25rem, 1.8vw, 1.375rem); line-height: 1.3; }
-    p   { line-height: var(--cit-leading-relaxed); color: var(--cit-text-secondary); }
-
-    /* =========================================================
-       UTILITIES
-    ========================================================= */
-    .container {
-      width: 100%;
-      max-width: var(--cit-container-max);
-      margin: 0 auto;
-      padding: 0 clamp(16px, 4vw, 48px);
-    }
-    .section { padding: clamp(56px, 8vw, 96px) 0; }
-    .text-center { text-align: center; }
-
-    /* Rótulo de seção (eyebrow) com filete de acento turquesa */
-    .tag {
-      display: inline-flex; align-items: center; gap: 8px;
-      font-family: var(--font-body); font-weight: 600;
-      font-size: .6875rem; letter-spacing: var(--cit-tracking-eyebrow); text-transform: uppercase;
-      color: var(--cit-primary);
-    }
-    .tag .icon { color: var(--cit-text-primary); } /* ícone decorativo: navy; o azul fica só no texto de ênfase */
-    .tag::before {
-      content: ''; width: 24px; height: 2px; flex-shrink: 0;
-      background: var(--cit-turquoise-500);
-    }
-    .tag--dark { color: var(--cit-text-inverse-secondary); }
-    .tag--dark .icon, #testimonials .tag .icon, #cta-final .tag .icon { color: inherit; }
-    .section-header { max-width: 640px; margin: 0 auto 56px; }
-    .section-header p { font-size: 1rem; margin-top: 12px; }
-
-    /* Malha institucional 88px — somente em bloco escuro ou azul */
-    .cit-mesh { position: relative; overflow: hidden; }
-    .cit-mesh::before {
-      content: '';
-      position: absolute; inset: 0; pointer-events: none;
-      background-image:
-        linear-gradient(rgba(255,255,255,.06) 1px, transparent 1px),
-        linear-gradient(90deg, rgba(255,255,255,.06) 1px, transparent 1px);
-      background-size: 88px 88px;
-      -webkit-mask-image: radial-gradient(120% 90% at 80% 12%, #000, transparent 72%);
-              mask-image: radial-gradient(120% 90% at 80% 12%, #000, transparent 72%);
-    }
-    .cit-mesh > .container { position: relative; z-index: 1; }
-
-    /* =========================================================
-       BUTTONS — altura 32/40/48, raio 8
-    ========================================================= */
-    .btn {
-      display: inline-flex; align-items: center; justify-content: center; gap: 8px;
-      height: 40px; padding: 0 18px;
-      font-family: var(--font-body); font-weight: 600; font-size: .875rem;
-      border-radius: var(--cit-radius-sm); border: 1px solid transparent;
-      cursor: pointer; text-decoration: none; white-space: nowrap;
-      transition: background var(--transition), color var(--transition), border-color var(--transition);
-    }
-    .btn-primary { background: var(--cit-primary); color: var(--cit-on-primary); }
-    .btn-primary:hover { background: var(--cit-primary-hover); }
-    .btn-outline {
-      background: transparent; color: var(--cit-primary);
-      border-color: var(--cit-blue-300);
-    }
-    .btn-outline:hover { border-color: var(--cit-primary); background: var(--cit-blue-50); }
-    .btn-white { background: var(--white); color: var(--cit-primary); }
-    .btn-white:hover { background: var(--cit-blue-50); }
-    .btn-outline-dark {
-      background: transparent; color: var(--white);
-      border-color: rgba(255,255,255,.4);
-    }
-    .btn-outline-dark:hover { background: rgba(255,255,255,.08); border-color: var(--white); }
-    .btn-lg { height: 48px; padding: 0 26px; font-size: 1rem; }
-    .btn-sm { height: 32px; padding: 0 14px; font-size: .8125rem; }
-
-    /* Badge do brandbook: raio 6, borda 1px, texto + cor */
-    .badge {
-      display: inline-flex; align-items: center; gap: 6px;
-      height: 24px; padding: 0 10px;
-      border: 1px solid; border-radius: 6px;
-      font-family: var(--font-body); font-size: .6875rem; font-weight: 600;
-      white-space: nowrap;
-    }
-    .badge-blue   { background: var(--cit-blue-50);  color: var(--cit-blue-700);  border-color: var(--cit-blue-200); }
-    .badge-green  { background: var(--cit-green-50); color: var(--cit-green-700); border-color: rgba(30,142,78,.32); }
-    .badge-yellow { background: var(--cit-amber-50); color: var(--cit-amber-700); border-color: rgba(184,121,26,.32); }
-    .badge-neutral { background: var(--cit-bg-muted); color: var(--cit-text-secondary); border-color: var(--cit-border-color-strong); }
-
-    /* =========================================================
-       HEADER / NAV
-    ========================================================= */
-    #header {
-      position: fixed; top: 0; left: 0; right: 0; z-index: 1000;
-      background: var(--cit-navy-500);
-      border-bottom: 1px solid var(--cit-border-color-dark);
-      transition: box-shadow var(--transition);
-    }
-    #header.scrolled { box-shadow: var(--shadow-md); }
-
-    .nav {
-      display: flex; align-items: center;
-      height: 68px; gap: 24px;
-    }
-    .nav-logo {
-      display: flex; align-items: center; gap: 10px;
-      text-decoration: none; flex-shrink: 0;
-    }
-
-    .nav-links {
-      display: flex; align-items: center; gap: 4px;
-      list-style: none; margin-left: auto;
-    }
-    .nav-links a {
-      color: var(--cit-text-inverse-secondary);
-      font-size: .875rem; font-weight: 500;
-      text-decoration: none; padding: 8px 12px;
-      border-radius: var(--radius-sm);
-      transition: color var(--transition), background var(--transition);
-    }
-    .nav-links a:hover { color: var(--white); background: rgba(255,255,255,.08); }
-
-    .nav-ctas { display: flex; align-items: center; gap: 10px; margin-left: 16px; }
-    .nav-ctas .btn-outline { color: var(--white); border-color: rgba(255,255,255,.4); }
-    .nav-ctas .btn-outline:hover { background: rgba(255,255,255,.08); border-color: var(--white); }
-
-    .nav-toggle {
-      display: none; flex-direction: column; gap: 5px;
-      background: none; border: none; cursor: pointer;
-      padding: 8px; margin-left: auto;
-    }
-    .nav-toggle span {
-      display: block; width: 24px; height: 2px;
-      background: var(--white); border-radius: 2px;
-    }
-
-    @media (max-width: 900px) {
-      .nav-links, .nav-ctas { display: none; }
-      .nav-toggle { display: flex; }
-
-      .nav-mobile-open .nav-links {
-        display: flex; flex-direction: column;
-        position: fixed; top: 68px; left: 0; right: 0;
-        background: var(--cit-navy-500);
-        padding: 20px 24px 32px;
-        border-bottom: 1px solid var(--cit-border-color-dark);
-        gap: 0;
-      }
-      .nav-mobile-open .nav-links a {
-        padding: 13px 0; border-bottom: 1px solid rgba(255,255,255,.06);
-        border-radius: 0; font-size: 1rem;
-      }
-      .nav-mobile-open .nav-ctas {
-        display: flex; flex-direction: column;
-        position: fixed; top: calc(68px + var(--mobile-links-height, 320px));
-        left: 0; right: 0; padding: 20px 24px;
-        background: var(--cit-navy-500);
-      }
-      .nav-mobile-open .nav-ctas .btn { width: 100%; justify-content: center; }
-    }
-
-    /* =========================================================
-       HERO — navy + malha
-    ========================================================= */
-    #hero {
-      min-height: 100vh;
-      background: var(--cit-navy-500);
-      display: flex; align-items: center;
-      padding-top: 68px;
-    }
-    #hero > .container { position: relative; z-index: 1; }
-    .hero-grid {
-      display: grid; grid-template-columns: 1fr 1fr;
-      gap: 64px; align-items: center;
-      padding: clamp(56px, 8vw, 96px) 0;
-    }
-    .hero-badge {
-      display: inline-flex; align-items: center; gap: 8px;
-      height: 28px; padding: 0 12px; margin-bottom: 24px;
-      background: rgba(255,255,255,.06); color: var(--cit-text-inverse-secondary);
-      border: 1px solid var(--cit-border-color-dark); border-radius: 6px;
-      font-family: var(--font-body); font-size: .6875rem; font-weight: 600;
-      text-transform: uppercase; letter-spacing: var(--cit-tracking-eyebrow);
-    }
-    .hero-badge::before {
-      content: '';
-      width: 6px; height: 6px;
-      background: var(--cit-success); border-radius: 50%;
-    }
-
-    .hero-title {
-      color: var(--white); margin-bottom: 20px;
-      font-size: clamp(2.5rem, 5vw, 4rem); line-height: 1.04;
-    }
-    .hero-title .highlight { color: var(--cit-turquoise-400); }
-    .hero-subtitle {
-      color: var(--cit-text-inverse-secondary); font-size: 1rem;
-      margin-bottom: 36px; max-width: 480px;
-    }
-    .hero-actions { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 48px; }
-    .hero-stats {
-      display: flex; flex-wrap: wrap; gap: 28px 40px;
-      padding-top: 24px; border-top: 1px solid var(--cit-border-color-dark);
-    }
-    .hero-stat .number {
-      font-family: var(--font-title); font-weight: 800;
-      font-size: 1.625rem; letter-spacing: var(--cit-tracking-display);
-      color: var(--white); font-variant-numeric: tabular-nums;
-    }
-    .hero-stat .label {
-      font-size: .8125rem; color: rgba(255,255,255,.56);
-    }
-
-    /* Hero visual — email mockup */
-    .hero-visual {
-      position: relative; display: flex; align-items: center; justify-content: center;
-    }
-    .hero-mockup {
-      background: var(--cit-navy-600);
-      border: 1px solid var(--cit-border-color-dark);
-      border-radius: var(--cit-radius-lg);
-      padding: 28px;
-      width: 100%;
-      max-width: 420px;
-    }
-    .mockup-bar {
-      display: flex; align-items: center; gap: 8px; margin-bottom: 20px;
-    }
-    .mockup-dot { width: 10px; height: 10px; border-radius: 50%; background: rgba(255,255,255,.2); }
-    .mockup-url {
-      flex: 1; background: rgba(255,255,255,.06);
-      border-radius: 6px; padding: 6px 12px;
-      color: rgba(255,255,255,.56); font-size: .78rem;
-      display: flex; align-items: center; gap: 6px;
-    }
-    .mockup-email-row {
-      display: flex; align-items: center; gap: 12px;
-      padding: 12px 14px; border-radius: var(--radius-sm);
-      margin-bottom: 6px; transition: background var(--transition);
-      cursor: default;
-    }
-    .mockup-email-row:hover { background: rgba(255,255,255,.06); }
-    .mockup-email-row.unread { background: rgba(0,108,176,.22); }
-    .avatar {
-      width: 36px; height: 36px; border-radius: 50%;
-      display: flex; align-items: center; justify-content: center;
-      font-family: var(--font-title); font-weight: 700; font-size: .8rem; color: white;
-      flex-shrink: 0;
-    }
-    .mockup-email-info { flex: 1; min-width: 0; }
-    .mockup-sender { color: white; font-size: .82rem; font-weight: 600; }
-    .mockup-subject { color: rgba(255,255,255,.56); font-size: .75rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .mockup-time { color: rgba(255,255,255,.56); font-size: .7rem; }
-    .mockup-footer {
-      margin-top: 18px; padding-top: 16px;
-      border-top: 1px solid var(--cit-border-color-dark);
-      display: flex; align-items: center; justify-content: space-between;
-    }
-    .mockup-address {
-      font-family: var(--font-title); font-weight: 600;
-      font-size: .8rem; color: var(--cit-blue-300);
-    }
-    .mockup-pill {
-      display: inline-flex; align-items: center; height: 22px; padding: 0 8px;
-      font-size: .7rem; font-weight: 600; border-radius: 6px;
-      background: rgba(30,142,78,.18); color: var(--cit-green-50);
-      border: 1px solid rgba(30,142,78,.5);
-    }
-
-    /* Selos flutuantes do hero */
-    .hero-float {
-      position: absolute;
-      background: var(--white);
-      border: 1px solid var(--cit-border-color);
-      border-radius: var(--cit-radius-md);
-      padding: 10px 14px;
-      box-shadow: var(--shadow-md);
-      display: flex; align-items: center; gap: 10px;
-      font-size: .8rem; font-weight: 600; color: var(--cit-text-primary);
-    }
-    .hero-float-1 { top: -20px; right: -24px; }
-    .hero-float-2 { bottom: -16px; left: -24px; }
-    .hero-float .icon { font-size: 1.2rem; }
-
-    @media (max-width: 900px) {
-      .hero-grid { grid-template-columns: 1fr; gap: 48px; }
-      .hero-visual { order: -1; }
-      .hero-mockup { max-width: 100%; }
-      .hero-float-1 { top: -12px; right: 12px; }
-      .hero-float-2 { bottom: -12px; left: 12px; }
-    }
-
-    /* =========================================================
-       TRUST BAR
-    ========================================================= */
-    .trust-bar {
-      background: var(--cit-bg-subtle);
-      padding: 20px 0;
-      border-bottom: 1px solid var(--cit-border-color);
-    }
-    .trust-bar-inner {
-      display: flex; align-items: center; flex-wrap: wrap; gap: 16px 40px;
-      justify-content: center;
-    }
-    .trust-item {
-      display: flex; align-items: center; gap: 8px;
-      font-size: .8125rem; font-weight: 500; color: var(--cit-neutral-700);
-    }
-    .trust-item .icon { color: var(--cit-text-primary); font-size: .9rem; }
-
-    /* =========================================================
-       FEATURES
-    ========================================================= */
-    #features { background: var(--white); }
-    .features-grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
-      gap: 20px;
-    }
-    .feature-card {
-      background: var(--white);
-      border: 1px solid var(--cit-border-color);
-      border-radius: var(--cit-radius-lg);
-      padding: 24px;
-      transition: border-color var(--transition), transform var(--transition);
-    }
-    .feature-card:hover {
-      border-color: var(--cit-blue-300);
-      transform: translateY(var(--cit-lift));
-    }
-    .feature-icon {
-      width: 48px; height: 48px;
-      background: var(--cit-blue-50);
-      border-radius: var(--cit-radius-md);
-      display: flex; align-items: center; justify-content: center;
-      margin-bottom: 18px;
-    }
-    .feature-icon .icon { font-size: 1.3rem; color: var(--cit-text-primary); }
-    .feature-card h3 { margin-bottom: 8px; }
-    .feature-card p { font-size: 1rem; }
-
-    /* =========================================================
-       DOMAIN SEARCH — bloco navy
-    ========================================================= */
-    #domain-search { background: var(--cit-navy-500); }
-    .domain-search-inner { max-width: 700px; margin: 0 auto; text-align: center; }
-    .domain-search-inner h2 { color: white; }
-    .domain-search-inner p { color: var(--cit-text-inverse-secondary); margin-top: 12px; margin-bottom: 36px; }
-
-    .domain-form {
-      display: flex; gap: 0;
-      background: white; border-radius: var(--cit-radius-md);
-      overflow: hidden;
-    }
-    .domain-prefix {
-      display: flex; align-items: center;
-      background: var(--cit-bg-subtle); border-right: 1px solid var(--cit-border-color);
-      padding: 0 16px;
-      font-weight: 600; color: var(--cit-text-secondary); font-size: 1rem;
-      white-space: nowrap;
-    }
-    .domain-input {
-      flex: 1; border: none; outline: none; min-width: 0;
-      height: 48px; padding: 0 16px; font-size: 1rem; font-family: var(--font-body);
-      color: var(--cit-text-primary);
-    }
-    .domain-input:focus-visible { box-shadow: inset 0 0 0 2px var(--cit-focus); }
-    .domain-suffix {
-      display: flex; align-items: center;
-      padding: 0 14px;
-      font-size: 1rem; font-weight: 600; color: var(--cit-primary);
-      border-left: 1px solid var(--cit-border-color);
-      background: var(--cit-bg-subtle);
-    }
-    .domain-form .btn-primary { border-radius: 0; height: 48px; padding: 0 28px; }
-
-    .domain-result { margin-top: 16px; min-height: 32px; }
-    .domain-available,
-    .domain-taken {
-      display: inline-flex; align-items: center; gap: 8px;
-      padding: 8px 14px; border: 1px solid; border-radius: var(--cit-radius-sm);
-      font-weight: 600; font-size: .8125rem;
-    }
-    .domain-available { background: var(--cit-green-50); color: var(--cit-green-700); border-color: rgba(30,142,78,.32); }
-    .domain-taken     { background: var(--cit-red-50);   color: var(--cit-red-700);   border-color: rgba(192,57,43,.32); }
-    .domain-loading { color: var(--cit-text-inverse-secondary); font-size: .8125rem; }
-
-    .tld-list {
-      display: flex; flex-wrap: wrap; gap: 8px;
-      justify-content: center; margin-top: 20px;
-    }
-    .tld-chip {
-      background: transparent; color: var(--cit-text-inverse-secondary);
-      border: 1px solid rgba(255,255,255,.24);
-      height: 28px; padding: 0 12px; border-radius: 6px;
-      display: inline-flex; align-items: center;
-      font-size: .78rem; font-weight: 600; cursor: pointer;
-      transition: background var(--transition), color var(--transition), border-color var(--transition);
-    }
-    .tld-chip:hover, .tld-chip.active { background: white; color: var(--cit-primary); border-color: white; }
-
-    @media (max-width: 600px) {
-      .domain-form { flex-direction: column; }
-      .domain-prefix, .domain-suffix { display: none; }
-      .domain-input { flex: none; border-bottom: 1px solid var(--cit-border-color); }
-      .domain-form .btn-primary { border-radius: 0; }
-    }
-
-    /* =========================================================
-       PRICING — CALCULADORA
-    ========================================================= */
-    #pricing { background: var(--cit-bg-subtle); }
-
-    /* Billing toggle */
-    .billing-toggle {
-      display: flex; align-items: center; justify-content: center;
-      gap: 14px; margin-bottom: 40px;
-    }
-    .billing-toggle span {
-      font-weight: 600; font-size: .8125rem; color: var(--cit-text-secondary);
-      cursor: pointer; transition: color var(--transition);
-    }
-    .billing-toggle span.active { color: var(--cit-primary); }
-    .toggle-switch {
-      width: 48px; height: 26px;
-      background: var(--cit-primary); border-radius: var(--cit-radius-full);
-      position: relative; cursor: pointer; flex-shrink: 0;
-      transition: background var(--transition);
-    }
-    .toggle-knob {
-      position: absolute; top: 3px; left: 3px;
-      width: 20px; height: 20px;
-      background: white; border-radius: 50%;
-      transition: transform var(--transition);
-    }
-    .toggle-switch.annual .toggle-knob { transform: translateX(22px); }
-    .save-badge {
-      display: inline-flex; align-items: center; height: 22px; padding: 0 8px;
-      background: var(--cit-green-50); color: var(--cit-green-700);
-      border: 1px solid rgba(30,142,78,.32); border-radius: 6px;
-      font-size: .6875rem; font-weight: 600;
-    }
-
-    /* Calculadora layout */
-    .calc-wrapper {
-      display: grid;
-      grid-template-columns: 1fr 340px;
-      gap: 24px;
-      align-items: start;
-    }
-    @media (max-width: 960px) {
-      .calc-wrapper { grid-template-columns: 1fr; }
-      .calc-summary { order: -1; }
-    }
-
-    /* Incluso label */
-    .included-label {
-      display: inline-flex; align-items: center; gap: 6px;
-      height: 24px; padding: 0 10px; margin-bottom: 14px;
-      font-size: .6875rem; font-weight: 600; text-transform: uppercase;
-      letter-spacing: var(--cit-tracking-eyebrow); color: var(--cit-text-secondary);
-      background: var(--cit-bg-muted); border: 1px solid var(--cit-border-color-strong);
-      border-radius: 6px;
-    }
-
-    /* Conta type card */
-    .account-type-card {
-      background: var(--white);
-      border: 1px solid var(--cit-border-color);
-      border-radius: var(--cit-radius-lg);
-      padding: 22px 24px;
-      margin-bottom: 12px;
-      transition: border-color var(--transition);
-    }
-    .account-type-card:hover { border-color: var(--cit-blue-300); }
-    /* Cartão de destaque: gradiente sutil azul 50 (permitido pelo brandbook) */
-    .account-type-card.has-qty {
-      border-color: var(--cit-blue-300);
-      background: linear-gradient(158deg, var(--cit-blue-50), #fff 62%);
-    }
-
-    .atc-top {
-      display: flex; align-items: center; gap: 14px; margin-bottom: 16px;
-    }
-    .atc-icon {
-      width: 48px; height: 48px; border-radius: var(--cit-radius-md);
-      display: flex; align-items: center; justify-content: center;
-      font-size: 1.3rem; flex-shrink: 0;
-    }
-    .atc-icon.c5   { background: var(--cit-blue-50); }
-    .atc-icon.c25  { background: var(--cit-turquoise-50); }
-    .atc-icon.c50  { background: var(--cit-bg-muted); }
-    .atc-info { flex: 1; }
-    .atc-name {
-      font-family: var(--font-title); font-weight: 600;
-      font-size: 1rem; color: var(--cit-text-primary);
-    }
-    .atc-storage { font-size: .8125rem; color: var(--cit-text-secondary); }
-    .atc-unit-price { text-align: right; }
-    .atc-unit-price .from { font-size: .8125rem; color: var(--cit-text-secondary); }
-    .atc-unit-price .price {
-      font-family: var(--font-title); font-weight: 800;
-      font-size: 1.3rem; color: var(--cit-primary);
-    }
-    .atc-unit-price .period { font-size: .8125rem; color: var(--cit-text-secondary); }
-    .atc-ai-badge { margin-left: 6px; vertical-align: middle; height: 20px; font-size: .6875rem; }
-
-    /* Volume discount badge */
-    .vol-badge {
-      display: inline-flex; align-items: center; gap: 5px;
-      height: 24px; padding: 0 10px; margin-bottom: 10px;
-      background: var(--cit-green-50); color: var(--cit-green-700);
-      border: 1px solid rgba(30,142,78,.32); border-radius: 6px;
-      font-size: .6875rem; font-weight: 600;
-    }
-    /* Price breakdown */
-    .price-breakdown {
-      display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
-      margin-bottom: 10px;
-    }
-    .price-original {
-      font-size: .8125rem; color: var(--cit-text-muted); text-decoration: line-through;
-    }
-    .price-final {
-      font-family: var(--font-title); font-weight: 800;
-      font-size: 1.2rem; color: var(--cit-primary);
-    }
-    .price-saving {
-      font-size: .6875rem; font-weight: 600; color: var(--cit-green-700);
-      background: var(--cit-green-50); border: 1px solid rgba(30,142,78,.32);
-      padding: 1px 8px; border-radius: 6px;
-    }
-
-    /* Quantity control */
-    .atc-bottom {
-      display: flex; align-items: center; justify-content: space-between; gap: 12px;
-    }
-    .atc-discount-tag {
-      font-size: .8125rem; font-weight: 600; min-height: 20px;
-      color: var(--cit-green-700);
-    }
-    .qty-control {
-      display: flex; align-items: center; gap: 0;
-      border: 1px solid var(--cit-border-color-strong); border-radius: var(--cit-radius-sm);
-      overflow: hidden; flex-shrink: 0; background: white;
-    }
-    .account-type-card.has-qty .qty-control { border-color: var(--cit-blue-300); }
-    .qty-btn {
-      width: 40px; height: 40px;
-      background: var(--cit-bg-subtle); border: none; cursor: pointer;
-      font-size: 1.1rem; color: var(--cit-text-secondary);
-      display: flex; align-items: center; justify-content: center;
-      transition: background var(--transition), color var(--transition);
-      flex-shrink: 0;
-    }
-    .qty-btn:hover { background: var(--cit-blue-50); color: var(--cit-primary); }
-    .qty-btn:active { background: var(--cit-blue-100); }
-    .qty-input {
-      width: 52px; height: 40px; border: none; outline: none;
-      text-align: center; font-family: var(--font-title); font-weight: 700;
-      font-size: .95rem; color: var(--cit-text-primary);
-      background: white; font-variant-numeric: tabular-nums;
-    }
-    .qty-input::-webkit-inner-spin-button,
-    .qty-input::-webkit-outer-spin-button { -webkit-appearance: none; }
-
-    .atc-subtotal {
-      font-family: var(--font-title); font-weight: 700;
-      font-size: .9rem; color: var(--cit-text-muted); min-width: 110px; text-align: right;
-    }
-    .atc-subtotal.has-value { color: var(--cit-primary); }
-
-    /* Summary panel */
-    .calc-summary {
-      position: sticky; top: 84px;
-    }
-    .calc-summary-card {
-      background: var(--white);
-      border: 1px solid var(--cit-border-color);
-      border-radius: var(--cit-radius-lg);
-      padding: 24px;
-    }
-    .cs-title {
-      font-family: var(--font-title); font-weight: 600;
-      font-size: 1rem; margin-bottom: 18px;
-      display: flex; align-items: center; gap: 8px; color: var(--cit-text-primary);
-    }
-    .cs-title .icon { color: var(--cit-text-primary); }
-    .cs-lines { display: flex; flex-direction: column; gap: 8px; margin-bottom: 16px; }
-    .cs-line {
-      display: flex; justify-content: space-between; align-items: baseline;
-      font-size: .8125rem;
-    }
-    .cs-line .lbl { color: var(--cit-text-secondary); }
-    .cs-line .val { font-weight: 600; color: var(--cit-text-primary); }
-    .cs-line .val.discount { color: var(--cit-green-700); }
-    .cs-line.total-line {
-      border-top: 1px solid var(--cit-border-color); padding-top: 12px; margin-top: 4px;
-    }
-    .cs-line.total-line .lbl {
-      font-family: var(--font-title); font-weight: 600; font-size: 1rem;
-      color: var(--cit-text-primary);
-    }
-    .cs-line.total-line .val {
-      font-family: var(--font-title); font-weight: 800;
-      font-size: 1.5rem; color: var(--cit-primary); font-variant-numeric: tabular-nums;
-    }
-    .cs-period { font-size: .8125rem; color: var(--cit-text-muted); text-align: right; margin-top: -4px; }
-    .cs-annual-note {
-      background: var(--cit-green-50); color: var(--cit-green-700);
-      border: 1px solid rgba(30,142,78,.28);
-      border-radius: var(--cit-radius-sm); padding: 8px 12px;
-      font-size: .8125rem; font-weight: 600; margin-bottom: 16px;
-      display: none; align-items: center; gap: 6px;
-    }
-    .cs-annual-note.visible { display: flex; }
-    .cs-empty {
-      text-align: center; padding: 20px 0;
-      color: var(--cit-text-muted); font-size: .8125rem;
-    }
-    .cs-empty .icon { font-size: 2rem; margin: 0 auto 8px; display: block; color: var(--cit-neutral-400); }
-    .cs-features {
-      margin-top: 14px; padding-top: 14px;
-      border-top: 1px solid var(--cit-border-color);
-      display: flex; flex-direction: column; gap: 6px;
-    }
-    .cs-feature {
-      display: flex; align-items: center; gap: 7px;
-      font-size: .8125rem; color: var(--cit-text-secondary);
-    }
-    .cs-feature .icon { color: var(--cit-text-primary); font-size: .8rem; }
-
-    /* Discount info note — alerta informativo do brandbook */
-    .discount-info {
-      display: flex; align-items: flex-start; gap: 10px;
-      background: var(--cit-blue-50); border: 1px solid var(--cit-blue-200);
-      border-radius: var(--cit-radius-md); padding: 14px 16px;
-      margin-bottom: 20px; font-size: .8125rem; color: var(--cit-blue-800);
-    }
-    .discount-info .icon { flex-shrink: 0; margin-top: 3px; }
-
-    /* Caixa "incluso" e nota comercial da calculadora */
-    .included-box {
-      background: var(--white); border: 1px solid var(--cit-border-color);
-      border-radius: var(--cit-radius-lg); padding: 20px 24px;
-    }
-    .pricing-note {
-      text-align: center; margin-top: 32px; padding: 20px 24px;
-      background: var(--cit-blue-50); border: 1px solid var(--cit-blue-200);
-      border-radius: var(--cit-radius-lg);
-    }
-    .pricing-note p { font-size: .8125rem; color: var(--cit-blue-800); }
-    .pricing-note a { color: var(--cit-primary); font-weight: 600; }
-
-    /* =========================================================
-       HOW IT WORKS
-    ========================================================= */
-    #how-it-works { background: var(--white); }
-    .steps-grid {
-      display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-      gap: 0; position: relative;
-    }
-    /* Filete de diagrama: 1px neutro 300 */
-    .steps-grid::before {
-      content: '';
-      position: absolute; top: 28px; left: calc(12.5% + 28px); right: calc(12.5% + 28px);
-      height: 1px;
-      background: var(--cit-border-color-strong);
-    }
-    .step-card { text-align: center; padding: 0 20px 0; }
-    .step-number {
-      width: 56px; height: 56px; border-radius: var(--cit-radius-md);
-      background: var(--white); color: var(--cit-primary);
-      border: 1px solid var(--cit-blue-300);
-      display: flex; align-items: center; justify-content: center;
-      font-family: var(--cit-font-mono); font-weight: 600; font-size: 1.125rem;
-      margin: 0 auto 20px; position: relative; z-index: 1;
-    }
-    .step-card h3 { margin-bottom: 8px; }
-    .step-card p { font-size: 1rem; }
-
-    @media (max-width: 700px) {
-      .steps-grid { grid-template-columns: 1fr; gap: 32px; }
-      .steps-grid::before { display: none; }
-    }
-
-    /* =========================================================
-       TESTIMONIALS — bloco navy
-    ========================================================= */
-    #testimonials { background: var(--cit-navy-500); }
-    #testimonials .section-header h2 { color: white; }
-    #testimonials .section-header p { color: var(--cit-text-inverse-secondary); }
-    #testimonials .tag { color: var(--cit-text-inverse-secondary); }
-
-    .testimonials-grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
-      gap: 20px;
-    }
-    .testimonial-card {
-      background: var(--cit-navy-600);
-      border: 1px solid var(--cit-border-color-dark);
-      border-radius: var(--cit-radius-lg);
-      padding: 24px;
-      transition: border-color var(--transition);
-    }
-    .testimonial-card:hover { border-color: rgba(255,255,255,.24); }
-    .stars { color: var(--cit-turquoise-400); margin-bottom: 14px; font-size: .9rem; }
-    .testimonial-text { color: rgba(255,255,255,.85); font-size: 1rem; line-height: 1.6; margin-bottom: 20px; }
-    .testimonial-author { display: flex; align-items: center; gap: 12px; }
-    .testimonial-avatar {
-      width: 42px; height: 42px; border-radius: 50%;
-      background: var(--cit-primary);
-      display: flex; align-items: center; justify-content: center;
-      font-family: var(--font-title); font-weight: 700;
-      color: white; font-size: .85rem;
-    }
-    .testimonial-name { font-weight: 600; color: white; font-size: .8125rem; }
-    .testimonial-role { font-size: .8125rem; color: rgba(255,255,255,.56); }
-
-    /* =========================================================
-       FAQ
-    ========================================================= */
-    #faq { background: var(--cit-bg-subtle); }
-    .faq-list { max-width: 760px; margin: 0 auto; }
-    .faq-item {
-      background: white; border-radius: var(--cit-radius-md);
-      border: 1px solid var(--cit-border-color);
-      margin-bottom: 10px; overflow: hidden;
-      transition: border-color var(--transition);
-    }
-    .faq-item:hover, .faq-item.open { border-color: var(--cit-blue-300); }
-    .faq-question {
-      display: flex; align-items: center; justify-content: space-between;
-      gap: 16px; padding: 20px 24px;
-      cursor: pointer; background: none; border: none; width: 100%;
-      text-align: left; font: inherit;
-    }
-    .faq-question span {
-      font-family: var(--font-title); font-weight: 600;
-      font-size: 1rem; color: var(--cit-text-primary);
-    }
-    .faq-icon {
-      width: 28px; height: 28px; flex-shrink: 0;
-      background: var(--cit-blue-50); border-radius: 50%;
-      display: flex; align-items: center; justify-content: center;
-      color: var(--cit-primary); transition: transform var(--transition);
-    }
-    .faq-item.open .faq-icon { transform: rotate(45deg); }
-    .faq-answer {
-      max-height: 0; overflow: hidden;
-      transition: max-height .4s var(--cit-ease);
-    }
-    .faq-item.open .faq-answer { max-height: 400px; }
-    .faq-answer p {
-      padding: 0 24px 20px;
-      font-size: 1rem; color: var(--cit-text-secondary); line-height: 1.6;
-    }
-
-    /* =========================================================
-       CTA FINAL — bloco azul CIT + malha
-    ========================================================= */
-    #cta-final {
-      background: var(--cit-primary);
-      text-align: center;
-    }
-    #cta-final h2 { color: white; }
-    #cta-final p { color: var(--white); font-size: 1rem; margin: 16px auto 36px; max-width: 520px; }
-    #cta-final .tag { color: var(--white); }
-    #cta-final .tag::before { background: white; } /* turquesa não contrasta sobre o azul CIT */
-    .cta-actions { display: flex; flex-wrap: wrap; gap: 14px; justify-content: center; }
-    #cta-final .guarantee-note {
-      margin-top: 20px; margin-bottom: 0; font-size: .8125rem; color: var(--white);
-      display: flex; align-items: center; justify-content: center; gap: 6px;
-    }
-
-    /* =========================================================
-       FOOTER — navy
-    ========================================================= */
-    footer {
-      background: var(--cit-navy-500); color: var(--cit-text-inverse-secondary);
-      padding: 56px 0 32px;
-    }
-    footer p { color: var(--cit-text-inverse-secondary); }
-    .footer-grid {
-      display: grid; grid-template-columns: 2fr 1fr 1fr 1fr;
-      gap: 48px; margin-bottom: 48px;
-    }
-    .footer-brand p { font-size: .8125rem; margin-top: 24px; max-width: 260px; }
-    .footer-brand .nav-logo { margin-bottom: 0; }
-    .footer-col h4 {
-      font-family: var(--font-title); font-weight: 600;
-      color: white; font-size: .875rem; margin-bottom: 16px;
-    }
-    .footer-col ul { list-style: none; }
-    .footer-col ul li { margin-bottom: 10px; }
-    .footer-col ul li a {
-      color: var(--cit-text-inverse-secondary); text-decoration: none;
-      font-size: .8125rem; transition: color var(--transition);
-    }
-    .footer-col ul li a:hover { color: white; }
-    .footer-bottom {
-      padding-top: 28px; border-top: 1px solid var(--cit-border-color-dark);
-      display: flex; flex-wrap: wrap; gap: 12px;
-      align-items: center; justify-content: space-between;
-    }
-    .footer-bottom p { font-size: .8125rem; color: rgba(255,255,255,.56); }
-    .footer-social { display: flex; gap: 12px; }
-    .footer-social a {
-      width: 34px; height: 34px; border-radius: var(--cit-radius-sm);
-      background: rgba(255,255,255,.06); border: 1px solid var(--cit-border-color-dark);
-      display: flex; align-items: center; justify-content: center;
-      color: var(--cit-text-inverse-secondary); text-decoration: none;
-      transition: background var(--transition), color var(--transition);
-    }
-    .footer-social a:hover { background: var(--cit-primary); color: white; }
-
-    @media (max-width: 900px) {
-      .footer-grid { grid-template-columns: 1fr 1fr; }
-      .footer-brand { grid-column: 1 / -1; }
-    }
-    @media (max-width: 580px) {
-      .footer-grid { grid-template-columns: 1fr; }
-    }
-
-    /* =========================================================
-       MISC
-    ========================================================= */
-    .scroll-top {
-      position: fixed; bottom: 28px; right: 28px;
-      width: 44px; height: 44px;
-      background: var(--cit-primary); color: white;
-      border: none; border-radius: var(--cit-radius-sm);
-      cursor: pointer; font-size: 1rem;
-      box-shadow: var(--shadow-md);
-      display: flex; align-items: center; justify-content: center;
-      opacity: 0; pointer-events: none;
-      transition: opacity var(--transition), background var(--transition);
-      z-index: 999;
-    }
-    .scroll-top.visible { opacity: 1; pointer-events: all; }
-    .scroll-top:hover { background: var(--cit-primary-hover); }
-
-    /* Fade-in — tokens de movimento do brandbook */
-    .fade-in {
-      opacity: 0; transform: translateY(var(--cit-fadeup-from));
-      transition: opacity var(--cit-duration-enter) var(--cit-ease), transform var(--cit-duration-enter) var(--cit-ease);
-    }
-    .fade-in.visible { opacity: 1; transform: none; }
-
-    /* =========================================================
-       MARKETPLACE PREVIEW
-    ========================================================= */
-    #marketplace { background: var(--white); }
-    .marketplace-grid {
-      display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
-      gap: 20px;
-    }
-    .marketplace-card {
-      background: var(--white);
-      border: 1px solid var(--cit-border-color); border-radius: var(--cit-radius-lg);
-      padding: 24px;
-      transition: border-color var(--transition), transform var(--transition);
-      display: flex; flex-direction: column; gap: 12px;
-    }
-    .marketplace-card:hover { border-color: var(--cit-blue-300); transform: translateY(var(--cit-lift)); }
-    .marketplace-card .badge { align-self: flex-start; }
-    .marketplace-icon { font-size: 2rem; }
-    .marketplace-card p { font-size: 1rem; flex: 1; }
-    .marketplace-card .from { font-size: .8125rem; color: var(--cit-text-muted); }
-    .marketplace-card .price { font-family: var(--font-title); font-weight: 800; color: var(--cit-primary); }
-    .marketplace-card .price--text { font-weight: 700; }
-
-    /* =========================================================
-       PAINEL PREVIEW (Client Portal teaser)
-    ========================================================= */
-    #painel-preview { background: var(--cit-bg-subtle); }
-    .painel-grid {
-      display: grid; grid-template-columns: 1fr 1fr;
-      gap: 64px; align-items: center;
-    }
-    .painel-grid .text-col p { margin-top: 14px; margin-bottom: 28px; }
-    .painel-features-list { list-style: none; display: flex; flex-direction: column; gap: 10px; }
-    .painel-features-list li {
-      display: flex; align-items: center; gap: 10px;
-      font-size: 1rem; font-weight: 500; color: var(--cit-neutral-700);
-    }
-    .painel-features-list li .icon { color: var(--cit-text-primary); font-size: .9rem; }
-
-    /* Navegação em navy, conteúdo em neutro — como o portal do brandbook */
-    .painel-mockup {
-      background: var(--cit-navy-600);
-      border: 1px solid var(--cit-navy-700);
-      border-radius: var(--cit-radius-lg);
-      overflow: hidden;
-    }
-    .painel-topbar {
-      background: var(--cit-navy-500);
-      padding: 14px 20px;
-      display: flex; align-items: center; gap: 12px;
-      border-bottom: 1px solid var(--cit-border-color-dark);
-    }
-    .painel-topbar .dots { display: flex; gap: 6px; }
-    .painel-topbar .dots span {
-      width: 10px; height: 10px; border-radius: 50%; background: rgba(255,255,255,.2);
-    }
-    .painel-topbar .title { color: rgba(255,255,255,.56); font-size: .78rem; font-weight: 600; margin-left: auto; margin-right: auto; }
-    .painel-body {
-      display: grid; grid-template-columns: 180px 1fr;
-      min-height: 280px;
-    }
-    .painel-sidebar {
-      background: var(--cit-navy-500);
-      padding: 16px 12px;
-      border-right: 1px solid var(--cit-border-color-dark);
-    }
-    .sidebar-item {
-      display: flex; align-items: center; gap: 8px;
-      padding: 9px 10px; border-radius: var(--cit-radius-sm);
-      font-size: .75rem; color: rgba(255,255,255,.56);
-      cursor: default; margin-bottom: 2px;
-    }
-    .sidebar-item.active { background: rgba(64,145,196,.16); color: white; }
-    .sidebar-item .icon { font-size: .9rem; }
-    .painel-content { padding: 18px; }
-    .painel-stat-row { display: flex; gap: 10px; margin-bottom: 14px; }
-    .painel-stat {
-      flex: 1; background: rgba(255,255,255,.06);
-      border: 1px solid var(--cit-border-color-dark);
-      border-radius: var(--cit-radius-md); padding: 12px;
-    }
-    .painel-stat .label { font-size: .6875rem; color: rgba(255,255,255,.56); text-transform: uppercase; letter-spacing: var(--cit-tracking-eyebrow); }
-    .painel-stat .value { font-family: var(--font-title); font-weight: 700; color: white; font-size: 1.1rem; }
-    .painel-email-row {
-      display: flex; align-items: center; gap: 10px;
-      padding: 8px 10px; border-radius: var(--cit-radius-sm);
-      background: rgba(255,255,255,.04);
-      margin-bottom: 6px;
-    }
-    .painel-email-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--cit-success); flex-shrink: 0; }
-    .painel-email-name { color: rgba(255,255,255,.85); font-size: .75rem; flex: 1; }
-    .painel-email-status {
-      font-size: .6875rem; font-weight: 600; color: var(--cit-green-50);
-      background: rgba(30,142,78,.18); border: 1px solid rgba(30,142,78,.5);
-      padding: 1px 6px; border-radius: 6px;
-    }
-
-    @media (max-width: 900px) {
-      .painel-grid { grid-template-columns: 1fr; }
-    }
-    @media (max-width: 540px) {
-      .painel-body { grid-template-columns: 1fr; }
-      .painel-sidebar { display: none; }
-    }
-  </style>
+  <link rel="stylesheet" href="assets/landing.css?v=3" />
 </head>
 
 <body>
@@ -1045,8 +24,8 @@
   <header id="header">
     <div class="container">
       <nav class="nav" id="nav">
-        <a href="#" class="nav-logo" aria-label="CITMail">
-          <img src="assets/brand/citmail-horizontal-escuro.png" alt="CITMail" width="160" height="36">
+        <a href="#hero" class="nav-logo" aria-label="CITMail">
+          <img src="assets/brand/citmail-horizontal-escuro.webp" alt="CITMail" width="160" height="36">
         </a>
 
         <ul class="nav-links">
@@ -1079,13 +58,11 @@
         <div>
           <div class="hero-badge">E-mail corporativo com domínio próprio</div>
           <h1 class="hero-title">
-            Seu e-mail com<br/>
-            <span class="highlight">domínio próprio</span><br/>
-            em até 5 min
+            Eleve o nível da sua marca com um <span class="highlight"><span class="nowrap-word">e-mail</span> profissional</span> personalizado
           </h1>
           <p class="hero-subtitle">
-            Sua equipe passa a usar o domínio da empresa assim que o pagamento é confirmado.
-            Contratação, cobrança e configuração acontecem sem intervenção manual.
+            Os e-mails da sua empresa com domínio próprio (exemplo: suaempresa.com.br) com segurança e praticidade.
+            Gerencie suas contas diretamente no painel, sem complicações.
           </p>
           <div class="hero-actions">
             <a href="checkout.html" class="btn btn-primary btn-lg">
@@ -1097,16 +74,16 @@
           </div>
           <div class="hero-stats">
             <div class="hero-stat">
-              <div class="number">5 min</div>
-              <div class="label">Ativação após pagamento</div>
+              <div class="number"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#headset"></use></svg></div>
+              <div class="label">Suporte técnico humanizado</div>
             </div>
             <div class="hero-stat">
               <div class="number">99,5%</div>
-              <div class="label">Uptime com SLA</div>
+              <div class="label">Meta de disponibilidade</div>
             </div>
             <div class="hero-stat">
-              <div class="number">500+</div>
-              <div class="label">Clientes ativos</div>
+              <div class="number">5 min</div>
+              <div class="label">Ativação após o pagamento</div>
             </div>
           </div>
         </div>
@@ -1119,12 +96,12 @@
               <div class="mockup-dot"></div>
               <div class="mockup-dot"></div>
               <div class="mockup-url">
-                <svg class="icon" style="font-size:.65rem" aria-hidden="true"><use href="assets/icons.svg#lock"></use></svg>
+                <svg class="icon icon--xs" aria-hidden="true"><use href="assets/icons.svg#lock"></use></svg>
                 webmail.suaempresa.com.br
               </div>
             </div>
             <div class="mockup-email-row unread">
-              <div class="avatar" style="background:var(--cit-blue-500)">CL</div>
+              <div class="avatar avatar--blue-500">CL</div>
               <div class="mockup-email-info">
                 <div class="mockup-sender">Cliente Potencial</div>
                 <div class="mockup-subject">Solicitação de Orçamento</div>
@@ -1132,7 +109,7 @@
               <div class="mockup-time">09:42</div>
             </div>
             <div class="mockup-email-row">
-              <div class="avatar" style="background:var(--cit-turquoise-800)">MK</div>
+              <div class="avatar avatar--turquoise-800">MK</div>
               <div class="mockup-email-info">
                 <div class="mockup-sender">Marketing Interno</div>
                 <div class="mockup-subject">Campanha de junho pronta</div>
@@ -1140,7 +117,7 @@
               <div class="mockup-time">08:15</div>
             </div>
             <div class="mockup-email-row">
-              <div class="avatar" style="background:var(--cit-blue-700)">FN</div>
+              <div class="avatar avatar--blue-700">FN</div>
               <div class="mockup-email-info">
                 <div class="mockup-sender">Financeiro</div>
                 <div class="mockup-subject">NF-e referente ao contrato</div>
@@ -1148,7 +125,7 @@
               <div class="mockup-time">Ontem</div>
             </div>
             <div class="mockup-email-row">
-              <div class="avatar" style="background:var(--cit-neutral-600)">DI</div>
+              <div class="avatar avatar--neutral-600">DI</div>
               <div class="mockup-email-info">
                 <div class="mockup-sender">Diretoria</div>
                 <div class="mockup-subject">Reunião semanal — pauta</div>
@@ -1165,9 +142,6 @@
           <div class="hero-float hero-float-1">
             <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#lock"></use></svg> <span>SSL/TLS incluso</span>
           </div>
-          <div class="hero-float hero-float-2">
-            <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#zap"></use></svg> <span>Ativo em 5 min</span>
-          </div>
         </div>
       </div>
     </div>
@@ -1181,10 +155,8 @@
       <div class="trust-bar-inner">
         <div class="trust-item"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#shield-check"></use></svg> Proteção antivírus e antispam</div>
         <div class="trust-item"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#lock"></use></svg> SSL/TLS em todas as conexões</div>
-        <div class="trust-item"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#refresh-cw"></use></svg> Pagamento recorrente automático</div>
-        <div class="trust-item"><svg class="icon icon-pix" aria-hidden="true"><use href="assets/icons.svg#pix"></use></svg> Pix, boleto e cartão</div>
-        <div class="trust-item"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#headset"></use></svg> Suporte com resposta média em até 2h</div>
-        <div class="trust-item"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#scale"></use></svg> Conformidade LGPD</div>
+        <div class="trust-item"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#headset"></use></svg> Suporte por ticket e e-mail em dias úteis, das 08h00 às 18h00</div>
+        <div class="trust-item"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#scale"></use></svg> Dados tratados conforme a LGPD</div>
       </div>
     </div>
   </div>
@@ -1196,14 +168,14 @@
     <div class="container">
       <div class="section-header text-center fade-in">
         <div class="tag"><svg class="icon icon-fill" aria-hidden="true"><use href="assets/icons.svg#star"></use></svg> Recursos</div>
-        <h2 style="margin-top:14px">E-mail, domínio e proteção<br/>em um só contrato</h2>
-        <p>Domínio, webmail, apps e antispam contratados juntos, com uma fatura e um painel de gestão.</p>
+        <h2 class="mt-14">E-mail, domínio e proteção<br/>em um só contrato</h2>
+        <p>Domínio, webmail, apps e antispam num só contrato, gerenciados pelo painel.</p>
       </div>
       <div class="features-grid">
         <div class="feature-card fade-in">
           <div class="feature-icon"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#globe"></use></svg></div>
           <h3>Domínio Próprio</h3>
-          <p>Registramos ou transferimos o seu domínio. Configuração de DNS, MX, SPF, DKIM e DMARC automatizados.</p>
+          <p>Use o domínio que a empresa já tem ou peça o registro de um novo na contratação. Configuramos DNS, MX, SPF, DKIM e DMARC.</p>
         </div>
         <div class="feature-card fade-in">
           <div class="feature-icon"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#mail"></use></svg></div>
@@ -1221,14 +193,9 @@
           <p>Filtros em camadas bloqueiam spam, phishing e vírus antes de chegarem à caixa da equipe.</p>
         </div>
         <div class="feature-card fade-in">
-          <div class="feature-icon"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#cloud-upload"></use></svg></div>
-          <h3>Backup Automático</h3>
-          <p>Cópias automáticas retidas por 30 dias. Mensagens apagadas podem ser recuperadas nesse período.</p>
-        </div>
-        <div class="feature-card fade-in">
           <div class="feature-icon"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#sliders-horizontal"></use></svg></div>
           <h3>Painel de Controle</h3>
-          <p>Gerencie caixas de e-mail, senhas, armazenamento e faturamento sem precisar acionar o suporte.</p>
+          <p>Gerencie caixas de e-mail, senhas e faturas sem precisar acionar o suporte.</p>
         </div>
       </div>
     </div>
@@ -1243,25 +210,20 @@
         <div class="tag tag--dark">
           <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#search"></use></svg> Buscar Domínio
         </div>
-        <h2 style="margin-top:14px">Verifique se o seu domínio<br/>está disponível</h2>
-        <p>Digite o nome da empresa e confira se o domínio está livre para registro.</p>
+        <h2 class="mt-14">Consulte o domínio<br/>da sua empresa</h2>
+        <p>Digite o nome da empresa e consulte a disponibilidade do domínio .com.br. O registro é confirmado na contratação.</p>
 
         <div class="domain-form">
-          <div class="domain-prefix"><svg class="icon" style="margin-right:6px" aria-hidden="true"><use href="assets/icons.svg#at-sign"></use></svg> @</div>
+          <div class="domain-prefix">@</div>
           <input class="domain-input" id="domainInput" type="text" placeholder="suaempresa" autocomplete="off" />
           <div class="domain-suffix" id="domainSuffix">.com.br</div>
-          <button class="btn btn-primary" onclick="checkDomain()">
+          <button class="btn btn-primary" id="domainCheckBtn">
             <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#search"></use></svg> Verificar
           </button>
         </div>
 
         <div class="tld-list">
           <span class="tld-chip active" data-tld=".com.br">.com.br</span>
-          <span class="tld-chip" data-tld=".com">.com</span>
-          <span class="tld-chip" data-tld=".net.br">.net.br</span>
-          <span class="tld-chip" data-tld=".org.br">.org.br</span>
-          <span class="tld-chip" data-tld=".adv.br">.adv.br</span>
-          <span class="tld-chip" data-tld=".med.br">.med.br</span>
         </div>
 
         <div class="domain-result" id="domainResult"></div>
@@ -1276,27 +238,26 @@
     <div class="container">
       <div class="section-header text-center fade-in">
         <div class="tag"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#calculator"></use></svg> Preços</div>
-        <h2 style="margin-top:14px">Pague só pelas contas<br/>que sua equipe usa</h2>
-        <p>Escolha quantas contas de cada tipo contratar. A partir de 5 contas do mesmo tipo, o desconto entra automaticamente.</p>
+        <h2 class="mt-14">Pague só pelas contas<br/>que sua equipe usa</h2>
+        <p>Escolha quantas contas de cada tipo contratar. Todos os preços já têm 15% de desconto nesta contratação e, no plano mensal, a partir de 5 contas do mesmo tipo entra mais 5%.</p>
       </div>
 
       <!-- Desconto info -->
       <div class="discount-info fade-in">
         <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#info"></use></svg>
         <span>
-          <strong>Mínimo de 2 contas por plano.</strong>
-          Contrate 5 ou mais contas do mesmo tipo e ganhe <strong>5% de desconto</strong> sobre todas as contas daquele tipo.
-          No plano anual, economize <strong>20% adicionais</strong> sobre o valor mensal.
+          <strong>Mínimo de 2 contas no plano de 5 GB.</strong>
+          Todos os preços já estão com <strong>15% de desconto</strong> sobre a tabela. No plano mensal, contrate 5 ou mais contas do mesmo tipo e ganhe mais <strong>5% de desconto</strong> sobre todas as contas daquele tipo. No plano anual, o desconto é de <strong>20%</strong> sobre o valor mensal, sem o desconto por volume.
         </span>
       </div>
 
       <!-- Billing toggle -->
       <div class="billing-toggle fade-in">
-        <span id="toggleMonthly" class="active" onclick="setBilling('monthly')">Mensal</span>
-        <div class="toggle-switch" id="billingToggle" onclick="toggleBilling()">
+        <span id="toggleMonthly" class="active">Mensal</span>
+        <div class="toggle-switch" id="billingToggle">
           <div class="toggle-knob"></div>
         </div>
-        <span id="toggleAnnual" onclick="setBilling('annual')">Anual</span>
+        <span id="toggleAnnual">Anual</span>
         <span class="save-badge">20% de desconto no anual</span>
       </div>
 
@@ -1306,7 +267,7 @@
         <div class="calc-left fade-in">
 
           <!-- 5 GB -->
-          <div class="account-type-card" id="card5" data-base="10" data-type="5gb">
+          <div class="account-type-card" id="card5" data-type="5gb">
             <div class="atc-top">
               <div class="atc-icon c5"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#mail"></use></svg></div>
               <div class="atc-info">
@@ -1314,23 +275,23 @@
                 <div class="atc-storage">5 GB por caixa · IMAP/POP3/SMTP · Webmail · Mínimo 2 contas</div>
               </div>
               <div class="atc-unit-price">
-                <div class="from">a partir de</div>
-                <div class="price" id="unitPrice5">R$ 10,00</div>
+                <div class="atc-unit-tabela"><span class="sr-only">de </span><s data-preco-tabela="conta:5gb"></s></div>
+                <div class="price" id="unitPrice5"></div>
                 <div class="period">/conta/mês</div>
               </div>
             </div>
-            <div class="price-breakdown" id="breakdown5" style="display:none">
-              <span class="price-original" id="origPrice5"></span>
+            <div class="price-breakdown is-hidden" id="breakdown5">
+              <span class="sr-only">de </span><s id="origPrice5"></s>
               <span class="price-final" id="finalPrice5"></span>
               <span class="price-saving" id="saving5"></span>
             </div>
             <div class="atc-bottom">
               <div class="atc-discount-tag" id="discTag5"></div>
-              <div style="display:flex;align-items:center;gap:14px;flex-shrink:0">
+              <div class="atc-qty-row">
                 <div class="qty-control">
-                  <button class="qty-btn" onclick="changeQty('5gb', -1)" aria-label="Diminuir">−</button>
-                  <input class="qty-input" id="qty5" type="number" value="0" min="0" max="999" onchange="updateQty('5gb', this.value)" />
-                  <button class="qty-btn" onclick="changeQty('5gb', 1)"  aria-label="Aumentar">+</button>
+                  <button class="qty-btn" data-qtd-tipo="5gb" data-qtd-delta="-1" aria-label="Diminuir">−</button>
+                  <input class="qty-input" id="qty5" type="number" value="0" min="0" max="500" data-qtd-tipo="5gb" />
+                  <button class="qty-btn" data-qtd-tipo="5gb" data-qtd-delta="1"  aria-label="Aumentar">+</button>
                 </div>
                 <div class="atc-subtotal" id="sub5">R$ 0,00/mês</div>
               </div>
@@ -1338,31 +299,31 @@
           </div>
 
           <!-- 25 GB -->
-          <div class="account-type-card" id="card25" data-base="16" data-type="25gb">
+          <div class="account-type-card" id="card25" data-type="25gb">
             <div class="atc-top">
               <div class="atc-icon c25"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#inbox"></use></svg></div>
               <div class="atc-info">
                 <div class="atc-name">Conta E-mail 25 GB</div>
-                <div class="atc-storage">25 GB por caixa · IMAP/POP3/SMTP · Webmail · Mínimo 2 contas</div>
+                <div class="atc-storage">25 GB por caixa · IMAP/POP3/SMTP · Webmail</div>
               </div>
               <div class="atc-unit-price">
-                <div class="from">a partir de</div>
-                <div class="price" id="unitPrice25">R$ 16,00</div>
+                <div class="atc-unit-tabela"><span class="sr-only">de </span><s data-preco-tabela="conta:25gb"></s></div>
+                <div class="price" id="unitPrice25"></div>
                 <div class="period">/conta/mês</div>
               </div>
             </div>
-            <div class="price-breakdown" id="breakdown25" style="display:none">
-              <span class="price-original" id="origPrice25"></span>
+            <div class="price-breakdown is-hidden" id="breakdown25">
+              <span class="sr-only">de </span><s id="origPrice25"></s>
               <span class="price-final" id="finalPrice25"></span>
               <span class="price-saving" id="saving25"></span>
             </div>
             <div class="atc-bottom">
               <div class="atc-discount-tag" id="discTag25"></div>
-              <div style="display:flex;align-items:center;gap:14px;flex-shrink:0">
+              <div class="atc-qty-row">
                 <div class="qty-control">
-                  <button class="qty-btn" onclick="changeQty('25gb', -1)" aria-label="Diminuir">−</button>
-                  <input class="qty-input" id="qty25" type="number" value="0" min="0" max="999" onchange="updateQty('25gb', this.value)" />
-                  <button class="qty-btn" onclick="changeQty('25gb', 1)"  aria-label="Aumentar">+</button>
+                  <button class="qty-btn" data-qtd-tipo="25gb" data-qtd-delta="-1" aria-label="Diminuir">−</button>
+                  <input class="qty-input" id="qty25" type="number" value="0" min="0" max="500" data-qtd-tipo="25gb" />
+                  <button class="qty-btn" data-qtd-tipo="25gb" data-qtd-delta="1"  aria-label="Aumentar">+</button>
                 </div>
                 <div class="atc-subtotal" id="sub25">R$ 0,00/mês</div>
               </div>
@@ -1370,31 +331,31 @@
           </div>
 
           <!-- 50 GB -->
-          <div class="account-type-card" id="card50" data-base="25" data-type="50gb">
+          <div class="account-type-card" id="card50" data-type="50gb">
             <div class="atc-top">
               <div class="atc-icon c50"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#mails"></use></svg></div>
               <div class="atc-info">
-                <div class="atc-name">Conta E-mail 50 GB <span class="badge badge-blue atc-ai-badge"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#sparkles"></use></svg> IA inclusa</span></div>
-                <div class="atc-storage">50 GB por caixa · IA para escrita de e-mails · IMAP/POP3/SMTP · Webmail · Mínimo 2 contas</div>
+                <div class="atc-name">Conta E-mail 50 GB</div>
+                <div class="atc-storage">50 GB por caixa · IMAP/POP3/SMTP · Webmail</div>
               </div>
               <div class="atc-unit-price">
-                <div class="from">a partir de</div>
-                <div class="price" id="unitPrice50">R$ 25,00</div>
+                <div class="atc-unit-tabela"><span class="sr-only">de </span><s data-preco-tabela="conta:50gb"></s></div>
+                <div class="price" id="unitPrice50"></div>
                 <div class="period">/conta/mês</div>
               </div>
             </div>
-            <div class="price-breakdown" id="breakdown50" style="display:none">
-              <span class="price-original" id="origPrice50"></span>
+            <div class="price-breakdown is-hidden" id="breakdown50">
+              <span class="sr-only">de </span><s id="origPrice50"></s>
               <span class="price-final" id="finalPrice50"></span>
               <span class="price-saving" id="saving50"></span>
             </div>
             <div class="atc-bottom">
               <div class="atc-discount-tag" id="discTag50"></div>
-              <div style="display:flex;align-items:center;gap:14px;flex-shrink:0">
+              <div class="atc-qty-row">
                 <div class="qty-control">
-                  <button class="qty-btn" onclick="changeQty('50gb', -1)" aria-label="Diminuir">−</button>
-                  <input class="qty-input" id="qty50" type="number" value="0" min="0" max="999" onchange="updateQty('50gb', this.value)" />
-                  <button class="qty-btn" onclick="changeQty('50gb', 1)"  aria-label="Aumentar">+</button>
+                  <button class="qty-btn" data-qtd-tipo="50gb" data-qtd-delta="-1" aria-label="Diminuir">−</button>
+                  <input class="qty-input" id="qty50" type="number" value="0" min="0" max="500" data-qtd-tipo="50gb" />
+                  <button class="qty-btn" data-qtd-tipo="50gb" data-qtd-delta="1"  aria-label="Aumentar">+</button>
                 </div>
                 <div class="atc-subtotal" id="sub50">R$ 0,00/mês</div>
               </div>
@@ -1403,22 +364,18 @@
 
           <!-- Incluso em todas as contas -->
           <div class="included-box">
-            <div class="included-label"><svg class="icon" style="color:var(--cit-success)" aria-hidden="true"><use href="assets/icons.svg#circle-check"></use></svg> Incluso em todas as contas</div>
-            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:8px">
-              <div style="display:flex;align-items:center;gap:8px;font-size:.8125rem;color:var(--cit-neutral-700)"><svg class="icon" style="font-size:.8rem" aria-hidden="true"><use href="assets/icons.svg#check"></use></svg> Webmail para computador e celular</div>
-              <div style="display:flex;align-items:center;gap:8px;font-size:.8125rem;color:var(--cit-neutral-700)"><svg class="icon" style="font-size:.8rem" aria-hidden="true"><use href="assets/icons.svg#check"></use></svg> Agenda de contatos</div>
-              <div style="display:flex;align-items:center;gap:8px;font-size:.8125rem;color:var(--cit-neutral-700)"><svg class="icon" style="font-size:.8rem" aria-hidden="true"><use href="assets/icons.svg#check"></use></svg> Calendário</div>
-              <div style="display:flex;align-items:center;gap:8px;font-size:.8125rem;color:var(--cit-neutral-700)"><svg class="icon" style="font-size:.8rem" aria-hidden="true"><use href="assets/icons.svg#check"></use></svg> Protocolos IMAP / POP3 / SMTP</div>
-              <div style="display:flex;align-items:center;gap:8px;font-size:.8125rem;color:var(--cit-neutral-700)"><svg class="icon" style="font-size:.8rem" aria-hidden="true"><use href="assets/icons.svg#check"></use></svg> Antispam e antivírus</div>
-              <div style="display:flex;align-items:center;gap:8px;font-size:.8125rem;color:var(--cit-neutral-700)"><svg class="icon" style="font-size:.8rem" aria-hidden="true"><use href="assets/icons.svg#check"></use></svg> Certificado SSL/TLS grátis</div>
-              <div style="display:flex;align-items:center;gap:8px;font-size:.8125rem;color:var(--cit-neutral-700)"><svg class="icon" style="font-size:.8rem" aria-hidden="true"><use href="assets/icons.svg#check"></use></svg> 10 apelidos (aliases) por conta</div>
-              <div style="display:flex;align-items:center;gap:8px;font-size:.8125rem;color:var(--cit-neutral-700)"><svg class="icon" style="font-size:.8rem" aria-hidden="true"><use href="assets/icons.svg#check"></use></svg> Painel de gerenciamento</div>
-              <div style="display:flex;align-items:center;gap:8px;font-size:.8125rem;color:var(--cit-neutral-700)"><svg class="icon" style="font-size:.8rem" aria-hidden="true"><use href="assets/icons.svg#check"></use></svg> Backup automático 30 dias</div>
-              <div style="display:flex;align-items:center;gap:8px;font-size:.8125rem;color:var(--cit-neutral-700)"><svg class="icon" style="font-size:.8rem" aria-hidden="true"><use href="assets/icons.svg#check"></use></svg> Compatível com Outlook, Gmail App e Apple Mail</div>
+            <div class="included-label"><svg class="icon icon--success" aria-hidden="true"><use href="assets/icons.svg#circle-check"></use></svg> Incluso em todas as contas</div>
+            <div class="included-grid">
+              <div class="included-item"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#check"></use></svg> Webmail para computador e celular</div>
+              <div class="included-item"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#check"></use></svg> Protocolos IMAP / POP3 / SMTP</div>
+              <div class="included-item"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#check"></use></svg> Antispam e antivírus</div>
+              <div class="included-item"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#check"></use></svg> Certificado SSL/TLS grátis</div>
+              <div class="included-item"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#check"></use></svg> Painel de gerenciamento</div>
+              <div class="included-item"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#check"></use></svg> Compatível com Outlook, Gmail App e Apple Mail</div>
             </div>
-            <p style="margin-top:12px;font-size:.8125rem;color:var(--cit-text-secondary)">
+            <p class="calc-note">
               <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#info"></use></svg>
-              Domínio não incluído — use um domínio que você já possui ou adquira durante o checkout.
+              Domínio não incluído: use um domínio que a empresa já tem ou peça o registro de um novo na contratação.
             </p>
           </div>
         </div>
@@ -1441,27 +398,29 @@
             </div>
 
             <!-- Lines (hidden when empty) -->
-            <div id="csLines" style="display:none">
+            <div id="csLines" class="is-hidden">
               <div class="cs-lines" id="csSummaryLines"></div>
               <div class="cs-line total-line">
                 <span class="lbl">Total</span>
                 <span class="val" id="csTotal">R$ 0,00</span>
               </div>
+              <div class="cs-economia" id="csEconomia" hidden></div>
               <div class="cs-period" id="csPeriod">/mês</div>
             </div>
 
             <div class="cs-features">
               <div class="cs-feature"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#check"></use></svg> Cancele quando quiser</div>
+              <div class="cs-feature-nota">O serviço segue até o fim do ciclo pago.</div>
               <div class="cs-feature"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#check"></use></svg> Sem taxa de adesão</div>
-              <div class="cs-feature"><svg class="icon icon-pix" style="font-size:.8rem" aria-hidden="true"><use href="assets/icons.svg#pix"></use></svg> Pix, boleto e cartão</div>
+              <div class="cs-feature"><svg class="icon icon-pix icon--pix" aria-hidden="true"><use href="assets/icons.svg#pix"></use></svg> Pix, boleto e cartão</div>
             </div>
 
-            <div style="margin-top:18px">
-              <a href="#" id="calcCtaBtn" class="btn btn-primary" style="pointer-events:none;opacity:.45;justify-content:center">
+            <div class="cs-cta">
+              <a id="calcCtaBtn" role="link" aria-disabled="true" class="btn btn-primary">
                 <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#zap"></use></svg> Contratar Agora
               </a>
-              <p style="text-align:center;font-size:.8125rem;color:var(--cit-text-muted);margin-top:8px">
-                <svg class="icon" style="color:var(--cit-success)" aria-hidden="true"><use href="assets/icons.svg#lock"></use></svg> Pagamento seguro via Asaas
+              <p class="cs-secure">
+                <svg class="icon icon--success" aria-hidden="true"><use href="assets/icons.svg#lock"></use></svg> Pagamento seguro via Asaas
               </p>
             </div>
           </div>
@@ -1488,7 +447,7 @@
     <div class="container">
       <div class="section-header text-center fade-in">
         <div class="tag"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#list-checks"></use></svg> Como funciona</div>
-        <h2 style="margin-top:14px">Do pagamento ao e-mail ativo<br/>em 4 passos</h2>
+        <h2 class="mt-14">Do pagamento ao e-mail ativo<br/>em 4 passos</h2>
       </div>
       <div class="steps-grid">
         <div class="step-card fade-in">
@@ -1499,17 +458,17 @@
         <div class="step-card fade-in">
           <div class="step-number">2</div>
           <h3>Faça o Pagamento</h3>
-          <p>Pix, boleto ou cartão de crédito via Asaas. A cobrança se renova automaticamente.</p>
+          <p>Pix, boleto ou cartão de crédito, pela fatura do Asaas. A cobrança se renova automaticamente.</p>
         </div>
         <div class="step-card fade-in">
           <div class="step-number">3</div>
           <h3>Ativação Automática</h3>
-          <p>Confirmado o pagamento, criamos o domínio e as caixas em até 5 minutos.</p>
+          <p>Com o seu domínio, as caixas ficam prontas em até 5 minutos após a confirmação do pagamento. Domínio novo leva mais tempo, porque o registro é feito pela nossa equipe.</p>
         </div>
         <div class="step-card fade-in">
           <div class="step-number">4</div>
           <h3>Acesse e Gerencie</h3>
-          <p>As credenciais chegam por e-mail. No painel, você gerencia contas, faturas e DNS.</p>
+          <p>As credenciais chegam por e-mail. No painel, você gerencia caixas e faturas e consulta os registros de DNS.</p>
         </div>
       </div>
     </div>
@@ -1523,17 +482,16 @@
       <div class="painel-grid">
         <div class="text-col fade-in">
           <div class="tag"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#layout-dashboard"></use></svg> Painel do Cliente</div>
-          <h2 style="margin-top:14px">Sua equipe gerencia<br/>sem abrir chamado</h2>
-          <p>Crie caixas, troque senhas, baixe faturas e ajuste o DNS pelo painel, sem depender do suporte.</p>
+          <h2 class="mt-14">Sua equipe gerencia<br/>sem abrir chamado</h2>
+          <p>Crie caixas, troque senhas, baixe faturas e consulte o DNS pelo painel, sem depender do suporte.</p>
           <ul class="painel-features-list">
             <li><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#circle-check"></use></svg> Dashboard com visão geral do plano</li>
             <li><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#circle-check"></use></svg> Criação e exclusão de caixas de e-mail</li>
             <li><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#circle-check"></use></svg> Troca de senhas pelo próprio cliente</li>
             <li><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#circle-check"></use></svg> Histórico de faturas com download em PDF</li>
-            <li><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#circle-check"></use></svg> Contratação de novos produtos no Marketplace</li>
-            <li><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#circle-check"></use></svg> Configuração de domínios e DNS</li>
+            <li><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#circle-check"></use></svg> Registros de DNS e status da verificação do domínio</li>
           </ul>
-          <div style="margin-top:28px; display:flex; gap:12px; flex-wrap:wrap;">
+          <div class="cta-row">
             <a href="login.html" class="btn btn-primary">Acessar Painel</a>
             <a href="#pricing" class="btn btn-outline">Criar Conta</a>
           </div>
@@ -1597,8 +555,8 @@
     <div class="container">
       <div class="section-header text-center fade-in">
         <div class="tag"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#store"></use></svg> Marketplace</div>
-        <h2 style="margin-top:14px">Contrate novos serviços<br/>pelo mesmo painel</h2>
-        <p>Backup, servidores e consultoria de TI na mesma conta e na mesma fatura do e-mail.</p>
+        <h2 class="mt-14">Serviços extras para<br/>contratar com o e-mail</h2>
+        <p>E-mail Registrado e Microsoft 365 sob consulta, contratados junto com o e-mail.</p>
       </div>
       <div class="marketplace-grid">
         <div class="marketplace-card fade-in">
@@ -1606,80 +564,18 @@
           <div class="marketplace-icon"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#mail"></use></svg></div>
           <h3>E-mail Corporativo</h3>
           <p>Caixas de e-mail com domínio próprio, webmail, IMAP/POP3/SMTP e proteção antispam.</p>
-          <div class="from">A partir de</div>
-          <div class="price">R$ 19,90/mês</div>
         </div>
         <div class="marketplace-card fade-in">
-          <div class="badge badge-green">Disponível</div>
-          <div class="marketplace-icon"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#cloud"></use></svg></div>
-          <h3>Backup em Nuvem</h3>
-          <p>Backup automático de arquivos, bancos de dados e sistemas. Restauração pelo painel.</p>
-          <div class="from">A partir de</div>
-          <div class="price">R$ 39,90/mês</div>
+          <div class="badge badge-neutral">Sob consulta</div>
+          <div class="marketplace-icon"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#mail-check"></use></svg></div>
+          <h3>E-mail Registrado</h3>
+          <p>Para comunicações que exigem formalidade e comprovação, o E-mail Registrado substitui processos burocráticos com eficiência e validade jurídica. Ideal para empresas que valorizam rastreabilidade, proteção e conformidade.</p>
         </div>
         <div class="marketplace-card fade-in">
-          <div class="badge badge-yellow">Em breve</div>
-          <div class="marketplace-icon"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#server"></use></svg></div>
-          <h3>Servidores Cloud</h3>
-          <p>VPS e servidores dedicados na nuvem, com suporte técnico 24/7.</p>
-          <div class="from">A partir de</div>
-          <div class="price">R$ 79,90/mês</div>
-        </div>
-        <div class="marketplace-card fade-in">
-          <div class="badge badge-neutral">Especializado</div>
-          <div class="marketplace-icon"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#settings"></use></svg></div>
-          <h3>DevOps & Consultoria</h3>
-          <p>Projetos de infraestrutura, CI/CD, Docker, Kubernetes e consultoria de TI.</p>
-          <div class="from">Sob consulta</div>
-          <div class="price price--text">Fale conosco →</div>
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <!-- ============================================================
-       TESTIMONIALS
-  ============================================================ -->
-  <section id="testimonials" class="section">
-    <div class="container">
-      <div class="section-header text-center fade-in">
-        <div class="tag"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#messages-square"></use></svg> Depoimentos</div>
-        <h2 style="margin-top:14px">O que mudou para quem<br/>já usa a CITMail</h2>
-        <p>Resultados relatados por clientes após a contratação.</p>
-      </div>
-      <div class="testimonials-grid">
-        <div class="testimonial-card fade-in">
-          <div class="stars"><svg class="icon icon-fill" aria-hidden="true"><use href="assets/icons.svg#star"></use></svg><svg class="icon icon-fill" aria-hidden="true"><use href="assets/icons.svg#star"></use></svg><svg class="icon icon-fill" aria-hidden="true"><use href="assets/icons.svg#star"></use></svg><svg class="icon icon-fill" aria-hidden="true"><use href="assets/icons.svg#star"></use></svg><svg class="icon icon-fill" aria-hidden="true"><use href="assets/icons.svg#star"></use></svg></div>
-          <p class="testimonial-text">"Em menos de 10 minutos eu já acessava o e-mail corporativo. Contratei e ativei sem precisar falar com a equipe."</p>
-          <div class="testimonial-author">
-            <div class="testimonial-avatar">RS</div>
-            <div>
-              <div class="testimonial-name">Ricardo S.</div>
-              <div class="testimonial-role">Advogado — OAB/SP</div>
-            </div>
-          </div>
-        </div>
-        <div class="testimonial-card fade-in">
-          <div class="stars"><svg class="icon icon-fill" aria-hidden="true"><use href="assets/icons.svg#star"></use></svg><svg class="icon icon-fill" aria-hidden="true"><use href="assets/icons.svg#star"></use></svg><svg class="icon icon-fill" aria-hidden="true"><use href="assets/icons.svg#star"></use></svg><svg class="icon icon-fill" aria-hidden="true"><use href="assets/icons.svg#star"></use></svg><svg class="icon icon-fill" aria-hidden="true"><use href="assets/icons.svg#star"></use></svg></div>
-          <p class="testimonial-text">"Migrei 15 caixas do Google Workspace e reduzi o custo mensal em mais de 60%. O suporte acompanhou toda a migração."</p>
-          <div class="testimonial-author">
-            <div class="testimonial-avatar">AM</div>
-            <div>
-              <div class="testimonial-name">Ana M.</div>
-              <div class="testimonial-role">Gestora de TI — PME</div>
-            </div>
-          </div>
-        </div>
-        <div class="testimonial-card fade-in">
-          <div class="stars"><svg class="icon icon-fill" aria-hidden="true"><use href="assets/icons.svg#star"></use></svg><svg class="icon icon-fill" aria-hidden="true"><use href="assets/icons.svg#star"></use></svg><svg class="icon icon-fill" aria-hidden="true"><use href="assets/icons.svg#star"></use></svg><svg class="icon icon-fill" aria-hidden="true"><use href="assets/icons.svg#star"></use></svg><svg class="icon icon-fill" aria-hidden="true"><use href="assets/icons.svg#star"></use></svg></div>
-          <p class="testimonial-text">"Como revendedor, gerencio todos os meus clientes em um único painel, com faturamento automático."</p>
-          <div class="testimonial-author">
-            <div class="testimonial-avatar">FO</div>
-            <div>
-              <div class="testimonial-name">Fábio O.</div>
-              <div class="testimonial-role">Revendedor de TI</div>
-            </div>
-          </div>
+          <div class="badge badge-neutral">Sob consulta</div>
+          <div class="marketplace-icon"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#laptop"></use></svg></div>
+          <h3>Microsoft 365</h3>
+          <p>E-mail, OneDrive, aplicativos online e offline. Planos que se encaixam desde pequenas a grandes empresas, que desejam escalar com aplicativos de produtividade da Microsoft.</p>
         </div>
       </div>
     </div>
@@ -1692,53 +588,53 @@
     <div class="container">
       <div class="section-header text-center fade-in">
         <div class="tag"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#circle-help"></use></svg> FAQ</div>
-        <h2 style="margin-top:14px">Perguntas frequentes</h2>
+        <h2 class="mt-14">Perguntas frequentes</h2>
         <p>Prazos, pagamento, suporte e cancelamento.</p>
       </div>
       <div class="faq-list fade-in">
 
         <div class="faq-item">
-          <button class="faq-question" onclick="toggleFaq(this)">
+          <button class="faq-question" data-faq-toggle>
             <span>Preciso ter um domínio próprio para contratar?</span>
             <div class="faq-icon"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#plus"></use></svg></div>
           </button>
-          <div class="faq-answer"><p>Não. Registramos um domínio novo durante a contratação. Se a empresa já tem um, transferimos o domínio ou apenas apontamos o DNS para nossos servidores.</p></div>
+          <div class="faq-answer"><p>Não. Se a empresa já tem um domínio, basta apontar os registros de DNS para nós; o painel mostra quais são. Se ainda não tem, peça o registro de um domínio novo na contratação. O domínio fica em nome da sua empresa.</p></div>
         </div>
 
         <div class="faq-item">
-          <button class="faq-question" onclick="toggleFaq(this)">
+          <button class="faq-question" data-faq-toggle>
             <span>Quanto tempo leva para o e-mail ser ativado?</span>
             <div class="faq-icon"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#plus"></use></svg></div>
           </button>
-          <div class="faq-answer"><p>Até 5 minutos após a confirmação do pagamento. As credenciais de acesso chegam por e-mail. A propagação de DNS leva até 48h e costuma terminar em menos de 2 horas.</p></div>
+          <div class="faq-answer"><p>Com um domínio que a empresa já tem, as caixas ficam prontas em até 5 minutos após a confirmação do pagamento, e as credenciais chegam por e-mail. Para enviar e receber mensagens, os registros de DNS precisam estar apontados; a propagação leva até 48 horas e costuma terminar antes. Com domínio novo, o prazo é maior, porque o registro é feito pela nossa equipe. Avisamos por e-mail quando terminar.</p></div>
         </div>
 
         <div class="faq-item">
-          <button class="faq-question" onclick="toggleFaq(this)">
+          <button class="faq-question" data-faq-toggle>
             <span>Quais formas de pagamento são aceitas?</span>
             <div class="faq-icon"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#plus"></use></svg></div>
           </button>
-          <div class="faq-answer"><p>Pix (confirmação em segundos), boleto bancário e cartão de crédito com parcelamento. O Asaas processa o pagamento. Planos mensais e anuais têm cobrança recorrente automática.</p></div>
+          <div class="faq-answer"><p>Pix, boleto bancário ou cartão de crédito, pela fatura do Asaas. O Pix é confirmado na hora; o boleto, em até 3 dias úteis. Planos mensais e anuais se renovam automaticamente.</p></div>
         </div>
 
         <div class="faq-item">
-          <button class="faq-question" onclick="toggleFaq(this)">
+          <button class="faq-question" data-faq-toggle>
             <span>Posso adicionar mais caixas de e-mail depois?</span>
             <div class="faq-icon"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#plus"></use></svg></div>
           </button>
-          <div class="faq-answer"><p>Sim, pelo painel do cliente e a qualquer momento. A fatura é ajustada proporcionalmente ao período restante do ciclo.</p></div>
+          <div class="faq-answer"><p>Sim, pelo painel, a qualquer momento.</p></div>
         </div>
 
         <div class="faq-item">
-          <button class="faq-question" onclick="toggleFaq(this)">
+          <button class="faq-question" data-faq-toggle>
             <span>Como funciona o suporte técnico?</span>
             <div class="faq-icon"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#plus"></use></svg></div>
           </button>
-          <div class="faq-answer"><p>Por ticket no painel, chat e e-mail, com tempo médio de resposta de até 2 horas. Planos Profissional e Enterprise têm atendimento prioritário. O Enterprise inclui suporte 24/7 com SLA em contrato.</p></div>
+          <div class="faq-answer"><p>Por ticket no painel e por e-mail, em dias úteis, das 08h00 às 18h00.</p></div>
         </div>
 
         <div class="faq-item">
-          <button class="faq-question" onclick="toggleFaq(this)">
+          <button class="faq-question" data-faq-toggle>
             <span>O serviço é compatível com Outlook, Gmail e Apple Mail?</span>
             <div class="faq-icon"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#plus"></use></svg></div>
           </button>
@@ -1746,19 +642,19 @@
         </div>
 
         <div class="faq-item">
-          <button class="faq-question" onclick="toggleFaq(this)">
+          <button class="faq-question" data-faq-toggle>
             <span>Posso cancelar quando quiser?</span>
             <div class="faq-icon"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#plus"></use></svg></div>
           </button>
-          <div class="faq-answer"><p>Sim. Não há fidelidade nem multa. O cancelamento é feito pelo painel do cliente, a qualquer momento. No plano anual, ele encerra as renovações futuras, sem reembolso do período já pago.</p></div>
+          <div class="faq-answer"><p>Sim. Não há fidelidade nem multa. Você pede o cancelamento pelo painel; o serviço segue ativo até o fim do ciclo já pago e não há nova cobrança. Na primeira contratação, você pode desistir em até 7 dias e recebe de volta o valor pago (Código de Defesa do Consumidor, art. 49).</p></div>
         </div>
 
         <div class="faq-item">
-          <button class="faq-question" onclick="toggleFaq(this)">
+          <button class="faq-question" data-faq-toggle>
             <span>Os dados são protegidos pela LGPD?</span>
             <div class="faq-icon"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#plus"></use></svg></div>
           </button>
-          <div class="faq-answer"><p>Sim. Os processos seguem a Lei Geral de Proteção de Dados (LGPD). Os dados ficam criptografados e as senhas usam hash seguro (bcrypt/Argon2). A exclusão dos dados pode ser pedida pelo painel a qualquer momento.</p></div>
+          <div class="faq-answer"><p>Sim. Tratamos os dados conforme a Lei Geral de Proteção de Dados (LGPD). As senhas do painel são guardadas com hash Argon2id e todas as conexões usam TLS. Para pedir acesso, correção ou exclusão dos seus dados, escreva para o encarregado: privacidade@cittecnologia.com.br. Saiba mais na <a href="https://privacidade.cittecnologia.com.br/" target="_blank" rel="noopener noreferrer">Política de Privacidade<span class="sr-only"> (abre em nova aba)</span><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#external-link"></use></svg></a>.</p></div>
         </div>
 
       </div>
@@ -1774,7 +670,7 @@
         <div class="tag">
           <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#rocket"></use></svg> Pronto para começar?
         </div>
-        <h2 style="margin-top:14px">E-mail com o domínio da empresa<br/>em até 5 minutos</h2>
+        <h2 class="mt-14">E-mail com o domínio da empresa</h2>
         <p>Sem fidelidade e sem taxa de adesão. Cancele pelo painel quando quiser.</p>
         <div class="cta-actions">
           <a href="checkout.html" class="btn btn-white btn-lg">
@@ -1799,8 +695,8 @@
     <div class="container">
       <div class="footer-grid">
         <div class="footer-brand">
-          <a href="#" class="nav-logo">
-            <img src="assets/brand/citmail-horizontal-escuro.png" alt="CITMail" width="160" height="36">
+          <a href="#hero" class="nav-logo" aria-label="CITMail">
+            <img src="assets/brand/citmail-horizontal-escuro.webp" alt="CITMail" width="160" height="36">
           </a>
           <p>Infraestrutura de TI que faz sua empresa crescer com segurança.</p>
         </div>
@@ -1814,261 +710,33 @@
           </ul>
         </div>
         <div class="footer-col">
-          <h4>Empresa</h4>
-          <ul>
-            <li><a href="#">Sobre nós</a></li>
-            <li><a href="#">Blog</a></li>
-            <li><a href="#">Parceiros</a></li>
-            <li><a href="mailto:comercial@citmail.com.br">Contato</a></li>
-          </ul>
-        </div>
-        <div class="footer-col">
           <h4>Suporte</h4>
           <ul>
             <li><a href="#faq">FAQ</a></li>
             <li><a href="login.html">Painel do Cliente</a></li>
-            <li><a href="#">Política de Privacidade</a></li>
-            <li><a href="#">Termos de Uso</a></li>
+            <li><a href="mailto:comercial@citmail.com.br">Contato</a></li>
           </ul>
         </div>
       </div>
       <div class="footer-bottom">
-        <p>© 2026 CITMail. Todos os direitos reservados. CNPJ: XX.XXX.XXX/0001-XX</p>
-        <div class="footer-social">
-          <a href="#" aria-label="Instagram"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#instagram"></use></svg></a>
-          <a href="#" aria-label="LinkedIn"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#linkedin"></use></svg></a>
-          <a href="#" aria-label="WhatsApp"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#whatsapp"></use></svg></a>
-        </div>
+        <p>© 2026 CITMail · CIT TECNOLOGIA DA INFORMACAO LTDA - ME · CNPJ 22.080.376/0001-96</p>
+        <nav class="footer-legal" aria-label="Documentos legais">
+          <a href="termos.html">Termos de Uso</a>
+          <a href="https://privacidade.cittecnologia.com.br/" target="_blank" rel="noopener noreferrer">Política de Privacidade<span class="sr-only"> (abre em nova aba)</span><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#external-link"></use></svg></a>
+        </nav>
       </div>
     </div>
   </footer>
 
   <!-- Scroll to top -->
-  <button class="scroll-top" id="scrollTop" onclick="window.scrollTo({top:0,behavior:'smooth'})" aria-label="Voltar ao topo">
+  <button class="scroll-top" id="scrollTop" aria-label="Voltar ao topo">
     <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#chevron-up"></use></svg>
   </button>
 
   <!-- ============================================================
        JAVASCRIPT
   ============================================================ -->
-  <script>
-    // ---- HEADER scroll effect ----
-    const header = document.getElementById('header');
-    window.addEventListener('scroll', () => {
-      header.classList.toggle('scrolled', window.scrollY > 10);
-      document.getElementById('scrollTop').classList.toggle('visible', window.scrollY > 400);
-    });
-
-    // ---- MOBILE NAV ----
-    const navToggle = document.getElementById('navToggle');
-    const nav = document.getElementById('nav');
-    function setNavOpen(open) {
-      header.classList.toggle('nav-mobile-open', open);
-      navToggle.setAttribute('aria-expanded', open);
-      // Os botões ficam logo abaixo da lista de links, na altura real que ela ocupa.
-      if (open) header.style.setProperty('--mobile-links-height', nav.querySelector('.nav-links').offsetHeight + 'px');
-    }
-    navToggle.addEventListener('click', () => setNavOpen(!header.classList.contains('nav-mobile-open')));
-    nav.querySelectorAll('.nav-links a, .nav-ctas a').forEach(a => a.addEventListener('click', () => setNavOpen(false)));
-    document.addEventListener('keydown', e => { if (e.key === 'Escape') setNavOpen(false); });
-
-    // ---- BILLING TOGGLE ----
-    let billing = 'monthly';
-
-    function toggleBilling() {
-      setBilling(billing === 'monthly' ? 'annual' : 'monthly');
-    }
-    function setBilling(mode) {
-      billing = mode;
-      document.getElementById('billingToggle').classList.toggle('annual', mode === 'annual');
-      document.getElementById('toggleMonthly').classList.toggle('active', mode === 'monthly');
-      document.getElementById('toggleAnnual').classList.toggle('active', mode === 'annual');
-      document.getElementById('csAnnualNote').classList.toggle('visible', mode === 'annual');
-      recalcAll();
-    }
-
-    // ---- CALCULADORA DE CONTAS ----
-    const ACCOUNT_TYPES = {
-      '5gb':  { base:10, inputId:'qty5',  subId:'sub5',  discTagId:'discTag5',  cardId:'card5',  unitId:'unitPrice5',  bdId:'breakdown5',  origId:'origPrice5',  finalId:'finalPrice5',  savId:'saving5'  },
-      '25gb': { base:16, inputId:'qty25', subId:'sub25', discTagId:'discTag25', cardId:'card25', unitId:'unitPrice25', bdId:'breakdown25', origId:'origPrice25', finalId:'finalPrice25', savId:'saving25' },
-      '50gb': { base:25, inputId:'qty50', subId:'sub50', discTagId:'discTag50', cardId:'card50', unitId:'unitPrice50', bdId:'breakdown50', origId:'origPrice50', finalId:'finalPrice50', savId:'saving50' },
-    };
-    const quantities = { '5gb': 0, '25gb': 0, '50gb': 0 };
-    const MIN_QTY = 2;
-
-    function calcVolDisc(qty) { return qty >= 5 ? 5 : 0; }
-
-    function fmt(val) {
-      return val.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-    }
-
-    function changeQty(type, delta) {
-      const cfg = ACCOUNT_TYPES[type];
-      let next  = quantities[type] + delta;
-      if (next > 0 && next < MIN_QTY) next = delta > 0 ? MIN_QTY : 0;
-      next = Math.max(0, next);
-      quantities[type] = next;
-      document.getElementById(cfg.inputId).value = next;
-      recalcType(type);
-      recalcSummary();
-    }
-
-    function updateQty(type, raw) {
-      const cfg = ACCOUNT_TYPES[type];
-      let val   = parseInt(raw) || 0;
-      if (val > 0 && val < MIN_QTY) val = MIN_QTY;
-      val = Math.max(0, val);
-      quantities[type] = val;
-      document.getElementById(cfg.inputId).value = val;
-      recalcType(type);
-      recalcSummary();
-    }
-
-    function recalcType(type) {
-      const cfg      = ACCOUNT_TYPES[type];
-      const qty      = quantities[type];
-      const baseUnit = cfg.base;
-      const annDisc  = billing === 'annual' ? 20 : 0;
-      const volDisc  = calcVolDisc(qty);
-      const totalDiscPct = annDisc + volDisc;
-      const unitFinal    = baseUnit * (1 - totalDiscPct / 100);
-      const subtotal     = qty * unitFinal;
-      const fullTotal    = qty * baseUnit;
-
-      const subEl = document.getElementById(cfg.subId);
-      subEl.textContent = qty > 0 ? `R$ ${fmt(subtotal)}/mês` : 'R$ 0,00/mês';
-      subEl.classList.toggle('has-value', qty > 0);
-      document.getElementById(cfg.unitId).textContent = qty > 0 ? `R$ ${fmt(unitFinal)}` : `R$ ${fmt(baseUnit)}`;
-      document.getElementById(cfg.cardId).classList.toggle('has-qty', qty > 0);
-
-      const bdEl = document.getElementById(cfg.bdId);
-      if (qty > 0 && totalDiscPct > 0) {
-        bdEl.style.display = 'flex';
-        document.getElementById(cfg.origId).textContent  = `R$ ${fmt(fullTotal)}/mês`;
-        document.getElementById(cfg.finalId).textContent = `R$ ${fmt(subtotal)}/mês`;
-        const parts = [];
-        if (annDisc > 0) parts.push(`−${annDisc}% anual`);
-        if (volDisc > 0) parts.push(`−${volDisc}% volume`);
-        document.getElementById(cfg.savId).textContent = parts.join(' + ') + ` → economize R$ ${fmt(fullTotal - subtotal)}/mês`;
-      } else {
-        bdEl.style.display = 'none';
-      }
-
-      const discTagEl = document.getElementById(cfg.discTagId);
-      if (qty > 0) {
-        if (volDisc > 0) {
-          discTagEl.innerHTML = '<span class="vol-badge"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#tag"></use></svg> −5% por volume aplicado</span>';
-        } else {
-          const need = 5 - qty;
-          discTagEl.textContent = need > 0 ? `Adicione mais ${need} conta(s) para −5% de volume` : '';
-        }
-      } else { discTagEl.textContent = ''; }
-    }
-
-    function recalcAll() {
-      Object.keys(ACCOUNT_TYPES).forEach(recalcType);
-      recalcSummary();
-    }
-
-    function recalcSummary() {
-      const csEmpty  = document.getElementById('csEmpty');
-      const csLines  = document.getElementById('csLines');
-      const linesEl  = document.getElementById('csSummaryLines');
-      const totalEl  = document.getElementById('csTotal');
-      const periodEl = document.getElementById('csPeriod');
-      const ctaBtn   = document.getElementById('calcCtaBtn');
-      const names    = { '5gb':'E-mail 5 GB', '25gb':'E-mail 25 GB', '50gb':'E-mail 50 GB' };
-      let grandTotal = 0, grandFull = 0, totalAccounts = 0, html = '';
-
-      Object.entries(ACCOUNT_TYPES).forEach(([type, cfg]) => {
-        const qty = quantities[type];
-        if (qty === 0) return;
-        totalAccounts += qty;
-        const annDisc = billing === 'annual' ? 20 : 0;
-        const volDisc = calcVolDisc(qty);
-        const unit    = cfg.base * (1 - (annDisc + volDisc) / 100);
-        const sub     = qty * unit;
-        const full    = qty * cfg.base;
-        grandTotal += sub; grandFull += full;
-        html += `<div class="cs-line"><span class="lbl">${qty}\u00d7 ${names[type]}</span><span class="val">R$ ${fmt(full)}</span></div>`;
-        if (annDisc + volDisc > 0) {
-          html += `<div class="cs-line" style="padding-left:8px"><span class="lbl" style="color:var(--cit-green-700)"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#tag"></use></svg> Desc. \u2212${annDisc+volDisc}%</span><span class="val discount">\u2212R$ ${fmt(full-sub)}</span></div>`;
-        }
-      });
-
-      const isEmpty = totalAccounts === 0;
-      csEmpty.style.display = isEmpty ? 'block' : 'none';
-      csLines.style.display = isEmpty ? 'none'  : 'block';
-
-      if (!isEmpty) {
-        if (grandFull > grandTotal) {
-          html += `<div class="cs-line" style="margin-top:6px;border-top:1px dashed var(--gray-200);padding-top:6px"><span class="lbl" style="font-weight:700">Subtotal s/ desc.</span><span class="val" style="text-decoration:line-through;color:var(--gray-400)">R$ ${fmt(grandFull)}</span></div>`;
-        }
-        linesEl.innerHTML = html;
-        totalEl.textContent = `R$ ${fmt(grandTotal)}`;
-        periodEl.textContent = billing === 'annual' ? `/m\u00eas \u00b7 R$ ${fmt(grandTotal*12)}/ano` : '/m\u00eas';
-      }
-
-      const params = new URLSearchParams({ qty5:quantities['5gb'], qty25:quantities['25gb'], qty50:quantities['50gb'], cycle:billing });
-      ctaBtn.href = isEmpty ? '#' : `checkout.html?${params}`;
-      ctaBtn.style.pointerEvents = isEmpty ? 'none' : 'all';
-      ctaBtn.style.opacity = isEmpty ? '0.45' : '1';
-    }
-
-    // ---- DOMAIN SEARCH ----
-    let selectedTld = '.com.br';
-    document.querySelectorAll('.tld-chip').forEach(chip => {
-      chip.addEventListener('click', () => {
-        document.querySelectorAll('.tld-chip').forEach(c => c.classList.remove('active'));
-        chip.classList.add('active');
-        selectedTld = chip.dataset.tld;
-        document.getElementById('domainSuffix').textContent = selectedTld;
-      });
-    });
-
-    function checkDomain() {
-      const input = document.getElementById('domainInput').value.trim().toLowerCase()
-        .replace(/[^a-z0-9-]/g, '');
-      const result = document.getElementById('domainResult');
-      if (!input) { result.innerHTML = ''; return; }
-
-      result.innerHTML = '<span class="domain-loading"><svg class="icon icon-spin" aria-hidden="true"><use href="assets/icons.svg#loader-circle"></use></svg> Verificando disponibilidade…</span>';
-
-      // Simulate async check (replace with real API call)
-      setTimeout(() => {
-        const full = input + selectedTld;
-        // Demo: domains containing "citmail" or "test" are "taken"
-        const taken = input.includes('citmail') || input === 'google' || input === 'microsoft';
-        if (taken) {
-          result.innerHTML = `<span class="domain-taken"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#x"></use></svg> <strong>${full}</strong> já está registrado. Tente outro nome ou extensão.</span>`;
-        } else {
-          result.innerHTML = `<span class="domain-available"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#check"></use></svg> <strong>${full}</strong> está disponível para registro. <a href="#pricing" style="color:inherit;font-weight:600;margin-left:8px">Contratar →</a></span>`;
-        }
-      }, 1200);
-    }
-
-    document.getElementById('domainInput').addEventListener('keydown', e => {
-      if (e.key === 'Enter') checkDomain();
-    });
-
-    // ---- FAQ ACCORDION ----
-    function toggleFaq(btn) {
-      const item = btn.closest('.faq-item');
-      const isOpen = item.classList.contains('open');
-      document.querySelectorAll('.faq-item.open').forEach(el => el.classList.remove('open'));
-      if (!isOpen) item.classList.add('open');
-    }
-
-    // ---- INTERSECTION OBSERVER (fade-in) ----
-    const observer = new IntersectionObserver(entries => {
-      entries.forEach(entry => {
-        if (entry.isIntersecting) {
-          entry.target.classList.add('visible');
-          observer.unobserve(entry.target);
-        }
-      });
-    }, { threshold: 0.1 });
-    document.querySelectorAll('.fade-in').forEach(el => observer.observe(el));
-  </script>
+  <script src="assets/precos.js?v=27"></script>
+  <script src="assets/landing.js?v=8"></script>
 </body>
 </html>

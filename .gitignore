@@ -1,1 +1,13 @@
 .omc/
+node_modules/
+test-results/
+playwright-report/
+.env
+.env.*
+.envrc
+!.env.example
+zap-relatorios/
+zap-wrk/
+zap.json
+api/carga/.credenciais.json
+api/carga/resultados/

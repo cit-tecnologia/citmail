@@ -1,0 +1,52 @@
+# Scan de segredos do CI (job "segredos" de .github/workflows/testes.yml, CIT-54).
+# Regras padrão do gitleaks + os padrões da CIT-46 (CA6), sensíveis a maiúsculas como no grep original.
+# Nas regras de atribuição, o valor precisa ser literal com 8+ caracteres: schemas (`password: {`),
+# placeholders (`<senha>`) e referências (`${VAR}`, `$VAR`) não casam, para não dar falso positivo.
+# Rodar localmente: gitleaks git --config .gitleaks.toml --redact --log-opts="origin/develop..HEAD"
+
+title = "CITMail"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "citmail-credenciais-skymail"
+description = "Chave privada ou senha de administrador da Skymail (CITMAIL_PRIVATE_KEY, CITMAIL_ADMIN_PASSWORD) atribuída em texto"
+regex = '''CITMAIL_(?:PRIVATE_KEY|ADMIN_PASSWORD)\s*[:=]\s*(?:['"][^'"\s]{8,}['"]|[^\s'"$<{(,;]{8,})'''
+keywords = ["CITMAIL_PRIVATE_KEY", "CITMAIL_ADMIN_PASSWORD"]
+
+[[rules]]
+id = "citmail-skymail-admin-password"
+description = "Senha do painel da Skymail (CITMAIL_ADMIN_PASSWORD) atribuída em texto (CIT-48)"
+regex = '''CITMAIL_ADMIN_PASSWORD\s*[:=]\s*(?:['"][^'"\s]{8,}['"]|[^\s'"$<{(,;]{8,})'''
+keywords = ["CITMAIL_ADMIN_PASSWORD"]
+
+[[rules]]
+id = "citmail-skymail-private-key-poc"
+description = "Chave privada da Skymail no arquivo da PoC (CITMAIL_PRIVATE_KEY) atribuída em texto (CIT-48)"
+regex = '''CITMAIL_PRIVATE_KEY\s*[:=]\s*(?:['"][^'"\s]{8,}['"]|[^\s'"$<{(,;]{8,})'''
+keywords = ["CITMAIL_PRIVATE_KEY"]
+
+[[rules]]
+id = "citmail-user-password"
+description = "Senha de usuário (USER_PASSWORD) atribuída em texto"
+regex = '''USER_PASSWORD\s*[:=]\s*(?:['"][^'"\s]{8,}['"]|[^\s'"$<{(,;]{8,})'''
+keywords = ["USER_PASSWORD"]
+
+[[rules]]
+id = "citmail-private-key-block"
+description = "Bloco de chave privada (PEM)"
+regex = '''BEGIN [A-Z ]*PRIVATE KEY'''
+keywords = ["PRIVATE KEY"]
+
+[[rules]]
+id = "citmail-api-key"
+description = "Chave de API atribuída em texto"
+regex = '''api[_-]?key\s*[:=]\s*(?:['"][^'"\s]{8,}['"]|[^\s'"$<{(,;]{8,})'''
+keywords = ["apikey", "api_key", "api-key"]
+
+[[rules]]
+id = "citmail-password"
+description = "Senha atribuída em texto"
+regex = '''password\s*[:=]\s*(?:['"][^'"\s]{8,}['"]|[^\s'"$<{(,;]{8,})'''
+keywords = ["password"]

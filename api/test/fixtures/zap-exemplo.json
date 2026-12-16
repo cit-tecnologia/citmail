@@ -1,0 +1,43 @@
+{
+  "@programName": "ZAP",
+  "@version": "exemplo",
+  "site": [
+    {
+      "@name": "https://exemplo.invalid",
+      "@host": "exemplo.invalid",
+      "alerts": [
+        {
+          "pluginid": "40012",
+          "alert": "Cross Site Scripting (Reflected)",
+          "name": "Cross Site Scripting (Reflected)",
+          "riskcode": "3",
+          "count": "1",
+          "instances": [
+            { "uri": "https://exemplo.invalid/segredo-uri-fixture", "method": "GET", "param": "param-fixture", "evidence": "evidencia-fixture-alta", "otherinfo": "otherinfo-fixture" }
+          ]
+        },
+        {
+          "pluginid": "10038",
+          "alert": "Content Security Policy (CSP) Header Not Set",
+          "name": "Content Security Policy (CSP) Header Not Set",
+          "riskcode": "2",
+          "count": "2",
+          "instances": [
+            { "uri": "https://exemplo.invalid/segredo-uri-fixture", "method": "GET", "param": "", "evidence": "evidencia-fixture-media" },
+            { "uri": "https://exemplo.invalid/outra-uri-fixture", "method": "GET", "param": "", "evidence": "" }
+          ]
+        },
+        {
+          "pluginid": "10049",
+          "alert": "Non-Storable Content",
+          "name": "Non-Storable Content",
+          "riskcode": "1",
+          "count": "3",
+          "instances": [
+            { "uri": "https://exemplo.invalid/segredo-uri-fixture", "method": "GET", "param": "", "evidence": "evidencia-fixture-baixa", "otherinfo": "otherinfo-fixture-baixa" }
+          ]
+        }
+      ]
+    }
+  ]
+}

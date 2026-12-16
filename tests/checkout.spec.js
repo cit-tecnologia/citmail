@@ -1,0 +1,2388 @@
+// @ts-check
+import { existsSync, readFileSync } from 'node:fs';
+import { test, expect } from './fixtures.js';
+// CIT-22: guarda de carga (assets/precos.js não carrega) — espera erro de propósito, por isso usa o
+// `test` puro do Playwright em vez da fixture `erros` (que falharia com qualquer erro registrado).
+import { test as testSemErros } from '@playwright/test';
+
+// CIT-15: ajuste de textos e componentes do checkout (checkout.html).
+// Cada teste roda nos dois perfis configurados em playwright.config.js (desktop e mobile).
+
+/**
+ * Cor calculada de var(--cit-success) na página, lida de um elemento sonda,
+ * para os testes não fixarem o valor do token.
+ * @param {import('@playwright/test').Page} page
+ */
+async function corSucesso(page) {
+  return page.evaluate(() => {
+    const sonda = document.createElement('div');
+    sonda.style.backgroundColor = 'var(--cit-success)';
+    document.body.appendChild(sonda);
+    const cor = getComputedStyle(sonda).backgroundColor;
+    sonda.remove();
+    return cor;
+  });
+}
+
+// CIT-19: layout, rolagem e tipografia do checkout (checkout.html).
+
+/**
+ * Tamanho de fonte computado de uma variável CSS, lido de um elemento sonda,
+ * para os testes de tipografia não fixarem o valor do token.
+ * @param {import('@playwright/test').Page} page
+ * @param {string} token nome da variável CSS, ex.: '--cit-text-small'
+ */
+async function tamanhoToken(page, token) {
+  return page.evaluate((tok) => {
+    const sonda = document.createElement('div');
+    sonda.style.fontSize = `var(${tok})`;
+    document.body.appendChild(sonda);
+    const tam = getComputedStyle(sonda).fontSize;
+    sonda.remove();
+    return tam;
+  }, token);
+}
+
+/**
+ * CIT-22: cor computada de um token de cor qualquer (ex.: '--cit-error', '--cit-success-strong'),
+ * lida de um elemento sonda, para os testes não fixarem o valor do token.
+ * @param {import('@playwright/test').Page} page
+ * @param {string} token
+ */
+async function corToken(page, token) {
+  return page.evaluate((tok) => {
+    const sonda = document.createElement('div');
+    sonda.style.backgroundColor = `var(${tok})`;
+    document.body.appendChild(sonda);
+    const cor = getComputedStyle(sonda).backgroundColor;
+    sonda.remove();
+    return cor;
+  }, token);
+}
+
+/**
+ * CIT-22: contraste (WCAG) entre a cor do texto e o fundo efetivo (compõe os fundos dos ancestrais
+ * com alfa até opacidade total), para uma lista de seletores, num único evaluate.
+ * @param {import('@playwright/test').Page} page
+ * @param {string[]} seletores
+ * @returns {Promise<Record<string, number>>}
+ */
+async function contrastes(page, seletores) {
+  return page.evaluate((sels) => {
+    const rgba = (/** @type {string} */ c) => (c.match(/[\d.]+/g) || []).map(Number);
+    const lum = (/** @type {number[]} */ [r, g, b]) => {
+      const f = (/** @type {number} */ v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
+      return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+    };
+    const fundo = (/** @type {Element} */ el) => {
+      const camadas = [];
+      for (let e = el; e; e = e.parentElement) {
+        const c = rgba(getComputedStyle(e).backgroundColor);
+        const a = c.length > 3 ? c[3] : 1;
+        if (a > 0) camadas.push([c[0], c[1], c[2], a]);
+        if (a >= 1) break;
+      }
+      let cor = [255, 255, 255];
+      for (const [r, g, b, a] of camadas.reverse()) cor = [r * a + cor[0] * (1 - a), g * a + cor[1] * (1 - a), b * a + cor[2] * (1 - a)];
+      return cor;
+    };
+    const contraste = (/** @type {string} */ sel) => {
+      const el = /** @type {Element} */ (document.querySelector(sel));
+      const l1 = lum(rgba(getComputedStyle(el).color).slice(0, 3));
+      const l2 = lum(fundo(el));
+      return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+    };
+    return Object.fromEntries(sels.map(sel => [sel, contraste(sel)]));
+  }, seletores);
+}
+
+/**
+ * CIT-22: espera o scroll do documento estabilizar (3 frames seguidos com o mesmo scrollY) antes de
+ * medir `window.scrollY` como referência. `html { scroll-behavior: smooth }` (checkout.html) anima o
+ * scrollIntoView que o Playwright faz sozinho antes de cliques/preenchimentos; sem esperar, a leitura
+ * "antes" pode cair no meio dessa animação e a leitura "depois" já com ela terminada, sem relação com
+ * a rolagem do resumo que o teste está medindo.
+ * @param {import('@playwright/test').Page} page
+ */
+async function esperarScrollEstavel(page) {
+  await page.evaluate(() => new Promise((resolve) => {
+    let ultimo = -1, estavel = 0;
+    const checar = () => {
+      const y = window.scrollY;
+      if (y === ultimo) estavel++; else { estavel = 0; ultimo = y; }
+      if (estavel >= 3) resolve(undefined); else requestAnimationFrame(checar);
+    };
+    requestAnimationFrame(checar);
+  }));
+}
+
+/**
+ * Mede a barra de etapas (#stepsBar) no passo indicado: transbordo do documento e da
+ * própria barra, posição em relação ao resumo (duas colunas), rótulo ativo, rótulos
+ * cortados/fora da .main-col e tamanho dos círculos. Mesma lógica dos scripts de
+ * medição do architect (scratchpad/cit19/exec-medir.cjs).
+ * @param {import('@playwright/test').Page} page
+ * @param {number} passo
+ */
+async function medirBarra(page, passo) {
+  return page.evaluate(async (n) => {
+    goStep(n);
+    // Força o layout do passo novo (dispara o carregamento de fontes ainda não usadas) e espera as fontes.
+    void document.body.offsetWidth;
+    await document.fonts.ready;
+    const doc = document.documentElement;
+    const bar = document.getElementById('stepsBar');
+    const mc = document.querySelector('.main-col');
+    const sum = document.getElementById('orderSummary');
+    const mcR = mc.getBoundingClientRect();
+    const sumR = sum.getBoundingClientRect();
+    const barRight = Math.max(...[...bar.children].map(k => k.getBoundingClientRect().right));
+    const labels = [...bar.querySelectorAll('.step-label')].filter(l => getComputedStyle(l).display !== 'none');
+    const ativo = bar.querySelector('.step-label.active');
+    const duasColunas = getComputedStyle(document.querySelector('.checkout-wrapper')).gridTemplateColumns.trim().split(/\s+/).length > 1;
+    return {
+      docOverflow: doc.scrollWidth - doc.clientWidth,
+      barOverflow: bar.scrollWidth - bar.clientWidth,
+      mcWidth: mcR.width,
+      barRight, sumLeft: sumR.left, duasColunas,
+      nLabels: labels.length,
+      ativoVisivel: !!ativo && getComputedStyle(ativo).display !== 'none',
+      ativoCortado: ativo ? ativo.scrollWidth > ativo.clientWidth + 1 : true,
+      labelsCortados: labels.filter(l => {
+        const b = l.getBoundingClientRect();
+        return l.scrollWidth > l.clientWidth + 1 || b.left < mcR.left - 0.5 || b.right > mcR.right + 0.5;
+      }).map(l => l.id),
+      circulos: [...bar.querySelectorAll('.step-circle')].map(c => {
+        const b = c.getBoundingClientRect();
+        return { w: Math.round(b.width), h: Math.round(b.height) };
+      }),
+    };
+  }, passo);
+}
+
+/**
+ * Preenche o checkout com dados pesados (quantidades altas nos 3 planos, todos os
+ * add-ons e domínio/e-mail fictícios longos) para os testes de
+ * transbordo e do resumo. Chama direto as funções globais do checkout.html: se alguma
+ * deixar de existir, o teste falha.
+ * @param {import('@playwright/test').Page} page
+ */
+async function preencherCheckoutPesado(page) {
+  await page.evaluate(() => {
+    for (let i = 0; i < 40; i++) { ckChangeQty('5gb', 1); ckChangeQty('25gb', 1); ckChangeQty('50gb', 1); }
+    ['grupoEmail', 'extraDom'].forEach(k => { for (let i = 0; i < 40; i++) addonChange(k, 1); });
+    selectDomainOpt('new-br');
+    document.getElementById('fDomNew').value = 'empresaficticiacomnomebemcomprido';
+    onDomNewInput();
+    // pior caso de largura no passo 3: um campo por domínio extra, com rótulos longos fictícios
+    document.querySelectorAll('#domExtrasCampos input').forEach((el, i) => {
+      el.value = `extraficticiacomnome${i}`.slice(0, 26);
+    });
+  });
+}
+
+/**
+ * Lê num único evaluate o font-size computado de TODAS as ocorrências de cada seletor.
+ * Elementos que casam com um seletor de exceção são agrupados na chave da exceção.
+ * @param {import('@playwright/test').Page} page
+ * @param {string[]} seletores
+ * @param {string[]} excecoes
+ * @returns {Promise<Record<string, string[]>>}
+ */
+async function lerFontes(page, seletores, excecoes = []) {
+  return page.evaluate(([sels, excs]) => {
+    /** @type {Record<string, string[]>} */
+    const res = {};
+    for (const sel of [...sels, ...excs]) res[sel] = [];
+    for (const sel of sels) {
+      for (const el of document.querySelectorAll(sel)) {
+        const exc = excs.find(e => el.matches(e));
+        res[exc || sel].push(getComputedStyle(el).fontSize);
+      }
+    }
+    return res;
+  }, [seletores, excecoes]);
+}
+
+// Larguras da barra: limiares do container (coluna 300px ↔ 331/332; coluna 500px ↔ 543/544)
+// e do grid (960/961), além de larguras comuns.
+const LARGURAS_BARRA = [320, 331, 332, 412, 500, 521, 543, 544, 744, 960, 961, 1024, 1243, 1920];
+// Rótulos visíveis esperados por largura, fixados a partir da geometria medida (coluna ≈ 92% da largura
+// até 960px): 543 → coluna 499,6px → só o ativo; 544 → coluna 500,5px → todos.
+// O limite de 500px deixa folga para as métricas da fonte no Linux (5 rótulos, medir de novo após a CIT-63) e no Windows.
+const ROTULOS_POR_LARGURA = /** @type {Record<number, number>} */ ({
+  320: 1, 331: 1, 332: 1, 412: 1, 500: 1, 521: 1, 543: 1,
+  544: 5, 744: 5, 960: 5, 961: 5, 1024: 5, 1243: 5, 1920: 5,
+});
+// Círculos da barra por largura: 32px só com coluna < 300px (320 → 288px, 331 → 299px).
+const CIRCULO_POR_LARGURA = /** @type {Record<number, number>} */ ({ 320: 32, 331: 32 });
+
+// Seletores cujo font-size deve ser var(--cit-text-small) após a CIT-19 (tarefa #24).
+// .sum-empty fica de fora: só existe com o checkout vazio (lido à parte).
+const SELETORES_TIPO_SMALL = [
+  '.step-label', '.step-circle',
+  '.mini-row-price', '.mini-row-tabela', '.mini-row-disc', '.cycle-toggle .left',
+  '.opt-desc', '.opt-price-note', '.domain-tld', '.domain-at',
+  '.field label', '.field-hint', '.field-error', '.doc-type-btn', '.terms-check',
+  '.alert-box', '.btn-back-row',
+  '.summary-plan-cycle', '.sum-lines', '.sum-disc', '.sum-economia', '.summary-feature', '.secure-badge', '.summary-total .period',
+];
+// Seletores cujo font-size deve ser var(--cit-text-body).
+const SELETORES_TIPO_BODY = [
+  '.mini-row-name', '.mini-qty-val', '.mini-row-sub', '.mini-row-sub-tabela',
+  '.opt-name',
+  '.field input', '.field select',
+];
+// Passo 3 (add-ons), incluindo o cabeçalho das seções da sanfona, o indicador de subtotal e o aviso de desconto (CIT-21).
+const SELETORES_TIPO_SMALL_PASSO3 = [
+  '.addon-desc', '.addon-price', '.addon-price-tabela', '.addon-period', '.addon-sub-line', '.addons-subtotal-head',
+  '.addon-sec-ind', '.aviso-desconto-texto',
+];
+const SELETORES_TIPO_BODY_PASSO3 = ['.addon-name', '.addon-sub-val', '.addon-sec-nome', '.aviso-desconto-titulo'];
+// Exceções documentadas: alertas com explicação longa usam o corpo de leitura (16px), ver checkout.html.
+// `#pedidoAmbiguoAviso` é um span dentro de `#pedidoErro` e herda a tipografia dele.
+const EXCECOES_TIPO_BODY = [
+  '#domainExistPanel .alert-box', '#avisoDominioNovo', '#revisaoAvisoDominio', '#avisoEmBreve', '#avisoEmBreveDominio', '#avisoEmBreveCadastro',
+  '#revisaoEmBreve', '#pedidoErro', '#pedidoAviso',
+];
+
+test.describe('checkout — ciclo de cobrança', { tag: '@CIT-15' }, () => {
+  test('toggle do ciclo fica verde com ?cycle=annual e alterna ao clicar', async ({ page, erros }) => {
+    await page.goto('checkout.html?cycle=annual');
+    const verde = await corSucesso(page);
+    const toggle = page.locator('#cycleMini');
+    await expect(toggle).toHaveCSS('background-color', verde);
+
+    await page.locator('#cycleToggle').click();
+    await expect(toggle).not.toHaveCSS('background-color', verde);
+
+    await page.locator('#cycleToggle').click();
+    await expect(toggle).toHaveCSS('background-color', verde);
+  });
+});
+
+test.describe('checkout — quantidade de contas', { tag: '@CIT-15' }, () => {
+  test('quantidade mínima por tipo via parâmetros de URL (qty5=1&qty25=1&qty50=-3)', async ({ page, erros }) => {
+    await page.goto('checkout.html?qty5=1&qty25=1&qty50=-3');
+    await expect(page.locator('#ckQty5')).toHaveValue('2');
+    await expect(page.locator('#ckQty25')).toHaveValue('1');
+    await expect(page.locator('#ckQty50')).toHaveValue('0');
+  });
+
+  test('parâmetros de URL inválidos ou fracionários (qty50=1&qty5=abc&qty25=2.7)', async ({ page, erros }) => {
+    await page.goto('checkout.html?qty50=1&qty5=abc&qty25=2.7');
+    await expect(page.locator('#ckQty50')).toHaveValue('1');
+    await expect(page.locator('#ckQty5')).toHaveValue('0');
+    await expect(page.locator('#ckQty25')).toHaveValue('2');
+  });
+
+  test('plano de 5 GB: botões e digitação respeitam o mínimo de 2 contas', async ({ page, erros }) => {
+    await page.goto('checkout.html');
+    const botoes = page.locator('#ckCard5 .mini-qty-btn');
+    const diminuir = botoes.first();
+    const aumentar = botoes.last();
+    const input = page.locator('#ckQty5');
+
+    await aumentar.click();
+    await expect(input).toHaveValue('2');
+
+    // abaixo do mínimo zera em um único clique
+    await diminuir.click();
+    await expect(input).toHaveValue('0');
+
+    await input.fill('1');
+    await input.press('Tab');
+    await expect(input).toHaveValue('2');
+
+    await input.fill('-3');
+    await input.press('Tab');
+    await expect(input).toHaveValue('0');
+  });
+
+  test('plano de 5 GB: diminuir de 3 contas vai para 2', async ({ page, erros }) => {
+    await page.goto('checkout.html');
+    const input = page.locator('#ckQty5');
+    await input.fill('3');
+    await input.press('Tab');
+    await expect(input).toHaveValue('3');
+
+    await page.locator('#ckCard5 .mini-qty-btn').first().click();
+    await expect(input).toHaveValue('2');
+  });
+
+  test('planos de 25 GB e 50 GB aceitam quantidade mínima de 1 conta', async ({ page, erros }) => {
+    await page.goto('checkout.html');
+    const qty25 = page.locator('#ckQty25');
+    const qty50 = page.locator('#ckQty50');
+
+    await page.locator('#ckCard25 .mini-qty-btn').last().click();
+    await expect(qty25).toHaveValue('1');
+
+    await page.locator('#ckCard25 .mini-qty-btn').first().click();
+    await expect(qty25).toHaveValue('0');
+
+    await qty50.fill('1');
+    await qty50.press('Tab');
+    await expect(qty50).toHaveValue('1');
+  });
+});
+
+test.describe('checkout — domínio', { tag: '@CIT-15' }, () => {
+  test('opção de registro de domínio .com foi removida', async ({ page, erros }) => {
+    await page.goto('checkout.html');
+    await expect(page.locator('#doptCom')).toHaveCount(0);
+    // guarda de regressão: a opção .com.br continua disponível
+    await expect(page.locator('#doptBr')).toHaveCount(1);
+  });
+
+  test('fluxo até o passo 3 com domínio .com.br novo conclui sem erros', async ({ page, erros }) => {
+    await page.route('https://viacep.com.br/**', route => route.abort());
+    await page.goto('checkout.html');
+
+    await page.locator('#ckCard5 .mini-qty-btn').last().click();
+    await page.locator('#step1 .btn-primary').click();
+    await expect(page.locator('#step1Error')).toBeHidden();
+
+    await page.locator('#doptBr').click();
+    await page.locator('#fDomNew').fill('minhaempresateste');
+    await page.locator('#step2 .btn-primary').click();
+
+    await expect(page.locator('#step2Error')).toBeHidden();
+    await expect(page.locator('#step3')).toHaveClass(/active/);
+    await expect(page.locator('#fDomNew')).toHaveValue('minhaempresateste');
+  });
+
+  test('fluxo até o passo 3 com domínio existente conclui sem erros', async ({ page, erros }) => {
+    await page.route('https://viacep.com.br/**', route => route.abort());
+    await page.goto('checkout.html');
+
+    await page.locator('#ckCard5 .mini-qty-btn').last().click();
+    await page.locator('#step1 .btn-primary').click();
+    await expect(page.locator('#step1Error')).toBeHidden();
+
+    await page.locator('#doptExist').click();
+    await page.locator('#fDomExist').fill('minhaempresateste.com.br');
+    await page.locator('#step2 .btn-primary').click();
+
+    await expect(page.locator('#step2Error')).toBeHidden();
+    await expect(page.locator('#step3')).toHaveClass(/active/);
+  });
+});
+
+test.describe('checkout — textos', { tag: '@CIT-15' }, () => {
+  test('texto de mínimo de contas mantém a frase de desconto do checkout', async ({ page, erros }) => {
+    await page.goto('checkout.html');
+    await expect(page.locator('.step-intro').first()).toHaveText(
+      'Escolha a quantidade de contas de cada tipo. Mínimo de 2 contas no plano de 5 GB. Desconto de 5% a partir de 5 contas do mesmo tipo (não se aplica ao plano anual).'
+    );
+  });
+
+  test('nenhuma referência a prazo de "5 min" resta no HTML do checkout', async ({ page, erros }) => {
+    await page.goto('checkout.html');
+    const html = await page.content();
+    expect(html).not.toMatch(/\b5(?:\s|&nbsp;)*min/i);
+  });
+
+  test('<title> do checkout permanece inalterado', async ({ page, erros }) => {
+    await page.goto('checkout.html');
+    await expect(page).toHaveTitle('Contratar Plano — CITMail');
+  });
+});
+
+test.describe('checkout — CIT-19', { tag: '@CIT-19' }, () => {
+  // ViaCEP mockado em todos os testes da CIT-19 (sem rede externa).
+  test.beforeEach(async ({ page }) => {
+    await page.route('https://viacep.com.br/**', route => route.abort());
+  });
+
+  test.describe('checkout — barra de etapas', () => {
+    for (const largura of LARGURAS_BARRA) {
+      test(`largura ${largura}px: sem transbordo e rótulos corretos nos passos 1 e 5`, async ({ page, erros }) => {
+        await page.goto('checkout.html?qty5=2');
+        await page.evaluate(() => document.fonts.ready);
+        await page.setViewportSize({ width: largura, height: 800 });
+
+        const rotulosEsperados = ROTULOS_POR_LARGURA[largura];
+        const circuloEsperado = CIRCULO_POR_LARGURA[largura] ?? 36;
+
+        for (const passo of [1, 5]) {
+          const m = await medirBarra(page, passo);
+          const contexto = `largura ${largura}px, passo ${passo} (coluna ${Math.round(m.mcWidth)}px)`;
+
+          expect(m.docOverflow, `${contexto}: documento com rolagem horizontal`).toBeLessThanOrEqual(0);
+          expect(m.barOverflow, `${contexto}: #stepsBar transborda`).toBeLessThanOrEqual(0);
+          if (m.duasColunas) {
+            expect(m.barRight, `${contexto}: barra invade o resumo`).toBeLessThanOrEqual(m.sumLeft + 0.5);
+          }
+          expect(m.ativoVisivel, `${contexto}: rótulo ativo não está visível`).toBe(true);
+          expect(m.ativoCortado, `${contexto}: rótulo ativo está cortado`).toBe(false);
+          expect(m.labelsCortados, `${contexto}: rótulos cortados ou fora da .main-col`).toEqual([]);
+          expect(m.nLabels, `${contexto}: quantidade de rótulos visíveis`).toBe(rotulosEsperados);
+          expect(m.circulos, `${contexto}: tamanho dos círculos`).toEqual(Array(5).fill({ w: circuloEsperado, h: circuloEsperado }));
+        }
+      });
+    }
+  });
+
+  test.describe('checkout — layout responsivo', () => {
+    test('960px: coluna única, resumo acima da coluna principal', async ({ page, erros }) => {
+      await page.goto('checkout.html');
+      await page.evaluate(() => document.fonts.ready);
+      await page.setViewportSize({ width: 960, height: 800 });
+
+      const colunas = await page.evaluate(() => getComputedStyle(document.querySelector('.checkout-wrapper')).gridTemplateColumns.trim().split(/\s+/).length);
+      expect(colunas, '960px deveria ter uma única trilha no grid').toBe(1);
+
+      const mcBox = await page.locator('.main-col').boundingBox();
+      const resumoBox = await page.locator('#orderSummary').boundingBox();
+      expect(resumoBox.y, '960px: resumo deveria ficar acima da coluna principal').toBeLessThan(mcBox.y);
+    });
+
+    test('961px: duas colunas, resumo ao lado da coluna principal', async ({ page, erros }) => {
+      await page.goto('checkout.html');
+      await page.evaluate(() => document.fonts.ready);
+      await page.setViewportSize({ width: 961, height: 800 });
+
+      const colunas = await page.evaluate(() => getComputedStyle(document.querySelector('.checkout-wrapper')).gridTemplateColumns.trim().split(/\s+/).length);
+      expect(colunas, '961px deveria ter duas trilhas no grid').toBe(2);
+
+      const mcBox = await page.locator('.main-col').boundingBox();
+      const resumoBox = await page.locator('#orderSummary').boundingBox();
+      expect(resumoBox.x, '961px: resumo deveria ficar ao lado da coluna principal').toBeGreaterThanOrEqual(mcBox.x + mcBox.width - 1);
+    });
+
+    for (const largura of [320, 412, 961]) {
+      test(`largura ${largura}px: sem rolagem horizontal nem card transbordando em nenhum passo com dados pesados`, async ({ page, erros }) => {
+        await page.goto('checkout.html?qty5=2');
+        await page.evaluate(() => document.fonts.ready);
+        await preencherCheckoutPesado(page);
+        await page.setViewportSize({ width: largura, height: 900 });
+
+        const variantes = /** @type {[number, string?][]} */ ([[1], [2], [3], [4], [5]]);
+        for (const [passo] of variantes) {
+          const m = await page.evaluate(([n]) => {
+            goStep(n);
+            const doc = document.documentElement;
+            const cards = [...document.querySelectorAll('.card')].filter(c => c.getClientRects().length > 0);
+            return {
+              docOverflow: doc.scrollWidth - doc.clientWidth,
+              cardsVisiveis: cards.length,
+              cardsTransbordando: cards.filter(c => c.scrollWidth > c.clientWidth + 1)
+                .map(c => `${c.closest('[id]')?.id}: ${c.scrollWidth}>${c.clientWidth}`),
+            };
+          }, [passo]);
+          const id = `${passo}`;
+          expect(m.docOverflow, `largura ${largura}px, passo ${id}: rolagem horizontal do documento`).toBeLessThanOrEqual(0);
+          expect(m.cardsVisiveis, `largura ${largura}px, passo ${id}: nenhum .card visível medido`).toBeGreaterThan(0);
+          expect(m.cardsTransbordando, `largura ${largura}px, passo ${id}: .card com conteúdo mais largo que o card`).toEqual([]);
+        }
+      });
+    }
+  });
+
+  test.describe('checkout — navegação entre passos', () => {
+    test('mobile (412px): avançar do passo 1 ao 2 rola até a barra de etapas e mostra o título do passo', async ({ page, erros }) => {
+      await page.setViewportSize({ width: 412, height: 839 });
+      await page.goto('checkout.html?qty5=2');
+      await page.evaluate(() => document.fonts.ready);
+
+      await page.locator('#step1 .btn-primary').click();
+
+      await expect.poll(async () => page.evaluate(() => {
+        const barTop = document.getElementById('stepsBar').getBoundingClientRect().top;
+        const max = document.documentElement.scrollHeight - window.innerHeight;
+        const titulo = document.querySelector('.step-panel.active .card-title').getBoundingClientRect();
+        const tituloVisivel = titulo.top >= 0 && titulo.bottom <= window.innerHeight;
+        return barTop >= 60 && (barTop <= 100 || Math.abs(window.scrollY - max) < 1) && tituloVisivel;
+      }), {
+        message: 'barra de etapas e título do passo 2 deveriam ficar visíveis após a rolagem',
+        timeout: 6000,
+      }).toBe(true);
+    });
+
+    test('desktop (1280px): trocar de passo com a página rolada volta o scroll ao topo', async ({ page, erros }) => {
+      await page.setViewportSize({ width: 1280, height: 720 });
+      await page.goto('checkout.html?qty5=2');
+      await page.evaluate(() => document.fonts.ready);
+      await preencherCheckoutPesado(page);
+
+      await page.evaluate(() => window.scrollTo(0, 300));
+      await expect.poll(() => page.evaluate(() => Math.round(window.scrollY)), 'a página deveria estar rolada antes de trocar de passo').toBeGreaterThan(0);
+
+      await page.evaluate(() => goStep(3));
+
+      await expect.poll(() => page.evaluate(() => Math.round(window.scrollY)), {
+        message: 'scrollY deveria voltar a 0 ao trocar de passo no desktop',
+        timeout: 6000,
+      }).toBe(0);
+    });
+  });
+
+  test.describe('checkout — resumo sticky', () => {
+    for (const pagina of ['no topo', 'rolada até o fim']) {
+      test(`1280x720 com resumo cheio e página ${pagina}: resumo cabe na janela e rola por dentro até o último selo`, async ({ page, erros }) => {
+        await page.setViewportSize({ width: 1280, height: 720 });
+        await page.goto('checkout.html?qty5=2');
+        await page.evaluate(() => document.fonts.ready);
+        await preencherCheckoutPesado(page);
+
+        if (pagina === 'no topo') {
+          await page.evaluate(() => window.scrollTo(0, 0));
+          await expect.poll(() => page.evaluate(() => window.scrollY), 'a página deveria estar no topo').toBe(0);
+        } else {
+          await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+          await expect.poll(() => page.evaluate(() => window.scrollY), 'a página deveria estar rolada').toBeGreaterThan(0);
+        }
+
+        const antes = await page.evaluate(() => {
+          const el = document.getElementById('orderSummary');
+          return {
+            bottom: el.getBoundingClientRect().bottom, innerHeight: window.innerHeight,
+            scrollHeight: el.scrollHeight, clientHeight: el.clientHeight, scrollY: window.scrollY,
+          };
+        });
+        expect(antes.bottom, `página ${pagina}: fundo do resumo fora da janela`).toBeLessThanOrEqual(antes.innerHeight);
+        expect(antes.scrollHeight, `página ${pagina}: resumo cheio deveria ter rolagem interna`).toBeGreaterThan(antes.clientHeight);
+
+        const scrollYDepois = await page.evaluate(() => {
+          const el = document.getElementById('orderSummary');
+          el.scrollTop = el.scrollHeight;
+          return window.scrollY;
+        });
+        await expect(page.locator('.secure-badge').last(), `página ${pagina}: último selo deveria aparecer rolando só o resumo`).toBeInViewport();
+        expect(scrollYDepois, `página ${pagina}: rolar o resumo não deveria rolar a página`).toBe(antes.scrollY);
+      });
+    }
+
+    test('1280x900 com pedido simples: resumo cabe sem barra de rolagem', async ({ page, erros }) => {
+      await page.setViewportSize({ width: 1280, height: 900 });
+      await page.goto('checkout.html?qty5=2');
+      await page.evaluate(() => document.fonts.ready);
+
+      const m = await page.evaluate(() => {
+        const el = document.getElementById('orderSummary');
+        return { scrollHeight: el.scrollHeight, clientHeight: el.clientHeight };
+      });
+      expect(m.scrollHeight, 'pedido simples não deveria ter rolagem interna no resumo').toBeLessThanOrEqual(m.clientHeight);
+    });
+
+    test('resumo é alcançável por teclado e identificado como região', async ({ page, erros }) => {
+      await page.goto('checkout.html');
+      const resumo = page.locator('#orderSummary');
+      await expect(resumo).toHaveAttribute('tabindex', '0');
+      await expect(resumo).toHaveAttribute('role', 'region');
+      await expect(resumo).toHaveAttribute('aria-label', 'Resumo do pedido');
+    });
+  });
+
+  test.describe('checkout — tipografia', () => {
+    for (const largura of [1280, 412]) {
+      test(`largura ${largura}px: tamanhos de fonte batem com os tokens --cit-text-small/--cit-text-body`, async ({ page, erros }) => {
+        await page.goto('checkout.html');
+        await page.evaluate(() => document.fonts.ready);
+        await page.setViewportSize({ width: largura, height: 900 });
+
+        const small = await tamanhoToken(page, '--cit-text-small');
+        const body = await tamanhoToken(page, '--cit-text-body');
+        // Sanidade dos tokens: se mudarem, os tamanhos esperados desta história precisam ser revistos.
+        expect({ small, body }, 'tokens de texto do brandbook').toEqual({ small: '14px', body: '16px' });
+
+        // .sum-empty só existe com o checkout vazio — ler antes de preencher.
+        const vazio = await lerFontes(page, ['.sum-empty']);
+        await preencherCheckoutPesado(page);
+
+        const selsSmall = [...SELETORES_TIPO_SMALL, ...SELETORES_TIPO_SMALL_PASSO3];
+        const selsBody = [...SELETORES_TIPO_BODY, ...SELETORES_TIPO_BODY_PASSO3];
+        const cheio = await lerFontes(page, [...selsSmall, ...selsBody, '.card-title', '.summary-total .price'], EXCECOES_TIPO_BODY);
+        const lido = { ...vazio, ...cheio };
+
+        // Esperado com a mesma quantidade de ocorrências lidas (mínimo 1: seletor sem elemento falha).
+        const n = (/** @type {string} */ sel) => Math.max(lido[sel]?.length ?? 0, 1);
+        /** @type {Record<string, string[]>} */
+        const esperado = { '.sum-empty': Array(n('.sum-empty')).fill(small) };
+        for (const sel of selsSmall) esperado[sel] = Array(n(sel)).fill(small);
+        for (const sel of selsBody) esperado[sel] = Array(n(sel)).fill(body);
+        for (const sel of EXCECOES_TIPO_BODY) esperado[sel] = Array(n(sel)).fill(body);
+        esperado['.card-title'] = Array(n('.card-title')).fill('20px');
+        // Guarda de regressão: o preço total do resumo não muda nesta história.
+        esperado['.summary-total .price'] = Array(n('.summary-total .price')).fill('25.6px');
+
+        expect(lido, `largura ${largura}px: font-size por seletor (todas as ocorrências)`).toEqual(esperado);
+      });
+    }
+  });
+});
+
+// CIT-21: add-ons do passo 3 (tabela única de preços, sanfona e aviso de desconto).
+
+/**
+ * Abre a seção de add-ons indicada no passo 3, se estiver fechada.
+ * @param {import('@playwright/test').Page} page
+ * @param {string} nome nome visível da seção, ex.: 'Domínio secundário'
+ */
+async function abrirSecao(page, nome) {
+  const botao = botaoSecao(page, nome);
+  if (await botao.getAttribute('aria-expanded') !== 'true') await botao.click();
+  await expect(botao).toHaveAttribute('aria-expanded', 'true');
+}
+
+/**
+ * Botão do cabeçalho de uma seção da sanfona de add-ons (nome acessível começa pelo nome da seção;
+ * o indicador de subtotal, quando visível, entra depois).
+ * @param {import('@playwright/test').Page} page
+ * @param {string} nome
+ */
+function botaoSecao(page, nome) {
+  const esc = nome.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return page.locator('#step3 .addon-sec-btn').filter({ has: page.locator('.addon-sec-nome', { hasText: new RegExp(`^${esc}$`) }) });
+}
+
+/**
+ * Digita a quantidade de um add-on no campo do passo 3 (dispara o onchange com Tab).
+ * @param {import('@playwright/test').Page} page
+ * @param {string | null} secao nome da seção que contém o add-on (null: add-on fora das seções, como o Grupo de E-mail)
+ * @param {string} inputId id do campo de quantidade, ex.: 'aqGrupo'
+ * @param {number} qtd
+ */
+async function definirQtdAddon(page, secao, inputId, qtd) {
+  if (secao) await abrirSecao(page, secao);
+  const input = page.locator(`#${inputId}`);
+  await input.fill(String(qtd));
+  await input.press('Tab');
+}
+
+/**
+ * Textos das linhas (cada filho da linha, sem espaços extras) de um contêiner de linhas.
+ * @param {import('@playwright/test').Page} page
+ * @param {string} seletor seletor das linhas, ex.: '#sumAccountLines .sum-line'
+ */
+async function linhas(page, seletor) {
+  return page.evaluate(sel => [...document.querySelectorAll(sel)]
+    .map(l => [...l.children].map(s => s.textContent.replace(/\s+/g, ' ').trim())), seletor);
+}
+
+test.describe('checkout — add-ons: preços (não regressão)', { tag: '@CIT-21' }, () => {
+  test.beforeEach(async ({ page }) => {
+    await page.route('https://viacep.com.br/**', route => route.abort());
+  });
+
+  test('preços exibidos em cada add-on do passo 3', async ({ page, erros }) => {
+    await page.goto('checkout.html?qty5=2');
+    await page.evaluate(() => goStep(3));
+
+    const precos = await page.evaluate(() => Object.fromEntries(
+      ['#adGrupo .addon-price', '#adExtraDom .addon-price']
+        .map(sel => [sel, document.querySelector(sel)?.textContent.trim()])));
+    expect(precos).toEqual({
+      '#adGrupo .addon-price': 'R$ 2,00/conta/mês',
+      '#adExtraDom .addon-price': 'R$ 79,00/domínio/ano',
+    });
+  });
+
+  test('mensal: subtotais por linha, painel de selecionados, resumo e total com todos os add-ons à venda', async ({ page, erros }) => {
+    await page.goto('checkout.html?qty5=4');
+    await page.evaluate(() => goStep(3));
+
+    await definirQtdAddon(page, 'Domínio secundário', 'aqExtraDom', 2);
+    const grupo = page.locator('#aqGrupo');
+    await grupo.fill('4');
+    await grupo.press('Tab');
+
+    await expect(page.locator('#asGrupo')).toHaveText('R$ 8,00');
+    await expect(page.locator('#asExtraDom')).toHaveText('R$ 158,00');
+
+    // Domínio extra (anual, cobrado em fatura própria) fica fora do subtotal mensal dos add-ons.
+    await expect(page.locator('#addonsSubtotalVal')).toHaveText('+ R$ 8,00/mês');
+    expect(await linhas(page, '#addonsSubtotalLines .addon-sub-line')).toEqual([
+      ['Grupo E-mail', 'R$ 8,00/mês'],
+    ]);
+
+    expect(await linhas(page, '#sumAccountLines .sum-line')).toEqual([
+      ['4× E-mail 5 GB', 'R$ 40,00'],
+      ['Grupo E-mail ×4', 'R$ 8,00'],
+    ]);
+    await expect(page.locator('#sumTotal')).toHaveText('R$ 48,00');
+    await expect(page.locator('#sumPeriod')).toHaveText('/mês');
+  });
+
+  test('anual: total mensal com add-ons e valor anual (total × 12)', async ({ page, erros }) => {
+    await page.goto('checkout.html?qty5=2&cycle=annual');
+    await page.evaluate(() => goStep(3));
+
+    await definirQtdAddon(page, null, 'aqGrupo', 2);
+
+    // 2 × 8,00 (−20% anual) + 2 × 2,00 (add-on sem desconto anual) = 20,00
+    await expect(page.locator('#sumTotal')).toHaveText('R$ 20,00');
+    await expect(page.locator('#sumPeriod')).toHaveText('/mês · R$ 240,00/ano');
+    await expect(page.locator('#addonsSubtotalVal')).toHaveText('+ R$ 4,00/mês');
+    expect(await linhas(page, '#sumAccountLines .sum-line')).toEqual([
+      ['2× E-mail 5 GB', 'R$ 16,00'],
+      ['Grupo E-mail ×2', 'R$ 4,00'],
+    ]);
+  });
+
+  test('domínio extra: 2 × R$ 79,00 anuais, fora do total mensal e do resumo', async ({ page, erros }) => {
+    await page.goto('checkout.html?qty5=2');
+    await page.evaluate(() => goStep(3));
+
+    await definirQtdAddon(page, 'Domínio secundário', 'aqExtraDom', 2);
+
+    await expect(page.locator('#asExtraDom')).toHaveText('R$ 158,00');
+    await expect(page.locator('#domExtrasCampos')).toBeVisible();
+    await expect(page.locator('#addonsSubtotal')).toBeHidden();
+    expect(await linhas(page, '#sumAccountLines .sum-line')).toEqual([['2× E-mail 5 GB', 'R$ 20,00']]);
+    await expect(page.locator('#sumTotal')).toHaveText('R$ 20,00');
+  });
+});
+
+// Seções da sanfona do passo 3, na ordem da tela (CIT-60: só o Domínio; Armazenamento, Talk e Backup saíram).
+const SECOES_ADDONS = ['Domínio secundário'];
+// Nomes dos add-ons nos rótulos dos controles de quantidade (campo `nome` da tabela de preços).
+const NOMES_ADDONS = ['Domínio extra', 'Grupo de E-mail'];
+
+/**
+ * Estado aberto/fechado de cada seção (aria-expanded do botão), na ordem da tela.
+ * @param {import('@playwright/test').Page} page
+ */
+async function estadoSecoes(page) {
+  return page.locator('#step3 .addon-sec-btn').evaluateAll(bs => bs.map(b => b.getAttribute('aria-expanded')));
+}
+
+/**
+ * Painel controlado pelo botão da seção (via aria-controls).
+ * @param {import('@playwright/test').Page} page
+ * @param {string} nome
+ */
+async function painelSecao(page, nome) {
+  const id = await botaoSecao(page, nome).getAttribute('aria-controls');
+  return page.locator(`#${id}`);
+}
+
+test.describe('checkout — add-ons: sanfona', { tag: '@CIT-21' }, () => {
+  test.beforeEach(async ({ page }) => {
+    await page.route('https://viacep.com.br/**', route => route.abort());
+  });
+
+  test('título do passo é h2 e a seção é h3 com botão, com este nome', async ({ page, erros }) => {
+    await page.goto('checkout.html?qty5=2');
+    await page.evaluate(() => goStep(3));
+
+    await expect(page.locator('#step3').getByRole('heading', { level: 2 })).toHaveText('Add-ons e Serviços Extras');
+    // innerText: o indicador sem valor (com o prefixo só para leitor de tela) fica hidden.
+    await expect(page.locator('#step3 h3')).toHaveText(SECOES_ADDONS, { useInnerText: true });
+    await expect(page.locator('#step3 h3 > button.addon-sec-btn')).toHaveCount(SECOES_ADDONS.length);
+
+    for (const nome of SECOES_ADDONS) {
+      const botao = botaoSecao(page, nome);
+      await expect(botao).toHaveCount(1);
+      await expect(botao).toHaveAccessibleName(nome);
+      const painel = await painelSecao(page, nome);
+      await expect(painel).toHaveAttribute('role', 'region');
+      await expect(painel).toHaveAttribute('aria-labelledby', await botao.getAttribute('id') ?? '');
+    }
+    // Conteúdo da seção.
+    await expect((await painelSecao(page, 'Domínio secundário')).locator('#adExtraDom, #domExtrasCampos')).toHaveCount(2);
+  });
+
+  test('Grupo de E-mail fica fora das seções, sempre visível, e entra no subtotal, no resumo e no total', async ({ page, erros }) => {
+    await page.goto('checkout.html?qty5=2');
+    await page.evaluate(() => goStep(3));
+
+    await expect(page.locator('.addon-sec #adGrupo')).toHaveCount(0);
+    // Abaixo da última seção.
+    const depois = await page.evaluate(() => {
+      const secoes = document.querySelectorAll('#step3 .addon-sec');
+      return !!(secoes[secoes.length - 1].compareDocumentPosition(document.getElementById('adGrupo')) & Node.DOCUMENT_POSITION_FOLLOWING);
+    });
+    expect(depois, '#adGrupo deveria vir depois das seções').toBe(true);
+
+    expect(await estadoSecoes(page)).toEqual(['false']);
+    await expect(page.locator('#adGrupo')).toBeVisible();
+
+    await page.getByRole('button', { name: 'Aumentar Grupo de E-mail', exact: true }).click();
+    await page.getByRole('button', { name: 'Aumentar Grupo de E-mail', exact: true }).click();
+    await expect(page.locator('#asGrupo')).toHaveText('R$ 4,00');
+    await expect(page.locator('#addonsSubtotalVal')).toHaveText('+ R$ 4,00/mês');
+    expect(await linhas(page, '#sumAccountLines .sum-line')).toEqual([['2× E-mail 5 GB', 'R$ 20,00'], ['Grupo E-mail ×2', 'R$ 4,00']]);
+    await expect(page.locator('#sumTotal')).toHaveText('R$ 24,00');
+  });
+
+  test('teclado: Enter e Espaço abrem e fecham a seção', async ({ page, erros }) => {
+    await page.goto('checkout.html?qty5=2');
+    await page.evaluate(() => goStep(3));
+    const botao = botaoSecao(page, 'Domínio secundário');
+    const painel = await painelSecao(page, 'Domínio secundário');
+
+    await botao.focus();
+    await page.keyboard.press('Enter');
+    await expect(botao).toHaveAttribute('aria-expanded', 'true');
+    await expect(painel).toBeVisible();
+    await page.keyboard.press('Enter');
+    await expect(botao).toHaveAttribute('aria-expanded', 'false');
+    await expect(painel).toBeHidden();
+
+    await page.keyboard.press('Space');
+    await expect(botao).toHaveAttribute('aria-expanded', 'true');
+    await expect(painel).toBeVisible();
+    await page.keyboard.press('Space');
+    await expect(botao).toHaveAttribute('aria-expanded', 'false');
+    await expect(painel).toBeHidden();
+  });
+
+  test('estado inicial: sem seleção a seção do Domínio fica fechada', async ({ page, erros }) => {
+    await page.goto('checkout.html?qty5=2');
+    await page.evaluate(() => goStep(3));
+    expect(await estadoSecoes(page)).toEqual(['false']);
+    for (const nome of SECOES_ADDONS) await expect(await painelSecao(page, nome)).toBeHidden();
+  });
+
+  test('estado inicial: seção com seleção abre ao entrar no passo 3 e ao voltar do passo 4, mesmo fechada pelo usuário', async ({ page, erros }) => {
+    await page.goto('checkout.html?qty5=2');
+    await page.evaluate(() => goStep(3));
+
+    await abrirSecao(page, 'Domínio secundário');
+    await page.getByRole('button', { name: 'Aumentar Domínio extra', exact: true }).click();
+    await page.locator('#fDomExtra1').fill('outraempresa');
+    // Fecha a seção antes de sair do passo.
+    await botaoSecao(page, 'Domínio secundário').click();
+    expect(await estadoSecoes(page)).toEqual(['false']);
+
+    await page.locator('#step3 .btn-primary').click();
+    await expect(page.locator('#step4')).toHaveClass(/active/);
+    await page.locator('#step4 .btn-back-row').click();
+    await expect(page.locator('#step3')).toHaveClass(/active/);
+
+    // Domínio com seleção abre sozinho.
+    expect(await estadoSecoes(page)).toEqual(['true']);
+    await expect(page.getByRole('button', { name: 'Aumentar Domínio extra', exact: true })).toBeVisible();
+
+    // Entrada vinda do passo 2 (goStep) também reaplica o estado.
+    await botaoSecao(page, 'Domínio secundário').click();
+    await page.evaluate(() => goStep(2));
+    await page.evaluate(() => goStep(3));
+    expect(await estadoSecoes(page)).toEqual(['true']);
+  });
+
+  test('entrar no passo 3 não move o foco para as seções', async ({ page, erros }) => {
+    await page.goto('checkout.html?qty5=2');
+    await page.evaluate(() => goStep(4));
+    await page.locator('#step4 .btn-back-row').click();
+    await expect(page.locator('#step3')).toHaveClass(/active/);
+    const focoNaSanfona = await page.evaluate(() => !!document.activeElement?.closest('.addon-list'));
+    expect(focoNaSanfona).toBe(false);
+  });
+
+  test('indicador: subtotal da seção só quando fechada e com valor', async ({ page, erros }) => {
+    await page.goto('checkout.html?qty5=4');
+    await page.evaluate(() => goStep(3));
+    // Valor visível do indicador (o prefixo "subtotal" é só para leitor de tela).
+    const ind = (/** @type {string} */ nome) => botaoSecao(page, nome).locator('.addon-sec-ind-val');
+
+    // Sem seleção: vazio, aberta ou fechada.
+    for (const nome of SECOES_ADDONS) await expect(ind(nome)).toHaveText('');
+
+    // Domínio ×2: vazio aberta, subtotal por ano fechada (e no nome acessível do botão).
+    await abrirSecao(page, 'Domínio secundário');
+    await page.getByRole('button', { name: 'Aumentar Domínio extra', exact: true }).click();
+    await page.getByRole('button', { name: 'Aumentar Domínio extra', exact: true }).click();
+    await expect(ind('Domínio secundário')).toHaveText('');
+    await expect(botaoSecao(page, 'Domínio secundário')).toHaveAccessibleName('Domínio secundário');
+    await botaoSecao(page, 'Domínio secundário').click();
+    await expect(ind('Domínio secundário')).toHaveText('R$ 158,00/ano');
+    await expect(page.getByRole('button', { name: 'Domínio secundário subtotal R$ 158,00/ano', exact: true })).toHaveCount(1);
+    // "subtotal" não aparece na tela.
+    await expect(botaoSecao(page, 'Domínio secundário').locator('.addon-sec-ind .sr-only')).toHaveCSS('position', 'absolute');
+    await botaoSecao(page, 'Domínio secundário').click();
+    await expect(ind('Domínio secundário')).toHaveText('');
+    await expect(botaoSecao(page, 'Domínio secundário')).toHaveAccessibleName('Domínio secundário');
+
+    // O valor muda por fora com a seção aberta; o indicador só aparece ao fechar.
+    await page.evaluate(() => addonChange('extraDom', 1));
+    await expect(ind('Domínio secundário')).toHaveText('');
+    await botaoSecao(page, 'Domínio secundário').click();
+    await expect(ind('Domínio secundário')).toHaveText('R$ 237,00/ano');
+  });
+
+  test('controles de quantidade: nomes acessíveis únicos e campos rotulados', async ({ page, erros }) => {
+    await page.goto('checkout.html?qty5=2');
+    await page.evaluate(() => goStep(3));
+    for (const nome of SECOES_ADDONS) await abrirSecao(page, nome);
+
+    for (const nome of NOMES_ADDONS) {
+      await expect(page.getByRole('button', { name: `Diminuir ${nome}`, exact: true }), `Diminuir ${nome}`).toHaveCount(1);
+      await expect(page.getByRole('button', { name: `Aumentar ${nome}`, exact: true }), `Aumentar ${nome}`).toHaveCount(1);
+      await expect(page.getByRole('spinbutton', { name: `Quantidade de ${nome}`, exact: true }), `Quantidade de ${nome}`).toHaveCount(1);
+    }
+    // Todos os botões − e + do passo 3 têm nome próprio (nenhum fica só com "−"/"+").
+    const nomes = await page.locator('#step3 .mini-qty-btn').evaluateAll(bs => bs.map(b => b.getAttribute('aria-label')));
+    expect(nomes.length).toBe(NOMES_ADDONS.length * 2);
+    expect(new Set(nomes).size, 'aria-label repetido nos botões −/+').toBe(nomes.length);
+
+    await page.getByRole('button', { name: 'Aumentar Grupo de E-mail', exact: true }).click();
+    await expect(page.getByRole('spinbutton', { name: 'Quantidade de Grupo de E-mail', exact: true })).toHaveValue('1');
+    await page.getByRole('button', { name: 'Diminuir Grupo de E-mail', exact: true }).click();
+    await expect(page.getByRole('spinbutton', { name: 'Quantidade de Grupo de E-mail', exact: true })).toHaveValue('0');
+  });
+
+  test('campo de quantidade mostra o valor cobrado: negativo vira 0 e fracionário é truncado', async ({ page, erros }) => {
+    await page.goto('checkout.html?qty5=2');
+    await page.evaluate(() => goStep(3));
+    const campo = page.getByRole('spinbutton', { name: 'Quantidade de Grupo de E-mail', exact: true });
+
+    await campo.fill('-3');
+    await campo.press('Tab');
+    await expect(campo).toHaveValue('0');
+    await expect(page.locator('#asGrupo')).toHaveText('R$ 0,00');
+
+    await campo.fill('2.7');
+    await campo.press('Tab');
+    await expect(campo).toHaveValue('2');
+    await expect(page.locator('#asGrupo')).toHaveText('R$ 4,00');
+    expect(await linhas(page, '#addonsSubtotalLines .addon-sub-line')).toEqual([['Grupo E-mail', 'R$ 4,00/mês']]);
+  });
+
+  test('painel fechado: atributo hidden e controles ocultos', async ({ page, erros }) => {
+    await page.goto('checkout.html?qty5=2');
+    await page.evaluate(() => goStep(3));
+
+    const painel = await painelSecao(page, 'Domínio secundário');
+    await expect(botaoSecao(page, 'Domínio secundário')).toHaveAttribute('aria-expanded', 'false');
+    await expect(painel).toHaveAttribute('hidden', '');
+    await expect(painel).toBeHidden();
+    await expect(page.getByRole('button', { name: 'Aumentar Domínio extra', exact: true })).toBeHidden();
+    await expect(page.locator('#aqExtraDom')).toBeHidden();
+
+    await botaoSecao(page, 'Domínio secundário').click();
+    await expect(painel).not.toHaveAttribute('hidden');
+    await expect(page.getByRole('button', { name: 'Aumentar Domínio extra', exact: true })).toBeVisible();
+
+    await botaoSecao(page, 'Domínio secundário').click();
+    await expect(painel).toHaveAttribute('hidden', '');
+    await expect(page.locator('#aqExtraDom')).toBeHidden();
+  });
+
+  test('chevron gira 180° fechada; com movimento reduzido não há transição', async ({ page, erros }) => {
+    await page.goto('checkout.html?qty5=2');
+    await page.evaluate(() => goStep(3));
+    const chevron = (/** @type {string} */ nome) => botaoSecao(page, nome).locator('.addon-sec-chevron');
+
+    await expect(chevron('Domínio secundário')).toHaveCSS('transform', /^matrix\(-1, .*, -1, 0, 0\)$/);
+    await expect(chevron('Domínio secundário')).not.toHaveCSS('transition-duration', '0s');
+
+    await botaoSecao(page, 'Domínio secundário').click();
+    await expect(chevron('Domínio secundário')).toHaveCSS('transform', 'none');
+
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await expect(chevron('Domínio secundário')).toHaveCSS('transition-duration', '0s');
+  });
+
+  for (const largura of [320, 412, 1280]) {
+    test(`largura ${largura}px: passo 3 sem transbordo com seções todas abertas e todas fechadas com indicador`, async ({ page, erros }) => {
+      await page.goto('checkout.html?qty5=2');
+      await page.evaluate(() => document.fonts.ready);
+      await preencherCheckoutPesado(page);
+      await page.setViewportSize({ width: largura, height: 900 });
+      await page.evaluate(() => goStep(3));
+
+      for (const estado of ['abertas', 'fechadas']) {
+        for (const nome of SECOES_ADDONS) {
+          const b = botaoSecao(page, nome);
+          if ((await b.getAttribute('aria-expanded') === 'true') !== (estado === 'abertas')) await b.click();
+        }
+        expect(await estadoSecoes(page)).toEqual(Array(SECOES_ADDONS.length).fill(estado === 'abertas' ? 'true' : 'false'));
+
+        const m = await page.evaluate(() => {
+          const doc = document.documentElement;
+          const els = [...document.querySelectorAll('#step3 .addon-sec-btn, #step3 .addon-sec-painel, #step3 .addon-sec')]
+            .filter(e => e.getClientRects().length > 0);
+          return {
+            docOverflow: doc.scrollWidth - doc.clientWidth,
+            medidos: els.length,
+            transbordando: els.filter(e => e.scrollWidth > e.clientWidth)
+              .map(e => `${e.id || e.className}: ${e.scrollWidth}>${e.clientWidth}`),
+            // Filhos do botão (nome, indicador, chevron) dentro da caixa do botão.
+            foraDoBotao: [...document.querySelectorAll('#step3 .addon-sec-btn')].flatMap(b => {
+              const r = b.getBoundingClientRect();
+              return [...b.children].filter(c => {
+                const cr = c.getBoundingClientRect();
+                return cr.width > 0 && (cr.left < r.left - 0.5 || cr.right > r.right + 0.5);
+              }).map(c => `${b.id} > ${c.getAttribute('class')}`);
+            }),
+            indicadores: [...document.querySelectorAll('#step3 .addon-sec-ind-val')].map(i => i.textContent),
+          };
+        });
+        const ctx = `largura ${largura}px, seções ${estado}`;
+        expect(m.docOverflow, `${ctx}: rolagem horizontal do documento`).toBeLessThanOrEqual(0);
+        expect(m.medidos, `${ctx}: elementos medidos`).toBe(estado === 'abertas' ? 3 : 2);
+        expect(m.transbordando, `${ctx}: botão ou painel transbordando`).toEqual([]);
+        expect(m.foraDoBotao, `${ctx}: conteúdo fora do botão`).toEqual([]);
+        expect(m.indicadores, `${ctx}: indicadores`).toEqual(estado === 'abertas'
+          ? ['']
+          : ['R$ 1.580,00/ano']);
+      }
+    });
+  }
+});
+
+test.describe('checkout — add-ons: aviso de desconto', { tag: '@CIT-21' }, () => {
+  test.beforeEach(async ({ page }) => {
+    await page.route('https://viacep.com.br/**', route => route.abort());
+  });
+
+  test('aviso visível só no passo 3, entre a introdução e as seções', async ({ page, erros }) => {
+    await page.goto('checkout.html?qty5=2');
+    const aviso = page.locator('#avisoDescontoAddons');
+    await expect(aviso).toHaveCount(1);
+
+    for (const passo of [1, 2, 3, 4, 5]) {
+      await page.evaluate(n => goStep(n), passo);
+      if (passo === 3) await expect(aviso, 'passo 3').toBeVisible();
+      else await expect(aviso, `passo ${passo}`).toBeHidden();
+    }
+
+    await page.evaluate(() => goStep(3));
+    const ordem = await page.evaluate(() => {
+      const aviso = document.getElementById('avisoDescontoAddons');
+      const intro = document.querySelector('#step3 .step-intro');
+      const lista = document.querySelector('#step3 .addon-list');
+      const segue = (/** @type {Node} */ a, /** @type {Node} */ b) => !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+      return segue(intro, aviso) && segue(aviso, lista);
+    });
+    expect(ordem, 'aviso deveria ficar entre a introdução e as seções').toBe(true);
+  });
+
+  test('texto exato, em maiúsculas no HTML e com 15%', async ({ page, erros }) => {
+    await page.goto('checkout.html?qty5=2');
+    await page.evaluate(() => goStep(3));
+    const aviso = page.locator('#avisoDescontoAddons');
+
+    // CIT-22 (CA11, única exceção à CA1): título e regex invertidos de propósito — o aviso passa a citar o percentual.
+    await expect(aviso.locator('.aviso-desconto-titulo')).toHaveText('GARANTA 15% DE DESCONTO NESTA CONTRATAÇÃO');
+    // Maiúsculas vêm do próprio HTML (o texto acima), não de text-transform.
+    await expect(aviso.locator('.aviso-desconto-titulo')).toHaveCSS('text-transform', 'none');
+    await expect(aviso.locator('.aviso-desconto-texto')).toHaveText('Condição exclusiva desta contratação');
+    expect(await aviso.textContent()).toMatch(/15\s?%/);
+  });
+
+  test('contraste do título e do texto do aviso é de pelo menos 4,5:1', async ({ page, erros }) => {
+    await page.goto('checkout.html?qty5=2');
+    await page.evaluate(() => goStep(3));
+
+    const contrastes = await page.evaluate(() => {
+      const rgba = (/** @type {string} */ c) => (c.match(/[\d.]+/g) || []).map(Number);
+      const lum = (/** @type {number[]} */ [r, g, b]) => {
+        const f = (/** @type {number} */ v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
+        return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+      };
+      // Fundo efetivo: compõe os fundos dos ancestrais (com alfa) sobre branco.
+      const fundo = (/** @type {Element} */ el) => {
+        const camadas = [];
+        for (let e = el; e; e = e.parentElement) {
+          const c = rgba(getComputedStyle(e).backgroundColor);
+          const a = c.length > 3 ? c[3] : 1;
+          if (a > 0) camadas.push([c[0], c[1], c[2], a]);
+          if (a >= 1) break;
+        }
+        let cor = [255, 255, 255];
+        for (const [r, g, b, a] of camadas.reverse()) cor = [r * a + cor[0] * (1 - a), g * a + cor[1] * (1 - a), b * a + cor[2] * (1 - a)];
+        return cor;
+      };
+      const contraste = (/** @type {string} */ sel) => {
+        const el = /** @type {Element} */ (document.querySelector(sel));
+        const l1 = lum(rgba(getComputedStyle(el).color).slice(0, 3));
+        const l2 = lum(fundo(el));
+        return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+      };
+      return { titulo: contraste('#avisoDescontoAddons .aviso-desconto-titulo'), texto: contraste('#avisoDescontoAddons .aviso-desconto-texto') };
+    });
+    expect(contrastes.titulo, 'contraste do título').toBeGreaterThanOrEqual(4.5);
+    expect(contrastes.texto, 'contraste do texto').toBeGreaterThanOrEqual(4.5);
+  });
+});
+
+// CIT-22, Passo 1: caracterização dos valores ATUAIS do checkout (antes do refactor de preços em
+// centavos e do riscado). Não são testes de comportamento novo — travam o que a develop já faz hoje,
+// para os passos seguintes provarem que os preços cobrados não mudaram (CA1). Valores conferidos no
+// código de `checkout.html` (ACCOUNT_DEFS, calcDiscount, unitPrice) antes de escrever.
+test.describe('checkout — CIT-22: caracterização dos valores atuais', { tag: '@CIT-22' }, () => {
+  test.beforeEach(async ({ page }) => {
+    await page.route('https://viacep.com.br/**', route => route.abort());
+  });
+
+  /** @type {{ label: string, qs: string, total: string, period: string, unit: Record<'5'|'25'|'50', string>, sub: Record<'5'|'25'|'50', string> }[]} */
+  const CASOS = [
+    { label: '5× E-mail 5 GB, mensal', qs: 'qty5=5', total: 'R$ 47,50', period: '/mês',
+      unit: { '5': '9,50', '25': '16,00', '50': '25,00' }, sub: { '5': 'R$ 47,50', '25': 'R$ 0,00', '50': 'R$ 0,00' } },
+    { label: '5× E-mail 5 GB, anual', qs: 'qty5=5&cycle=annual', total: 'R$ 40,00', period: '/mês · R$ 480,00/ano',
+      unit: { '5': '8,00', '25': '12,80', '50': '20,00' }, sub: { '5': 'R$ 40,00', '25': 'R$ 0,00', '50': 'R$ 0,00' } },
+    { label: '5× E-mail 25 GB, mensal', qs: 'qty25=5', total: 'R$ 76,00', period: '/mês',
+      unit: { '5': '10,00', '25': '15,20', '50': '25,00' }, sub: { '5': 'R$ 0,00', '25': 'R$ 76,00', '50': 'R$ 0,00' } },
+    { label: '5× E-mail 25 GB, anual', qs: 'qty25=5&cycle=annual', total: 'R$ 64,00', period: '/mês · R$ 768,00/ano',
+      unit: { '5': '8,00', '25': '12,80', '50': '20,00' }, sub: { '5': 'R$ 0,00', '25': 'R$ 64,00', '50': 'R$ 0,00' } },
+    { label: '5× E-mail 50 GB, mensal', qs: 'qty50=5', total: 'R$ 118,75', period: '/mês',
+      unit: { '5': '10,00', '25': '16,00', '50': '23,75' }, sub: { '5': 'R$ 0,00', '25': 'R$ 0,00', '50': 'R$ 118,75' } },
+    { label: '5× E-mail 50 GB, anual', qs: 'qty50=5&cycle=annual', total: 'R$ 100,00', period: '/mês · R$ 1.200,00/ano',
+      unit: { '5': '8,00', '25': '12,80', '50': '20,00' }, sub: { '5': 'R$ 0,00', '25': 'R$ 0,00', '50': 'R$ 100,00' } },
+    { label: '1× E-mail 25 GB, anual', qs: 'qty25=1&cycle=annual', total: 'R$ 12,80', period: '/mês · R$ 153,60/ano',
+      unit: { '5': '8,00', '25': '12,80', '50': '20,00' }, sub: { '5': 'R$ 0,00', '25': 'R$ 12,80', '50': 'R$ 0,00' } },
+    { label: '1× E-mail 50 GB, anual', qs: 'qty50=1&cycle=annual', total: 'R$ 20,00', period: '/mês · R$ 240,00/ano',
+      unit: { '5': '8,00', '25': '12,80', '50': '20,00' }, sub: { '5': 'R$ 0,00', '25': 'R$ 0,00', '50': 'R$ 20,00' } },
+  ];
+
+  for (const c of CASOS) {
+    test(`${c.label}: #sumTotal, #sumPeriod, #ckUnit* e #ckSub* atuais`, async ({ page, erros }) => {
+      await page.goto(`checkout.html?${c.qs}`);
+      await expect(page.locator('#sumTotal')).toHaveText(c.total);
+      await expect(page.locator('#sumPeriod')).toHaveText(c.period);
+      for (const tipo of /** @type {const} */ (['5', '25', '50'])) {
+        await expect(page.locator(`#ckUnit${tipo}`), `#ckUnit${tipo}`).toHaveText(c.unit[tipo]);
+        await expect(page.locator(`#ckSub${tipo}`), `#ckSub${tipo}`).toHaveText(c.sub[tipo]);
+      }
+    });
+  }
+});
+
+// CIT-22, Passo 5: preço de tabela riscado, cascata, economia e checkout em centavos inteiros.
+// Termos do plano: "atual" = preço de lista de hoje; "tabela" = atual / 0,85, arredondado ao centavo;
+// "cobrado" = o que entra no total; "economia" = Σ por item de (tabela − cobrado).
+
+test.describe('checkout — CIT-22: preço de tabela por item (CA2)', { tag: '@CIT-22' }, () => {
+  test.beforeEach(async ({ page }) => {
+    await page.route('https://viacep.com.br/**', route => route.abort());
+  });
+
+  test('cada um dos 4 itens mostra a tabela riscada exata, lida dentro do próprio contêiner', async ({ page, erros }) => {
+    await page.goto('checkout.html?qty5=2');
+    await page.evaluate(() => goStep(3));
+    for (const nome of SECOES_ADDONS) await abrirSecao(page, nome);
+
+    /** @type {[string, string, string][]} */
+    const casos = [
+      ['#ckCard5 .mini-row-tabela', '#ckCard5 [data-preco-tabela="conta:5gb"]', 'R$ 11,76'],
+      ['#ckCard25 .mini-row-tabela', '#ckCard25 [data-preco-tabela="conta:25gb"]', 'R$ 18,82'],
+      ['#ckCard50 .mini-row-tabela', '#ckCard50 [data-preco-tabela="conta:50gb"]', 'R$ 29,41'],
+      ['#adGrupo .addon-price-tabela', '#adGrupo [data-preco-tabela="grupoEmail"]', 'R$ 2,35'],
+    ];
+    for (const [contSel, sSel, texto] of casos) {
+      const s = page.locator(sSel);
+      await expect(s, sSel).toHaveCount(1);
+      await expect(s, sSel).toHaveText(texto);
+      // O "de" fica no irmão .sr-only, dentro do mesmo contêiner do item — leitura em ordem não junta os valores.
+      await expect(page.locator(contSel), contSel).toHaveText(`de ${texto}`);
+    }
+  });
+});
+
+test.describe('checkout — CIT-22: economia com volume no mensal (CA3)', { tag: '@CIT-22' }, () => {
+  test.beforeEach(async ({ page }) => {
+    await page.route('https://viacep.com.br/**', route => route.abort());
+  });
+
+  test('10×5GB mensal: tabela, −15% contratação, −5% volume e economia', async ({ page, erros }) => {
+    await page.goto('checkout.html?qty5=10');
+    await expect(page.locator('#sumAccountLines .sum-disc')).toHaveText(
+      'de R$ 117,60 · −15% contratação −R$ 17,60 · −5% volume −R$ 5,00'
+    );
+    await expect(page.locator('#sumEconomia')).toHaveText('Você economiza R$ 22,60/mês');
+  });
+
+  test('4×5GB mensal: sem volume, só a contratação', async ({ page, erros }) => {
+    await page.goto('checkout.html?qty5=4');
+    await expect(page.locator('#sumAccountLines .sum-disc')).toHaveText('de R$ 47,04 · −15% contratação −R$ 7,04');
+    await expect(page.locator('#sumEconomia')).toHaveText('Você economiza R$ 7,04/mês');
+  });
+
+  test('5×5GB mensal: "−15% contratação" é Σ(tabela − atual), não 15% da tabela (−R$ 8,80, não 8,82)', async ({ page, erros }) => {
+    await page.goto('checkout.html?qty5=5');
+    await expect(page.locator('#sumAccountLines .sum-disc')).toContainText('−15% contratação −R$ 8,80');
+    await expect(page.locator('#sumAccountLines .sum-disc')).not.toContainText('8,82');
+  });
+});
+
+test.describe('checkout — CIT-22: rótulos com 15% e sem frases de urgência falsa (CA4)', { tag: '@CIT-22' }, () => {
+  const PROIBIDAS = [/volta ao preço/i, /voltará/i, /por tempo limitado/i, /oferta termina/i, /até o dia/i, /últimos dias/i, /preço original/i, /somente hoje/i];
+
+  test.beforeEach(async ({ page }) => {
+    await page.route('https://viacep.com.br/**', route => route.abort());
+  });
+
+  test('aviso, cards de conta, add-ons e resumo não citam frases de urgência falsa (lista fechada)', async ({ page, erros }) => {
+    await page.goto('checkout.html?qty5=5&cycle=annual');
+    await page.evaluate(() => goStep(3));
+    for (const nome of SECOES_ADDONS) await abrirSecao(page, nome);
+
+    const textos = await page.evaluate(() => {
+      const sels = ['#avisoDescontoAddons', '.mini-calc-row', '.addon-row', '.addon-incluso', '#orderSummary'];
+      return sels.map(sel => /** @type {[string, string]} */ ([sel, [...document.querySelectorAll(sel)].map(e => e.textContent).join(' ')]));
+    });
+    for (const [sel, texto] of textos) {
+      for (const re of PROIBIDAS) expect(texto, `${sel} não deveria casar com ${re}`).not.toMatch(re);
+    }
+  });
+});
+
+test.describe('checkout — CIT-22: passo 1 com tabela riscada por tipo (CA8)', { tag: '@CIT-22' }, () => {
+  test.beforeEach(async ({ page }) => {
+    await page.route('https://viacep.com.br/**', route => route.abort());
+  });
+
+  test('anual, 2×5GB: unitário "de R$ 11,76" + #ckUnit5 "8,00"; subtotal "de R$ 23,52" + #ckSub5 "R$ 16,00"', async ({ page, erros }) => {
+    await page.goto('checkout.html?qty5=2&cycle=annual');
+    await expect(page.locator('#ckCard5 .mini-row-tabela')).toHaveText('de R$ 11,76');
+    await expect(page.locator('#ckUnit5')).toHaveText('8,00');
+    await expect(page.locator('#ckCard5 .mini-row-sub-tabela')).toHaveText('de R$ 23,52');
+    await expect(page.locator('#ckSub5')).toHaveText('R$ 16,00');
+  });
+
+  test('mensal, 5×25GB: tabela riscada e cobrado com volume', async ({ page, erros }) => {
+    await page.goto('checkout.html?qty25=5');
+    await expect(page.locator('#ckCard25 .mini-row-tabela')).toHaveText('de R$ 18,82');
+    await expect(page.locator('#ckUnit25')).toHaveText('15,20');
+    await expect(page.locator('#ckCard25 .mini-row-sub-tabela')).toHaveText('de R$ 94,10');
+    await expect(page.locator('#ckSub25')).toHaveText('R$ 76,00');
+  });
+
+  test('sem quantidade: o subtotal riscado do tipo fica oculto', async ({ page, erros }) => {
+    await page.goto('checkout.html');
+    await expect(page.locator('#ckCard50 .mini-row-sub-tabela')).toBeHidden();
+  });
+});
+
+test.describe('checkout — CIT-22: passo 3 com tabela riscada nos add-ons (CA9)', { tag: '@CIT-22' }, () => {
+  test.beforeEach(async ({ page }) => {
+    await page.route('https://viacep.com.br/**', route => route.abort());
+  });
+
+  test('add-ons mensais mostram a tabela riscada; [data-preco] mantém o texto de hoje; domínio extra sem riscado', async ({ page, erros }) => {
+    await page.goto('checkout.html?qty5=2');
+    await page.evaluate(() => goStep(3));
+    for (const nome of SECOES_ADDONS) await abrirSecao(page, nome);
+
+    await expect(page.locator('#adGrupo .addon-price')).toHaveText('R$ 2,00/conta/mês');
+    await expect(page.locator('#adGrupo .addon-price-tabela')).toHaveText('de R$ 2,35');
+
+    await expect(page.locator('#adExtraDom .addon-price')).toHaveText('R$ 79,00/domínio/ano');
+    await expect(page.locator('#adExtraDom [data-preco-tabela]')).toHaveCount(0);
+  });
+});
+
+test.describe('checkout — CIT-22: cascata e economia no resumo (CA10)', { tag: '@CIT-22' }, () => {
+  test.beforeEach(async ({ page }) => {
+    await page.route('https://viacep.com.br/**', route => route.abort());
+  });
+
+  test('2×5GB mensal', async ({ page, erros }) => {
+    await page.goto('checkout.html?qty5=2');
+    expect(await linhas(page, '#sumAccountLines .sum-line')).toEqual([['2× E-mail 5 GB', 'R$ 20,00']]);
+    await expect(page.locator('#sumAccountLines .sum-disc')).toHaveText('de R$ 23,52 · −15% contratação −R$ 3,52');
+    await expect(page.locator('#sumEconomia')).toHaveText('Você economiza R$ 3,52/mês');
+  });
+
+  test('2×5GB anual', async ({ page, erros }) => {
+    await page.goto('checkout.html?qty5=2&cycle=annual');
+    expect(await linhas(page, '#sumAccountLines .sum-line')).toEqual([['2× E-mail 5 GB', 'R$ 16,00']]);
+    await expect(page.locator('#sumAccountLines .sum-disc')).toHaveText('de R$ 23,52 · −15% contratação −R$ 3,52 · −20% anual −R$ 4,00');
+    await expect(page.locator('#sumEconomia')).toHaveText('Você economiza R$ 7,52/mês (R$ 90,24/ano)');
+  });
+
+  test('5×5GB anual', async ({ page, erros }) => {
+    await page.goto('checkout.html?qty5=5&cycle=annual');
+    expect(await linhas(page, '#sumAccountLines .sum-line')).toEqual([['5× E-mail 5 GB', 'R$ 40,00']]);
+    await expect(page.locator('#sumAccountLines .sum-disc')).toHaveText('de R$ 58,80 · −15% contratação −R$ 8,80 · −20% anual −R$ 10,00');
+    await expect(page.locator('#sumEconomia')).toHaveText('Você economiza R$ 18,80/mês (R$ 225,60/ano)');
+  });
+
+  test('5×25GB mensal', async ({ page, erros }) => {
+    await page.goto('checkout.html?qty25=5');
+    expect(await linhas(page, '#sumAccountLines .sum-line')).toEqual([['5× E-mail 25 GB', 'R$ 76,00']]);
+    await expect(page.locator('#sumAccountLines .sum-disc')).toHaveText('de R$ 94,10 · −15% contratação −R$ 14,10 · −5% volume −R$ 4,00');
+    await expect(page.locator('#sumEconomia')).toHaveText('Você economiza R$ 18,10/mês');
+  });
+
+  test('3×5GB anual + Grupo de E-mail ×3', async ({ page, erros }) => {
+    await page.goto('checkout.html?qty5=3&cycle=annual');
+    await page.evaluate(() => goStep(3));
+    await definirQtdAddon(page, null, 'aqGrupo', 3);
+
+    expect(await linhas(page, '#sumAccountLines .sum-line')).toEqual([
+      ['3× E-mail 5 GB', 'R$ 24,00'],
+      ['Grupo E-mail ×3', 'R$ 6,00'],
+    ]);
+    const discs = page.locator('#sumAccountLines .sum-disc');
+    await expect(discs).toHaveCount(2);
+    await expect(discs.nth(0)).toHaveText('de R$ 35,28 · −15% contratação −R$ 5,28 · −20% anual −R$ 6,00');
+    await expect(discs.nth(1)).toHaveText('de R$ 7,05 · −15% contratação −R$ 1,05');
+    await expect(page.locator('#sumEconomia')).toHaveText('Você economiza R$ 12,33/mês (R$ 147,96/ano)');
+  });
+
+  test('caso do teste 664 reduzido (CIT-60): 2×5GB anual + Grupo de E-mail ×2 + Domínio extra ×1', async ({ page, erros }) => {
+    await page.goto('checkout.html?qty5=2&cycle=annual');
+    await page.evaluate(() => goStep(3));
+    await definirQtdAddon(page, null, 'aqGrupo', 2);
+    await definirQtdAddon(page, 'Domínio secundário', 'aqExtraDom', 1);
+    await expect(page.locator('#sumTotal')).toHaveText('R$ 20,00'); // guarda: total mensal não muda (o domínio extra é anual e avulso)
+
+    const discs = page.locator('#sumAccountLines .sum-disc');
+    await expect(discs).toHaveCount(2);
+    await expect(discs.nth(0)).toHaveText('de R$ 23,52 · −15% contratação −R$ 3,52 · −20% anual −R$ 4,00');
+    await expect(discs.nth(1)).toHaveText('de R$ 4,70 · −15% contratação −R$ 0,70');
+    await expect(page.locator('#sumEconomia')).toHaveText('Você economiza R$ 8,22/mês (R$ 98,64/ano)');
+  });
+
+  test('add-ons exigem ao menos uma conta: sem contas, Grupo de E-mail fica em 0 com max=0 e o resumo segue vazio', async ({ page, erros }) => {
+    await page.goto('checkout.html');
+    await expect(page.locator('#sumEconomia')).toBeHidden();
+
+    await page.evaluate(() => goStep(3));
+    await definirQtdAddon(page, null, 'aqGrupo', 2);
+    await expect(page.locator('#aqGrupo')).toHaveValue('0');
+    await expect(page.locator('#aqGrupo')).toHaveAttribute('max', '0');
+    await expect(page.locator('#sumAccountLines')).toContainText('Nenhuma conta selecionada');
+    await expect(page.locator('#sumEconomia')).toBeHidden();
+  });
+});
+
+test.describe('checkout — CIT-22: cores dos riscados e dos preços cobrados (CA12)', { tag: '@CIT-22' }, () => {
+  test.beforeEach(async ({ page }) => {
+    await page.route('https://viacep.com.br/**', route => route.abort());
+  });
+
+  test('riscado usa --cit-error; cobrado dos add-ons e a economia usam --cit-success-strong, nunca --cit-success', async ({ page, erros }) => {
+    await page.goto('checkout.html?qty5=2');
+    await page.evaluate(() => goStep(3));
+
+    const erro = await corToken(page, '--cit-error');
+    const sucessoForte = await corToken(page, '--cit-success-strong');
+    const sucesso = await corToken(page, '--cit-success');
+    expect(sucessoForte).not.toBe(sucesso);
+
+    await expect(page.locator('#ckCard5 [data-preco-tabela="conta:5gb"]')).toHaveCSS('color', erro);
+    await expect(page.locator('#sumAccountLines .sum-disc s').first()).toHaveCSS('color', erro);
+    await expect(page.locator('#adGrupo .addon-price')).toHaveCSS('color', sucessoForte);
+    await expect(page.locator('#sumEconomia')).toHaveCSS('color', sucessoForte);
+    await expect(page.locator('#adGrupo .addon-price')).not.toHaveCSS('color', sucesso);
+    await expect(page.locator('#sumEconomia')).not.toHaveCSS('color', sucesso);
+  });
+
+  test('mini-row-price, mini-row-sub e valores das sum-line usam --cit-success-strong; o total geral não muda', async ({ page, erros }) => {
+    await page.goto('checkout.html?qty5=2');
+    const sucessoForte = await corToken(page, '--cit-success-strong');
+    const primaria = await corToken(page, '--cit-primary');
+
+    await expect(page.locator('#ckCard5 .mini-row-price')).toHaveCSS('color', sucessoForte);
+    await expect(page.locator('#ckCard5 .mini-row-sub')).toHaveCSS('color', sucessoForte);
+    await expect(page.locator('#sumAccountLines .sum-line span:last-child').first()).toHaveCSS('color', sucessoForte);
+
+    // Guarda de regressão (CA12): #sumTotal (total geral) mantém a cor de hoje, não vira --cit-success-strong.
+    await expect(page.locator('#sumTotal')).toHaveCSS('color', primaria);
+    await expect(page.locator('#sumTotal')).not.toHaveCSS('color', sucessoForte);
+  });
+
+  test('#ckSub5 sem quantidade (sem riscado ao lado) usa --cit-primary; com quantidade usa --cit-success-strong', async ({ page, erros }) => {
+    await page.goto('checkout.html');
+    const sucessoForte = await corToken(page, '--cit-success-strong');
+    const primaria = await corToken(page, '--cit-primary');
+
+    await expect(page.locator('#ckCard5 .mini-row-sub-tabela')).toBeHidden();
+    await expect(page.locator('#ckSub5')).toHaveCSS('color', primaria);
+    await expect(page.locator('#ckSub5')).not.toHaveCSS('color', sucessoForte);
+
+    await page.evaluate(() => ckChangeQty('5gb', 1));
+
+    await expect(page.locator('#ckCard5 .mini-row-sub-tabela')).toBeVisible();
+    await expect(page.locator('#ckSub5')).toHaveCSS('color', sucessoForte);
+    await expect(page.locator('#ckSub5')).not.toHaveCSS('color', primaria);
+  });
+});
+
+test.describe('checkout — CIT-22: contraste do riscado e do cobrado (CA13)', { tag: '@CIT-22' }, () => {
+  test.beforeEach(async ({ page }) => {
+    await page.route('https://viacep.com.br/**', route => route.abort());
+  });
+
+  test('tabela riscada e valores cobrados têm contraste de pelo menos 4,5:1 no card e no resumo', async ({ page, erros }) => {
+    await page.goto('checkout.html?qty5=2');
+    await page.evaluate(() => goStep(3));
+    const c = await contrastes(page, [
+      '#ckCard5 [data-preco-tabela="conta:5gb"]',
+      '#adGrupo .addon-price',
+      '#sumEconomia',
+      '#sumAccountLines .sum-disc s',
+    ]);
+    for (const [sel, valor] of Object.entries(c)) expect(valor, `contraste de ${sel}`).toBeGreaterThanOrEqual(4.5);
+  });
+
+  test('add-on ativo (Grupo de E-mail ×1) mantém contraste ≥ 4,5:1 sobre o fundo real de seleção', async ({ page, erros }) => {
+    await page.goto('checkout.html?qty5=2');
+    await page.evaluate(() => goStep(3));
+    await definirQtdAddon(page, null, 'aqGrupo', 1);
+    await expect(page.locator('#adGrupo')).toHaveClass(/active/);
+
+    const c = await contrastes(page, [
+      '#adGrupo [data-preco-tabela="grupoEmail"]',
+      '#adGrupo .addon-price',
+    ]);
+    for (const [sel, valor] of Object.entries(c)) expect(valor, `contraste de ${sel} (ativo)`).toBeGreaterThanOrEqual(4.5);
+  });
+});
+
+test.describe('checkout — CIT-22: riscado e cobrado não dependem só de cor (CA14)', { tag: '@CIT-22' }, () => {
+  test.beforeEach(async ({ page }) => {
+    await page.route('https://viacep.com.br/**', route => route.abort());
+  });
+
+  test('o riscado é anunciado com "de" em texto e a cascata usa o sinal "−" (U+2212), não hífen', async ({ page, erros }) => {
+    await page.goto('checkout.html?qty5=2&cycle=annual');
+    await expect(page.locator('#ckCard5 .mini-row-tabela .sr-only')).toHaveText('de ');
+    const disc = /** @type {string} */ (await page.locator('#sumAccountLines .sum-disc').first().textContent());
+    expect(disc).toContain('−15% contratação −R$');
+    expect(disc.replace(/−/g, '')).not.toContain('-R$'); // nenhum hífen comum (U+002D) faz as vezes do sinal
+  });
+});
+
+test.describe('checkout — CIT-22: altura do resumo com cascata e economia (CA15)', { tag: '@CIT-22' }, () => {
+  test.beforeEach(async ({ page }) => {
+    await page.route('https://viacep.com.br/**', route => route.abort());
+  });
+
+  for (const largura of [1280, 961]) {
+    test(`${largura}x900 com pedido simples (qty5=2): resumo cabe sem barra de rolagem`, async ({ page, erros }) => {
+      await page.setViewportSize({ width: largura, height: 900 });
+      await page.goto('checkout.html?qty5=2');
+      await page.evaluate(() => document.fonts.ready);
+      const m = await page.evaluate(() => {
+        const el = document.getElementById('orderSummary');
+        return { scrollHeight: el.scrollHeight, clientHeight: el.clientHeight };
+      });
+      expect(m.scrollHeight, `${largura}x900: pedido simples não deveria ter rolagem interna no resumo`).toBeLessThanOrEqual(m.clientHeight);
+    });
+  }
+
+  for (const largura of [1280, 961]) {
+    test(`${largura}x900, caso do teste 664 reduzido (2×5GB anual + Grupo ×2): total e economia alcançáveis rolando só o resumo`, async ({ page, erros }) => {
+      await page.setViewportSize({ width: largura, height: 900 });
+      await page.goto('checkout.html?qty5=2&cycle=annual');
+      await page.evaluate(() => document.fonts.ready);
+      await page.evaluate(() => goStep(3));
+      await definirQtdAddon(page, null, 'aqGrupo', 2);
+      await esperarScrollEstavel(page);
+
+      const scrollYAntes = await page.evaluate(() => window.scrollY);
+      await page.evaluate(() => { document.getElementById('orderSummary').scrollTop = document.getElementById('orderSummary').scrollHeight; });
+      await expect(page.locator('#sumTotal'), `${largura}x900: #sumTotal deveria ficar alcançável rolando só o resumo`).toBeInViewport();
+      await expect(page.locator('#sumEconomia'), `${largura}x900: #sumEconomia deveria ficar alcançável rolando só o resumo`).toBeInViewport();
+      const scrollYDepois = await page.evaluate(() => window.scrollY);
+      expect(scrollYDepois, `${largura}x900: rolar o resumo não deveria rolar a página`).toBe(scrollYAntes);
+    });
+  }
+
+  for (const largura of [320, 412, 961, 1280]) {
+    test(`largura ${largura}px: sem transbordo horizontal com 1500 contas (tabela R$ 5.880,00)`, async ({ page, erros }) => {
+      await page.goto('checkout.html?qty5=500&qty25=500&qty50=500');
+      await page.evaluate(() => document.fonts.ready);
+      await page.setViewportSize({ width: largura, height: 900 });
+      await expect(page.locator('#sumAccountLines .sum-disc').first()).toContainText('R$ 5.880,00');
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+      expect(overflow, `largura ${largura}px: rolagem horizontal do documento`).toBeLessThanOrEqual(0);
+    });
+  }
+});
+
+test.describe('checkout — CIT-22: fonte única de preços, sem valor fixo no HTML bruto (CA17)', { tag: '@CIT-22' }, () => {
+  test('contêineres certos, sem preço fixo fora de PRECOS, sem chaves antigas', async ({ page, baseURL, erros }) => {
+    await page.goto('checkout.html');
+
+    // HTML bruto, sem executar scripts: contagem de contêineres e regex de preço por dentro deles.
+    const resp = await page.request.get(new URL('checkout.html', baseURL).toString());
+    const html = await resp.text();
+    const resultado = await page.evaluate((rawHtml) => {
+      const doc = new DOMParser().parseFromString(rawHtml, 'text/html');
+      const contadores = {
+        '.mini-calc-row': doc.querySelectorAll('.mini-calc-row').length,
+        '.addon-row': doc.querySelectorAll('.addon-row').length,
+        '.addon-incluso': doc.querySelectorAll('.addon-incluso').length,
+      };
+      const regex = /\d+,\d\d/g;
+      const achados = [];
+      for (const sel of ['.mini-calc-row', '.addon-row', '.addon-incluso', '#doptBr']) {
+        doc.querySelectorAll(sel).forEach(el => {
+          const casados = (el.textContent.match(regex) || []).filter(v => v !== '0,00');
+          if (casados.length) achados.push(`${sel}#${el.id || ''}: ${casados.join(',')}`);
+        });
+      }
+      return { contadores, achados };
+    }, html);
+
+    expect(resultado.contadores, 'contagem de contêineres do checkout').toEqual({ '.mini-calc-row': 3, '.addon-row': 2, '.addon-incluso': 1 });
+    expect(resultado.achados, 'preço fixo no HTML bruto do checkout (sem executar JS)').toEqual([]);
+
+    // Chaves antigas removidas; domínio principal e extra derivam da mesma PRECOS.dominio (CIT-31).
+    const chaves = await page.evaluate(() => ({
+      accountDefsComBase: Object.values(ACCOUNT_DEFS).some(d => 'base' in d),
+      addonsComPreco: Object.values(ADDONS).some(a => 'preco' in a),
+      elementosComDataBase: document.querySelectorAll('[data-base]').length,
+      extraDomIgualDominio: ADDONS.extraDom.centavos === PRECOS.dominio,
+      addonsTemExtraDom: 'extraDom' in PRECOS.addons,
+    }));
+    expect(chaves).toEqual({ accountDefsComBase: false, addonsComPreco: false, elementosComDataBase: 0, extraDomIgualDominio: true, addonsTemExtraDom: false });
+  });
+});
+
+test.describe('checkout — domínio: preço de PRECOS.dominio', { tag: '@CIT-31' }, () => {
+  test.beforeEach(async ({ page }) => {
+    await page.route('https://viacep.com.br/**', route => route.abort());
+  });
+
+  test('CIT-31 CA1 — chaves sem duplicar o preço do domínio', async ({ page, erros }) => {
+    await page.goto('checkout.html');
+
+    // O scan de preço fixo por contêiner (inclusive #doptBr) já é feito pelo CA17 (@CIT-22).
+    const chaves = await page.evaluate(() => ({
+      dominio: PRECOS.dominio,
+      temExtraDom: 'extraDom' in PRECOS.addons,
+      extraDomCentavos: ADDONS.extraDom.centavos,
+    }));
+    expect(chaves).toEqual({ dominio: 7900, temExtraDom: false, extraDomCentavos: 7900 });
+  });
+
+  test('CIT-31 CA2 — valores exibidos e cobrados não mudam (principal e extra)', async ({ page, erros }) => {
+    await page.goto('checkout.html?qty5=2');
+    await page.evaluate(() => goStep(2));
+    await expect(page.locator('#doptBr .opt-price')).toHaveText('R$ 79,00');
+
+    await page.locator('#doptBr').click();
+
+    await page.evaluate(() => goStep(3));
+    await expect(page.locator('#adExtraDom .addon-price')).toHaveText('R$ 79,00/domínio/ano');
+    await definirQtdAddon(page, 'Domínio secundário', 'aqExtraDom', 2);
+    await expect(page.locator('#domExtrasCampos input')).toHaveCount(2);
+  });
+
+  test('CIT-31 CA3 — principal e extra derivam da mesma constante PRECOS.dominio', async ({ page, erros }) => {
+    await page.goto('checkout.html');
+    const ckUnit5Ref = await page.locator('#ckUnit5').textContent();
+
+    const fonte = readFileSync(new URL('../assets/precos.js', import.meta.url), 'utf8');
+    const body = fonte.replace('dominio: 7900', 'dominio: 8900');
+    expect(body).toContain('dominio: 8900');
+    await page.route('**/assets/precos.js*', route => route.fulfill({ contentType: 'application/javascript', body }));
+    await page.goto('checkout.html?qty5=2');
+
+    await expect(page.locator('#ckUnit5'), 'controle: preço das contas não deveria mudar').toHaveText(/** @type {string} */ (ckUnit5Ref));
+    await expect(page.locator('#doptBr .opt-price')).toHaveText('R$ 89,00');
+
+    await page.evaluate(() => selectDomainOpt('new-br'));
+
+    await page.evaluate(() => goStep(3));
+    await expect(page.locator('#adExtraDom .addon-price')).toHaveText('R$ 89,00/domínio/ano');
+    await definirQtdAddon(page, 'Domínio secundário', 'aqExtraDom', 1);
+    await expect(page.locator('#domExtrasCampos input')).toHaveCount(1);
+  });
+
+  test('CIT-31 CA4 — mobile 320px: preço do domínio sem corte nem rolagem horizontal', async ({ page, erros }) => {
+    await page.goto('checkout.html');
+    await page.evaluate(() => document.fonts.ready);
+    await page.setViewportSize({ width: 320, height: 700 });
+    await page.evaluate(() => goStep(2));
+    await page.evaluate(() => selectDomainOpt('new-br'));
+    await page.locator('#fDomNew').fill('empresateste');
+    await expect(page.locator('#doptBr .opt-price'), 'preço do domínio deveria carregar antes de medir').toHaveText('R$ 79,00');
+
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    expect(overflow, '320px: rolagem horizontal do documento').toBeLessThanOrEqual(0);
+
+    const caixa = await page.evaluate(() => {
+      const el = document.getElementById('doptBr');
+      return { scrollWidth: el.scrollWidth, clientWidth: el.clientWidth };
+    });
+    expect(caixa.scrollWidth, '#doptBr: preço cortado dentro da caixa').toBeLessThanOrEqual(caixa.clientWidth + 1);
+  });
+});
+
+// CIT-59 CA5: tetos de quantidade (contas 500 por tipo; add-ons até o total de contas; extraDom 20)
+// e regra D6 (add-ons exigem ao menos uma conta). Os limites vêm de PRECOS.limites e tetoAddon (assets/precos.js).
+test.describe('checkout — CIT-59: tetos de quantidade (CA5)', { tag: '@CIT-59' }, () => {
+  test.beforeEach(async ({ page }) => {
+    await page.route('https://viacep.com.br/**', route => route.abort());
+  });
+
+  test('CA5 contas: ?qty5=9999 na URL limita #ckQty5 a 500', async ({ page, erros }) => {
+    await page.goto('checkout.html?qty5=9999');
+    await expect(page.locator('#ckQty5')).toHaveValue('500');
+  });
+
+  test('CA5 contas: digitar 600 em #ckQty25 limita a 500', async ({ page, erros }) => {
+    await page.goto('checkout.html');
+    const input = page.locator('#ckQty25');
+    await input.fill('600');
+    await input.press('Tab');
+    await expect(input).toHaveValue('500');
+  });
+
+  test('CA5 contas: o botão + com 500 contas mantém 500', async ({ page, erros }) => {
+    await page.goto('checkout.html?qty25=500');
+    await expect(page.locator('#ckQty25')).toHaveValue('500');
+    await page.locator('button[data-qtd-conta="25gb"][data-qtd-delta="1"]').click();
+    await expect(page.locator('#ckQty25')).toHaveValue('500');
+  });
+
+  test('CA5 contas: o mínimo de 2 contas de 5 GB continua valendo (fill 1 vira 2)', async ({ page, erros }) => {
+    await page.goto('checkout.html');
+    const input = page.locator('#ckQty5');
+    await input.fill('1');
+    await input.press('Tab');
+    await expect(input).toHaveValue('2');
+  });
+
+  test('CA5 contas: os inputs de conta exibem max="500"', async ({ page, erros }) => {
+    await page.goto('checkout.html');
+    for (const id of ['ckQty5', 'ckQty25', 'ckQty50']) {
+      await expect(page.locator(`#${id}`), `#${id}`).toHaveAttribute('max', '500');
+    }
+  });
+
+  test('CA5 add-ons: #aqGrupo não passa do total de contas (5 com 3 contas vira 3, max="3")', async ({ page, erros }) => {
+    await page.goto('checkout.html?qty25=3');
+    await page.evaluate(() => goStep(3));
+    const grupo = page.locator('#aqGrupo');
+    await grupo.fill('5');
+    await grupo.press('Tab');
+    await expect(grupo).toHaveValue('3');
+    await expect(grupo).toHaveAttribute('max', '3');
+  });
+
+  test('CA5 add-ons: reduzir de 3 para 2 contas desce o Grupo de E-mail para 2, recalcula o resumo e avisa em #addonsAjusteAviso', async ({ page, erros }) => {
+    await page.goto('checkout.html?qty25=3');
+    await page.evaluate(() => goStep(3));
+    await definirQtdAddon(page, null, 'aqGrupo', 3);
+    await expect(page.locator('#aqGrupo')).toHaveValue('3');
+
+    await page.evaluate(() => goStep(1));
+    await page.locator('button[data-qtd-conta="25gb"][data-qtd-delta="-1"]').click();
+    await expect(page.locator('#ckQty25')).toHaveValue('2');
+    await page.evaluate(() => goStep(3));
+
+    await expect(page.locator('#aqGrupo')).toHaveValue('2');
+    await expect(page.locator('#aqGrupo')).toHaveAttribute('max', '2');
+    await expect(page.locator('#asGrupo')).toHaveText('R$ 4,00');
+    const aviso = page.locator('#addonsAjusteAviso');
+    await expect(aviso).toHaveAttribute('aria-live', 'polite');
+    await expect(aviso).toHaveText(/\S/);
+    await expect(aviso).toBeVisible();
+  });
+
+  test('CA5 aviso: logo após reduzir contas no passo 1, #addonsAjusteAviso está visível com o texto novo e fora de qualquer .step-panel', async ({ page, erros }) => {
+    await page.goto('checkout.html?qty25=3');
+    await page.evaluate(() => goStep(3));
+    await definirQtdAddon(page, null, 'aqGrupo', 3);
+    await page.evaluate(() => goStep(1));
+    await page.locator('button[data-qtd-conta="25gb"][data-qtd-delta="-1"]').click();
+
+    const aviso = page.locator('#addonsAjusteAviso');
+    await expect(page.locator('#step1')).toBeVisible();
+    await expect(aviso).toBeVisible();
+    await expect(aviso).toHaveText('Os add-ons foram ajustados ao número de contas escolhido.');
+    await expect(page.locator('.step-panel #addonsAjusteAviso')).toHaveCount(0);
+  });
+
+  test('CA5 aviso: + num add-on já travado no teto não limpa o aviso; uma mudança real de quantidade limpa', async ({ page, erros }) => {
+    await page.goto('checkout.html?qty25=3');
+    await page.evaluate(() => goStep(3));
+    await definirQtdAddon(page, null, 'aqGrupo', 3);
+    await page.evaluate(() => goStep(1));
+    await page.locator('button[data-qtd-conta="25gb"][data-qtd-delta="-1"]').click();
+    await page.evaluate(() => goStep(3));
+    const aviso = page.locator('#addonsAjusteAviso');
+    await expect(aviso).toHaveText(/\S/);
+    await expect(page.locator('#aqGrupo')).toHaveValue('2');
+
+    await page.getByRole('button', { name: 'Aumentar Grupo de E-mail', exact: true }).click();
+    await expect(page.locator('#aqGrupo')).toHaveValue('2');
+    await expect(aviso, 'sem mudança de quantidade o aviso continua').toHaveText(/\S/);
+
+    await page.getByRole('button', { name: 'Diminuir Grupo de E-mail', exact: true }).click();
+    await expect(page.locator('#aqGrupo')).toHaveValue('1');
+    await expect(aviso, 'mudança real limpa o aviso').toHaveText('');
+  });
+
+  test('CA5 add-ons: sem reajuste, #addonsAjusteAviso fica vazio', async ({ page, erros }) => {
+    await page.goto('checkout.html?qty25=3');
+    await page.evaluate(() => goStep(3));
+    await definirQtdAddon(page, null, 'aqGrupo', 2);
+    await expect(page.locator('#aqGrupo')).toHaveValue('2');
+    await expect(page.locator('#addonsAjusteAviso')).toHaveText('');
+  });
+
+  test('CA5 domínio extra: 25 vira 20 e são 20 campos de domínio extra', async ({ page, erros }) => {
+    await page.goto('checkout.html?qty5=2');
+    await page.evaluate(() => goStep(3));
+    await definirQtdAddon(page, 'Domínio secundário', 'aqExtraDom', 25);
+    await expect(page.locator('#aqExtraDom')).toHaveValue('20');
+    await expect(page.locator('#domExtrasCampos input')).toHaveCount(20);
+  });
+
+  test('CA5 D6: sem contas, Grupo de E-mail e domínio extra ficam em 0 com max="0"', async ({ page, erros }) => {
+    await page.goto('checkout.html');
+    await page.evaluate(() => goStep(3));
+    await definirQtdAddon(page, null, 'aqGrupo', 2);
+    await definirQtdAddon(page, 'Domínio secundário', 'aqExtraDom', 2);
+    for (const id of ['aqGrupo', 'aqExtraDom']) {
+      await expect(page.locator(`#${id}`), `#${id} valor`).toHaveValue('0');
+      await expect(page.locator(`#${id}`), `#${id} max`).toHaveAttribute('max', '0');
+    }
+  });
+
+  test('CA5 D6: sem contas, o resumo mostra "Nenhuma conta selecionada" e #sumEconomia fica oculto', async ({ page, erros }) => {
+    await page.goto('checkout.html');
+    await page.evaluate(() => goStep(3));
+    await definirQtdAddon(page, null, 'aqGrupo', 2);
+    await expect(page.locator('#sumAccountLines')).toContainText('Nenhuma conta selecionada');
+    await expect(page.locator('#sumEconomia')).toBeHidden();
+  });
+
+  test('CA5 D6: zerar as contas leva o Grupo de E-mail a 0', async ({ page, erros }) => {
+    await page.goto('checkout.html?qty25=1');
+    await page.evaluate(() => goStep(3));
+    await definirQtdAddon(page, null, 'aqGrupo', 1);
+    await expect(page.locator('#aqGrupo')).toHaveValue('1');
+
+    await page.evaluate(() => goStep(1));
+    await page.locator('button[data-qtd-conta="25gb"][data-qtd-delta="-1"]').click();
+    await expect(page.locator('#ckQty25')).toHaveValue('0');
+    await page.evaluate(() => goStep(3));
+    await expect(page.locator('#aqGrupo')).toHaveValue('0');
+    await expect(page.locator('#aqGrupo')).toHaveAttribute('max', '0');
+  });
+
+  // Viewport explícito: o perfil mobile do projeto é Pixel 7 (412 px), então 375 e 320 são definidos aqui.
+  for (const largura of [1280, 375, 320]) {
+    test(`CA5 largura ${largura}px: tetos de #ckQty5 e #aqGrupo sem rolagem horizontal em cada passo visitado`, async ({ page, erros }) => {
+      await page.setViewportSize({ width: largura, height: largura === 1280 ? 900 : 800 });
+      const semRolagem = async (/** @type {string} */ onde) => {
+        const m = await page.evaluate(() => ({ sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth }));
+        expect(m.sw, `${largura}px, ${onde}: rolagem horizontal do documento`).toBeLessThanOrEqual(m.cw);
+      };
+
+      await page.goto('checkout.html?qty5=9999');
+      await page.evaluate(() => document.fonts.ready);
+      await expect(page.locator('#ckQty5')).toHaveValue('500');
+      await semRolagem('passo 1');
+
+      await page.evaluate(() => goStep(3));
+      await definirQtdAddon(page, null, 'aqGrupo', 600);
+      await expect(page.locator('#aqGrupo')).toHaveValue('500');
+      await semRolagem('passo 3 com 500 contas');
+
+      await page.goto('checkout.html?qty25=3');
+      await page.evaluate(() => document.fonts.ready);
+      await page.evaluate(() => goStep(3));
+      await definirQtdAddon(page, null, 'aqGrupo', 5);
+      await expect(page.locator('#aqGrupo')).toHaveValue('3');
+      await semRolagem('passo 3 com 3 contas');
+
+      await page.evaluate(() => goStep(1));
+      await page.locator('button[data-qtd-conta="25gb"][data-qtd-delta="-1"]').click();
+      await page.evaluate(() => goStep(3));
+      await expect(page.locator('#addonsAjusteAviso')).toHaveText(/\S/);
+      await semRolagem('passo 3 com o aviso de ajuste');
+    });
+  }
+});
+
+// CIT-59 CA5: sem PRECOS.limites (precos.js antigo ou adulterado) o checkout mostra o aviso de preços indisponíveis.
+// O `throw` da guarda (checkout.js) é proposital: exatamente 1 pageerror, por isso `test` puro (testSemErros).
+testSemErros.describe('checkout — CIT-59: guarda sem PRECOS.limites (CA5)', { tag: '@CIT-59' }, () => {
+  testSemErros('CA5 guarda: sem PRECOS.limites mostra o aviso de preços e dá exatamente 1 pageerror', async ({ page }) => {
+    const pageerrors = /** @type {string[]} */ ([]);
+    page.on('pageerror', err => pageerrors.push(err.message));
+    const fonte = readFileSync(new URL('../assets/precos.js', import.meta.url), 'utf8');
+    const body = fonte + '\ndelete PRECOS.limites;';
+    await page.route('**/assets/precos.js*', route => route.fulfill({ contentType: 'application/javascript', body }));
+    await page.goto('checkout.html');
+
+    await expect(page.locator('#step1 .sum-empty[role="alert"]')).toHaveText(
+      'Não foi possível carregar os preços. Recarregue a página.'
+    );
+    await expect(page.locator('#sumAccountLines .sum-empty[role="alert"]')).toHaveText(
+      'Não foi possível carregar os preços. Recarregue a página.'
+    );
+    await expect(page.locator('.summary-total')).toBeHidden();
+    await expect(page.locator('body')).not.toContainText('NaN');
+    expect(pageerrors, 'o throw da guarda é o único pageerror esperado').toEqual([
+      'assets/precos.js não carregou: checkout interrompido.',
+    ]);
+  });
+});
+
+// CIT-181: validação do nome do domínio no passo 2 (checkout.html).
+const MSG_FORMATO_NOVO = /^Use de 2 a 26 letras, números ou hífen/;
+
+/**
+ * CIT-181: chega ao passo 2 com 1 conta de 25 GB e escolhe "Registrar .com.br".
+ * @param {import('@playwright/test').Page} page
+ */
+async function irParaPasso2Novo(page) {
+  await page.goto('checkout.html');
+  await page.locator('button[data-qtd-conta="25gb"][data-qtd-delta="1"]').click();
+  await page.locator('#btnStep1Next').click();
+  await page.locator('#doptBr').click();
+}
+
+test.describe('checkout — CIT-181: nome do domínio novo (CA1)', { tag: '@CIT-181' }, () => {
+  test('CA1 citflow.com.br avança, vira citflow no campo e o campo não duplica .com.br', async ({ page, erros }) => {
+    await irParaPasso2Novo(page);
+    await page.locator('#fDomNew').fill('citflow.com.br');
+    await page.locator('#btnStep2Next').click();
+
+    await expect(page.locator('#step3')).toHaveClass(/active/);
+    await expect(page.locator('#fDomNew')).toHaveValue('citflow');
+  });
+
+  test('CA1 nomes inválidos não avançam e mostram o erro de formato no campo', async ({ page, erros }) => {
+    await irParaPasso2Novo(page);
+    for (const valor of ['cit flow', 'citflów', 'cit_flow', '-citflow', 'citflow-', 'a']) {
+      await page.locator('#fDomNew').fill(valor);
+      await page.locator('#btnStep2Next').click();
+
+      await expect(page.locator('#step2'), `"${valor}" deve manter o passo 2`).toHaveClass(/active/);
+      await expect(page.locator('#err-dom-new'), `"${valor}" deve mostrar o erro`).toBeVisible();
+      await expect(page.locator('#err-dom-new'), `"${valor}" deve usar a mensagem de formato`).toHaveText(MSG_FORMATO_NOVO);
+      await expect(page.locator('#fDomNew'), `"${valor}" deve marcar aria-invalid`).toHaveAttribute('aria-invalid', 'true');
+    }
+  });
+});
+
+const MSG_FORMATO_EXISTENTE = 'Domínio inválido. Ex.: minhaempresa.com.br';
+
+/**
+ * CIT-181: chega ao passo 2 e escolhe "Usar domínio existente".
+ * @param {import('@playwright/test').Page} page
+ */
+async function irParaPasso2Existente(page) {
+  await page.goto('checkout.html');
+  await page.locator('button[data-qtd-conta="25gb"][data-qtd-delta="1"]').click();
+  await page.locator('#btnStep1Next').click();
+  await page.locator('#doptExist').click();
+}
+
+/**
+ * CIT-181: volta ao passo 2 (se preciso), preenche o campo e clica Continuar.
+ * @param {import('@playwright/test').Page} page
+ * @param {string} campo seletor do campo
+ * @param {string} valor
+ */
+async function digitarEContinuar(page, campo, valor) {
+  await page.evaluate(() => goStep(2));
+  await page.locator(campo).fill(valor);
+  await page.locator('#btnStep2Next').click();
+}
+
+test.describe('checkout — CIT-181: novo domínio, normalização e limites (CA2)', { tag: '@CIT-181' }, () => {
+  test('CA2 normaliza maiúsculas, espaços, www, .com.br e ponto final para o mesmo nome', async ({ page, erros }) => {
+    await irParaPasso2Novo(page);
+    for (const valor of [' CitFlow ', 'www.citflow.com.br', 'CITFLOW.COM.BR', 'citflow.com.br.']) {
+      await digitarEContinuar(page, '#fDomNew', valor);
+      await expect(page.locator('#step3'), `"${valor}" deve avançar`).toHaveClass(/active/);
+      await expect(page.locator('#fDomNew'), `"${valor}" deve virar citflow`).toHaveValue('citflow');
+    }
+  });
+
+  test('CA2 limites: ab, 26 letras, 1a e abc--d avançam', async ({ page, erros }) => {
+    await irParaPasso2Novo(page);
+    for (const valor of ['ab', 'a'.repeat(26), '1a', 'abc--d']) {
+      await digitarEContinuar(page, '#fDomNew', valor);
+      await expect(page.locator('#step3'), `"${valor}" deve avançar`).toHaveClass(/active/);
+      await expect(page.locator('#fDomNew'), `"${valor}" fica no campo`).toHaveValue(valor);
+    }
+  });
+
+  test('CA2 recusa 27 letras, só números, -- nas posições 3-4 e entradas que esvaziam ao normalizar', async ({ page, erros }) => {
+    await irParaPasso2Novo(page);
+    for (const valor of ['a'.repeat(27), '123', 'ab--cd', 'www.com.br', '.com.br']) {
+      await digitarEContinuar(page, '#fDomNew', valor);
+      await expect(page.locator('#step2'), `"${valor}" deve manter o passo 2`).toHaveClass(/active/);
+      await expect(page.locator('#err-dom-new'), `"${valor}" deve mostrar o erro`).toBeVisible();
+      await expect(page.locator('#err-dom-new'), `"${valor}" deve mostrar a mensagem de formato`).toHaveText(MSG_FORMATO_NOVO);
+      await expect(page.locator('#fDomNew'), `"${valor}" deve marcar aria-invalid`).toHaveAttribute('aria-invalid', 'true');
+    }
+  });
+});
+
+test.describe('checkout — CIT-181: domínio existente (CA3)', { tag: '@CIT-181' }, () => {
+  test('CA3 domínios válidos avançam (a normalização vai ao corpo do pedido: checkout-pedido.spec.js)', async ({ page, erros }) => {
+    await irParaPasso2Existente(page);
+    const casos = [
+      ['minhaempresa.com.br', 'minhaempresa.com.br'],
+      ['WWW.Minha-Empresa.com.br', 'minha-empresa.com.br'],
+      ['minhaempresa.com.br.', 'minhaempresa.com.br'],
+      ['empresa.io', 'empresa.io'],
+    ];
+    for (const [valor, esperado] of casos) {
+      await digitarEContinuar(page, '#fDomExist', valor);
+      await expect(page.locator('#step3'), `"${valor}" deve avançar`).toHaveClass(/active/);
+    }
+  });
+
+  test('CA3 domínios inválidos não avançam e mostram o erro de formato', async ({ page, erros }) => {
+    await irParaPasso2Existente(page);
+    const invalidos = ['qualquer coisa', 'citflow', '-empresa.com.br', 'empresa-.com.br', 'empresa.com.123', 'empresa..com.br', 'empresá.com.br'];
+    for (const valor of invalidos) {
+      await digitarEContinuar(page, '#fDomExist', valor);
+      await expect(page.locator('#step2'), `"${valor}" deve manter o passo 2`).toHaveClass(/active/);
+      await expect(page.locator('#err-dom-exist'), `"${valor}" deve mostrar o erro`).toBeVisible();
+      await expect(page.locator('#err-dom-exist'), `"${valor}" mensagem`).toHaveText(MSG_FORMATO_EXISTENTE);
+      await expect(page.locator('#fDomExist'), `"${valor}" aria-invalid`).toHaveAttribute('aria-invalid', 'true');
+    }
+  });
+});
+
+test.describe('checkout — CIT-181: vazio x formato e limpeza ao digitar (CA4)', { tag: '@CIT-181' }, () => {
+  test('CA4 campo vazio ou só espaços mostra a mensagem de vazio do novo domínio', async ({ page, erros }) => {
+    await irParaPasso2Novo(page);
+    for (const valor of ['', '   ']) {
+      await digitarEContinuar(page, '#fDomNew', valor);
+      await expect(page.locator('#step2'), `"${valor}" deve manter o passo 2`).toHaveClass(/active/);
+      await expect(page.locator('#err-dom-new'), `"${valor}"`).toBeVisible();
+      await expect(page.locator('#err-dom-new'), `"${valor}"`).toHaveText('Informe o nome do domínio.');
+    }
+  });
+
+  test('CA4 campo vazio ou só espaços mostra a mensagem de vazio do domínio existente', async ({ page, erros }) => {
+    await irParaPasso2Existente(page);
+    for (const valor of ['', '   ']) {
+      await digitarEContinuar(page, '#fDomExist', valor);
+      await expect(page.locator('#step2'), `"${valor}" deve manter o passo 2`).toHaveClass(/active/);
+      await expect(page.locator('#err-dom-exist'), `"${valor}"`).toBeVisible();
+      await expect(page.locator('#err-dom-exist'), `"${valor}"`).toHaveText('Informe seu domínio.');
+    }
+  });
+
+  test('CA4 digitar no campo do novo domínio esconde o erro e remove aria-invalid', async ({ page, erros }) => {
+    await irParaPasso2Novo(page);
+    await digitarEContinuar(page, '#fDomNew', 'cit flow');
+    await expect(page.locator('#err-dom-new')).toBeVisible();
+    await page.locator('#fDomNew').pressSequentially('x');
+    await expect(page.locator('#err-dom-new')).toBeHidden();
+    await expect(page.locator('#fDomNew')).not.toHaveAttribute('aria-invalid', 'true');
+  });
+
+  test('CA4 digitar no campo do domínio existente esconde o erro e remove aria-invalid', async ({ page, erros }) => {
+    await irParaPasso2Existente(page);
+    await digitarEContinuar(page, '#fDomExist', 'qualquer coisa');
+    await expect(page.locator('#err-dom-exist')).toBeVisible();
+    await page.locator('#fDomExist').pressSequentially('x');
+    await expect(page.locator('#err-dom-exist')).toBeHidden();
+    await expect(page.locator('#fDomExist')).not.toHaveAttribute('aria-invalid', 'true');
+  });
+});
+
+test.describe('checkout — CIT-181: acessibilidade (CA5)', { tag: '@CIT-181' }, () => {
+  test('CA5 campos ligam o erro por aria-describedby e são achados pelo rótulo', async ({ page, erros }) => {
+    await irParaPasso2Novo(page);
+    await expect(page.locator('#fDomNew')).toHaveAttribute('aria-describedby', /err-dom-new/);
+    await expect(page.locator('#fDomExist')).toHaveAttribute('aria-describedby', /err-dom-exist/);
+    await expect(page.getByLabel('Nome do domínio desejado')).toHaveAttribute('id', 'fDomNew');
+    await expect(page.getByLabel('Seu domínio atual')).toHaveAttribute('id', 'fDomExist');
+  });
+
+  test('CA5 em repouso os spans de erro estão vazios e voltam a ficar vazios depois de erro seguido de digitação', async ({ page, erros }) => {
+    await irParaPasso2Novo(page);
+    await expect(page.locator('#err-dom-new')).toHaveText('');
+    await expect(page.locator('#err-dom-exist')).toHaveText('');
+
+    await digitarEContinuar(page, '#fDomNew', 'cit flow');
+    await expect(page.locator('#err-dom-new')).toHaveText(MSG_FORMATO_NOVO);
+    await page.locator('#fDomNew').pressSequentially('x');
+    await expect(page.locator('#err-dom-new')).toHaveText('');
+
+    await page.locator('#doptExist').click();
+    await digitarEContinuar(page, '#fDomExist', 'qualquer coisa');
+    await expect(page.locator('#err-dom-exist')).toHaveText(MSG_FORMATO_EXISTENTE);
+    await page.locator('#fDomExist').pressSequentially('x');
+    await expect(page.locator('#err-dom-exist')).toHaveText('');
+  });
+
+  test('CA5 após o erro o campo do novo domínio recebe o foco', async ({ page, erros }) => {
+    await irParaPasso2Novo(page);
+    await digitarEContinuar(page, '#fDomNew', 'cit flow');
+    await expect(page.locator('#fDomNew')).toBeFocused();
+  });
+
+  test('CA5 após o erro o campo do domínio existente recebe o foco', async ({ page, erros }) => {
+    await irParaPasso2Existente(page);
+    await digitarEContinuar(page, '#fDomExist', 'qualquer coisa');
+    await expect(page.locator('#fDomExist')).toBeFocused();
+  });
+});
+
+test.describe('checkout — CIT-181: mensagem de erro a 320 px (CA6)', { tag: '@CIT-181' }, () => {
+  /** @param {import('@playwright/test').Page} page @param {string} erroSel */
+  async function conferirSemTransbordo(page, erroSel) {
+    await expect(page.locator(erroSel)).toBeVisible();
+    const medidas = await page.evaluate(() => ({ sw: document.documentElement.scrollWidth, iw: window.innerWidth }));
+    expect(medidas.sw, 'sem rolagem horizontal').toBeLessThanOrEqual(medidas.iw);
+    const caixa = await page.locator(erroSel).boundingBox();
+    expect(caixa).not.toBeNull();
+    expect(caixa.x, 'erro começa dentro da tela').toBeGreaterThanOrEqual(0);
+    expect(caixa.x + caixa.width, 'erro termina dentro de 320 px').toBeLessThanOrEqual(320);
+  }
+
+  test('CA6 painel novo: erro de formato cabe em 320 px sem rolagem horizontal', async ({ page, erros }) => {
+    await page.setViewportSize({ width: 320, height: 700 });
+    await irParaPasso2Novo(page);
+    await digitarEContinuar(page, '#fDomNew', 'cit flow');
+    await expect(page.locator('#err-dom-new')).toHaveText(MSG_FORMATO_NOVO);
+    await conferirSemTransbordo(page, '#err-dom-new');
+  });
+
+  test('CA6 painel existente: erro de formato cabe em 320 px sem rolagem horizontal', async ({ page, erros }) => {
+    await page.setViewportSize({ width: 320, height: 700 });
+    await irParaPasso2Existente(page);
+    await digitarEContinuar(page, '#fDomExist', 'qualquer coisa');
+    await expect(page.locator('#err-dom-exist')).toHaveText(MSG_FORMATO_EXISTENTE);
+    await conferirSemTransbordo(page, '#err-dom-exist');
+  });
+});
+
+test.describe('checkout — CIT-181: troca de opção limpa o erro (CA7)', { tag: '@CIT-181' }, () => {
+  test('CA7 erro do novo domínio some ao ir para domínio existente e voltar', async ({ page, erros }) => {
+    await irParaPasso2Novo(page);
+    await digitarEContinuar(page, '#fDomNew', 'cit flow');
+    await expect(page.locator('#err-dom-new')).toBeVisible();
+    await page.locator('#doptExist').click();
+    await page.locator('#doptBr').click();
+    await expect(page.locator('#err-dom-new')).toBeHidden();
+    await expect(page.locator('#fDomNew')).not.toHaveAttribute('aria-invalid', 'true');
+  });
+
+  test('CA7 erro do domínio existente some ao ir para novo domínio e voltar', async ({ page, erros }) => {
+    await irParaPasso2Existente(page);
+    await digitarEContinuar(page, '#fDomExist', 'qualquer coisa');
+    await expect(page.locator('#err-dom-exist')).toBeVisible();
+    await page.locator('#doptBr').click();
+    await page.locator('#doptExist').click();
+    await expect(page.locator('#err-dom-exist')).toBeHidden();
+    await expect(page.locator('#fDomExist')).not.toHaveAttribute('aria-invalid', 'true');
+  });
+});
+
+test.describe('checkout — CIT-51: aceite', { tag: '@CIT-51' }, () => {
+  /** Vai ao passo 4 (modo local no 127.0.0.1: sem API, sem mock de orçamento). */
+  async function irParaPasso4(/** @type {import('@playwright/test').Page} */ page) {
+    await page.goto('checkout.html');
+    await page.evaluate(() => goStep(4));
+    await expect(page.locator('#step4')).toHaveClass(/active/);
+  }
+
+  test('CA3 aceite não tem mais link com href="#"', async ({ page, erros }) => {
+    await irParaPasso4(page);
+    await expect(page.locator('.terms-check a[href="#"]')).toHaveCount(0);
+  });
+
+  test('CA3 link Termos de Uso aponta para termos.html em nova aba', async ({ page, erros }) => {
+    await irParaPasso4(page);
+    const link = page.locator('.terms-check a', { hasText: 'Termos de Uso' });
+    await expect(link).toHaveAttribute('href', 'termos.html');
+    await expect(link).toHaveAttribute('target', '_blank');
+    await expect(link).toHaveAttribute('rel', /noopener/);
+    await expect(link.locator('.sr-only')).toHaveText(' (abre em nova aba)');
+  });
+
+  test('CA3 clicar em Termos de Uso abre nova aba com os termos e mantém o pedido no passo 4 sem marcar o aceite', async ({ page, context, erros }) => {
+    await irParaPasso4(page);
+    const [nova] = await Promise.all([
+      context.waitForEvent('page'),
+      page.locator('.terms-check a', { hasText: 'Termos de Uso' }).click(),
+    ]);
+    await nova.waitForLoadState();
+    await expect(nova).toHaveURL(/termos\.html$/);
+    await expect(nova.locator('h1')).toHaveText('Termos de Uso da CITMail');
+    await expect(page.locator('#step4')).toHaveClass(/active/);
+    await expect(page.locator('#termsCheck')).not.toBeChecked();
+    await nova.close();
+  });
+
+  test('CA2 link da Política é externo, em nova aba, com aviso para leitor de tela e sem ícone', async ({ page, erros }) => {
+    const externas = [];
+    page.on('request', req => { if (req.url().includes('privacidade.cittecnologia')) externas.push(req.url()); });
+    await irParaPasso4(page);
+    const link = page.locator('.terms-check a', { hasText: 'Política de Privacidade' });
+    await expect(link).toHaveAttribute('href', 'https://privacidade.cittecnologia.com.br/');
+    await expect(link).toHaveAttribute('target', '_blank');
+    await expect(link).toHaveAttribute('rel', /noopener/);
+    await expect(link).toHaveAttribute('rel', /noreferrer/);
+    await expect(link.locator('.sr-only')).toHaveText(' (abre em nova aba)');
+    await expect(page.locator('.terms-check svg.icon')).toHaveCount(0);
+    expect(externas).toEqual([]);
+  });
+
+  test('CA3 checkout referencia checkout.css?v=10 e checkout.js?v=16', async ({ erros }) => {
+    const html = readFileSync(new URL('../checkout.html', import.meta.url), 'utf8');
+    expect(html).toContain('assets/checkout.css?v=10');
+    expect(html).toContain('assets/checkout.js?v=16');
+  });
+});
+
+/* ================================================================
+   CIT-63: checkout paga na fatura do Asaas (modo local, 127.0.0.1; o modo API está em checkout-pedido.spec.js)
+================================================================ */
+
+const CPF_FICTICIO_63 = '52998224725';
+const IDS_PAGAMENTO_REMOVIDOS = [
+  '#payPix', '#payBoleto', '#payCard', '#fCardNum', '#pixCode', '#boletoCode', '#btnPagar', '#btnCopyPix', '#btnCopyBoleto',
+  '#domPixBox', '#domPixCode', '#btnCopyDomPix', '#extraDomPixPanel', '#extraDomPixCode', '#btnCopyExtraDomPix',
+  '#step6', '#successWebmail', '#successEmail', '#fSenha', '#err-senha', '#sc6', '#sl6',
+];
+
+/** Cadastro fictício válido, sem senha, com aceite dos termos. */
+async function preencherCadastroSemSenha(/** @type {import('@playwright/test').Page} */ page) {
+  await page.locator('#fNome').fill('Maria Ficticia');
+  await page.locator('#fEmail').fill('maria@exemplo.test');
+  await page.locator('#fTelefone').fill('11999990000');
+  await page.locator('#fCPF').fill(CPF_FICTICIO_63);
+  await page.locator('#fCEP').fill('01001000');
+  // clique direto no input: o clique por coordenada pode cair em elemento sobreposto durante o re-render (CI com vários workers)
+  await page.locator('#termsCheck').evaluate(el => { if (!el.checked) el.click(); });
+}
+
+test.describe('checkout — CIT-63: sem pagamento de demonstração (CA1)', { tag: '@CIT-63' }, () => {
+  test.beforeEach(async ({ page }) => {
+    await page.route('https://viacep.com.br/**', route => route.abort());
+  });
+
+  test('CA1 nenhum elemento de Pix, boleto, cartão, senha nem passo 6 existe na página', async ({ page, erros }) => {
+    await page.goto('checkout.html?qty5=2');
+    for (const passo of [1, 2, 3, 4, 5]) {
+      await page.evaluate(n => goStep(n), passo);
+      for (const id of IDS_PAGAMENTO_REMOVIDOS) await expect(page.locator(id), `passo ${passo}: ${id}`).toHaveCount(0);
+    }
+  });
+
+  test('CA1 o texto da página não promete QR Code, linha digitável, confirmação de pagamento nem copia e cola', async ({ page, erros }) => {
+    await page.goto('checkout.html?qty5=2');
+    const texto = (await page.evaluate(() => document.body.textContent ?? '')).toLowerCase();
+    for (const proibido of ['qr code', 'linha digitável', 'confirmar pagamento', 'copia e cola', 'pagamento confirmado']) {
+      expect(texto, proibido).not.toContain(proibido);
+    }
+  });
+
+  test('CA1 intro do passo 2, nota de preço do domínio e selo dizem a verdade sobre a fatura', async ({ page, erros }) => {
+    await page.goto('checkout.html?qty5=2');
+    await expect(page.locator('#step2 .step-intro')).toHaveText(
+      'O domínio é registrado anualmente e cobrado em fatura própria. Se já tiver um domínio, basta conectá-lo.');
+    await expect(page.locator('#doptBr .opt-price-note')).toHaveText('/ano · cobrado na fatura');
+    await expect(page.locator('.secure-badge').filter({ hasText: 'Pague na fatura' })).toContainText('Pague na fatura: Pix, boleto ou cartão');
+  });
+
+  test('CA1 assets/boleto.css não existe nem é referenciado e checkout.js não tem as funções de pagamento', async () => {
+    expect(existsSync(new URL('../assets/boleto.css', import.meta.url))).toBe(false);
+    expect(readFileSync(new URL('../checkout.html', import.meta.url), 'utf8')).not.toContain('boleto.css');
+    const js = readFileSync(new URL('../assets/checkout.js', import.meta.url), 'utf8');
+    for (const nome of ['genFakePix', 'processPayment', 'downloadBoleto', 'copiarComFeedback']) expect(js, nome).not.toContain(nome);
+  });
+});
+
+test.describe('checkout — CIT-63: cadastro sem senha (CA2)', { tag: '@CIT-63' }, () => {
+  test.beforeEach(async ({ page }) => {
+    await page.route('https://viacep.com.br/**', route => route.abort());
+  });
+
+  test('CA2 cadastro válido sem senha e com aceite ativa a revisão', async ({ page, erros }) => {
+    await page.goto('checkout.html?qty5=2');
+    await page.evaluate(() => goStep(4));
+    await expect(page.locator('#fSenha')).toHaveCount(0);
+    await expect(page.locator('#err-senha')).toHaveCount(0);
+    await preencherCadastroSemSenha(page);
+    await expect(page.locator('#btnSubmitCadastro')).toContainText('Continuar para revisão');
+    await page.locator('#btnSubmitCadastro').click();
+    await expect(page.locator('#step5')).toHaveClass(/active/);
+  });
+});
+
+test.describe('checkout — CIT-63: aviso de domínio novo (CA5)', { tag: '@CIT-63' }, () => {
+  test.beforeEach(async ({ page }) => {
+    await page.route('https://viacep.com.br/**', route => route.abort());
+  });
+
+  test('CA5 domínio novo: aviso de registro no passo 2 e na revisão', async ({ page, erros }) => {
+    await page.goto('checkout.html?qty5=2');
+    await page.evaluate(() => goStep(2));
+    await page.locator('#doptBr').click();
+    await expect(page.locator('#avisoDominioNovo')).toBeVisible();
+    await expect(page.locator('#avisoDominioNovo')).toContainText('registro');
+    await expect(page.locator('#avisoDominioNovo')).toContainText('alguns dias úteis');
+    await page.evaluate(() => goStep(5));
+    await expect(page.locator('#revisaoAvisoDominio')).toBeVisible();
+  });
+
+  test('CA5 domínio existente sem extras: nenhum dos dois avisos aparece', async ({ page, erros }) => {
+    await page.goto('checkout.html?qty5=2');
+    await page.evaluate(() => goStep(2));
+    await page.locator('#doptExist').click();
+    await expect(page.locator('#avisoDominioNovo')).toBeHidden();
+    await page.evaluate(() => goStep(5));
+    await expect(page.locator('#revisaoAvisoDominio')).toBeHidden();
+  });
+
+  test('CA5 domínio existente com 1 extra: só a revisão avisa', async ({ page, erros }) => {
+    await page.goto('checkout.html?qty5=2');
+    await page.evaluate(() => goStep(2));
+    await page.locator('#doptExist').click();
+    await page.evaluate(() => { goStep(3); addonChange('extraDom', 1); });
+    await expect(page.locator('#avisoDominioNovo')).toBeHidden();
+    await page.evaluate(() => goStep(5));
+    await expect(page.locator('#revisaoAvisoDominio')).toBeVisible();
+  });
+});
+
+test.describe('checkout — CIT-63: campos de domínio extra no passo 3 (CA10)', { tag: '@CIT-63' }, () => {
+  test.beforeEach(async ({ page }) => {
+    await page.route('https://viacep.com.br/**', route => route.abort());
+  });
+
+  /** Abre o passo 3 com domínio principal definido e `extras` campos. */
+  async function abrirPasso3(/** @type {import('@playwright/test').Page} */ page, /** @type {'novo' | 'existente'} */ dominio, /** @type {number} */ extras) {
+    await page.goto('checkout.html?qty5=2');
+    await page.evaluate(() => goStep(2));
+    if (dominio === 'novo') {
+      await page.locator('#doptBr').click();
+      await page.locator('#fDomNew').fill('minhaempresa');
+    } else {
+      await page.locator('#doptExist').click();
+      await page.locator('#fDomExist').fill('minhaempresa.com.br');
+    }
+    await page.locator('#btnStep2Next').click();
+    await expect(page.locator('#step3')).toHaveClass(/active/);
+    if (extras) await page.evaluate(n => addonChange('extraDom', n), extras);
+  }
+
+  test('CA10 a quantidade de extras cria e remove os campos mantendo os primeiros preenchidos', async ({ page, erros }) => {
+    await abrirPasso3(page, 'novo', 2);
+    await expect(page.locator('#fDomExtra1')).toBeVisible();
+    await expect(page.locator('#fDomExtra2')).toBeVisible();
+    await expect(page.locator('#step3 .domain-tld').filter({ hasText: '.com.br' })).not.toHaveCount(0);
+    await page.locator('#fDomExtra1').fill('primeira');
+    await page.evaluate(() => addonChange('extraDom', -1));
+    await expect(page.locator('#fDomExtra1')).toHaveValue('primeira');
+    await expect(page.locator('#fDomExtra2')).toHaveCount(0);
+    await page.evaluate(() => addonChange('extraDom', -1));
+    await expect(page.locator('#domExtrasCampos')).toBeHidden();
+  });
+
+  /** @type {{ nome: string, dominio: 'novo' | 'existente', campos: string[], erroEm: number, mensagem: string }[]} */
+  const INVALIDOS = [
+    { nome: 'vazio', dominio: 'novo', campos: [''], erroEm: 1, mensagem: 'Informe o nome do domínio extra.' },
+    { nome: 'inválido (-x)', dominio: 'novo', campos: ['-x'], erroEm: 1, mensagem: 'Domínio inválido.' },
+    { nome: 'igual a outro extra', dominio: 'novo', campos: ['outraempresa', 'outraempresa'], erroEm: 2, mensagem: 'Domínio repetido.' },
+    { nome: 'igual ao principal novo', dominio: 'novo', campos: ['minhaempresa'], erroEm: 1, mensagem: 'Domínio repetido.' },
+    { nome: 'igual ao principal existente (minhaempresa.com.br)', dominio: 'existente', campos: ['minhaempresa'], erroEm: 1, mensagem: 'Domínio repetido.' },
+  ];
+
+  for (const caso of INVALIDOS) {
+    test(`CA10 extra ${caso.nome} não avança, mostra a mensagem e foca o campo`, async ({ page, erros }) => {
+      await abrirPasso3(page, caso.dominio, caso.campos.length);
+      for (const [i, valor] of caso.campos.entries()) await page.locator(`#fDomExtra${i + 1}`).fill(valor);
+      await page.locator('#btnStep3Next').click();
+      await expect(page.locator('#step3')).toHaveClass(/active/);
+      await expect(page.locator(`#err-dom-extra-${caso.erroEm}`)).toHaveText(caso.mensagem);
+      await expect(page.locator(`#fDomExtra${caso.erroEm}`)).toBeFocused();
+    });
+  }
+
+  test('CA10 extras válidos e distintos avançam para o passo 4', async ({ page, erros }) => {
+    await abrirPasso3(page, 'novo', 2);
+    await page.locator('#fDomExtra1').fill('outraempresa');
+    await page.locator('#fDomExtra2').fill('terceiraempresa');
+    await page.locator('#btnStep3Next').click();
+    await expect(page.locator('#step4')).toHaveClass(/active/);
+  });
+
+  test('CA10 sem extras o contêiner fica oculto e o passo 3 avança sem validação', async ({ page, erros }) => {
+    await abrirPasso3(page, 'novo', 0);
+    await expect(page.locator('#domExtrasCampos')).toBeHidden();
+    await page.locator('#btnStep3Next').click();
+    await expect(page.locator('#step4')).toHaveClass(/active/);
+  });
+});
+
+test.describe('checkout — CIT-63: modo local avisa "em breve" (CA11)', { tag: '@CIT-63' }, () => {
+  test.beforeEach(async ({ page }) => {
+    await page.route('https://viacep.com.br/**', route => route.abort());
+  });
+
+  test('CA11 em 127.0.0.1 os avisos aparecem nos passos 1, 4 e na revisão, sem botão de pagamento nem requisição de pedido', async ({ page, erros }) => {
+    /** @type {string[]} */
+    const pedidos = [];
+    page.on('request', req => { if (req.url().includes('/api/pedidos')) pedidos.push(req.url()); });
+    await page.goto('checkout.html?qty5=2');
+
+    for (const [passo, aviso] of [[1, '#avisoEmBreve'], [4, '#avisoEmBreveCadastro'], [5, '#revisaoEmBreve']]) {
+      await page.evaluate(n => goStep(n), passo);
+      const caixa = page.locator(`#step${passo} ${aviso}`);
+      await expect(caixa, `passo ${passo}`).toBeVisible();
+      await expect(caixa).toContainText('Contratação online em breve');
+      await expect(caixa.locator('a[href="mailto:comercial@citmail.com.br"]')).toHaveCount(1);
+    }
+    await expect(page.locator('#step5 h2')).toHaveText('Revisão do pedido');
+    await expect(page.locator('#btnIrPagamento')).toBeHidden();
+    await expect(page.getByText('Pagamento Confirmado')).toHaveCount(0);
+    await page.waitForTimeout(300);
+    expect(pedidos).toEqual([]);
+  });
+});
+
+test.describe('checkout — CIT-63: títulos (CA12)', { tag: '@CIT-63' }, () => {
+  test.beforeEach(async ({ page }) => {
+    await page.route('https://viacep.com.br/**', route => route.abort());
+  });
+
+  test('CA12 há um só h1, cada passo tem um h2, nenhum h4-h6 e nenhum título salta de nível', async ({ page, erros }) => {
+    await page.goto('checkout.html?qty5=2');
+    await expect(page.locator('h1')).toHaveCount(1);
+    await expect(page.locator('h1')).toHaveText('Contrate o CITMail');
+    for (const passo of [1, 2, 3, 4, 5]) await expect(page.locator(`#step${passo} h2`), `passo ${passo}`).toHaveCount(1);
+    await expect(page.locator('h4, h5, h6')).toHaveCount(0);
+    const niveis = await page.evaluate(() => [...document.querySelectorAll('h1, h2, h3, h4, h5, h6')].map(h => Number(h.tagName[1])));
+    expect(niveis[0]).toBe(1);
+    niveis.forEach((n, i) => { if (i > 0) expect(n, `título ${i + 1} salta de nível (${niveis[i - 1]} → ${n})`).toBeLessThanOrEqual(niveis[i - 1] + 1); });
+  });
+});
+
+test.describe('checkout — CIT-63: barra com 5 passos (CA13)', { tag: '@CIT-63' }, () => {
+  test.beforeEach(async ({ page }) => {
+    await page.route('https://viacep.com.br/**', route => route.abort());
+  });
+
+  test('CA13 a barra tem 5 itens, o último é "Revisão" e o sexto não existe', async ({ page, erros }) => {
+    await page.goto('checkout.html?qty5=2');
+    await expect(page.locator('.step-item')).toHaveCount(5);
+    await expect(page.locator('#sl5')).toHaveText('Revisão');
+    await expect(page.locator('#sc6')).toHaveCount(0);
+    await expect(page.locator('#sl6')).toHaveCount(0);
+  });
+});
+
+test.describe('checkout — CIT-63: modo local em 320 e 375 px (CA14)', { tag: '@CIT-63' }, () => {
+  test.beforeEach(async ({ page }) => {
+    await page.route('https://viacep.com.br/**', route => route.abort());
+  });
+
+  for (const largura of [320, 375]) {
+    test(`CA14 em ${largura} px os passos 1, 4 e 5 com o aviso "em breve" cabem sem rolagem horizontal`, async ({ page, erros }, testInfo) => {
+      await page.setViewportSize({ width: largura, height: 700 });
+      await page.goto('checkout.html?qty5=2');
+      for (const [passo, aviso] of [[1, '#avisoEmBreve'], [4, '#avisoEmBreveCadastro'], [5, '#revisaoEmBreve']]) {
+        await page.evaluate(n => goStep(n), passo);
+        await expect(page.locator(aviso)).toBeVisible();
+        const m = await page.evaluate(() => ({ rolagem: document.documentElement.scrollWidth, largura: window.innerWidth }));
+        expect(m.rolagem, `passo ${passo}: sem rolagem horizontal`).toBeLessThanOrEqual(m.largura);
+        const caixa = await page.locator(aviso).boundingBox();
+        expect(caixa).not.toBeNull();
+        expect(/** @type {any} */ (caixa).x).toBeGreaterThanOrEqual(0);
+        expect(/** @type {any} */ (caixa).x + /** @type {any} */ (caixa).width).toBeLessThanOrEqual(m.largura);
+        await page.screenshot({ path: testInfo.outputPath(`local-passo${passo}-${largura}.png`), fullPage: true });
+      }
+      await expect(page.locator('#btnIrPagamento')).toBeHidden();
+    });
+  }
+});
