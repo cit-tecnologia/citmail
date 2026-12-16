@@ -30,7 +30,7 @@ Os comandos que já têm roteiro próprio ficam lá; aqui estão a ordem, as con
 | Confirmação escrita da substituição do site atual | | sim | |
 | Cópia testada do site atual | | sim | |
 | HTTPS válido no servidor antigo | | sim | |
-| Termos finais, Asaas, Skymail, SMTP, ensaio do painel, backup de produção, ZAP, treinamento | | | sim |
+| Termos finais, Asaas, Skymail, SMTP, ensaio do painel, issue #472, backup de produção, ZAP, treinamento | | | sim |
 
 ## Pontos de decisão em 18/12
 
@@ -471,7 +471,7 @@ Os arquivos do B7 já estão no ar. Este passo prova que a publicação automát
 1. Roteiro do monitor, "Configuração": environment `monitoramento` só com a branch `develop`, e os dois secrets do 2º bot.
 2. UptimeRobot: monitores de `https://api.citmail.com.br/api/health` (palavra-chave `"banco":"ok"`) e de `https://citmail.com.br/`, com alerta no Telegram. Sem B8 e B9, criar só o da API.
 3. **Só com B6 e B9 verdes**, criar `MONITOR_PRODUCAO_HABILITADO=true` no environment `monitoramento`: essa variable liga API e site juntos.
-4. **Não ligar** `MONITOR_HOMOLOGACAO_HABILITADO`, embora o roteiro do monitor sugira: `novo` está atrás do Cloudflare Access e o monitor abriria uma queda falsa.
+4. **Não ligar** `MONITOR_HOMOLOGACAO_HABILITADO`: `novo` está atrás do Cloudflare Access e o monitor abriria uma queda falsa.
 5. Testar: Actions → monitor de disponibilidade → "Run workflow" na `develop`, com `simular_alvo` = `landing-producao`.
 
 **O que deve aparecer.** No Telegram: `Disponibilidade: alvo=landing ambiente=producao estado=fora codigo=http_404 minutos=0 (simulado)`. O run fica vermelho, e isso é o esperado. Na execução agendada seguinte, `estado=normalizado`.
@@ -502,6 +502,7 @@ Estado em 2026-12-15. Nenhum item "antes da venda" em aberto permite ligar `PEDI
 | [ ] | Chaves de terceiros em produção (Asaas, Skymail, SMTP) | antes da venda | responsável | Nomes das variáveis preenchidas, sem valores |
 | [ ] | ZAP sem alerta High | antes da venda | responsável e agente | Run verde do job `zap` e "1º resultado real" de `docs/seguranca/zap-CIT-98.md` |
 | [ ] | Backup de produção, com restauração ensaiada | antes da venda | responsável e agente | Data do ensaio e contagens comparadas |
+| [ ] | Pedido com domínio novo chega a conta ativa (issue #472) | antes da venda | agente | Issue fechada e pedido de teste na homologação com a conta ativada |
 | [x] | Add-ons não suportados fora do checkout | feito (CIT-60, PR 80) | agente | `tests/checkout-addons.spec.js` verde |
 | [ ] | Equipe treinada | antes da venda | responsável | Comentário na #99 com data e participantes (`docs/operacao.md`, "Treinamento") |
 
@@ -546,6 +547,8 @@ Estado em 2026-12-15. Nenhum item "antes da venda" em aberto permite ligar `PEDI
 
 ## O que não ligar em 18/12
 
+Flag que não aparece no `app.env` vale `false` em produção: para manter desligado, não acrescentar.
+
 | Não ligar | Espera por |
 |---|---|
 | Venda (`PEDIDOS_HABILITADO`) | Termos e Política finais (CIT-62), que mudam código e pedem nova tag. `TERMOS_MINUTA_ACEITA` nunca entra em produção |
@@ -553,7 +556,13 @@ Estado em 2026-12-15. Nenhum item "antes da venda" em aberto permite ligar `PEDI
 | Provisionamento na Skymail | Contrato validado com conta de teste, ids dos produtos e endereço do webmail |
 | Painel | Roteiro do painel, itens (a), (b) e (c), premissas S1 a S7 do Asaas e backup de produção |
 | Site ligado à API | Painel e venda prontos, na mesma tag |
-| Cupom, expiração, inadimplência, DNS automático | Roteiro próprio de cada um |
+| Expiração do pedido não pago (`EXPIRACAO_HABILITADA`) | Premissas E1 a E4 do Asaas (ADR 0014, P17). Liga junto com a venda, nunca depois |
+| Add-ons (`CITMAIL_ADDONS_HABILITADO`) | Provisionamento na Skymail ligado e equipe treinada na ativação manual |
+| Aviso de fatura nova (`CITMAIL_AVISO_FATURA_HABILITADO`) | SMTP de produção testado e chave de produção do Asaas |
+| Cupom (`CUPOM_HABILITADO`) | CIT-100 publicada, expiração ligada e premissa P13 do Asaas conferida no sandbox (`CUPOM_P13_CONFIRMADA`) |
+| Criar caixa pelo painel (`CITMAIL_CAIXA_CRIAR_HABILITADO`) | CIT-84 publicada, painel, Skymail e Asaas ligados e P13 conferida |
+| Excluir caixa pelo painel (`CITMAIL_CAIXA_EXCLUIR_HABILITADO`, nome previsto) | CIT-85, ainda sem código: conferir o nome quando entrar. Depois, o mesmo que criar caixa |
+| Inadimplência, DNS automático | Roteiro próprio de cada um |
 | Qualquer dado real de cliente | Backup de produção em outro disco e cópia fora da VPS (issue #411) |
 
 ## Ordem para abrir a venda
@@ -561,16 +570,30 @@ Estado em 2026-12-15. Nenhum item "antes da venda" em aberto permite ligar `PEDI
 1. Homologação completa: service token do Access (roteiro da homologação, "Acesso do smoke ao site"), API de homologação publicada, `smoke` e `zap` verdes. `apihomol` fica fora do Access, para receber o webhook.
 2. Ensaio do painel na homologação: roteiro do painel, item (a). Ele pede uma conta nascida de compra, mas o checkout de `novo` ainda não fala com a API: criar o pedido direto na API, com ajuda do desenvolvimento.
 3. Ligar o site de homologação à API e fazer uma compra de ponta a ponta, do pagamento à conta ativa em até 5 min.
-4. Premissas do Asaas (S1 a S7) e contrato da Skymail conferidos.
-5. Backup de produção ativo, com restauração ensaiada, e equipe treinada.
-6. Papel do banco e SMTP de produção: roteiro do painel, itens (b) e (c). O teste do SMTP não liga o painel.
-7. Nova tag pronta na `main`, com os termos finais e o site ligado à API (roteiro do site, "Ligar o front à API de produção").
-8. **Virada**, em horário acompanhado:
-   1. guardar cópia do `app.env` e preencher chaves e flags, **sem reiniciar**: a versão antiga recusa subir com a venda ligada;
+4. Premissas do Asaas (S1 a S7 do cancelamento e E1 a E4 da expiração) e contrato da Skymail conferidos.
+5. **Issue #472 fechada, ou domínio novo fora da venda.** Hoje, pedido com domínio novo fica pago e a conta não é criada. Enquanto ela estiver aberta, a venda de domínio novo não pode abrir, e não há flag só para isso: ou a correção entra na tag, ou a tag tira a opção do checkout e a recusa na API.
+6. Backup de produção ativo, com restauração ensaiada, e equipe treinada.
+7. Papel do banco e SMTP de produção: roteiro do painel, itens (b) e (c). O teste do SMTP não liga o painel.
+8. Nova tag pronta na `main`, com os termos finais e o site ligado à API (roteiro do site, "Ligar o front à API de produção").
+9. **Virada**, em horário acompanhado:
+   1. guardar cópia do `app.env` e preencher chaves e flags pelo bloco "go-live" de `api/deploy/producao/app.env.modelo`, **sem reiniciar**: a versão antiga recusa subir com a venda ligada. `EXPIRACAO_HABILITADA=true` entra **neste** preenchimento, antes da venda: sem ela, a cobrança não paga de cliente anonimizado continua no Asaas e a contagem de usos do cupom fica errada. Conferir:
+
+      ```sh
+      sudo grep -E '^(PEDIDOS|EXPIRACAO|CITMAIL_ADDONS)_HABILITAD[AO]=' /etc/citmail/app.env
+      ```
+
+      Três linhas, todas `true`. Sem a da expiração, não continuar;
    2. publicar a tag e aprovar só o `publicar-api`;
-   3. conferir a API e o painel: roteiro do painel, item (d), comandos de "Ativação". Os pré-requisitos 2 e 4 desse item falam do site já ligado à API; aqui eles são conferidos no fim;
+   3. conferir a API e o painel: roteiro do painel, item (d), comandos de "Ativação". Os pré-requisitos 2 e 4 desse item falam do site já ligado à API; aqui eles são conferidos no fim. Depois, conferir a expiração e registrar os add-ons:
+
+      ```sh
+      sudo journalctl --namespace=citmail -u citmail-worker -n 200 --no-pager | grep -c 'expiração do pedido sem adaptador'
+      cd /srv/citmail/current && sudo /usr/bin/node --env-file=/etc/citmail/app.env src/cli/addons.js sync
+      ```
+
+      Esperado: `0` e `pedidos registrados: 0; com falha: 0` (na abertura ainda não há pedido). O `sync` pode ser repetido; rodar de novo sempre que os add-ons forem ligados depois de um tempo desligados. Com outro resultado, não aprovar o `publicar-site`: fazer a volta atrás;
    4. cadastrar e testar o webhook no Asaas;
    5. aprovar o `publicar-site` e conferir os pré-requisitos 2 e 4.
-9. Acompanhar a primeira compra real.
+10. Acompanhar a primeira compra real.
 
-**Volta atrás da venda, nesta ordem:** `PEDIDOS_HABILITADO=false` e reinício dos dois serviços; só depois, publicar a tag antiga. Na ordem contrária, a versão antiga recusa subir com a venda ligada e derruba também o webhook. O webhook fica **ligado** enquanto houver fatura em aberto.
+**Volta atrás da venda, nesta ordem:** `PEDIDOS_HABILITADO=false` e reinício dos dois serviços; só depois, publicar a tag antiga. Na ordem contrária, a versão antiga recusa subir com a venda ligada e derruba também o webhook. O webhook e a expiração ficam **ligados** enquanto houver fatura em aberto.

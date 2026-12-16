@@ -54,7 +54,7 @@ journalctl --namespace=citmail-homolog -u citmail-homolog-api -n 30 --no-pager |
 
 Se uma unidade não ficar `active`, `journalctl --namespace=citmail-homolog -u <unidade> -n 20 --no-pager` mostra a mensagem `PAINEL_HABILITADO recusada em produção: falta ...` ou `PAINEL_ORIGENS inválida ...`; corrigir o `app.env` e reiniciar.
 
-**4. Conta de teste.** A conta nasce da compra: fazer uma compra de teste na homologação (checkout com o sandbox do Asaas), com o e-mail de uma caixa que a equipe controla (`<email-teste>`). A conta fica `sem_senha`; o "esqueci a senha" abaixo manda o link de primeiro acesso. Sem pedido pago não há conta (a API não tem rota nem CLI para criá-la).
+**4. Conta de teste.** A conta nasce da compra: fazer uma compra de teste na homologação, com o sandbox do Asaas e o pedido criado direto na API (`POST /api/pedidos`), porque o checkout de `novo` ainda está em modo local; usar o e-mail de uma caixa que a equipe controla (`<email-teste>`). A conta fica `sem_senha`; o "esqueci a senha" abaixo manda o link de primeiro acesso. Sem pedido pago não há conta (a API não tem rota nem CLI para criá-la).
 
 **5. Chamadas.** A senha e o token entram sem aparecer na linha de comando, no histórico nem no log:
 
@@ -149,6 +149,7 @@ Só por decisão do responsável, depois de (a), (b) e (c) concluídos.
 4. **Front de produção aponta para a API:** o site publicado em `https://citmail.com.br` mapeia a própria origem para `https://api.citmail.com.br` no `ORIGENS_API` dos scripts (`grep -n "ORIGENS_API" assets/*.js` no commit implantado: cada arquivo lista `https://citmail.com.br`). Hoje só `http://localhost:4200` está mapeado; sem o mapeamento o painel segue em modo local mesmo com a API liberada.
 5. **(b) `OK` e (c) enviado, na produção.**
 6. **Redis próprio da produção** (item 7 de `producao-api.md`): loopback, com senha, `appendonly yes`.
+7. **Backup do banco de produção** ativo, com restauração ensaiada e cópia fora da VPS (issue #411).
 
 **Variáveis**, em `/etc/citmail/app.env` (`sudo -e`; cópia antes: `sudo cp -p /etc/citmail/app.env /etc/citmail/app.env.antes-405`). Conferir todas, valores incluídos, **antes** de reiniciar:
 
@@ -200,4 +201,4 @@ Falha de partida: `journalctl --namespace=citmail -u <unidade> -n 20 --no-pager`
    unset REDISCLI_AUTH
    ```
    Com outro `FILA_PREFIXO`, trocar `citmail`. Os cookies que ficarem no navegador deixam de valer.
-3. Cancelamentos abertos: a efetivação só roda com o painel ligado. Listar com a conexão da app, no mesmo modelo do item (b), trocando a consulta por `SELECT protocolo, solicitado_em, encerra_em FROM solicitacao_cancelamento WHERE estado = 'aberta' ORDER BY encerra_em`, e anotar. Se alguma `encerra_em` chegar antes de religar o painel, aplicar o `endDate` no Asaas à mão (ADR 0014) ou religar. Os pedidos de exclusão de dados (CIT-101) abertos seguem pela CLI `npm run exclusao -- listar`, que não depende do painel.
+3. Cancelamentos abertos: a efetivação só roda com o painel ligado. Listar com a conexão da app, no mesmo modelo do item (b), trocando a consulta por `SELECT protocolo, solicitado_em, encerra_em FROM solicitacao_cancelamento WHERE estado = 'aberta' ORDER BY encerra_em`, e anotar. Se alguma `encerra_em` chegar antes de religar o painel, aplicar o `endDate` no Asaas à mão (ADR 0014) ou religar. Os pedidos de exclusão de dados (CIT-101) abertos seguem pela CLI `npm run exclusao -- listar`, que não depende do painel; os já aprovados, porém, só são executados com o painel ligado.

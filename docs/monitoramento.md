@@ -34,14 +34,16 @@ Nenhum item abaixo é feito por agente (exige conta, secret ou produção). Evid
 - [ ] "Run workflow" numa branch que não seja `develop` deve falhar antes do step Monitorar (confirma que `deployment: false` mantém a regra de branches do environment); se rodar, remover `deployment: false`.
 - [ ] Rodar "Run workflow" na `develop` sem simulação. Valor esperado: execução verde, resumo com a tabela de percentuais, nenhum commit no branch `monitoramento` (sem transição).
 
-### CA7: queda simulada em homologação (2026-12-18)
+### CA7: queda simulada em homologação
+
+Só com o alvo habilitado: com `MONITOR_HOMOLOGACAO_HABILITADO` desligada, `landing-homologacao` é recusado. Em 2026-12-18, simular com `landing-producao` ([go-live.md](go-live.md), B10).
 
 - [ ] "Run workflow" na `develop` com `simular_alvo` = `landing-homologacao` (ou `api-homologacao`, se `MONITOR_API_HOMOLOGACAO_HABILITADO=true`). Esperado: o grupo recebe `Disponibilidade: alvo=landing ambiente=homologacao estado=fora codigo=http_404 minutos=0 (simulado)`, a execução fica vermelha e o branch `monitoramento` ganha um commit com o incidente.
 - [ ] A execução agendada seguinte (sem simulação) envia `estado=normalizado` e fecha o incidente (novo commit no branch). Evidência: horário e texto dos dois alertas.
 
 ### CA8: painel externo (UptimeRobot)
 
-- [ ] 2026-12-18, homologação: monitores para `https://novo.citmail.com.br/` e `https://apihomol.citmail.com.br/api/health` (palavra-chave `"banco":"ok"`), alerta pelo Telegram e percentual do mês visível no painel.
+- [ ] Homologação, depois de publicada a API e resolvido o acesso do monitor a `novo` (Cloudflare Access): monitores para `https://novo.citmail.com.br/` e `https://apihomol.citmail.com.br/api/health` (palavra-chave `"banco":"ok"`), alerta pelo Telegram e percentual do mês visível no painel.
 - [ ] Go-live (#99): os mesmos monitores para `https://citmail.com.br/` e `https://api.citmail.com.br/api/health`, e `MONITOR_PRODUCAO_HABILITADO=true`.
 
 ## Runbook

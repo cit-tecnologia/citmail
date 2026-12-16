@@ -10,9 +10,6 @@
 //
 // Aponta para a cena: os cenários compartilham UMA compra feita no `before` (o ensaio é caro e o que vale é a
 // costura); o último teste reenvia o webhook e confere que nada se duplica.
-//
-// E-mail de conta ativada (#227): ainda não existe na `develop`. Quando entrar, basta acrescentar a linha dele em
-// `EMAILS_ESPERADOS` (modelo e assunto) e, se o modelo usar outras variáveis, o stub da Skymail e a config já estão aqui.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -48,8 +45,7 @@ const PRAZO_ATIVACAO_MS = 60_000;
 // Folga de segurança do ensaio (o critério do Taiga é de 5 min, contra serviços reais).
 const LIMITE_SEGUNDOS_SIMULADO = 30;
 
-// E-mails que o ensaio deve ver saírem, um de cada, para o contato do pedido. #227: acrescentar a linha do
-// e-mail de conta ativada aqui.
+// E-mails que o ensaio deve ver saírem, um de cada, para o contato do pedido.
 const EMAILS_ESPERADOS = [
   { modelo: 'compra_confirmada', assunto: ASSUNTO_COMPRA_CONFIRMADA },
   // O painel faz parte da venda aberta (a mesma tag liga venda e painel): o titular recebe o link de senha.

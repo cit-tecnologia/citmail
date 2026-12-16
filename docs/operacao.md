@@ -201,6 +201,30 @@ A resposta é `renovação gravada`. Fatura em aberto perto do vencimento: levar
    | `job não encontrado` | Se o tipo é `senha_esqueci`, pedir ao cliente que use "Esqueci a senha" de novo. Nos demais, chamar o desenvolvimento |
    | `falha ao reprocessar: TimeoutError` | Pode ter sido aplicado mesmo assim. Não repetir: chamar o desenvolvimento |
 
+### Ativar um add-on (venda)
+
+**Quando.** Alerta `Add-on para ativar: pedido=<número> chave=grupoEmail quantidade=<n>`.
+
+1. Ver o domínio e a quantidade:
+
+   ```sh
+   sudo /usr/bin/node --env-file=/etc/citmail/app.env src/cli/addons.js listar
+   ```
+
+   `nenhum add-on pendente`: outra pessoa já concluiu. Pedido `cancelado`: não ativar.
+2. No portal da Skymail, ativar o Grupo de E-mail para esse domínio, na quantidade indicada.
+3. Só depois de ativado, dar baixa:
+
+   ```sh
+   sudo /usr/bin/node --env-file=/etc/citmail/app.env src/cli/addons.js concluir <pedido> <chave> --dominio <domínio> --operador <apelido>
+   ```
+
+   A resposta é `add-on concluído: ... estado=ativo`. Com `nada gravado`, ler o motivo; `domínio diverge do pedido` pede conferir se a ativação foi no domínio certo.
+
+**Baixa dada por engano:** o mesmo comando com `reabrir` no lugar de `concluir` devolve o add-on à lista. Ele não desfaz nada na Skymail.
+
+**Add-ons ligados depois de um tempo desligados** (desenvolvimento): rodar uma vez `addons.js sync`, que registra os pedidos que ficaram de fora. A resposta é `pedidos registrados: <n>; com falha: 0`, e pode ser repetido.
+
 ### Pedidos de exclusão de dados (venda)
 
 O cliente pede pelo painel e o sistema gera o protocolo `EXC-...`. **Prazo: responder em até 15 dias.** Não há lembrete automático: rodar toda segunda-feira, mesmo sem alerta:
@@ -209,7 +233,7 @@ O cliente pede pelo painel e o sistema gera o protocolo `EXC-...`. **Prazo: resp
 sudo /usr/bin/node --env-file=/etc/citmail/app.env src/cli/exclusao.js listar
 ```
 
-A última coluna é a idade em dias. Para cada pedido:
+A coluna `idade em dias` conta desde o pedido do cliente. `aberta` espera decisão; `aprovada` mostra a data a partir da qual os dados são apagados. Para cada pedido `aberta`:
 
 ```sh
 sudo /usr/bin/node --env-file=/etc/citmail/app.env src/cli/exclusao.js mostrar <protocolo> --operador <apelido>
@@ -221,7 +245,17 @@ sudo /usr/bin/node --env-file=/etc/citmail/app.env src/cli/exclusao.js mostrar <
 | `pedido em aberto: sim` | Há pedido sem pagamento. Explicar que ele precisa ser encerrado antes e chamar o desenvolvimento |
 | O cliente desistiu, por e-mail | Registrar com `--motivo desistencia` |
 | O responsável decidiu recusar | Responder com o motivo e registrar com `--motivo recusa` |
-| Pode ser atendido | Levar ao responsável por dados pessoais. A aprovação depende da CIT-382: confirmar com o desenvolvimento se já está no ar |
+| Pode ser atendido | Levar ao responsável por dados pessoais. Com a decisão dele, aprovar (abaixo) |
+
+Aprovar:
+
+```sh
+sudo /usr/bin/node --env-file=/etc/citmail/app.env src/cli/exclusao.js aprovar <protocolo> --operador <apelido>
+```
+
+A resposta é só a linha entre `{` e `}`, com `pedido de exclusão aprovado`, e chega um alerta no Telegram. `serviço ativo` ou `pedido em aberto`, com `nada gravado`: ver a tabela acima. O sistema apaga os dados sozinho 30 dias depois da aprovação, ou do fim do serviço, se for mais tarde. **Depois disso não há volta.** Até lá, `recusar` desfaz a aprovação.
+
+Recusar, ou desfazer uma aprovação:
 
 ```sh
 sudo /usr/bin/node --env-file=/etc/citmail/app.env src/cli/exclusao.js recusar <protocolo> --motivo desistencia --operador <apelido>
@@ -242,18 +276,22 @@ Os alertas trazem só números e códigos, nunca dados do cliente.
 | `Job falhou` | Tarefa automática esgotou as tentativas | Reprocessar uma vez |
 | `Provisionamento parado` | A conta do cliente não foi criada | Ver a tabela abaixo |
 | `E-mail parado` | Um e-mail automático não saiu | Chamar o desenvolvimento, no mesmo dia |
-| `Webhook do Asaas` | Aviso de pagamento que pede conferência | Conferir o pagamento no Asaas e chamar o desenvolvimento, no mesmo dia. Pode haver cliente pago sem conta |
+| `Webhook do Asaas` com `codigo=pagamento_apos_anonimizacao` | Pagou um cliente cujos dados já foram apagados. Nenhuma conta é criada | Não reprocessar. No mesmo dia, chamar o desenvolvimento, que localiza o pagamento pelo número de `bruto=`. O responsável devolve o valor e remove a assinatura no Asaas |
+| `Webhook do Asaas`, outro código | Aviso de pagamento que pede conferência | Conferir o pagamento no Asaas e chamar o desenvolvimento, no mesmo dia. Pode haver cliente pago sem conta |
 | `Cancelamento solicitado` | Cliente cancelou | Só ciência. `encerra=pendente` quer dizer que a data será calculada depois |
 | `Cancelamento sem data de encerramento` | O sistema não conseguiu calcular a data | Chamar o desenvolvimento, no mesmo dia |
 | `Cancelamento não efetivado` | O encerramento automático falhou | Ver "Alertas de cancelamento" |
 | `Cancelamento com pendência financeira` | Encerrado, mas há dinheiro a acertar | Ver "Alertas de cancelamento" |
 | `Exclusão de dados solicitada` | Pedido de exclusão | Ver "Pedidos de exclusão de dados" |
+| `Exclusão de dados aprovada (recusar desfaz...)` | Alguém aprovou uma exclusão | Conferir quem aprovou. Se ninguém da equipe, `recusar` já e chamar o desenvolvimento, urgente |
+| `Exclusão de dados aprovada e não executada` | O prazo passou e os dados não foram apagados | Ver "Exclusão não executada" |
+| `Add-on para ativar` | Cliente contratou um add-on de ativação manual | Ver "Ativar um add-on" |
 | `Inadimplência parada` | Suspensão ou volta de conta travou | Chamar o desenvolvimento, no mesmo dia |
 | `DNS do domínio` | Domínio do cliente com DNS errado | Com `dns_divergente`, `dns_regressao` ou `dns_nao_verificado`, orientar o cliente a conferir a aba DNS. Nos demais, chamar o desenvolvimento |
 | `Assinatura` | Mudança de quantidade de contas travou | Chamar o desenvolvimento. Não alterar a cobrança no Asaas |
 | `Expiração do pedido` | Pedido não pago não pôde ser encerrado | Chamar o desenvolvimento. Com `codigo=conflito`, é urgente: o cliente pagou, e cobranças dele podem ter sido removidas |
 | `Pedido pago em parte não expira` | O cliente pagou o domínio, mas não as contas | Falar com o cliente |
-| `Backup do banco falhou` | A cópia diária não foi feita | Chamar o desenvolvimento, no mesmo dia |
+| `Backup do banco falhou` | A cópia diária não foi feita | Chamar o desenvolvimento, no mesmo dia. Não apagar cópias antigas. Hoje só existe backup na homologação, e o alerta cita `citmail-homolog-backup` |
 
 ### Provisionamento parado
 
@@ -272,6 +310,16 @@ Os alertas trazem só números e códigos, nunca dados do cliente.
 | Pendência, `divida_em_aberto` | Cobrança manual: levar ao responsável |
 | Pendência, `paga_apos_encerramento` | O cliente pagou depois de sair: levar ao responsável para devolver |
 | Pendência, `a_conferir` | Conferir as faturas no Asaas e levar ao responsável |
+
+### Exclusão não executada
+
+O aviso se repete no máximo uma vez por dia, por pedido.
+
+| Código | O que fazer |
+|---|---|
+| `bloqueada` | O cliente voltou a ter serviço ativo ou pedido em aberto. O responsável por dados pessoais decide entre recusar e esperar |
+| `falha` | O sistema tenta de novo sozinho. Chamar o desenvolvimento, no mesmo dia |
+| `pedido_parado` | Conferir no Asaas, no mesmo dia, se sobrou cliente ou cobrança: a exclusão segue 24 h depois do aviso. Na dúvida, `recusar` e chamar o desenvolvimento |
 
 ## Publicar, voltar versão e restaurar
 
@@ -314,7 +362,7 @@ Se o passo 4 não puder ser concluído, **não religar**: decidir com o respons�
 
 | Quando | O quê |
 |---|---|
-| Todo dia útil | Ler os alertas desde o último dia útil; `dominio.js listar` **(venda)** |
+| Todo dia útil | Ler os alertas desde o último dia útil; `dominio.js listar` e `addons.js listar` **(venda)** |
 | Toda segunda-feira | `exclusao.js listar` **(venda)** |
 | Todo mês | Conferir o percentual de disponibilidade no UptimeRobot (meta: 99,5%); pedir ao desenvolvimento a data do último ensaio de restauração |
 
