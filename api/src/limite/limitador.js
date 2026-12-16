@@ -45,15 +45,22 @@ export const LIMITES = {
   // serviço e os reenvios com a mesma chave também consomem a cota (o limitador fica antes do
   // banco) (ADR 0013, item 4; ADR 0014).
   pedido: { ip: 10, ip48: 30, global: 300 },
+  // CIT-100: orçamentos com `cupom` no corpo (`POST /api/orcamento`, só com `CUPOM_HABILITADO`); sem cupom
+  // não consome. Freia a tentativa de códigos. Cada recálculo do resumo com cupom gasta uma vaga.
+  cupom: { ip: 20, ip48: 60, global: 600 },
   // CIT-74: leituras do DNS do domínio (`GET /api/painel/dns`) por conta da sessão. Só banco: o teto (8 por
   // minuto) cobre a recarga da tela e um acompanhamento periódico do front sem deixar a rota ilimitada.
   dns: { conta: 120 },
   // CIT-81: leituras da lista de caixas (`GET /api/painel/caixas`) por conta da sessão. Só banco, como o DNS.
   caixas: { conta: 120 },
+  // CIT-84: prévias do valor (só banco) e pedidos de criação de caixa por conta da sessão.
+  caixaPrevia: { conta: 60 },
+  caixaCriar: { conta: 10 },
   // CIT-82: trocas de senha de caixa por conta da sessão. Cada uma faz 1 PUT na Skymail (e o login, se preciso), na fila
   // serial do processo (ADR 0017, item 11).
   senhaCaixa: { conta: 10 },
-  // Falhas da senha do painel pedida nessa troca: a tentativa conta ao entrar e o acerto zera, como no login.
+  // Falhas da senha do painel pedida nessa troca e na criação de caixa (CIT-84): a tentativa conta ao entrar e o acerto
+  // zera, como no login.
   senhaCaixaReautenticacao: { conta: 5 },
   // #355: cargas das faturas da conta suspensa (`GET /api/painel/suspensao`) por conta da sessão. Cada carga faz
   // até 10 chamadas ao Asaas (um `GET /payments/{id}` por pendência, sem cache): no máximo 100 chamadas por

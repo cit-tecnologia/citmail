@@ -97,7 +97,7 @@ test('CIT-81 CA5: pedido ativo → 200 com 1 caixa e o tamanho da auditoria, que
   assert.deepStrictEqual(corpo, {
     fonte: 'local',
     atualizadoEm: corpo.atualizadoEm,
-    caixas: [{ endereco: 'contato@exemplo.com.br', tamanho: '25gb', estado: 'ativa', criadaEm }],
+    caixas: [{ id: null, endereco: 'contato@exemplo.com.br', tamanho: '25gb', estado: 'ativa', criadaEm }],
   });
 
   await teste.pool.query(
@@ -110,7 +110,7 @@ test('CIT-81 CA5: sem auditoria → tamanho por planoDoPedido e criadaEm null', 
   const { cookie, clienteId } = await contaComSessao();
   await pedidoAtivo(clienteId, { dominio: 'legado.com.br', itens: itensConta('50gb', 2) });
   assert.deepStrictEqual((await caixasOk(cookie)).caixas, [
-    { endereco: 'contato@legado.com.br', tamanho: '50gb', estado: 'ativa', criadaEm: null },
+    { id: null, endereco: 'contato@legado.com.br', tamanho: '50gb', estado: 'ativa', criadaEm: null },
   ]);
 });
 
@@ -138,8 +138,8 @@ test('CIT-81 CA5: auditoria sem detalhes.plano válido → tamanho por planoDoPe
   const criadaSemPlano = await auditarCaixa(semPlano.pedidoId, undefined);
   const criadaInvalido = await auditarCaixa(invalido.pedidoId, '2gb');
   assert.deepStrictEqual((await caixasOk(cookie)).caixas, [
-    { endereco: 'contato@sem-plano.com.br', tamanho: '25gb', estado: 'ativa', criadaEm: criadaSemPlano },
-    { endereco: 'contato@plano-invalido.com.br', tamanho: '50gb', estado: 'ativa', criadaEm: criadaInvalido },
+    { id: null, endereco: 'contato@sem-plano.com.br', tamanho: '25gb', estado: 'ativa', criadaEm: criadaSemPlano },
+    { id: null, endereco: 'contato@plano-invalido.com.br', tamanho: '50gb', estado: 'ativa', criadaEm: criadaInvalido },
   ]);
 });
 

@@ -124,9 +124,11 @@ export function criarWorkers({
                     ? { alteracaoId: pedidoSeguro(job.data?.alteracaoId) }
                     : job.data?.tipo === 'provisionamento' || job.data?.tipo === 'dns'
                       ? { pedidoId: pedidoSeguro(job.data?.pedidoId) }
-                      : job.data?.tipo === 'addon'
-                        ? { pedidoId: pedidoSeguro(job.data?.pedidoId), chave: chaveAddonSegura(job.data?.chave) }
-                        : { jobId: job.data?.jobId }
+                      : job.data?.tipo === 'caixa_operacao'
+                        ? { operacaoId: pedidoSeguro(job.data?.operacaoId) }
+                        : job.data?.tipo === 'addon'
+                          ? { pedidoId: pedidoSeguro(job.data?.pedidoId), chave: chaveAddonSegura(job.data?.chave) }
+                          : { jobId: job.data?.jobId }
         log.error(ids, 'alerta falhou')
       }
     } catch (err) {

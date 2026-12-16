@@ -1,11 +1,10 @@
 // Troca da senha de uma caixa pelo titular (CIT-82; ADR 0017, item 11): política, senha do painel, posse, trava por
 // conta, chamada à Skymail fora de transação e auditoria. A senha da caixa só vai ao PUT da Skymail e a do painel, só à
 // verificação: nunca a log, resposta ou auditoria; o endereço, só como HMAC.
-import { buscarContaParaLogin } from '../contas/repositorio.js'
 import { senhaIgualAoEmail, senhaNoTamanho } from '../senhas/servico.js'
 import { ErroSkymail, PRAZO_TROCA_SENHA_MS } from '../skymail/index.js'
 import { lerCaixasDoPainel } from './caixas.js'
-import { HASH_FALSO } from './senha.js'
+import { reautenticar } from './reautenticacao.js'
 
 // Prazo da Skymail e folga para as duas auditorias.
 const TRAVA_MS = PRAZO_TROCA_SENHA_MS + 10_000
@@ -26,8 +25,7 @@ function respostaDoErro(erro) {
 /**
  * `POST /api/painel/caixas/senha`: `{ status, corpo, esperaMs? }` (`esperaMs` vira `Retry-After`).
  * `skymail`: fachada só com `trocarSenha`, ou `undefined` com a flag desligada; `hmacDaCaixa(endereco)`: o `caixa_hmac`
- * de `skymail_chamada`; `verificarSenha(hash, senha)`; `consumirFalha()`: reserva a vaga da tentativa da senha do painel
- * (null: a resposta já saiu, e o retorno aqui é `{}`); `zerarFalhas()`: apaga a contagem no acerto.
+ * de `skymail_chamada`; `verificarSenha`, `consumirFalha` e `zerarFalhas`: ver `reautenticar`.
  * `auditoria(dados)`: sem a da intenção, nada é enviado; a falha da do resultado é logada e não muda a resposta.
  */
 export async function trocarSenhaDaCaixa({
@@ -37,25 +35,10 @@ export async function trocarSenhaDaCaixa({
   if (!senhaNoTamanho(senha) || senhaIgualAoEmail(senha, endereco.toLowerCase())) return resposta(400, 'senha_invalida')
   if (!skymail) return resposta(503, 'troca_senha_indisponivel')
 
-  if (!(await consumirFalha())) return {}
-  let contaComHash
-  try {
-    contaComHash = await buscarContaParaLogin(banco, conta.email)
-  } catch (erro) {
-    log.error({ codigo: erro.code ?? erro.name }, 'falha ao ler a conta na troca da senha da caixa')
-    return resposta(503, 'sessao_indisponivel')
-  }
-  const daSessao = contaComHash?.id === conta.id && typeof contaComHash.senha_hash === 'string'
-  const confere = await verificarSenha(daSessao ? contaComHash.senha_hash : HASH_FALSO, senhaAtual)
-  if (!daSessao || !confere) {
-    log.warn({ contaId: conta.id }, 'senha do painel recusada na troca da senha da caixa')
-    return resposta(403, 'reautenticacao')
-  }
-  try {
-    await zerarFalhas()
-  } catch (erro) {
-    log.warn({ codigo: erro.code ?? erro.name }, 'falha ao limpar o limite de tentativas')
-  }
+  const recusa = await reautenticar({
+    banco, conta, senhaAtual, verificarSenha, consumirFalha, zerarFalhas, log, acao: 'na troca da senha da caixa'
+  })
+  if (recusa) return recusa
 
   let caixas
   try {

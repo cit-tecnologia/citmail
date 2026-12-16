@@ -214,9 +214,9 @@ async function chamarApi(caminho, opcoes, prazoMs = SESSAO_TIMEOUT_MS) {
   try {
     const r = await fetch(`${origem}${caminho}`, { ...opcoes, credentials: 'include', cache: 'no-store', signal: controlador.signal });
     status = r.status;
-    // O corpo só é lido no 200 e no 201, no 400, no 403, no 404, no 409 e no 502 (código do erro) e no 429 (espera do limite). 403 ou
+    // O corpo só é lido no 200 e no 201, no 400, no 403, no 404, no 409, no 422 e no 502 (código do erro) e no 429 (espera do limite). 403 ou
     // 502 de proxy com HTML vira null (não é conta suspensa).
-    dados = [200, 201, 400, 403, 404, 409, 429, 502].includes(status) ? await r.json().catch(() => null) : null;
+    dados = [200, 201, 400, 403, 404, 409, 422, 429, 502].includes(status) ? await r.json().catch(() => null) : null;
   } catch {
     status = 0;
   } finally {
@@ -501,7 +501,25 @@ async function carregarResumo() {
 /* ── CAIXAS DE E-MAIL (CIT-81) ── */
 const MSG_CAIXAS_FALHA = 'Não foi possível carregar as caixas agora.';
 const ROTULOS_TAMANHO_CAIXA = Object.freeze({ '5gb': '5 GB', '25gb': '25 GB', '50gb': '50 GB' });
-const ROTULOS_ESTADO_CAIXA = Object.freeze({ ativa: 'Ativa', suspensa: 'Suspensa' });
+const ROTULOS_ESTADO_CAIXA = Object.freeze({
+  ativa: 'Ativa', suspensa: 'Suspensa', criando: 'Criando…', excluindo: 'Excluindo…', nao_criada: 'Não criada',
+});
+const CLASSES_ESTADO_CAIXA = Object.freeze({
+  suspensa: 'is-suspensa', criando: 'is-andamento', excluindo: 'is-andamento', nao_criada: 'is-falha',
+});
+// CIT-84: por que a caixa não foi criada (`motivo` da API).
+const MSG_NAO_CRIADA = 'Não foi possível criar a caixa.';
+const MOTIVOS_NAO_CRIADA = Object.freeze({
+  caixa_existente: 'Este endereço já existe no serviço de e-mail. Escolha outro nome.',
+  sem_licenca: 'Não há caixa deste tamanho disponível agora. Fale com o suporte.',
+  valor_mudou: 'O valor mudou antes da criação. Nada foi cobrado; crie a caixa de novo.',
+  conta_indisponivel: 'A assinatura não permite criar caixas agora. Fale com o suporte.',
+  cobranca_recusada: 'O ajuste da cobrança foi recusado. Tente de novo mais tarde.',
+  servico_recusou: 'O serviço de e-mail recusou a criação. Fale com o suporte.',
+  servico_indisponivel: 'O serviço de e-mail não respondeu. Tente de novo mais tarde.',
+  assinatura_encerrada: 'A assinatura foi encerrada.',
+  cobranca_sem_caixa: 'A caixa não foi criada e a cobrança está em ajuste pela nossa equipe.',
+});
 const formatoDataCaixa = new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit', year: 'numeric' });
 
 let geracaoCaixas = 0;
@@ -510,6 +528,12 @@ let caixasCarregadas = false;   // uma carga por exibição do painel; "Tentar n
 
 // Apaga a lista e os estados: a cópia do bfcache e a próxima sessão não guardam endereços.
 function limparCaixas() {
+  desligarCriacaoCaixa();
+  limparListaCaixas();
+}
+
+// Só a lista: ao recarregar, o formulário de criar aberto fica como está.
+function limparListaCaixas() {
   document.getElementById('emailsLista').textContent = '';
   avisoCaixas('');
   ['emailsLista', 'emailsCabecalho', 'emailsCarregando', 'emailsVazio'].forEach(id => {
@@ -562,7 +586,7 @@ function criarItemCaixa(c) {
   if (estadoConhecido) {
     const valorEstado = estado.querySelector('[data-campo="estado"]');
     valorEstado.classList.add('caixa-estado');
-    if (c.estado === 'suspensa') valorEstado.classList.add('is-suspensa');
+    if (CLASSES_ESTADO_CAIXA[c.estado]) valorEstado.classList.add(CLASSES_ESTADO_CAIXA[c.estado]);
     valorEstado.dataset.estado = c.estado;
   }
   li.append(
@@ -573,6 +597,13 @@ function criarItemCaixa(c) {
   );
   // CIT-82: só caixa ativa (ou sem o campo, API antiga) troca a senha.
   if (c.estado === undefined || c.estado === 'ativa') li.append(botaoTrocarSenha(c.endereco));
+  if (c.estado === 'nao_criada') {
+    const motivo = document.createElement('p');
+    motivo.className = 'caixa-motivo';
+    motivo.dataset.campo = 'motivo';
+    motivo.textContent = Object.prototype.hasOwnProperty.call(MOTIVOS_NAO_CRIADA, c.motivo) ? MOTIVOS_NAO_CRIADA[c.motivo] : MSG_NAO_CRIADA;
+    li.append(motivo);
+  }
   return li;
 }
 
@@ -599,7 +630,7 @@ async function carregarCaixas() {
   const erro = document.getElementById('emailsErro');
   btn.disabled = true;
   erro.hidden = true;
-  limparCaixas();
+  limparListaCaixas();
   document.getElementById('emailsCarregando').hidden = false;
   const { status, dados } = await chamarApi('/api/painel/caixas', { method: 'GET' });
   if (geracao !== geracaoCaixas) return;
@@ -608,6 +639,12 @@ async function carregarCaixas() {
   document.getElementById('emailsCarregando').hidden = true;
   if (status === 200 && dados && typeof dados === 'object' && Array.isArray(dados.caixas)) {
     pintarCaixas(dados.caixas);
+    if (dados.podeCriar === true) ligarCriacaoCaixa(dados.criacao);
+    else {
+      const focoSome = ['emailsAcoes', 'formCriarCaixa'].some(id => document.getElementById(id).contains(document.activeElement));
+      desligarCriacaoCaixa();
+      if (focoSome) document.getElementById('emailsTitulo').focus();
+    }
     return;
   }
   if (contaSuspensa(status, dados)) return;
@@ -618,6 +655,222 @@ async function carregarCaixas() {
   }
   document.getElementById('emailsErroMsg').textContent = status === 429 ? mensagemLimite(dados?.esperaSegundos) : MSG_CAIXAS_FALHA;
   erro.hidden = false;
+}
+
+/* ── CRIAR CAIXA (CIT-84) ── */
+// O mesmo padrão e a mesma lista da API, que confere de novo.
+const LOCAL_CAIXA = /^(?!.*\.\.)[a-z0-9]([a-z0-9._-]{0,62}[a-z0-9])?$/;
+const LOCAIS_RESERVADOS = Object.freeze(['admin', 'administrator', 'postmaster', 'hostmaster', 'webmaster', 'abuse']);
+const MSG_CAIXA_LOCAL = 'Nome inválido. Use letras sem acento, números, ponto, hífen e sublinhado, começando e terminando com letra ou número.';
+const MSG_CAIXA_PONTOS = 'Nome inválido. Não use um ponto logo depois do outro.';
+const MSG_CAIXA_RESERVADA = 'Este nome é reservado para a administração do domínio. Escolha outro.';
+const MSG_CAIXA_FALHA = 'Não foi possível criar a caixa agora. Tente de novo em alguns minutos.';
+const MSG_CAIXA_INCERTA = 'O pedido pode ter sido recebido. Atualize a lista antes de tentar de novo.';
+const MSG_PREVIA_FALHA = 'Não foi possível calcular o valor agora. Tente de novo em alguns minutos.';
+const MSGS_ERRO_CAIXA = Object.freeze({
+  dados_invalidos: MSG_CAIXA_LOCAL,
+  nome_reservado: MSG_CAIXA_RESERVADA,
+  caixa_existente: 'Este endereço já existe. Escolha outro nome.',
+  operacao_em_andamento: 'Há outra alteração em andamento na sua conta. Aguarde alguns minutos e tente de novo.',
+  mais_de_um_pedido: 'Fale com o suporte para criar a caixa.',
+  cobranca_bloqueada: 'A assinatura não permite criar caixas agora. Fale com o suporte.',
+  limite_de_caixas: 'Você atingiu o limite de caixas. Fale com o suporte.',
+  valor_mudou: 'O valor mudou. Confira o novo valor e confirme de novo.',
+});
+
+const CAMPOS_CRIAR_CAIXA = ['fCaixaLocal', 'caixaSenhaAtual'];
+
+let geracaoPrevia = 0;       // sobe a cada tamanho escolhido e ao fechar: resposta antiga é descartada
+let previaCaixa = null;      // a prévia na tela; o POST leva o valor dela
+let enviandoCaixa = false;
+
+// Botão de volta ao estado vazio, desabilitado, como na página (criação desligada ou painel oculto).
+function desligarCriacaoCaixa() {
+  fecharCriarCaixa();
+  const btn = document.getElementById('btnCriarCaixa');
+  const nota = document.getElementById('criarCaixaNota');
+  nota.before(btn);
+  nota.hidden = false;
+  btn.disabled = true;
+  btn.setAttribute('aria-describedby', 'criarCaixaNota');
+  document.getElementById('emailsAcoes').hidden = true;
+  document.getElementById('caixaDominio').textContent = '';
+  document.querySelectorAll('[data-preco]').forEach(el => { el.textContent = ''; });
+}
+
+// `criacao` ausente (nenhum ou mais de um pedido ativo): o formulário abre e a prévia traz o motivo.
+function ligarCriacaoCaixa(criacao) {
+  const btn = document.getElementById('btnCriarCaixa');
+  const acoes = document.getElementById('emailsAcoes');
+  // Mover o botão tira o foco dele: só quando ainda não está no lugar.
+  if (btn.parentElement !== acoes) acoes.prepend(btn);
+  btn.disabled = false;
+  btn.removeAttribute('aria-describedby');
+  document.getElementById('criarCaixaNota').hidden = true;
+  acoes.hidden = false;
+  document.getElementById('caixaDominio').textContent = typeof criacao?.dominio === 'string' ? `@${criacao.dominio}` : '';
+  document.querySelectorAll('[data-preco]').forEach(el => {
+    const preco = criacao?.precos?.[el.dataset.preco];
+    el.textContent = Number.isSafeInteger(preco) ? `${formatarReais(preco)}/mês` : '';
+  });
+}
+
+function erroCaixa(texto) {
+  document.getElementById('caixaErroMsg').textContent = texto;
+  document.getElementById('caixaErro').hidden = texto === '';
+  CAMPOS_CRIAR_CAIXA.forEach(id => { document.getElementById(id).removeAttribute('aria-invalid'); });
+}
+
+// Erro de um campo: a mensagem, a marca e o foco nele.
+function erroCampoCaixa(texto, id) {
+  erroCaixa(texto);
+  document.getElementById(id).setAttribute('aria-invalid', 'true');
+  document.getElementById(id).focus();
+}
+
+// Mensagem do nome recusado, ou '' com o nome aceito.
+function validarLocalCaixa(local) {
+  if (local.includes('..')) return MSG_CAIXA_PONTOS;
+  if (LOCAIS_RESERVADOS.includes(local)) return MSG_CAIXA_RESERVADA;
+  return LOCAL_CAIXA.test(local) ? '' : MSG_CAIXA_LOCAL;
+}
+
+function travarCriarCaixa(enviando) {
+  enviandoCaixa = enviando;
+  document.getElementById('caixaCancelar').disabled = enviando;
+  document.getElementById('btnAtualizarCaixas').disabled = enviando;
+  CAMPOS_CRIAR_CAIXA.forEach(id => { document.getElementById(id).disabled = enviando; });
+  document.querySelectorAll('input[name="caixaTamanho"]').forEach(el => { el.disabled = enviando; });
+  document.getElementById('caixaConfirmar').disabled = enviando || !previaCaixa;
+}
+
+function pintarPrevia(previa) {
+  previaCaixa = previa;
+  const caixa = document.getElementById('caixaPrevia');
+  caixa.textContent = '';
+  caixa.hidden = !previa;
+  document.getElementById('caixaConfirmar').disabled = !previa || enviandoCaixa;
+  if (!previa) return;
+  const periodo = previa.ciclo === 'anual' ? 'por ano' : 'por mês';
+  const linha = (rotulo, centavos, classe) => {
+    const p = document.createElement('p');
+    p.className = `caixa-previa-linha ${classe}`;
+    const r = document.createElement('span');
+    r.textContent = rotulo;
+    const v = document.createElement('span');
+    v.textContent = `${formatarReais(centavos)} ${periodo}`;
+    p.append(r, ' ', v);
+    return p;
+  };
+  const nota = (texto) => {
+    const p = document.createElement('p');
+    p.className = 'caixa-previa-nota';
+    p.textContent = texto;
+    return p;
+  };
+  caixa.append(linha('Valor atual', previa.valorAtualCentavos, 'caixa-previa-atual'));
+  if (!previa.mudaValor) {
+    caixa.append(nota('Já incluída na sua assinatura'));
+    return;
+  }
+  caixa.append(linha('Novo valor', previa.valorNovoCentavos, 'caixa-previa-novo'), nota('A partir da próxima fatura'));
+  if (previa.minimoAplicado) {
+    caixa.append(nota(`O mínimo para ${ROTULOS_TAMANHO_CAIXA[previa.tamanho]} é de ${previa.minimo} contas.`));
+  }
+}
+
+function previaValida(p) {
+  return p !== null && typeof p === 'object' && typeof p.mudaValor === 'boolean' &&
+    Number.isSafeInteger(p.valorAtualCentavos) && Number.isSafeInteger(p.valorNovoCentavos);
+}
+
+function fecharCriarCaixa() {
+  geracaoPrevia++;
+  pintarPrevia(null);
+  travarCriarCaixa(false);
+  erroCaixa('');
+  document.getElementById('formCriarCaixa').reset();
+  document.getElementById('formCriarCaixa').hidden = true;
+}
+
+function abrirCriarCaixa() {
+  if (!document.getElementById('formCriarCaixa').hidden) return;
+  avisoCaixas('');
+  document.getElementById('formCriarCaixa').hidden = false;
+  document.getElementById('fCaixaLocal').focus();
+}
+
+function textoErroCaixa(status, dados, padrao) {
+  if (status === 429) return mensagemLimite(dados?.esperaSegundos);
+  return Object.prototype.hasOwnProperty.call(MSGS_ERRO_CAIXA, dados?.erro) ? MSGS_ERRO_CAIXA[dados.erro] : padrao;
+}
+
+// Conta suspensa e sessão encerrada, como nas outras seções. true: a resposta já foi tratada.
+function saiuDoPainel(status, dados) {
+  if (contaSuspensa(status, dados)) return true;
+  if (status !== 401) return false;
+  ocultarPainel();
+  irParaLogin();
+  return true;
+}
+
+// GET /api/painel/caixas/previa a cada tamanho escolhido; sem prévia na tela, não há envio.
+async function consultarPrevia(tamanho) {
+  const geracao = ++geracaoPrevia;
+  pintarPrevia(null);
+  erroCaixa('');
+  const { status, dados } = await chamarApi(`/api/painel/caixas/previa?acao=criar&tamanho=${encodeURIComponent(tamanho)}`, { method: 'GET' });
+  if (geracao !== geracaoPrevia) return;
+  if (status === 200 && previaValida(dados)) {
+    pintarPrevia(dados);
+    return;
+  }
+  if (saiuDoPainel(status, dados)) return;
+  erroCaixa(textoErroCaixa(status, dados, MSG_PREVIA_FALHA));
+}
+
+// POST /api/painel/caixas: 202 fecha o formulário e recarrega a lista (a caixa aparece como "Criando…").
+async function confirmarCriarCaixa() {
+  if (enviandoCaixa || !previaCaixa) return;
+  const local = document.getElementById('fCaixaLocal').value.trim().toLowerCase();
+  const senhaAtual = document.getElementById('caixaSenhaAtual').value;
+  const nomeInvalido = validarLocalCaixa(local);
+  if (nomeInvalido) {
+    erroCampoCaixa(nomeInvalido, 'fCaixaLocal');
+    return;
+  }
+  if (senhaAtual === '') {
+    erroCampoCaixa(MSG_SENHA_ATUAL_VAZIA, 'caixaSenhaAtual');
+    return;
+  }
+  erroCaixa('');
+  const geracao = ++geracaoPrevia;
+  const { tamanho, valorNovoCentavos } = previaCaixa;
+  travarCriarCaixa(true);
+  const { status, dados } = await chamarApi('/api/painel/caixas', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ local, tamanho, valorEsperado: valorNovoCentavos, senhaAtual }),
+  });
+  if (geracao !== geracaoPrevia) return;
+  travarCriarCaixa(false);
+  if (status === 202) {
+    fecharCriarCaixa();
+    document.getElementById('btnCriarCaixa').focus();
+    // Uma consulta em curso é anterior ao pedido e não traria a caixa nova: esta a substitui.
+    consultandoCaixas = false;
+    carregarCaixas();
+    avisoCaixas('Pedido recebido. A caixa aparece como “Criando…” até ficar pronta; use “Atualizar” para conferir.');
+    return;
+  }
+  if (saiuDoPainel(status, dados)) return;
+  if (status === 403 && dados?.erro === 'reautenticacao') {
+    document.getElementById('caixaSenhaAtual').value = '';
+    erroCampoCaixa(MSG_SENHA_ATUAL_ERRADA, 'caixaSenhaAtual');
+    return;
+  }
+  if (status === 409 && dados?.erro === 'valor_mudou' && previaValida(dados.previa)) pintarPrevia(dados.previa);
+  erroCaixa(status === 0 ? MSG_CAIXA_INCERTA : textoErroCaixa(status, dados, MSG_CAIXA_FALHA));
 }
 
 /* ── SENHA DA CAIXA (CIT-82) ── */
@@ -1994,6 +2247,19 @@ document.getElementById('btnPainelTentar').addEventListener('click', () => {
 });
 document.getElementById('btnResumoTentar').addEventListener('click', () => carregarResumo());
 document.getElementById('btnTentarCaixas').addEventListener('click', () => carregarCaixas());
+document.getElementById('btnAtualizarCaixas').addEventListener('click', () => carregarCaixas());
+document.getElementById('btnCriarCaixa').addEventListener('click', () => abrirCriarCaixa());
+document.getElementById('caixaCancelar').addEventListener('click', () => {
+  fecharCriarCaixa();
+  document.getElementById('btnCriarCaixa').focus();
+});
+document.querySelectorAll('input[name="caixaTamanho"]').forEach(el => {
+  el.addEventListener('change', () => consultarPrevia(el.value));
+});
+document.getElementById('formCriarCaixa').addEventListener('submit', (e) => {
+  e.preventDefault();
+  confirmarCriarCaixa();
+});
 document.getElementById('senha-caixa-cancelar').addEventListener('click', () => cancelarSenhaCaixa());
 document.getElementById('senha-caixa-form').addEventListener('submit', e => {
   e.preventDefault();

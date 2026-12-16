@@ -8,7 +8,7 @@
 export async function buscarPedidoPorChave(executor, chave, prazoCriandoMs) {
   const resultado = await executor.query(
     `SELECT p.id, p.estado, p.corpo_hash, p.contato_nome, p.contato_email, p.contato_telefone,
-            p.falha_motivo, p.fatura_retida, c.documento,
+            p.falha_motivo, p.fatura_retida, (p.cupom_id IS NOT NULL) AS com_cupom, c.documento,
             (p.criando_desde < now() - $2 * interval '1 millisecond') AS criacao_vencida
        FROM pedido p JOIN cliente c ON c.id = p.cliente_id
       WHERE p.chave_idempotencia = $1`,
@@ -39,14 +39,15 @@ export async function inserirPedido(executor, pedido) {
   const resultado = await executor.query(
     `INSERT INTO pedido (cliente_id, chave_idempotencia, corpo_hash, estado, criando_desde, ciclo, itens,
                          total_centavos, versao_tabela_precos, contato_nome, contato_email, contato_telefone, request_id,
-                         aceite_em, versao_termos, versao_privacidade, ip_aceite)
-     VALUES ($1, $2, $3, 'criando', now(), $4, $5::jsonb, $6, $7, $8, $9, $10, $11, now(), $12, $13, $14::inet)
+                         aceite_em, versao_termos, versao_privacidade, ip_aceite, cupom_id, primeira_fatura_contas_centavos)
+     VALUES ($1, $2, $3, 'criando', now(), $4, $5::jsonb, $6, $7, $8, $9, $10, $11, now(), $12, $13, $14::inet, $15, $16)
      ON CONFLICT (chave_idempotencia) DO NOTHING
      RETURNING id, criando_desde::text AS posse`,
     [
       pedido.clienteId, pedido.chave, pedido.corpoHash, pedido.ciclo, pedido.itens, pedido.totalCentavos,
       pedido.versaoTabela, pedido.contatoNome, pedido.contatoEmail, pedido.contatoTelefone, pedido.requestId,
-      pedido.versaoTermos, pedido.versaoPrivacidade, pedido.ipAceite
+      pedido.versaoTermos, pedido.versaoPrivacidade, pedido.ipAceite,
+      pedido.cupomId ?? null, pedido.primeiraFaturaCentavos ?? null
     ]
   )
   return resultado.rows[0] ?? null
@@ -64,7 +65,7 @@ export async function inserirDominios(executor, pedidoId, dominios) {
 // Dados para os passos 3 e 4 (criação e retomada): o cliente e o snapshot do pedido.
 export async function buscarDadosDoFluxo(executor, pedidoId) {
   const resultado = await executor.query(
-    `SELECT p.ciclo, p.itens, p.total_centavos, p.contato_nome, p.contato_email,
+    `SELECT p.ciclo, p.itens, p.total_centavos, p.primeira_fatura_contas_centavos, p.contato_nome, p.contato_email,
             c.id AS cliente_id, c.documento, c.nome, c.email, c.telefone, c.asaas_cliente_id, c.asaas_contato_confere
        FROM pedido p JOIN cliente c ON c.id = p.cliente_id
       WHERE p.id = $1`,
@@ -142,6 +143,18 @@ export async function marcarFalha(executor, pedidoId, posse, motivo) {
   return resultado.rowCount > 0
 }
 
+// Pedidos com cupom presos em `criando` além do prazo (varredura `criacao-abandonada`, CIT-100).
+export async function buscarCriacoesAbandonadas(executor, prazoMs, lote) {
+  const resultado = await executor.query(
+    `SELECT id FROM pedido
+      WHERE estado = 'criando' AND cupom_id IS NOT NULL AND criando_desde < now() - $1 * interval '1 millisecond'
+      ORDER BY criando_desde, id
+      LIMIT $2`,
+    [prazoMs, lote]
+  )
+  return resultado.rows.map(({ id }) => id)
+}
+
 // Posse atômica da retomada: só um UPDATE pega a linha; null se outro já pegou.
 export async function retomarPedido(executor, pedidoId, prazoCriandoMs) {
   const resultado = await executor.query(
@@ -155,11 +168,12 @@ export async function retomarPedido(executor, pedidoId, prazoCriandoMs) {
 
 export async function inserirAssinatura(executor, assinatura) {
   await executor.query(
-    `INSERT INTO assinatura (pedido_id, cliente_id, tipo, ciclo, valor_centavos, asaas_assinatura_id, url_primeira_fatura)
-     VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+    `INSERT INTO assinatura (pedido_id, cliente_id, tipo, ciclo, valor_centavos, asaas_assinatura_id, url_primeira_fatura,
+                             cobranca_com_cupom_id)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
     [
       assinatura.pedidoId, assinatura.clienteId, assinatura.tipo, assinatura.ciclo, assinatura.valorCentavos,
-      assinatura.asaasAssinaturaId, assinatura.url
+      assinatura.asaasAssinaturaId, assinatura.url, assinatura.cobrancaComCupomId ?? null
     ]
   )
 }

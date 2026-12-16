@@ -1418,6 +1418,67 @@ test('CA10: criarAdaptadorSkymail com a flag ligada e sem pool lança erro na mo
   assert.throws(() => criarAdaptadorSkymail(config, {}), /pool/);
 });
 
+// CIT-100 (CA0): `CUPOM_HABILITADO` nasce desligada em todo ambiente; em produção, ligada exige
+// `CUPOM_P13_CONFIRMADA=true` (premissa P13 do Asaas, confirmada no sandbox pelo responsável).
+const TAG_100 = { tag: '@CIT-100' };
+const MENSAGEM_P13 = 'CUPOM_HABILITADO recusada em produção: premissa P13 não confirmada no sandbox (CIT-100)';
+
+test('CIT-100 CA0: CUPOM_HABILITADO ausente é false em desenvolvimento, em teste e em produção', TAG_100, () => {
+  assert.equal(carregarConfig(AMBIENTE_BASE).cupomHabilitado, false);
+  assert.equal(carregarConfig({ ...AMBIENTE_BASE, NODE_ENV: 'development' }).cupomHabilitado, false);
+  assert.equal(carregarConfig(AMBIENTE_PRODUCAO).cupomHabilitado, false);
+});
+
+test('CIT-100 CA0: CUPOM_HABILITADO vazia usa o padrão false', TAG_100, () => {
+  assert.equal(carregarConfig({ ...AMBIENTE_PRODUCAO, CUPOM_HABILITADO: '' }).cupomHabilitado, false);
+});
+
+test('CIT-100 CA0: CUPOM_HABILITADO=sim lança erro citando a variável', TAG_100, () => {
+  assert.throws(
+    () => carregarConfig({ ...AMBIENTE_BASE, CUPOM_HABILITADO: 'sim' }),
+    (erro) => { assert.match(erro.message, /CUPOM_HABILITADO/); return true; },
+  );
+});
+
+test('CIT-100 CA0: CUPOM_HABILITADO=true fora de produção liga o cupom sem exigir a P13', TAG_100, () => {
+  assert.equal(carregarConfig({ ...AMBIENTE_BASE, CUPOM_HABILITADO: 'true' }).cupomHabilitado, true);
+  assert.equal(carregarConfig({ ...AMBIENTE_BASE, NODE_ENV: 'development', CUPOM_HABILITADO: 'true' }).cupomHabilitado, true);
+});
+
+test('CIT-100 CA0: produção com CUPOM_HABILITADO=true e sem CUPOM_P13_CONFIRMADA lança a recusa da P13', TAG_100, () => {
+  assert.throws(
+    () => carregarConfig({ ...AMBIENTE_PRODUCAO, CUPOM_HABILITADO: 'true' }),
+    { message: MENSAGEM_P13 },
+  );
+});
+
+test('CIT-100 CA0: produção com CUPOM_HABILITADO=true e CUPOM_P13_CONFIRMADA=false lança a recusa da P13', TAG_100, () => {
+  assert.throws(
+    () => carregarConfig({ ...AMBIENTE_PRODUCAO, CUPOM_HABILITADO: 'true', CUPOM_P13_CONFIRMADA: 'false' }),
+    { message: MENSAGEM_P13 },
+  );
+});
+
+test('CIT-100 CA0: produção com as duas variáveis em true carrega com o cupom ligado', TAG_100, () => {
+  // ligado, o cupom usa o limitador do orçamento: a produção exige o segredo dele (e o Redis)
+  const { REDIS_URL, PAINEL_LIMITE_SEGREDO } = AMBIENTE_ASAAS;
+  const config = carregarConfig({ ...AMBIENTE_PRODUCAO, REDIS_URL, PAINEL_LIMITE_SEGREDO, CUPOM_HABILITADO: 'true', CUPOM_P13_CONFIRMADA: 'true' });
+  assert.equal(config.cupomHabilitado, true);
+});
+
+test('CIT-100 CA0: produção só com CUPOM_P13_CONFIRMADA=true carrega com o cupom desligado', TAG_100, () => {
+  assert.equal(carregarConfig({ ...AMBIENTE_PRODUCAO, CUPOM_P13_CONFIRMADA: 'true' }).cupomHabilitado, false);
+});
+
+test('CIT-100 CA7: o worker lê a flag: false por padrão, true ligada e a mesma recusa em produção', TAG_100, () => {
+  assert.equal(carregarConfigWorker({ ...AMBIENTE_WORKER, NODE_ENV: 'development' }).cupomHabilitado, false);
+  assert.equal(carregarConfigWorker({ ...AMBIENTE_WORKER, NODE_ENV: 'development', CUPOM_HABILITADO: 'true' }).cupomHabilitado, true);
+  assert.throws(
+    () => carregarConfigWorker({ ...AMBIENTE_WORKER_PRODUCAO, CUPOM_HABILITADO: 'true' }),
+    (erro) => { assert.match(erro.message, /CUPOM_HABILITADO recusada em produção/); return true; },
+  );
+});
+
 // CIT-76 CA6: CITMAIL_ADDONS_HABILITADO exige CITMAIL_SERVICO_EMAIL_HABILITADO.
 const TAG_76 = { tag: '@CIT-76' };
 

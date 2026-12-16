@@ -45,7 +45,7 @@ function construirValidador(externos, opcoesAjv) {
 // `asaas`: adaptador injetado (testes), com prioridade sobre o criado pela chave; usado
 // pelos pedidos, pelo resumo (CIT-73) e pelas faturas (CIT-86) do painel.
 // `pedidos`: opções do serviço de pedidos para os testes (`agora`, `versaoTabela`,
-// `versaoTermos`, `versaoPrivacidade`, `prazoPedidoMs`, `prazoCriandoMs`).
+// `versaoTermos`, `versaoPrivacidade`, `prazoPedidoMs`, `prazoCriandoMs`, `esperasCobrancaMs`).
 // `painel` (CIT-70, testes): `sessoes` (de `criarSessoes`, de quem a criou), `limitador`
 // (CIT-78, de `criarLimitador`, de quem o criou), `agora`, `faturaTimeoutMs` (CIT-73,
 // prazo comum das consultas ao Asaas do resumo e das faturas, CIT-86; padrão 5000),
@@ -134,7 +134,9 @@ export function construirApp(config, { pool, logStream, filas, asaas, pedidos, p
 
   registrarErros(app)
   app.register(rotasSaude, { prefix: '/api' })
-  app.register(rotasPrecos, { prefix: '/api' })
+  // CIT-100: com `CUPOM_HABILITADO`, o orçamento usa o banco e o limitador e é registrado depois dele.
+  const cupomHabilitado = config.cupomHabilitado === true
+  if (!cupomHabilitado) app.register(rotasPrecos, { prefix: '/api' })
   // Conexão Redis da API e limitador de tentativas (CIT-78, ADR 0013; antes do painel desde a
   // CIT-90, por ser comum ao painel e à consulta de domínios, e antes dos pedidos desde a
   // CIT-233). A conexão só nasce com `REDIS_URL` e se alguém precisa dela sem injeção: o painel
@@ -152,8 +154,8 @@ export function construirApp(config, { pool, logStream, filas, asaas, pedidos, p
   if (config.nodeEnv === 'production' && painelHabilitado) app.log.warn('painel liberado em produção pelo responsável')
   let limitador = painel.limitador ?? dominios.limitador
   const precisaConexao = (painelHabilitado && !painel.sessoes) || (dominiosHabilitado && !limitador) ||
-    (pedidosHabilitado && !limitador && !pedidos?.limitador)
-  if ((painelHabilitado || dominiosHabilitado || (pedidosHabilitado && !pedidos?.limitador)) && !limitador &&
+    (pedidosHabilitado && !limitador && !pedidos?.limitador) || (cupomHabilitado && !limitador)
+  if ((painelHabilitado || dominiosHabilitado || (pedidosHabilitado && !pedidos?.limitador) || cupomHabilitado) && !limitador &&
       !config.painelLimiteSegredo && config.nodeEnv === 'production') {
     throw new Error('PAINEL_LIMITE_SEGREDO não definida')
   }
@@ -180,6 +182,11 @@ export function construirApp(config, { pool, logStream, filas, asaas, pedidos, p
     })
   }
 
+  if (cupomHabilitado) {
+    if (config.nodeEnv !== 'production') app.log.warn('cupom de desconto ligado fora de produção (CUPOM_HABILITADO)')
+    app.register(rotasPrecos, { prefix: '/api', cupomHabilitado, banco: poolBanco, limitador })
+  }
+
   // ADR 0014: desligada, a rota nem é registrada (404). Sem `pedidosHabilitado` na
   // config (montada à mão), vale o padrão de `carregarConfig`: desligada só em produção.
   // Sem adaptador nem chave (fora de produção), a rota responde 503; a de status (ADR 0016),
@@ -189,7 +196,7 @@ export function construirApp(config, { pool, logStream, filas, asaas, pedidos, p
     // CIT-62: `TERMOS_MINUTA_ACEITA=true` liberou a produção com aceite provisório (só homologação).
     if (config.aceiteLiberado) app.log.warn('aceite liberado com termos em minuta ou política provisória')
     app.register(rotasPedidos, {
-      prefix: '/api', asaas: adaptador, asaasTimeoutMs, ...pedidos, limitador: pedidos?.limitador ?? limitador
+      prefix: '/api', asaas: adaptador, asaasTimeoutMs, cupomHabilitado, ...pedidos, limitador: pedidos?.limitador ?? limitador
     })
   }
   // ADR 0015 (CIT-64): mesmo padrão da rota de pedidos; desligada, não é registrada (404).
@@ -249,6 +256,8 @@ export function construirApp(config, { pool, logStream, filas, asaas, pedidos, p
       gerarSufixo: painel.gerarSufixoProtocolo,
       // CIT-74: rotas de DNS só com a flag; `painel.resolvedor` (testes) não é repassado: o HTTP nunca resolve DNS.
       dnsHabilitado: config.dnsVerificacaoHabilitado === true,
+      // CIT-84: criação de caixa; a API só grava e enfileira (o worker cobra e cria).
+      caixaCriarHabilitado: config.caixaCriarHabilitado === true,
       filas: filasPainel,
       agora: painel.agora,
       // #355: host da fatura por ambiente (`urlFaturaDoAmbiente`) nas faturas da conta suspensa.
