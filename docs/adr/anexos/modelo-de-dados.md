@@ -311,5 +311,5 @@ Transições:
 | 2026-12-15 | `solicitacao_exclusao` com `aprovada`, `executada`, `execucao_falha_em`, `execucao_alertada_em`, `execucao_tentada_em` e `pedido_parado_alertado_em`; `solicitacao_cancelamento.anonimizada_em`; função `anonimizar_cliente`; ação de auditoria `exclusao_aprovada`. | CIT-382 |
 | 2026-12-13 | Item `NS` no array jsonb `pedido_dominio.dns_verificacao_registros` (sem migração), lido pelo `nsStatus` do painel. | CIT-345 |
 | 2026-12-15 | Tabelas `caixa_adicional` e `caixa_operacao`; ação de auditoria `caixa_criada` com alvo `caixa` (HMAC do endereço). | CIT-84 |
-| 2026-12-16 | `pedido.retido_em` e `pedido.retido_motivo` (`estorno` ou `contestacao`; os dois ou nenhum), gravados pelo webhook e limpos pela equipe; ação de auditoria `pedido_liberado`. | CIT-481 |
+| 2026-12-16 | `pedido.retido_em`, `pedido.retido_motivo` (`estorno` ou `contestacao`) e `pedido.retencao_id` (novo a cada evento), os três ou nenhum, gravados pelo webhook ou pela equipe e limpos só pela equipe; ações de auditoria `pedido_retido` e `pedido_liberado`. | CIT-481 |
 | a definir | Revisão prevista pela #48 (PoC Skymail): campos da caixa marcados "provisório (#48)", lista de add-ons do pedido. | #48 |

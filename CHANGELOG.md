@@ -5,7 +5,7 @@ Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). 
 ## [Não lançado]
 
 ### Corrigido
-- Estorno ou contestação avisa a equipe no Telegram e segura a criação da conta até alguém liberar por `npm run retidos`; com a conta já ativa, só avisa. O webhook do Asaas precisa estar inscrito nos eventos de estorno e contestação. Traz a migração `pedido-retido` (CIT-481).
+- Estorno ou contestação avisa a equipe no Telegram e segura a criação da conta, desde a chegada do aviso do Asaas, até alguém liberar por `npm run retidos`, que também retém à mão; com a conta já ativa, só avisa. O webhook do Asaas precisa estar inscrito nos eventos de estorno e contestação. Traz a migração `pedido-retido` (CIT-481).
 - Pedido com domínio novo chega a conta ativa depois da baixa do registro: o provisionamento consome `dominio_registrado` e aceita domínio novo com todos os registros feitos; DNS, aba DNS do painel e e-mails de DNS também passam a valer para ele. `npm run reprocessar -- provisionar-<pedidoId>` retoma o pedido que já estava parado em `pago` e recusa, com o motivo, o que não pode ser provisionado. Pedido com a assinatura de contas encerrada não é mais provisionado, e job de provisionamento falho não bloqueia o gatilho seguinte (CIT-472).
 
 ## [1.1.0] - 2026-12-17

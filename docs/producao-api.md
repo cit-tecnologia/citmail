@@ -133,6 +133,10 @@ A VPS real pode divergir deste roteiro (servidor web, caminho do `node`, nome da
 - [ ] Proxy sobrescreve o IP: `curl -s -o /dev/null -w '%{http_code}' -H 'X-Forwarded-For: 203.0.113.9' https://api.citmail.com.br/api/x-forwarded-for-teste` = `404`, e a linha `request completed` em `journalctl --namespace=citmail` tem o IP real de quem chamou.
 - [ ] Retenção de logs (comentário de 2026-09-27), 5 itens: `/etc/systemd/journald@citmail.conf` instalado; `journalctl --namespace=citmail -u citmail-api -n 5` mostra o log da API; o do worker também; `Storage=persistent` com `MaxRetentionSec=29day`; sem encaminhamento ao syslog (`ForwardToSyslog=no`).
 
+## Antes de ligar o webhook do Asaas
+
+Antes de pôr `WEBHOOK_ASAAS_HABILITADO=true`, conferir na conta de produção do Asaas que o webhook está inscrito em todos os eventos de cobrança (`PAYMENT_*`), inclusive os de estorno e contestação (lista em `docs/homologacao-api.md`, "Webhook do Asaas: eventos inscritos"). Sem eles, o pedido estornado não é retido e a conta é criada, sem aviso (CIT-481).
+
 ## Checklist de segredos
 
 Nenhum valor abaixo entra no repositório, em PR, no Taiga ou no log do Actions. Os de produção nunca vão para a homologação, e vice-versa.
@@ -194,4 +198,5 @@ systemctl is-active citmail-worker.service
 - **A migração não volta sozinha.** As migrações seguem expandir e contrair (*expand/contract*): o código anterior precisa funcionar com o schema novo. Migração destrutiva quebra o rollback e precisa ser dividida em duas entregas.
 - `node-pg-migrate down` só manual e só com decisão explícita: `cd /srv/citmail/current && sudo runuser -u citmail -- /usr/bin/node --env-file=/etc/citmail/migracao.env node_modules/node-pg-migrate/bin/node-pg-migrate.js down -m migrations`.
 - Depois do rollback, a correção sai numa nova tag da `main`.
+- **De uma versão com a CIT-481 para a `1.1.0`:** a 1.1.0 não conhece a retenção e **cria a conta de pedido estornado ou contestado**. Antes de trocar o `current`, pôr `CITMAIL_SERVICO_EMAIL_HABILITADO=false` no `app.env` e só religar depois de voltar à versão nova. `src/cli/retidos.js` também não existe nela: rodar `listar` antes da volta e guardar os números dos pedidos. A 1.1.0 ainda descarta os eventos de estorno e contestação que chegarem (`evento_fora_da_lista`, sem alerta): conferir esses pagamentos no Asaas e, de volta à versão nova, reter à mão com `retidos.js reter`. A migração fica; o `down` dela é recusado com pedido retido, ou retenção ou liberação auditada.
 - **1º deploy:** não há `current` nem release anterior, logo não há rollback; por isso ele é acompanhado (item 18). Se falhar, os serviços ficam parados até a correção; a produção ainda não tem cliente.

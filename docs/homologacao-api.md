@@ -147,6 +147,16 @@ Backup diário do banco da homologação (CIT-95; ADR 0006), no recorte do MVP: 
   Depois, `dropdb ensaio_restauracao`. Repetir o ensaio mensalmente.
 - **Tempo de recuperação.** A duração de uma restauração com dados de teste aparece no log da spec `CIT-95 CA7` (`api/test/backup-restauracao.test.js`, que roda no CI a cada PR). O RTO de referência é de 4 h; não há medição formal.
 
+## Webhook do Asaas: eventos inscritos (CIT-481) [roteiro]
+
+Com `WEBHOOK_ASAAS_HABILITADO=true`, o webhook cadastrado no Asaas (no sandbox, para a homologação) precisa estar inscrito em todos os eventos de cobrança (`PAYMENT_*`), inclusive os de estorno e contestação:
+
+- `PAYMENT_REFUNDED`, `PAYMENT_PARTIALLY_REFUNDED`, `PAYMENT_REFUND_IN_PROGRESS`, `PAYMENT_REFUND_DENIED`;
+- `PAYMENT_CHARGEBACK_REQUESTED`, `PAYMENT_CHARGEBACK_DISPUTE`, `PAYMENT_AWAITING_CHARGEBACK_REVERSAL`;
+- `PAYMENT_RECEIVED_IN_CASH_UNDONE`.
+
+Sem eles, o pedido estornado não é retido e a conta é criada, sem aviso. Conferir a inscrição na tela do Asaas, estornar no sandbox um pagamento de pedido ainda sem conta e esperar o alerta `pedido_retido_estorno` no Telegram.
+
 ## Cupom de desconto (CIT-100)
 
 Nenhum código real, host ou chave neste documento, em PR ou no Taiga. Ordem: confirmar a P13, cadastrar o cupom, ligar a flag.

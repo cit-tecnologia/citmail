@@ -147,7 +147,7 @@ Ver "Pedidos de exclusão de dados".
    sudo /usr/bin/node --env-file=/etc/citmail/app.env src/cli/dominio.js mostrar <tarefa> --operador <apelido>
    ```
 
-3. **Conferir no Asaas** que as duas faturas do pedido, a das contas e a dos domínios, seguem pagas, sem estorno nem contestação. Com estorno ou contestação, o sistema avisa no Telegram e mostra o pedido como `(retido: não registrar)`: não registrar e não dar baixa; ver "Pedido retido por estorno ou contestação". Em `aguardando_pagamento`, conferir só a dos domínios.
+3. **Conferir no Asaas** que as duas faturas do pedido, a das contas e a dos domínios, seguem pagas, sem estorno nem contestação. Com estorno ou contestação, o sistema avisa no Telegram e mostra o pedido como `(retido: não registrar)`: não registrar e não dar baixa; ver "Pedido retido por estorno ou contestação". Se a baixa for dada mesmo assim, ela vale, e o comando responde `atenção: pedido retido`: a conta segue parada. Em `aguardando_pagamento`, conferir só a dos domínios.
 4. Registrar no Registro.br em nome **do titular**, com o documento dele. Anotar a data de vencimento.
 5. Só depois do registro feito, **repetir a conferência do passo 3** e dar baixa:
 
@@ -246,16 +246,28 @@ A resposta é `renovação gravada`. Fatura em aberto perto do vencimento: levar
 4. **Entregar a conta** (o pagamento está valendo, ou o responsável autorizou):
 
    ```sh
-   sudo /usr/bin/node --env-file=/etc/citmail/app.env src/cli/retidos.js liberar <pedido> --operador <apelido>
+   sudo /usr/bin/node --env-file=/etc/citmail/app.env src/cli/retidos.js liberar <pedido> --retencao <código> --operador <apelido>
    ```
+
+   `<código>` é o da coluna `retenção` do passo 1, do mesmo dia da conferência. Se outro estorno ou contestação chegar depois, o código muda e o comando recusa: não é erro, é aviso para conferir de novo.
 
    | Resposta | Próximo passo |
    |---|---|
-   | `criação da conta retomada` | A conta sai em alguns minutos. Sem conta ativa em 1 h, reprocessar com `provisionar-<número do pedido>` |
+   | `retomada da criação da conta solicitada` | A conta sai em alguns minutos. Sem conta ativa em 1 h, reprocessar com `provisionar-<número do pedido>` |
    | `segue em ...` | O pedido continua o caminho normal: falta pagamento ou registro de domínio |
+   | `a conta não será criada agora (motivo: ...)` | O pedido foi liberado, mas falta outra coisa. Chamar o desenvolvimento com o motivo |
+   | `a retenção mudou desde a conferência` | Nada mudou no pedido. Voltar ao passo 1 |
    | `pedido não está retido` | Outra pessoa já liberou |
 
 Se chegar outro estorno ou contestação depois, o pedido volta a ser retido.
+
+**Reter à mão.** Estorno ou contestação visto no Asaas, sem alerta e com a conta ainda não criada:
+
+```sh
+sudo /usr/bin/node --env-file=/etc/citmail/app.env src/cli/retidos.js reter <pedido> --motivo estorno --operador <apelido>
+```
+
+O motivo é `estorno` ou `contestacao`. A resposta é `retido (motivo: ...)`, com o código da retenção. `conta já ativa`: não dá para reter; levar ao responsável. Depois, avisar o desenvolvimento: o aviso do Asaas deveria ter chegado.
 
 ### Pedidos de exclusão de dados (venda)
 
@@ -311,7 +323,7 @@ Os alertas trazem só números e códigos, nunca dados do cliente.
 | `Webhook do Asaas` com `codigo=pagamento_apos_anonimizacao` | Pagou um cliente cujos dados já foram apagados. Nenhuma conta é criada | Não reprocessar. No mesmo dia, chamar o desenvolvimento, que localiza o pagamento pelo número de `bruto=`. O responsável devolve o valor e remove a assinatura no Asaas |
 | `Webhook do Asaas` com `codigo=pedido_retido_estorno` ou `pedido_retido_contestacao` | O dinheiro voltou, ou está em disputa, antes de a conta existir. A criação da conta está parada | Ver "Pedido retido por estorno ou contestação", no mesmo dia |
 | `Webhook do Asaas` com `codigo=estorno_conta_ativa` ou `contestacao_conta_ativa` | O mesmo, com a conta já em uso. O sistema **não** suspende nem encerra nada | Conferir no Asaas e levar ao responsável pelo projeto, no mesmo dia |
-| `Webhook do Asaas` com `codigo=estorno_nao_confirmado` | Aviso de estorno ou contestação, mas o pagamento consta como pago: pode ter sido negado ou revertido | Conferir no Asaas. Se o estorno estiver valendo, chamar o desenvolvimento, urgente: o pedido pode não estar retido |
+| `Webhook do Asaas` com `codigo=estorno_nao_confirmado` | Aviso de estorno ou contestação, mas o pagamento consta como pago: pode ter sido negado ou revertido | Conferir no Asaas. Se o estorno estiver valendo e a conta não existir, reter à mão: ver "Pedido retido por estorno ou contestação". Se não estiver e chegar `Provisionamento parado` do mesmo pedido, reprocessar |
 | `Webhook do Asaas` com `codigo=pagamento_de_pedido_retido` | Entrou pagamento de um pedido retido, por exemplo contestação vencida por nós | Ver "Pedido retido por estorno ou contestação". O pedido **não** é liberado sozinho |
 | `Webhook do Asaas`, outro código | Aviso de pagamento que pede conferência | Conferir o pagamento no Asaas e chamar o desenvolvimento, no mesmo dia. Pode haver cliente pago sem conta |
 | `Cancelamento solicitado` | Cliente cancelou | Só ciência. `encerra=pendente` quer dizer que a data será calculada depois |
@@ -334,7 +346,7 @@ Os alertas trazem só números e códigos, nunca dados do cliente.
 | Código | O que fazer |
 |---|---|
 | `sem_licenca` | Contratar a licença na Skymail e reprocessar com `provisionar-<número do pedido>` |
-| `esgotado` | Conferir se a Skymail está no ar e reprocessar, uma vez, com `provisionar-<número do pedido>` |
+| `esgotado` | Houve, no mesmo dia, alerta de estorno ou `webhook_parado`? Conferir antes o pagamento no Asaas: o sistema não cria a conta enquanto houver aviso de estorno sem processar. Sem isso, conferir se a Skymail está no ar e reprocessar, uma vez, com `provisionar-<número do pedido>` |
 | Qualquer outro | Chamar o desenvolvimento |
 
 ### Alertas de cancelamento
