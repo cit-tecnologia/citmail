@@ -28,6 +28,9 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape') setNavOpen(f
 
 // ---- BILLING TOGGLE ----
 let billing = 'monthly';
+// Repasse ao checkout (CIT-91): domínio consultado ({ nome, tipo: 'novo' | 'existente' }) e ?cupom= da URL, sem validar.
+let dominioConsultado = null;
+const cupomRepasse = [new URLSearchParams(location.search).get('cupom')].find(c => c && c.trim()) || null;
 
 function toggleBilling() {
   setBilling(billing === 'monthly' ? 'annual' : 'monthly');
@@ -152,7 +155,6 @@ function recalcSummary() {
   const totalEl    = document.getElementById('csTotal');
   const periodEl   = document.getElementById('csPeriod');
   const economiaEl = document.getElementById('csEconomia');
-  const ctaBtn     = document.getElementById('calcCtaBtn');
   const names      = { '5gb':'E-mail 5 GB', '25gb':'E-mail 25 GB', '50gb':'E-mail 50 GB' };
   let grandTotal = 0, grandTabela = 0, totalAccounts = 0, html = '';
 
@@ -182,16 +184,35 @@ function recalcSummary() {
     economiaEl.textContent = '';
   }
 
-  const params = new URLSearchParams({ qty5:quantities['5gb'], qty25:quantities['25gb'], qty50:quantities['50gb'], cycle:billing });
-  if (isEmpty) {
+  atualizarCta();
+}
+
+// Monta o href do #calcCtaBtn a partir das quantidades, do ciclo e do repasse (domínio e cupom).
+function atualizarCta() {
+  if (!precosOk) return;
+  const ctaBtn = document.getElementById('calcCtaBtn');
+  if (quantities['5gb'] + quantities['25gb'] + quantities['50gb'] === 0) {
     ctaBtn.removeAttribute('href');
     ctaBtn.setAttribute('role', 'link');
     ctaBtn.setAttribute('aria-disabled', 'true');
-  } else {
-    ctaBtn.href = `checkout.html?${params}`;
-    ctaBtn.removeAttribute('role');
-    ctaBtn.removeAttribute('aria-disabled');
+    return;
   }
+  const params = new URLSearchParams({ qty5:quantities['5gb'], qty25:quantities['25gb'], qty50:quantities['50gb'], cycle:billing });
+  if (dominioConsultado) {
+    params.set('dominio', dominioConsultado.nome);
+    params.set('dominioTipo', dominioConsultado.tipo);
+  }
+  if (cupomRepasse) params.set('cupom', cupomRepasse);
+  ctaBtn.href = `checkout.html?${params}`;
+  ctaBtn.removeAttribute('role');
+  ctaBtn.removeAttribute('aria-disabled');
+}
+
+// Links estáticos para o checkout (nav, hero, CTA final) levam só o cupom.
+if (cupomRepasse) {
+  document.querySelectorAll('a[href="checkout.html"]').forEach(a => {
+    a.href = `checkout.html?${new URLSearchParams({ cupom: cupomRepasse })}`;
+  });
 }
 
 // ---- DOMAIN SEARCH ----
@@ -257,6 +278,7 @@ function mostrarLivre(nome) {
 
 function cancelarConsultaDominio() {
   seqDominio++;
+  if (dominioConsultado) { dominioConsultado = null; atualizarCta(); }
   if (controladorDominio) controladorDominio.abort();
   controladorDominio = null;
 }
@@ -269,7 +291,10 @@ async function checkDomain() {
 
   const nome = normalizarDominioNovo(bruto);
   if (!dominioNovoValido(nome)) {
-    if (dominioExistenteValido(normalizarDominioExistente(bruto))) {
+    const existente = normalizarDominioExistente(bruto);
+    if (dominioExistenteValido(existente)) {
+      dominioConsultado = { nome: existente, tipo: 'existente' };
+      atualizarCta();
       mostrarEstadoDominio('domain-invalido', 'info', ['Por enquanto vendemos só domínios .com.br.']);
     } else {
       mostrarEstadoDominio('domain-invalido', 'info', ['Use de 2 a 26 letras, números ou hífen, sem hífen no início ou no fim e não só números.']);
@@ -277,6 +302,8 @@ async function checkDomain() {
     return;
   }
 
+  dominioConsultado = { nome: `${nome}.com.br`, tipo: 'novo' };
+  atualizarCta();
   const origem = origemApi();
   if (!origem) {
     mostrarEstadoDominio('domain-neutro', 'info', ['Confirmamos a disponibilidade do domínio na contratação.']);
@@ -308,7 +335,9 @@ async function checkDomain() {
     // Só vale a resposta do nome consultado e com situação conhecida; o resto cai no indisponível.
     const dados = corpo && corpo.dominio === `${nome}.com.br` && ['disponivel', 'ocupado', 'indisponivel'].includes(corpo.situacao) ? corpo : null;
     if (dados && dados.situacao === 'ocupado') {
-      mostrarEstadoDominio('domain-taken', 'x', [nomeForte(`${nome}.com.br`), ' já está registrado. Se ele é seu, escolha "Usar domínio existente" na contratação.']);
+      dominioConsultado = { nome: `${nome}.com.br`, tipo: 'existente' };
+      atualizarCta();
+      mostrarEstadoDominio('domain-taken', 'x', [nomeForte(`${nome}.com.br`), ' já está registrado. Se ele é seu, siga para a contratação: ele já vai como domínio existente.']);
     } else if (dados && dados.situacao === 'disponivel') {
       mostrarLivre(`${nome}.com.br`);
     } else {
@@ -321,6 +350,8 @@ async function checkDomain() {
   }
 }
 
+// O navegador pode restaurar o texto digitado ao recarregar; sem consulta guardada, o campo começa vazio.
+if (!dominioConsultado) document.getElementById('domainInput').value = '';
 document.getElementById('domainInput').addEventListener('keydown', e => {
   if (e.key === 'Enter') checkDomain();
 });

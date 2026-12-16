@@ -607,13 +607,13 @@ test.describe('dominio-disponibilidade — layout e versões', { tag: '@CIT-90' 
     await cabe(page, '#usarExistenteBtn');
   });
 
-  test('CA-R3 as páginas referenciam landing.js?v=6, landing.css?v=3 e checkout.js?v=14', async () => {
+  test('CA-R3 as páginas referenciam landing.js?v=8, landing.css?v=3 e checkout.js?v=16', async () => {
     const ler = (/** @type {string} */ arquivo) => readFileSync(new URL(`../${arquivo}`, import.meta.url), 'utf8');
-    expect(ler('index.html')).toContain('assets/landing.js?v=6');
+    expect(ler('index.html')).toContain('assets/landing.js?v=8');
     for (const pagina of ['index.html', 'termos.html', 'pedido.html']) {
       expect(ler(pagina), `landing.css?v= em ${pagina}`).toContain('assets/landing.css?v=3');
     }
-    expect(ler('checkout.html')).toContain('assets/checkout.js?v=14');
-    expect(ler('checkout.html')).toContain('assets/checkout.css?v=9');
+    expect(ler('checkout.html')).toContain('assets/checkout.js?v=16');
+    expect(ler('checkout.html')).toContain('assets/checkout.css?v=10');
   });
 });
