@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { setTimeout as esperar } from 'node:timers/promises';
 import { urlRedisTeste, criarFilasTeste } from './auxiliares.js';
 import { reprocessar } from '../src/cli/reprocessar.js';
+import { criarBancoWebhook, semearPedido } from './webhook-fixtures.js';
 
 const CAMINHO_API = fileURLToPath(new URL('..', import.meta.url));
 
@@ -70,6 +71,76 @@ test('CA3: reprocessar() com jobId inexistente devolve código 1 e não cria cha
 
   const chavesDepois = new Set(await aux.conexao.keys(`${aux.prefixo}:*`));
   assert.deepEqual(chavesDepois, chavesAntes);
+});
+
+/** Banco migrado com um pedido `pago` de domínio novo, elegível só depois de `registrar()`. */
+async function pedidoComDominioNovo(t, { estado = 'pago' } = {}) {
+  const banco = await criarBancoWebhook();
+  t.after(() => banco.fechar());
+  const { pedidoId, clienteId } = await semearPedido(banco.admin, {
+    estado, dominios: [{ nome: 'novo-ficticio.com.br', tipo: 'novo', papel: 'principal' }],
+  });
+  await banco.admin.query("INSERT INTO conta_titular (cliente_id, email) VALUES ($1, 'titular@exemplo.test')", [clienteId]);
+  const registrar = () => banco.admin.query('UPDATE pedido_dominio SET registrado_em = now() WHERE pedido_id = $1', [pedidoId]);
+  return { banco, pedidoId, jobId: `provisionar-${pedidoId}`, registrar };
+}
+
+test('CIT-472: provisionar-<pedidoId> sem job na fila só cria o job de pedido elegível, e repetir não duplica', async (t) => {
+  const aux = criarFilasTeste({ tentativas: 3, backoffMs: 300 });
+  t.after(aux.fechar);
+  const { banco, pedidoId, jobId, registrar } = await pedidoComDominioNovo(t);
+  const rodar = async (id) => {
+    const saida = saidaDeTeste();
+    const codigo = await reprocessar({ filas: aux.filas, pool: banco.app, jobId: id, saida });
+    return [codigo, saida.linhas.join('')];
+  };
+
+  assert.deepEqual(await rodar('provisionar-00000000-0000-4000-8000-000000000472'), [1, 'pedido inexistente\n']);
+  assert.deepEqual(await rodar(jobId), [2, 'pedido não elegível (motivo: dominio_novo_sem_registro): nada enfileirado\n']);
+  await registrar();
+  await banco.admin.query("UPDATE pedido SET estado = 'ativo' WHERE id = $1", [pedidoId]);
+  assert.deepEqual(await rodar(jobId), [2, 'pedido não elegível (motivo: estado ativo): nada enfileirado\n']);
+  assert.equal(await aux.filas.jobs.getJob(jobId), undefined);
+
+  await banco.admin.query("UPDATE pedido SET estado = 'pago' WHERE id = $1", [pedidoId]);
+  assert.deepEqual(await rodar(jobId), [0, `job ${jobId} criado\n`]);
+  const job = await aux.filas.jobs.getJob(jobId);
+  assert.equal(job.name, 'provisionar_pedido');
+  assert.deepEqual(job.data, { pedidoId });
+  assert.equal(job.opts.removeOnComplete, true);
+  assert.deepEqual(await rodar(jobId), [2, 'job não está em failed (estado: waiting)\n']);
+  assert.deepEqual(await rodar('provisionar-nao-e-uuid'), [1, 'job não encontrado\n']);
+});
+
+test('CIT-472: provisionar-<pedidoId> em failed é recusado com o pedido inelegível e reenfileirado com ele elegível, pelo processo da CLI', { timeout: 30000 }, async (t) => {
+  const aux = criarFilasTeste({ tentativas: 1, backoffMs: 50 });
+  t.after(aux.fechar);
+  const { banco, pedidoId, jobId, registrar } = await pedidoComDominioNovo(t, { estado: 'falha_no_provisionamento' });
+  const workers = aux.criarWorkers({ handlers: { provisionar_pedido: async () => { throw new Error('falha proposital'); } } });
+  await aux.filas.jobs.add('provisionar_pedido', { pedidoId }, { jobId, removeOnComplete: true });
+  const estadoDoJob = async () => (await aux.filas.jobs.getJob(jobId)).getState();
+  await aguardarCondicao(async () => (await estadoDoJob()) === 'failed');
+  await workers.close();
+  const rodarCli = async (env = {}) => {
+    const filho = spawn(process.execPath, ['--import', './test/sem-rede.js', 'src/cli/reprocessar.js', jobId], {
+      cwd: CAMINHO_API,
+      env: { PATH: process.env.PATH, NODE_ENV: 'test', REDIS_URL: urlRedisTeste(), FILA_PREFIXO: aux.prefixo, ...env },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    let texto = '';
+    filho.stdout.on('data', (p) => { texto += p.toString('utf8'); });
+    filho.stderr.on('data', (p) => { texto += p.toString('utf8'); });
+    const codigo = await new Promise((resolve) => filho.on('close', resolve));
+    return [codigo, texto];
+  };
+  const comBanco = { DATABASE_URL: banco.url, PGOPTIONS: `-c role=${banco.nomeBanco}_aplicacao` };
+
+  assert.deepEqual(await rodarCli(), [1, 'Configuração inválida: DATABASE_URL não definida\n']);
+  assert.deepEqual(await rodarCli(comBanco), [2, 'pedido não elegível (motivo: dominio_novo_sem_registro): nada enfileirado\n']);
+  assert.equal(await estadoDoJob(), 'failed');
+  await registrar();
+  assert.deepEqual(await rodarCli(comBanco), [0, `job ${jobId} reenfileirado\n`]);
+  assert.equal(await estadoDoJob(), 'waiting');
 });
 
 for (const jobIdInvalido of ['../etc/passwd', 'id com espaço', 'a'.repeat(65), 'id;rm -rf', 'tem:dois-pontos']) {

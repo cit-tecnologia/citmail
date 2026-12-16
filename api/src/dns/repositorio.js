@@ -7,7 +7,7 @@ export const ESTADOS_DESFECHO = Object.freeze(['configurado', 'aguardando_dns_ex
 /** Pedido com o domínio principal, o estado DNS e as marcas, ou null sem pedido. */
 export async function lerPedidoParaDns(executor, pedidoId) {
   const { rows } = await executor.query(
-    `SELECT p.id, p.estado, d.id AS dominio_id, d.nome AS dominio_nome, d.tipo AS dominio_tipo,
+    `SELECT p.id, p.estado, d.id AS dominio_id, d.nome AS dominio_nome,
             d.dns_estado, d.dkim_estado, d.dns_incerto_em, d.dns_post_entradas_em, d.dns_post_dkim_em,
             d.dns_alerta_estado
        FROM pedido p
@@ -90,8 +90,8 @@ export async function marcarFalhaDns(executor, pedidoId, motivo) {
 // Verificação do DNS (CIT-74). Todo instante vem do chamador (`relogio()` do worker ou `agora` da API) como
 // `$n::timestamptz` (texto ISO-8601): nenhum `now()` do SQL nestas consultas.
 
-/** Elegível à verificação: domínio principal `existente` de pedido `ativo`, com desfecho gravado e sem `falha`. */
-const ELEGIVEL = `d.papel = 'principal' AND d.tipo = 'existente' AND p.estado = 'ativo'
+/** Elegível à verificação: domínio principal de pedido `ativo`, com desfecho gravado e sem `falha`. */
+const ELEGIVEL = `d.papel = 'principal' AND p.estado = 'ativo'
   AND d.dns_estado IN ('configurado', 'aguardando_dns_externo', 'divergente')`
 
 /** Domínio pelo id, com o pedido e as colunas da verificação, ou null. `elegivel` diz se pode verificar. */

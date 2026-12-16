@@ -40,6 +40,7 @@ import { UnrecoverableError } from 'bullmq';
 import { construirApp } from '../src/app.js';
 import { montarTextoAlerta } from '../src/alertas/telegram.js';
 import { carregarConfigWorker } from '../src/config.js';
+import { buscarVencidosVerificacao, lerDominioParaVerificacao } from '../src/dns/repositorio.js';
 import { criarHandlerDns } from '../src/dns/job.js';
 import { JOB_VERIFICAR_DNS, criarHandlerVerificacaoDns } from '../src/dns/job-verificacao.js';
 import { executarCicloVerificacaoDns, iniciarVerificacaoDns, montarVerificacaoDns } from '../src/dns/laco-verificacao.js';
@@ -277,11 +278,11 @@ const dataDe = (ms) => (ms === null ? null : new Date(ms));
 async function semear({
   clienteId, dominio = DOMINIO, estadoPedido = 'ativo', dnsEstado = 'configurado', dkim = 'configurado',
   instrucoes = instrucoesPadrao(), iniciadaEm = null, proximaEm = null, verificadoEm = null, alertaEstado = null,
-  motivo = null, reserva = false,
+  motivo = null, reserva = false, tipo = 'existente',
 } = {}) {
   sequencia += 1;
   const pedido = await semearPedido(banco.admin, {
-    estado: estadoPedido, clienteId, dominios: [{ nome: dominio, tipo: 'existente', papel: 'principal' }],
+    estado: estadoPedido, clienteId, dominios: [{ nome: dominio, tipo, papel: 'principal' }],
     assinaturas: { contas: `sub_ficticio_ver_${sequencia}` },
   });
   const dominioItemId = (await banco.admin.query('SELECT id FROM pedido_dominio WHERE pedido_id = $1', [pedido.pedidoId])).rows[0].id;
@@ -482,6 +483,23 @@ test('CIT-74 CA3: sem_dominio quando o pedido do cliente não está ativo', TAG,
   const { cookie, clienteId } = await contaComSessao(app);
   await semear({ clienteId, estadoPedido: 'aguardando_pagamento' });
   assert.equal((await dnsOk(app, cookie)).estado, 'sem_dominio');
+});
+
+test('CIT-472: domínio principal novo de pedido ativo aparece na aba DNS do painel e entra na verificação', { tag: '@CIT-472' }, async () => {
+  const { app } = appPainel();
+  const { cookie, clienteId } = await contaComSessao(app);
+  const { dominioItemId, pedidoId } = await semear({ clienteId, tipo: 'novo' });
+  // Extra novo com desfecho gravado: só o papel o deixa fora.
+  const extraId = (await banco.admin.query(
+    `INSERT INTO pedido_dominio (pedido_id, nome, tipo, papel, dns_estado, dkim_estado, dns_instrucoes)
+     SELECT pedido_id, 'extra-ficticio.com.br', 'novo', 'extra', dns_estado, dkim_estado, dns_instrucoes
+       FROM pedido_dominio WHERE pedido_id = $1 RETURNING id`, [pedidoId],
+  )).rows[0].id;
+
+  assert.equal((await dnsOk(app, cookie)).dominio, DOMINIO);
+  assert.deepEqual(await buscarVencidosVerificacao(banco.app, new Date().toISOString(), 50), [dominioItemId]);
+  assert.equal((await lerDominioParaVerificacao(banco.app, dominioItemId)).elegivel, true);
+  assert.equal((await lerDominioParaVerificacao(banco.app, extraId)).elegivel, false);
 });
 
 test('CIT-74 CA3: em_configuracao quando dns_estado é nulo', TAG, async () => {

@@ -1,5 +1,6 @@
-// Consumidores do provisionamento (CIT-68): `provisionamento_conta` (`pedido_pago`) e
-// `provisionamento_titular` (`conta_titular_criada`, a retomada do pedido que esperava o titular).
+// Consumidores do provisionamento (CIT-68): `provisionamento_conta` (`pedido_pago`),
+// `provisionamento_titular` (`conta_titular_criada`, a retomada do pedido que esperava o titular) e
+// `provisionamento_dominio` (`dominio_registrado`, todos os domínios novos do pedido registrados; CIT-472).
 // Dentro da transação do `processarEvento` só leem o pedido, avaliam a elegibilidade e enfileiram o
 // job `provisionar_pedido` (`jobId` `provisionar-<pedidoId>`, deduplicado pelo BullMQ): nenhuma chamada
 // à Skymail aqui. Fatura retida ou titular ausente: só log (o webhook já alertou).
@@ -11,9 +12,9 @@ import { lerPedidoParaProvisionar, motivoInelegivel } from './repositorio.js'
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
-// `pedido_pago` traz o pedido no agregado; `conta_titular_criada`, no payload.
+// `pedido_pago` e `dominio_registrado` trazem o pedido no agregado; `conta_titular_criada`, no payload.
 function pedidoDoEvento(evento) {
-  if (evento.nome === 'pedido_pago') {
+  if (evento.nome === 'pedido_pago' || evento.nome === 'dominio_registrado') {
     if (evento.agregado_tipo !== 'pedido') throw new UnrecoverableError('agregado do evento não é pedido')
     if (evento.payload?.pedidoId !== evento.agregado_id) throw new UnrecoverableError('pedidoId diverge do agregado')
     return evento.agregado_id
@@ -22,7 +23,7 @@ function pedidoDoEvento(evento) {
 }
 
 /**
- * Registro `{ provisionamento_conta, provisionamento_titular }` no formato de `consumidoresPadrao`.
+ * Registro `{ provisionamento_conta, provisionamento_titular, provisionamento_dominio }` no formato de `consumidoresPadrao`.
  * @param {{ filas: { jobs: { add: Function } } }} deps as filas do publicador (falha rápida)
  */
 export function criarConsumidoresProvisionamento({ filas }) {
@@ -32,6 +33,7 @@ export function criarConsumidoresProvisionamento({ filas }) {
       log.info({ eventoId: evento.id }, 'evento sem pedido: provisionamento não enfileirado')
       return
     }
+    // Com domínio novo, quem enfileira é o `dominio_registrado`, emitido em toda ida a `pago`.
     if (evento.nome === 'pedido_pago' && evento.payload?.temDominioNovo === true) {
       log.info({ pedidoId, motivo: 'dominio_novo' }, 'provisionamento não enfileirado')
       return
@@ -43,13 +45,22 @@ export function criarConsumidoresProvisionamento({ filas }) {
     }
     // `removeOnComplete`: job concluído não segura o `jobId` (a retomada pelo titular enfileira de novo);
     // o falho fica retido (30 dias) para o `job.retry()`.
-    await comPrazo(filas.jobs.add(JOB_PROVISIONAMENTO, { pedidoId },
-      { jobId: `provisionar-${pedidoId}`, removeOnComplete: true }))
+    const jobId = `provisionar-${pedidoId}`
+    const anterior = await comPrazo(filas.jobs.getJob(jobId))
+    if (anterior && (await comPrazo(anterior.getState())) === 'failed') {
+      // Job falho com o pedido ainda em `pago`: o `add` com o mesmo `jobId` seria ignorado em silêncio. O retry é
+      // seguro: o job relê o pedido sob a trava e consulta a Skymail antes de criar.
+      await comPrazo(anterior.retry('failed', { resetAttemptsMade: true, resetAttemptsStarted: true }))
+      log.info({ pedidoId }, 'provisionamento falho reenfileirado')
+      return
+    }
+    await comPrazo(filas.jobs.add(JOB_PROVISIONAMENTO, { pedidoId }, { jobId, removeOnComplete: true }))
     log.info({ pedidoId }, 'provisionamento enfileirado')
   }
 
   return Object.freeze({
     provisionamento_conta: { eventos: ['pedido_pago'], tratar },
-    provisionamento_titular: { eventos: ['conta_titular_criada'], tratar }
+    provisionamento_titular: { eventos: ['conta_titular_criada'], tratar },
+    provisionamento_dominio: { eventos: ['dominio_registrado'], tratar }
   })
 }

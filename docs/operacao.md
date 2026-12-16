@@ -147,24 +147,25 @@ Ver "Pedidos de exclusão de dados".
    sudo /usr/bin/node --env-file=/etc/citmail/app.env src/cli/dominio.js mostrar <tarefa> --operador <apelido>
    ```
 
-3. Registrar no Registro.br em nome **do titular**, com o documento dele. Anotar a data de vencimento.
-4. Só depois do registro feito, dar baixa:
+3. **Conferir no Asaas** que as duas faturas do pedido, a das contas e a dos domínios, seguem pagas, sem estorno nem contestação. O sistema não avisa quando um pagamento é estornado nessa espera. Com estorno ou contestação: não registrar e não dar baixa; levar ao responsável pelo projeto. Em `aguardando_pagamento`, conferir só a dos domínios.
+4. Registrar no Registro.br em nome **do titular**, com o documento dele. Anotar a data de vencimento.
+5. Só depois do registro feito, **repetir a conferência do passo 3** e dar baixa:
 
    ```sh
    sudo /usr/bin/node --env-file=/etc/citmail/app.env src/cli/dominio.js registrado <tarefa> --expira-em AAAA-MM-DD --operador <apelido>
    ```
 
-5. Conferir a resposta:
+6. Conferir a resposta:
 
    | Resposta | Próximo passo |
    |---|---|
-   | `pedido pago e dominio_registrado emitido` | Passo 6 |
+   | `pedido pago e dominio_registrado emitido` | Passo 7 |
    | `N domínio(s) do pedido ainda sem registro` | Registrar os demais |
    | `o pedido vai a pago com o pagamento das contas` | Esperar o cliente pagar |
    | `tarefa já concluída: nada gravado` | Outra pessoa já deu baixa |
    | `--expira-em inválida` | A data precisa ficar entre 300 dias e 10 anos a partir de hoje |
 
-6. **Avisar o desenvolvimento, com o número do pedido.** Hoje a criação automática da conta só atende domínio que o cliente já tinha. Com domínio novo, a conta **não** é ativada sozinha depois da baixa (issue CIT-472).
+7. **Conferir a ativação.** Depois da baixa, o sistema cria a conta sozinho, em alguns minutos, e o cliente recebe o e-mail de conta ativada. Se chegar alerta de provisionamento, ou se o pedido não ativar em 1 h, avisar o desenvolvimento com o número do pedido. **Nunca** criar o domínio ou a caixa à mão na Skymail: isso trava a ativação.
 
 **O domínio já foi registrado por outra pessoa:** não dar baixa. Falar com o cliente e chamar o desenvolvimento.
 
@@ -196,6 +197,11 @@ A resposta é `renovação gravada`. Fatura em aberto perto do vencimento: levar
    | Resposta | Próximo passo |
    |---|---|
    | `job ... reenfileirado` | Foi devolvido à fila, **ainda não concluído**. Esperar 10 min: sem novo alerta, resolvido. Com novo alerta, chamar o desenvolvimento |
+   | `job provisionar-... criado` | A criação da conta entrou na fila, **ainda não concluída**. Esperar 10 min, como acima |
+   | `pedido inexistente` | Conferir o número do pedido no código |
+   | `pedido não elegível (motivo: estado ativo)` | A conta já foi criada. Nada a fazer |
+   | `pedido não elegível (motivo: dominio_novo_sem_registro)` | Falta a baixa de um domínio novo: ver "Registrar um domínio novo" |
+   | `pedido não elegível (motivo: ...)`, outro motivo | Nada foi enfileirado. Chamar o desenvolvimento com o motivo |
    | `job não está em failed (estado: completed)` | Já foi concluído. Nada a fazer |
    | `job não está em failed (estado: ...)`, outro estado | Está na fila ou rodando. Esperar |
    | `job não encontrado` | Se o tipo é `senha_esqueci`, pedir ao cliente que use "Esqueci a senha" de novo. Nos demais, chamar o desenvolvimento |
@@ -394,7 +400,7 @@ No treinamento, trocar `sudo /usr/bin/node --env-file=/etc/citmail/app.env` por 
 5. `registrado` com vencimento daqui a 1 ano. **Esperado:** `concluída: pedido pago e dominio_registrado emitido`.
 6. Repetir o passo 5. **Esperado:** `tarefa já concluída: nada gravado`.
 
-**Pergunta:** a conta do cliente já está ativa? **Resposta:** não. É preciso avisar o desenvolvimento.
+**Pergunta:** a conta do cliente já está ativa? **Resposta:** no treinamento, não, porque a Skymail está desligada. Em produção, o sistema ativa sozinho em alguns minutos; sem ativação em 1 h, avisar o desenvolvimento.
 
 ### Exercício 2: job que falhou
 
@@ -425,5 +431,5 @@ Ler cada alerta e dizer o que fazer, sem consultar o guia. Depois, conferir em "
 - Contatos marcados como **PENDENTE**, e quem terá acesso ao servidor.
 - Backup de produção e ensaio de restauração.
 - Local e dono do registro de exclusões de dados.
-- Ativação da conta em pedido com domínio novo, hoje sem automação (issue CIT-472). **Resolver, ou tirar o domínio novo do checkout, antes de abrir a venda.**
+- Domínio novo: definir quem aponta o DNS no Registro.br depois do registro, a equipe ou o cliente. **Antes de abrir a venda.**
 - Regra de reembolso e de cobrança de dívida depois do cancelamento (CIT-103).

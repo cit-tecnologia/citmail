@@ -9,13 +9,15 @@
 // sem latência de rede nem de terceiros: é piso do tempo de produção, não previsão dele.
 //
 // Aponta para a cena: os cenários compartilham UMA compra feita no `before` (o ensaio é caro e o que vale é a
-// costura); o último teste reenvia o webhook e confere que nada se duplica.
+// costura); um deles reenvia o webhook e confere que nada se duplica. Os da CIT-472 fazem compras próprias, com
+// domínio novo, e dão baixa no registro com a CLI real da equipe.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { performance } from 'node:perf_hooks';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as esperar } from 'node:timers/promises';
+import { promisify } from 'node:util';
 import { construirApp } from '../src/app.js';
 import { criarClienteAsaas } from '../src/asaas/cliente.js';
 import { ASSUNTO_COMPRA_CONFIRMADA } from '../src/email/modelos/compra-confirmada.js';
@@ -32,6 +34,7 @@ import { criarStubSkymail } from './stub-skymail.js';
 import { criarStubSmtp } from './stub-smtp.js';
 import { corpoDoEvento, criarBancoWebhook, semearPagamentoNoStub, TOKEN_WEBHOOK } from './webhook-fixtures.js';
 
+const executarArquivo = promisify(execFile);
 const ORIGEM_PAINEL = 'http://localhost:4200';
 const SENHA_PAINEL = 'Senha-de-ensaio-123';
 const CAMINHO_API = fileURLToPath(new URL('..', import.meta.url));
@@ -353,46 +356,106 @@ test('CIT-99 CA4: o titular pede o cancelamento e o banco registra a solicitaç�
   assert.equal(await contar("SELECT count(*)::int AS n FROM evento WHERE nome = 'cancelamento_solicitado'"), 1);
 });
 
-test('CIT-99 CA4: pedido com domínio novo pago pelo webhook não ativa sozinho: para em aguardando_registro_de_dominio com a tarefa aberta', async () => {
+/** Compra com domínio novo pela API (contato e documento próprios). Devolve o pedido e as assinaturas por tipo. */
+async function comprarComDominioNovo({ chave, nome, cliente }) {
   const corpo = {
-    ...pedidoDeCompra(),
-    chave_idempotencia: 'f3a1c0de-0000-4000-8000-000000000098',
-    dominio: { tipo: 'novo', nome: 'ensaio-novo' },
-    cliente: { nome: 'Comprador Dois', email: 'comprador-dois@exemplo.test', telefone: '11999990001', documento: '11144477735' }
+    ...pedidoDeCompra(), chave_idempotencia: chave, dominio: { tipo: 'novo', nome },
+    cliente: { nome: 'Comprador de Dominio', telefone: '11999990001', ...cliente }
   };
   const { totais } = calcularOrcamento({ ciclo: corpo.ciclo, contas: corpo.contas, addons: corpo.addons, dominio: corpo.dominio });
   corpo.total_exibido_centavos = totais.recorrente_ciclo_centavos + totais.avulso_centavos;
   const criado = await app.inject({ method: 'POST', url: '/api/pedidos', payload: corpo });
   assert.equal(criado.statusCode, 201, criado.body);
-  const novoId = criado.json().pedidoId;
-  const estadoNovo = async () => (await banco.admin.query('SELECT estado FROM pedido WHERE id = $1', [novoId])).rows[0].estado;
-  const assinaturas = (await banco.admin.query(
-    'SELECT tipo, asaas_assinatura_id, valor_centavos FROM assinatura WHERE pedido_id = $1', [novoId]
-  )).rows;
-  const dominiosAntes = stubSkymail.chamadasDe('POST /domain').length;
+  const id = criado.json().pedidoId;
+  const { rows } = await banco.admin.query('SELECT tipo, asaas_assinatura_id, valor_centavos FROM assinatura WHERE pedido_id = $1', [id]);
+  return { id, email: cliente.email, dominio: `${nome}.com.br`, assinaturas: Object.fromEntries(rows.map((a) => [a.tipo, a])) };
+}
 
-  // Paga as duas cobranças (contas e domínio), cada uma com o seu webhook.
-  for (const assinatura of assinaturas) {
-    const id = `pay_ensaio_novo_${assinatura.tipo}`;
-    const value = assinatura.valor_centavos / 100;
-    semearPagamentoNoStub(stubAsaas, {
-      id, subscription: assinatura.asaas_assinatura_id, value, externalReference: `pedido:${novoId}:${assinatura.tipo}`
-    });
-    const resposta = await enviarWebhook(corpoDoEvento({}, { id, subscription: assinatura.asaas_assinatura_id, value }));
-    assert.equal(resposta.statusCode, 200);
-    await aguardarCondicao(
-      async () => (await contar("SELECT count(*)::int AS n FROM asaas_webhook_evento WHERE situacao = 'pendente'")) === 0,
-      { timeoutMs: 30_000, descricao: `webhook de ${assinatura.tipo} processado` }
-    );
-  }
-  await aguardarCondicao(async () => (await estadoNovo()) === 'aguardando_registro_de_dominio', {
+/** Paga uma cobrança do pedido pelo webhook e espera o worker processar o bruto. */
+async function pagar(compra, tipo) {
+  const assinatura = compra.assinaturas[tipo];
+  const id = `pay_novo_${compra.id.slice(0, 8)}_${tipo}`;
+  const value = assinatura.valor_centavos / 100;
+  semearPagamentoNoStub(stubAsaas, {
+    id, subscription: assinatura.asaas_assinatura_id, value, externalReference: `pedido:${compra.id}:${tipo}`
+  });
+  const resposta = await enviarWebhook(corpoDoEvento({}, { id, subscription: assinatura.asaas_assinatura_id, value }));
+  assert.equal(resposta.statusCode, 200);
+  await aguardarCondicao(
+    async () => (await contar("SELECT count(*)::int AS n FROM asaas_webhook_evento WHERE situacao = 'pendente'")) === 0,
+    { timeoutMs: 30_000, descricao: `webhook de ${tipo} processado` }
+  );
+}
+
+const estadoDe = async (id) => (await banco.admin.query('SELECT estado FROM pedido WHERE id = $1', [id])).rows[0].estado;
+
+/** Baixa da equipe com a CLI real (`npm run dominio -- registrado`), no papel da aplicação. Devolve a saída. */
+async function darBaixaNoRegistro(compra) {
+  const tarefaId = await aguardarCondicao(async () => (await banco.admin.query(
+    `SELECT t.id FROM tarefa_dominio t JOIN pedido_dominio d ON d.id = t.pedido_dominio_id
+      WHERE d.pedido_id = $1 AND t.tipo = 'registro' AND t.concluida_em IS NULL`, [compra.id]
+  )).rows[0]?.id, { timeoutMs: 30_000, descricao: 'tarefa de registro aberta' });
+  const expiraEm = new Date(Date.now() + 365 * 86_400_000).toISOString().slice(0, 10);
+  const { stdout } = await executarArquivo(
+    process.execPath,
+    ['--import', './test/sem-rede.js', 'src/cli/dominio.js', 'registrado', String(tarefaId), '--expira-em', expiraEm, '--operador', 'equipe_ensaio'],
+    {
+      cwd: CAMINHO_API,
+      env: { PATH: process.env.PATH, NODE_ENV: 'test', DATABASE_URL: banco.url, PGOPTIONS: `-c role=${banco.nomeBanco}_aplicacao` }
+    }
+  );
+  return stdout;
+}
+
+const postsDe = (rota, campo, valor) => stubSkymail.chamadasDe(`POST ${rota}`).filter((c) => c.corpo?.[campo] === valor).length;
+
+/** O pedido chega a `ativo` com um domínio, uma caixa do titular, um `conta_ativada` e um e-mail de conta ativada. */
+async function conferirAtivadoUmaVez(compra) {
+  await aguardarCondicao(async () => (await estadoDe(compra.id)) === 'ativo', {
+    timeoutMs: PRAZO_ATIVACAO_MS, descricao: 'pedido com domínio novo ativo'
+  });
+  const assuntos = () => stubSmtp.mensagens.filter((m) => m.rcptTo.includes(compra.email)).map((m) => decodificarQp(m.data).assunto).sort();
+  await aguardarCondicao(() => assuntos().length >= EMAILS_ESPERADOS.length, { timeoutMs: 30_000, descricao: 'e-mails do pedido' });
+  // Dois ciclos do outbox depois: o que fosse duplicar já teria duplicado.
+  await esperar(5000);
+  assert.equal(postsDe('/domain', 'domain', compra.dominio), 1);
+  assert.equal(postsDe('/mailbox', 'mail', `contato@${compra.dominio}`), 1);
+  assert.equal(await contar("SELECT count(*)::int AS n FROM evento WHERE nome = 'dominio_registrado' AND agregado_id = $1", [compra.id]), 1);
+  assert.equal(await contar("SELECT count(*)::int AS n FROM evento WHERE nome = 'conta_ativada' AND agregado_id = $1", [compra.id]), 1);
+  assert.deepEqual(assuntos(), EMAILS_ESPERADOS.map((e) => e.assunto).sort());
+}
+
+test('CIT-472: domínio novo registrado depois do pagamento das contas: espera a baixa da equipe e então chega a ativo uma única vez', async () => {
+  const compra = await comprarComDominioNovo({
+    chave: 'f3a1c0de-0000-4000-8000-000000000098', nome: 'ensaio-novo',
+    cliente: { email: 'comprador-dois@exemplo.test', documento: '11144477735' }
+  });
+  await pagar(compra, 'contas');
+  await pagar(compra, 'dominios');
+  await aguardarCondicao(async () => (await estadoDe(compra.id)) === 'aguardando_registro_de_dominio', {
     timeoutMs: 30_000, descricao: 'pedido chegar a aguardando_registro_de_dominio'
   });
   // Dois ciclos do outbox depois, continua parado: nada provisiona o domínio novo sem a equipe.
   await esperar(5000);
-  assert.equal(await estadoNovo(), 'aguardando_registro_de_dominio');
-  assert.equal(stubSkymail.chamadasDe('POST /domain').length, dominiosAntes);
-  assert.equal(await contar(
-    "SELECT count(*)::int AS n FROM tarefa_dominio t JOIN pedido_dominio d ON d.id = t.pedido_dominio_id WHERE d.pedido_id = $1 AND t.tipo = 'registro' AND t.concluida_em IS NULL", [novoId]
-  ), 1);
+  assert.equal(await estadoDe(compra.id), 'aguardando_registro_de_dominio');
+  assert.equal(postsDe('/domain', 'domain', compra.dominio), 0);
+
+  assert.match(await darBaixaNoRegistro(compra), /pedido pago e dominio_registrado emitido/);
+
+  await conferirAtivadoUmaVez(compra);
+});
+
+test('CIT-472: domínio novo registrado antes do pagamento das contas: pedido_pago e dominio_registrado saem juntos e a conta é criada uma única vez', async () => {
+  const compra = await comprarComDominioNovo({
+    chave: 'f3a1c0de-0000-4000-8000-000000000097', nome: 'ensaio-antecipado',
+    cliente: { email: 'comprador-tres@exemplo.test', documento: '39053344705' }
+  });
+  await pagar(compra, 'dominios');
+  await darBaixaNoRegistro(compra);
+  assert.equal(await estadoDe(compra.id), 'aguardando_pagamento');
+  assert.equal(postsDe('/domain', 'domain', compra.dominio), 0);
+
+  await pagar(compra, 'contas');
+
+  await conferirAtivadoUmaVez(compra);
 });
