@@ -17,7 +17,8 @@ import assert from 'node:assert/strict';
 import { setTimeout as esperar } from 'node:timers/promises';
 import { criarCapturaDeLog, criarFilasTeste } from './auxiliares.js';
 import { criarLogger } from '../src/log.js';
-import { criarEnvioTelegram, montarTextoAlerta } from '../src/alertas/telegram.js';
+import { CODIGOS_CAIXA, criarEnvioTelegram, montarTextoAlerta } from '../src/alertas/telegram.js';
+import { CODIGOS_ALERTA } from '../src/caixas/vocabulario.js';
 
 const UUID_FICTICIO = '00000000-0000-4000-8000-000000000001';
 const TOKEN_FICTICIO = 'TOKEN-FICTICIO';
@@ -748,4 +749,8 @@ test('CIT-96: campos extras (URL, corpo da resposta, token) nunca entram no text
     url: 'https://apihomol.citmail.com.br/api/health', corpo: 'CORPO-DA-RESPOSTA', token: 'TOKEN-FICTICIO',
   });
   assert.equal(texto, 'Disponibilidade: alvo=api ambiente=homologacao estado=fora codigo=corpo_invalido minutos=3');
+});
+
+test('CIT-84: os códigos de caixa do alerta são os do vocabulário das caixas', { tag: '@CIT-84' }, () => {
+  assert.deepEqual([...CODIGOS_CAIXA], [...CODIGOS_ALERTA]);
 });
