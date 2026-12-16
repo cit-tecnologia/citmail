@@ -129,7 +129,7 @@ async function sessoesVivas() {
 // ---- Caixas adicionais (CIT-84) --------------------------------------------------------------
 
 /** Caixa `local@caixas-anonimas.com.br`; com `operacao`, também a operação de criar nesse estado (aberta: com IP). */
-async function semearCaixa(t, local, { estado = 'ativa', operacao } = {}) {
+async function semearCaixa(t, local, { estado = 'ativa', operacao, acao = 'criar' } = {}) {
   const { rows: [caixa] } = await banco.admin.query(
     `INSERT INTO caixa_adicional (cliente_id, pedido_id, endereco, tamanho, estado, encerrada_em)
      VALUES ($1, $2, $3, '5gb', $4, CASE WHEN $4 IN ('excluida', 'falhou') THEN now() END) RETURNING id`,
@@ -140,10 +140,10 @@ async function semearCaixa(t, local, { estado = 'ativa', operacao } = {}) {
     await banco.admin.query(
       `INSERT INTO caixa_operacao (cliente_id, pedido_id, assinatura_id, caixa_id, acao, estado, tipo, de, para,
                                    valor_esperado_centavos, autor_id, ip, concluida_em, codigo)
-       SELECT $1, $2, a.id, $3, 'criar', $4, '5gb', 2, 3, 2850, $5, $6::inet, CASE WHEN $6::inet IS NULL THEN now() END,
+       SELECT $1, $2, a.id, $3, $7, $4, '5gb', CASE WHEN $7 = 'criar' THEN 2 ELSE 4 END, 3, 2850, $5, $6::inet, CASE WHEN $6::inet IS NULL THEN now() END,
               CASE WHEN $4 = 'falhou' THEN 'sem_licenca' END
          FROM assinatura a WHERE a.pedido_id = $2`,
-      [t.clienteId, t.pedidoId, caixa.id, operacao, t.contaId, fechada ? null : '192.0.2.10'],
+      [t.clienteId, t.pedidoId, caixa.id, operacao, t.contaId, fechada ? null : '192.0.2.10', acao],
     );
   }
   return caixa.id;
@@ -182,6 +182,16 @@ for (const operacao of ['pendente', 'cobrando', 'criando_caixa', 'desfazendo']) 
     await banco.admin.query("UPDATE caixa_adicional SET estado = 'falhou', encerrada_em = now() WHERE id = $1", [id]);
     assert.equal(await chamar(t.id), 'executada');
     assert.equal((await uma('caixa_adicional', id)).endereco, `anon-${id}@anonimizado.invalid`);
+  });
+}
+
+for (const [operacao, estado] of [['pendente', 'excluindo'], ['excluindo', 'excluindo'], ['cobranca_pendente', 'excluida']]) {
+  test(`CIT-85: com exclusão de caixa aberta (${operacao}) a anonimização devolve bloqueada e nada muda`, { tag: '@CIT-85' }, async () => {
+    const t = await semearTitular();
+    await semearCaixa(t, 'maria.silva', { estado, operacao, acao: 'excluir' });
+    const antes = await retrato();
+    assert.equal(await chamar(t.id), 'bloqueada');
+    assert.deepEqual(await retrato(), antes);
   });
 }
 

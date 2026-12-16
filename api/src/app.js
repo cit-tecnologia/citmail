@@ -258,6 +258,8 @@ export function construirApp(config, { pool, logStream, filas, asaas, pedidos, p
       dnsHabilitado: config.dnsVerificacaoHabilitado === true,
       // CIT-84: criação de caixa; a API só grava e enfileira (o worker cobra e cria).
       caixaCriarHabilitado: config.caixaCriarHabilitado === true,
+      // CIT-85: exclusão de caixa, do mesmo modo.
+      caixaExcluirHabilitado: config.caixaExcluirHabilitado === true,
       filas: filasPainel,
       agora: painel.agora,
       // #355: host da fatura por ambiente (`urlFaturaDoAmbiente`) nas faturas da conta suspensa.

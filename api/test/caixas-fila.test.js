@@ -138,6 +138,7 @@ test('CIT-84 regra 5: falha transitória da cobrança não gasta tentativa da fi
 
 // --- Flag na partida -------------------------------------------------------------------------------------------------
 
+const FLAGS = [['CITMAIL_CAIXA_CRIAR_HABILITADO', 'caixaCriarHabilitado'], ['CITMAIL_CAIXA_EXCLUIR_HABILITADO', 'caixaExcluirHabilitado']];
 const AMBIENTE = {
   ...ambienteSkymail('http://127.0.0.1:1'),
   CORS_ORIGENS: 'http://127.0.0.1:4200',
@@ -170,5 +171,23 @@ for (const [faltando, mensagem] of [
       assert.ok(!erro.message.includes('CHAVE-FICTICIA-ASAAS') && !erro.message.includes('SENHA-MARCADOR'));
       return true;
     });
+  });
+}
+
+const { CITMAIL_CAIXA_CRIAR_HABILITADO: _criar, ...SEM_FLAGS } = AMBIENTE;
+
+test('CIT-85 flag: CITMAIL_CAIXA_EXCLUIR_HABILITADO nasce desligada e é independente da de criar', { tag: '@CIT-85' }, () => {
+  for (const [ligada] of FLAGS) {
+    const config = carregarConfig({ ...SEM_FLAGS, [ligada]: 'true' });
+    for (const [nome, campo] of FLAGS) assert.equal(config[campo], nome === ligada, `${campo} com ${ligada}`);
+  }
+  assert.equal(carregarConfig(SEM_FLAGS).caixaExcluirHabilitado, false);
+});
+
+for (const faltando of ['PAINEL_HABILITADO', 'CITMAIL_SERVICO_EMAIL_HABILITADO', 'ASAAS_API_KEY']) {
+  test(`CIT-85 flag: ligada sem ${faltando} é recusada na partida`, { tag: '@CIT-85' }, () => {
+    const ambiente = { ...SEM_FLAGS, CITMAIL_CAIXA_EXCLUIR_HABILITADO: 'true', [faltando]: 'false' };
+    if (faltando === 'ASAAS_API_KEY') { delete ambiente.ASAAS_API_KEY; delete ambiente.ASAAS_BASE_URL; }
+    assert.throws(() => carregarConfig(ambiente), new RegExp(`CITMAIL_CAIXA_EXCLUIR_HABILITADO inválida.*${faltando}|ASAAS_API_KEY`));
   });
 }

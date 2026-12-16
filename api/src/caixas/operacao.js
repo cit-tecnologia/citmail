@@ -4,6 +4,10 @@
 //   `cobrando`      `alterarQuantidadeContas` até a quantidade confirmada em `para` (pulada com `de = para`);
 //   `criando_caixa` POST na Skymail, com `post_enviado_em` gravado antes; depois, a transação final;
 //   `desfazendo`    a quantidade volta a `de`; só se chega aqui com a caixa comprovadamente ausente.
+// Excluir uma caixa adicional (CIT-85) segue a ordem inversa, a caixa antes da cobrança:
+//   `pendente`          confere posse, limites e o valor no Asaas; nada apagado, e só aqui a exclusão é recusada;
+//   `excluindo`         os dois DELETE na Skymail, repetidos até a caixa sair; a posse é relida antes de cada um;
+//   `cobranca_pendente` `alterarQuantidadeContas` até a quantidade confirmada em `para`; sem ela, não fecha.
 // Invariantes: nenhum POST sem a cobrança confirmada; nenhuma volta da cobrança com a caixa existente ou em dúvida;
 // nenhuma operação fecha com a cobrança em dúvida. Quem repete é o banco (`proxima_tentativa_em` e o laço): a falha é
 // gravada e o job termina sem erro. Endereço e senha nunca vão a log, fila, alerta nem auditoria (só o HMAC).
@@ -18,16 +22,21 @@ import { comPrazo } from '../fila/prazo.js'
 import { criarMarca, garantirEstadoConta, lerConta, lerContaDoCliente } from '../inadimplencia/repositorio.js'
 import { JOB_INADIMPLENCIA } from '../inadimplencia/vocabulario.js'
 import { classificarErro } from '../provisionamento/erros.js'
-import { emTransacao, orcamentoChamadaMs, ouNulo, PIOR_CASO_BANCO_MS, travaLicencaMs } from '../provisionamento/job.js'
+import {
+  emTransacao, LOCAL_TITULAR, normalizarDominio, orcamentoChamadaMs, ouNulo, PIOR_CASO_BANCO_MS, travaLicencaMs
+} from '../provisionamento/job.js'
+import { ErroAsaas } from '../asaas/cliente.js'
 import { ErroSkymail } from '../skymail/erros.js'
 import { hmacCaixa } from '../skymail/registro.js'
-import { avaliarCriacao } from './calculo.js'
+import { avaliarCriacao, avaliarExclusao } from './calculo.js'
 
 // Requisições à Skymail no pior caso de uma execução: login 1 + pré-checagem 3 + ausência antes do POST 2 + licença 1 +
 // `criarCaixa` 5 + leitura que decide 2.
 export const CHAMADAS_OPERACAO = 14
 // Falhas seguidas em `criando_caixa` antes de desistir (sem POST enviado) ou de decidir pela leitura, sem novo POST.
 export const MAX_FALHAS_CRIACAO = 8
+// Falhas seguidas em `excluindo` antes de decidir pela leitura.
+export const MAX_FALHAS_EXCLUSAO = 8
 export const FALHAS_ATE_ALERTA = 3
 export const REALERTA_MS = 24 * 3600000
 export const ADIAMENTO_MS = 60000
@@ -119,7 +128,7 @@ export function criarHandlerCaixaOperacao({ pool, adaptador, asaas, trava, filas
     let token
     try {
       operacao = await lerOperacao(pool, operacaoId)
-      if (!operacao || operacao.acao !== 'criar') {
+      if (!operacao) {
         log.info({ operacaoId }, 'operação de caixa inexistente')
         return
       }
@@ -152,7 +161,7 @@ export function criarHandlerCaixaOperacao({ pool, adaptador, asaas, trava, filas
       // O teto só protege o worker de um passo que não avance: a operação para com falha e o ciclo a retoma.
       for (let n = 0; n < MAX_PASSOS; n++) {
         operacao = await lerOperacao(pool, operacaoId)
-        const passo = passos[operacao.estado]
+        const passo = passos[operacao.acao][operacao.estado]
         if (!passo) return
         await passo(operacao, execucao)
       }
@@ -196,9 +205,12 @@ export function criarHandlerCaixaOperacao({ pool, adaptador, asaas, trava, filas
       log.error({ operacaoId: id, erro: err?.name, codigo: err?.code }, 'parada da operação de caixa não gravada')
     }
     const semAvisoHa = relogio() - (operacao.alertado_em ?? operacao.criado_em).getTime()
-    const avisar = (!adiada && tentativas === FALHAS_ATE_ALERTA) ||
-      semAvisoHa >= REALERTA_MS ||
-      (operacao.alertado_em === null && !adiada && (erro.alerta === true || tentativas > FALHAS_ATE_ALERTA))
+    // Na exclusão, o motivo que pede a equipe sai já, uma vez, mesmo com outro alerta da operação há menos de 24 h.
+    const pedeEquipe = operacao.acao === 'excluir' && erro.alerta === true
+    const avisar = semAvisoHa >= REALERTA_MS || (pedeEquipe
+      ? operacao.alertado_em === null || operacao.codigo !== codigo
+      : (!adiada && tentativas === FALHAS_ATE_ALERTA) ||
+        (operacao.alertado_em === null && !adiada && (erro.alerta === true || tentativas > FALHAS_ATE_ALERTA)))
     if (avisar) await alertar(id, codigo, log)
   }
 
@@ -468,27 +480,26 @@ export function criarHandlerCaixaOperacao({ pool, adaptador, asaas, trava, filas
     await pool.query(`UPDATE caixa_operacao SET incerto_em = $2::timestamptz WHERE id = $1 AND estado = 'criando_caixa'`, [id, iso()])
   }
 
-  // Transação final sob a trava `inadimplencia` da conta: um ajuste em curso já leu a lista de caixas e apagaria a marca
-  // sem ver a nova. Conta suspensa por inadimplência: a marca `disabled` (a existente fica) e o ajuste, já sem a trava.
-  async function concluir(operacao, { log }) {
+  // Transação final (`gravar(extra)`) sob a trava `inadimplencia` da conta: um ajuste em curso já leu a lista de caixas e
+  // apagaria a marca sem ver a caixa que passa a `ativa`. `alvoDaMarca(conta)`: `disabled`, `active` ou null, sem marca (a
+  // existente fica). Com marca, o ajuste é enfileirado já sem a trava.
+  async function ativarCaixa(operacao, { log }, alvoDaMarca, gravar) {
     const conta = await lerContaDoCliente(pool, operacao.cliente_id)
     if (!conta) throw new FalhaOperacao('erro_interno')
     const token = await trava.adquirir(conta.id, TTL_INADIMPLENCIA_MS, 'inadimplencia')
     if (!token) throw new OperacaoAdiada('trava_ocupada')
-    let suspensa = false
+    let alvo = null
     try {
-      await fechar(operacao, { sucesso: true }, async (cliente) => {
-        const atual = await lerConta(cliente, conta.id)
-        suspensa = atual?.estado === 'suspensa' && atual.motivo_suspensao === 'inadimplencia'
-        if (!suspensa) return
+      await gravar(async (cliente) => {
+        alvo = alvoDaMarca(await lerConta(cliente, conta.id))
+        if (!alvo) return
         await garantirEstadoConta(cliente, conta.id)
-        await criarMarca(cliente, conta.id, 'disabled', iso())
+        await criarMarca(cliente, conta.id, alvo, iso())
       })
     } finally {
       await soltar(conta.id, token, 'inadimplencia', operacao.id, log)
     }
-    log.info({ operacaoId: operacao.id, plano: operacao.tipo }, 'caixa criada')
-    if (!suspensa || !config.inadimplenciaHabilitado) return
+    if (!alvo || !config.inadimplenciaHabilitado) return
     try {
       await comPrazo(filas.jobs.add(JOB_INADIMPLENCIA, { contaId: conta.id },
         { jobId: `inadimplencia-${conta.id}`, removeOnComplete: true, removeOnFail: true }))
@@ -497,6 +508,157 @@ export function criarHandlerCaixaOperacao({ pool, adaptador, asaas, trava, filas
     }
   }
 
-  const passos = { pendente: prechecar, cobrando: cobrar, criando_caixa: criarCaixa, desfazendo: desfazer }
+  const suspensaPorInadimplencia = (conta) => conta?.estado === 'suspensa' && conta.motivo_suspensao === 'inadimplencia'
+
+  async function concluir(operacao, execucao) {
+    await ativarCaixa(operacao, execucao, (conta) => (suspensaPorInadimplencia(conta) ? 'disabled' : null),
+      (extra) => fechar(operacao, { sucesso: true }, extra))
+    execucao.log.info({ operacaoId: operacao.id, plano: operacao.tipo }, 'caixa criada')
+  }
+
+  // --- Excluir (CIT-85) ---------------------------------------------------------------------------------------------
+
+  async function gravarExclusao(operacao, { operacaoPara, codigo, caixaPara, resultado }, extra) {
+    const fechada = operacaoPara === 'concluida' || operacaoPara === 'falhou'
+    await emTransacao(pool, async (cliente) => {
+      await cliente.query(`SET LOCAL statement_timeout = ${STATEMENT_TIMEOUT_MS}; SET LOCAL lock_timeout = ${LOCK_TIMEOUT_MS}`)
+      const daOperacao = await cliente.query(
+        `UPDATE caixa_operacao SET estado = $3, codigo = $4, tentativas = 0, proxima_tentativa_em = $5::timestamptz,
+                ip = CASE WHEN $6 THEN NULL ELSE ip END, concluida_em = CASE WHEN $6 THEN now() END
+          WHERE id = $1 AND estado = $2`,
+        [operacao.id, operacao.estado, operacaoPara, codigo ?? null, iso(), fechada]
+      )
+      if (daOperacao.rowCount !== 1) throw new FalhaOperacao('erro_interno')
+      if (caixaPara) {
+        const daCaixa = await cliente.query(
+          `UPDATE caixa_adicional SET estado = $3, encerrada_em = CASE WHEN $3 = 'excluida' THEN now() END
+            WHERE id = $1 AND cliente_id = $2 AND estado = 'excluindo'`,
+          [operacao.caixa_id, operacao.cliente_id, caixaPara]
+        )
+        // Sem posse, a caixa pode ser de outro cliente: fica como está.
+        if (daCaixa.rowCount !== 1 && codigo !== 'posse_divergente') throw new FalhaOperacao('erro_interno')
+      }
+      await extra?.(cliente)
+      if (!resultado) return
+      await registrarAuditoria(cliente, {
+        autor: { tipo: 'cliente', id: operacao.autor_id },
+        acao: 'caixa_excluida',
+        alvo: { tipo: 'caixa', id: hmacCaixa(operacao.endereco, config.skymailLogSegredo) },
+        resultado,
+        ip: operacao.ip,
+        requestId: operacao.request_id,
+        detalhes: { plano: operacao.tipo, ...(codigo ? { codigo } : {}) }
+      })
+    })
+  }
+
+  // A caixa continua existindo: volta a `ativa` e segue o estado da conta, que pode ter mudado enquanto ela estava
+  // `excluindo` (o ajuste da inadimplência só toca as ativas).
+  async function devolverCaixa(operacao, codigo, execucao, { alerta = false } = {}) {
+    if (alerta && !(await alertar(operacao.id, codigo, execucao.log))) throw new FalhaOperacao('erro_interno')
+    await ativarCaixa(operacao, execucao,
+      (conta) => (suspensaPorInadimplencia(conta) ? 'disabled' : conta?.estado === 'ativa' ? 'active' : null),
+      (extra) => gravarExclusao(operacao, { operacaoPara: 'falhou', codigo, caixaPara: 'ativa', resultado: 'falha' }, extra))
+    execucao.log.warn({ operacaoId: operacao.id, codigo }, 'caixa não excluída')
+  }
+
+  // Dono, pedido, assinatura, tamanho, estado e endereço (no domínio do pedido e nunca o titular), relidos do banco.
+  async function temPosse(operacao) {
+    const { rows: [linha] } = await pool.query(
+      `SELECT c.endereco, d.nome AS dominio
+         FROM caixa_operacao o
+         JOIN caixa_adicional c ON c.id = o.caixa_id AND c.cliente_id = o.cliente_id AND c.pedido_id = o.pedido_id
+         JOIN pedido p ON p.id = c.pedido_id AND p.cliente_id = o.cliente_id
+         JOIN pedido_dominio d ON d.pedido_id = p.id AND d.papel = 'principal'
+         JOIN assinatura a ON a.id = o.assinatura_id AND a.pedido_id = p.id AND a.cliente_id = o.cliente_id AND a.tipo = 'contas'
+        WHERE o.id = $1 AND o.acao = 'excluir' AND o.estado = $2 AND c.estado = 'excluindo' AND c.tamanho = o.tipo`,
+      [operacao.id, operacao.estado]
+    )
+    return linha?.endereco === operacao.endereco &&
+      linha.endereco.endsWith(`@${normalizarDominio(linha.dominio)}`) && !linha.endereco.startsWith(`${LOCAL_TITULAR}@`)
+  }
+
+  // O valor no Asaas é o do banco? Só um "não" do Asaas recusa; fora ou sem acesso, a operação espera com a caixa intacta.
+  async function valorConfere(asaasAssinaturaId, valorCentavos) {
+    try {
+      const lida = await asaas.consultarAssinatura(asaasAssinaturaId, { signal: AbortSignal.timeout(ALTERACAO_TIMEOUT_MS) })
+      return lida.valorCentavos === valorCentavos
+    } catch (erro) {
+      if (erro instanceof ErroAsaas && (erro.tipo === 'assinatura_inativa' || erro.status === 404)) return false
+      throw new FalhaOperacao('cobranca_indisponivel')
+    }
+  }
+
+  // Nada é apagado antes de saber que a cobrança pode descer.
+  async function prechecarExclusao(operacao, execucao) {
+    if (!(await temPosse(operacao))) return devolverCaixa(operacao, 'posse_divergente', execucao, { alerta: true })
+    const avaliacao = await avaliarExclusao(pool, { clienteId: operacao.cliente_id, caixaId: operacao.caixa_id, operacao })
+    if (avaliacao.recusa) return devolverCaixa(operacao, 'posse_divergente', execucao, { alerta: true })
+    if (avaliacao.bloqueio === 'cobranca_em_ajuste') throw new FalhaOperacao('cobranca_pendente')
+    if (avaliacao.bloqueio) {
+      return devolverCaixa(operacao, avaliacao.bloqueio, execucao, { alerta: avaliacao.bloqueio === 'exclusao_indisponivel' })
+    }
+    const { de, para, valorAtualCentavos, valorNovoCentavos } = avaliacao.previa
+    if (avaliacao.assinaturaId !== operacao.assinatura_id || de !== operacao.de || para !== operacao.para ||
+        valorNovoCentavos !== operacao.valor_esperado_centavos) {
+      return devolverCaixa(operacao, 'valor_mudou', execucao)
+    }
+    execucao.reservar(ALTERACAO_TIMEOUT_MS)
+    if (!(await valorConfere(avaliacao.asaasAssinaturaId, valorAtualCentavos))) {
+      return devolverCaixa(operacao, 'cobranca_divergente', execucao, { alerta: true })
+    }
+    await mudarEstado(operacao, 'excluindo')
+  }
+
+  async function lerSituacaoNaExclusao(operacao, execucao) {
+    try {
+      return await situacaoDaCaixa(operacao, execucao)
+    } catch (erro) {
+      if (erro instanceof ErroSkymail) throw new FalhaOperacao('caixa_sem_leitura', { alerta: true })
+      throw erro
+    }
+  }
+
+  // Daqui em diante só a leitura da caixa ainda ativa a devolve; na lixeira ou em dúvida, segue excluindo.
+  async function excluirCaixa(operacao, execucao) {
+    if (!(await temPosse(operacao))) throw new FalhaOperacao('posse_divergente', { alerta: true })
+    // As falhas repetíveis esperam ao menos 1 min: nenhum DELETE anterior está em curso nesta leitura.
+    if (operacao.tentativas >= MAX_FALHAS_EXCLUSAO) {
+      const situacao = await lerSituacaoNaExclusao(operacao, execucao)
+      if (situacao === 'ativa') return devolverCaixa(operacao, 'servico_indisponivel', execucao, { alerta: true })
+      if (situacao === 'ausente') return marcarExcluida(operacao, execucao)
+    }
+    try {
+      await execucao.chamar(3, () => adaptador.excluirCaixa({ endereco: operacao.endereco, definitiva: true }, execucao.contexto))
+    } catch (erro) {
+      if (!definitivo(erro, 'caixa')) throw erro
+      const situacao = await lerSituacaoNaExclusao(operacao, execucao)
+      if (situacao === 'ativa') return devolverCaixa(operacao, 'servico_recusou', execucao, { alerta: true })
+      if (situacao === 'lixeira') throw new FalhaOperacao('caixa_na_lixeira', { alerta: true })
+    }
+    return marcarExcluida(operacao, execucao)
+  }
+
+  async function marcarExcluida(operacao, { log }) {
+    await gravarExclusao(operacao, { operacaoPara: 'cobranca_pendente', caixaPara: 'excluida', resultado: 'sucesso' })
+    log.info({ operacaoId: operacao.id, plano: operacao.tipo }, 'caixa excluída')
+  }
+
+  // A caixa já saiu: recusada, a redução segue aberta, com alerta já e a cada 24 h, até o valor descer ou a equipe dar a
+  // baixa. Sem `valorEsperado`: reduzir nunca cobra a mais do que o cliente já paga.
+  async function reduzirCobranca(operacao, execucao) {
+    const resultado = await levarQuantidade(operacao, {
+      origem: operacao.de, alvo: operacao.para, autor: { tipo: 'cliente', id: operacao.autor_id }, ip: operacao.ip
+    }, execucao)
+    if (resultado === 'recusado') throw new FalhaOperacao('cobranca_sem_caixa', { alerta: true })
+    const codigo = resultado === 'encerrada' ? 'assinatura_encerrada' : null
+    if (codigo && !(await alertar(operacao.id, codigo, execucao.log))) throw new FalhaOperacao('erro_interno')
+    await gravarExclusao(operacao, { operacaoPara: 'concluida', codigo })
+  }
+
+  const passos = {
+    criar: { pendente: prechecar, cobrando: cobrar, criando_caixa: criarCaixa, desfazendo: desfazer },
+    excluir: { pendente: prechecarExclusao, excluindo: excluirCaixa, cobranca_pendente: reduzirCobranca }
+  }
   return executarOperacao
 }

@@ -199,12 +199,12 @@ export function criarHandlerInadimplencia({
     const baixas = await baixarSemReleitura(pool, contaId, instante)
     if (baixas.length > 0) log.info({ contaId, baixas: baixas.map((b) => b.motivo) }, 'inadimplencia: pendências baixadas')
     if (conta.estado === 'cancelada') {
-      // Linha 1: as caixas da conta cancelada são da #85.
+      // Linha 1: as caixas da conta cancelada ficam para a história da remoção no cancelamento (fora da CIT-85).
       log.info({ contaId, motivo: 'conta_cancelada' }, 'inadimplencia: nada a fazer')
       return
     }
     if (conta.estado === 'suspensa' && (conta.motivo_suspensao !== 'inadimplencia' || conta.suspensa_em === null)) {
-      // Suspensão de outro motivo (manual, #85): não é deste job.
+      // Suspensão de outro motivo (manual): não é deste job.
       log.info({ contaId, motivo: 'outra_suspensao' }, 'inadimplencia: nada a fazer')
       return
     }

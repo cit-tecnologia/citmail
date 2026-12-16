@@ -19,13 +19,14 @@ const COOKIE = /^__Host-citmail_sessao=([A-Za-z0-9_-]{43}); /;
 let ctx;
 let ligado;
 let desligado;
+let exclusao;
 let jobs;
 let contador = 0;
 
 const recorrente = (pagas, ciclo = 'mensal') => calcularOrcamento({ ciclo, contas: { '5gb': pagas }, addons: {} }).totais.recorrente_ciclo_centavos;
 
-const montar = (habilitado) => construirAppTeste({
-  sobrescritasConfig: { corsOrigens: [ORIGEM], painelOrigens: [ORIGEM], caixaCriarHabilitado: habilitado },
+const montar = (habilitado, excluirHabilitado = false) => construirAppTeste({
+  sobrescritasConfig: { corsOrigens: [ORIGEM], painelOrigens: [ORIGEM], caixaCriarHabilitado: habilitado, caixaExcluirHabilitado: excluirHabilitado },
   painel: {
     sessoes: ctx.sessoes,
     limitador: ctx.limitador,
@@ -42,11 +43,13 @@ before(async () => {
   await ctx.pronta();
   ligado = await montar(true);
   desligado = await montar(false);
+  exclusao = await montar(false, true);
 });
 
 after(async () => {
   await ligado?.fechar();
   await desligado?.fechar();
+  await exclusao?.fechar();
   await ctx?.fechar();
 });
 
@@ -381,4 +384,203 @@ test('CIT-84 CA4: a falha com mais de 24 h não aparece na lista', TAG, async ()
   await c.alvo.pool.query("UPDATE caixa_adicional SET estado = 'falhou', encerrada_em = now() - interval '25 hours' WHERE cliente_id = $1", [c.clienteId]);
   const lista = (await chamar(c, { url: '/api/painel/caixas' })).json().caixas;
   assert.ok(lista.every((x) => x.estado !== 'nao_criada'));
+});
+
+// --- CIT-85: excluir ------------------------------------------------------------------------------------------------
+// Contrato: prévia `?acao=excluir&caixa=<id>` -> valores ou `bloqueio`; `POST /caixas/:id/exclusao` `{ confirmacao,
+// valorEsperado, senhaAtual }` -> 202; recusas 400, 403, 404, 409 `valor_mudou`, 422 `exclusao_bloqueada` com `motivo`.
+
+const TAG85 = { tag: '@CIT-85' };
+const clienteExclusao = async (opcoes = {}) => {
+  const c = await cliente({ alvo: exclusao, pagas: 3, adicionais: 2, ...opcoes });
+  const { rows } = await c.alvo.pool.query('SELECT id, endereco FROM caixa_adicional WHERE cliente_id = $1 ORDER BY endereco', [c.clienteId]);
+  return { ...c, caixa: rows[0], outra: rows[1] };
+};
+const previaExclusao = (c, id = c.caixa.id) => chamar(c, { url: `/api/painel/caixas/previa?acao=excluir&caixa=${id}` });
+const excluir = (c, corpo = {}, { id = c.caixa.id, ...opcoes } = {}) => chamar(c, {
+  metodo: 'POST', url: `/api/painel/caixas/${id}/exclusao`,
+  payload: { confirmacao: c.caixa.endereco, valorEsperado: recorrente(c.pagas - 1), senhaAtual: SENHA, ...corpo }, ...opcoes,
+});
+
+async function nadaExcluido(c, resposta, status, corpo) {
+  assert.equal(resposta.statusCode, status, resposta.body);
+  if (corpo !== undefined) assert.deepEqual(resposta.json(), corpo);
+  const { rows } = await c.alvo.pool.query("SELECT count(*)::int AS n FROM caixa_adicional WHERE cliente_id = $1 AND estado <> 'ativa'", [c.clienteId]);
+  assert.equal(rows[0].n, 0, 'as caixas seguem ativas');
+  assert.equal((await contagens(c)).operacoes, 0);
+  assert.equal(jobs.lista.length, 0);
+}
+
+test('CIT-85 CA1: com a flag desligada, prévia e exclusão dão 404 e a lista não traz podeExcluir; com a de criar, só a de criar vale', TAG85, async () => {
+  const c = await clienteExclusao({ alvo: desligado });
+  assert.equal((await previaExclusao(c)).statusCode, 404);
+  await nadaExcluido(c, await excluir(c), 404);
+  const d = await clienteExclusao({ alvo: ligado });
+  assert.equal((await previaExclusao(d)).statusCode, 400);
+  await nadaExcluido(d, await excluir(d), 404);
+  for (const x of [c, d]) assert.equal((await chamar(x, { url: '/api/painel/caixas' })).json().podeExcluir, undefined);
+});
+
+test('CIT-85 CA1: só com a flag de excluir, a lista traz podeExcluir sem podeCriar, e criar segue 404', TAG85, async () => {
+  const c = await clienteExclusao();
+  const lista = (await chamar(c, { url: '/api/painel/caixas' })).json();
+  assert.deepEqual([lista.podeExcluir, lista.podeCriar], [true, undefined]);
+  assert.equal((await criar(c, corpoValido(c))).statusCode, 404);
+});
+
+test('CIT-85 CA3: prévia de 5 para 4 contas no mensal: de R$ 47,50 para R$ 40,00', TAG85, async () => {
+  const c = await clienteExclusao({ pagas: 5, adicionais: 4 });
+  const r = await previaExclusao(c);
+  assert.equal(r.statusCode, 200, r.body);
+  assert.deepEqual(r.json(), {
+    acao: 'excluir', tamanho: '5gb', minimo: 2, ciclo: 'mensal', de: 5, para: 4, mudaValor: true, valorAtualCentavos: 4750, valorNovoCentavos: 4000,
+  });
+});
+
+for (const [nome, pagas, adicionais, para] of [['pagar 5 e ter 3 leva a 4', 5, 2, 4], ['pagar 3 e ter 2 é permitido', 3, 1, 2]]) {
+  test(`CIT-85 CA3: ${nome}`, TAG85, async () => {
+    assert.equal((await previaExclusao(await clienteExclusao({ pagas, adicionais }))).json().para, para);
+  });
+}
+
+test('CIT-85 CA2: 202, caixa excluindo, operação com autor e IP da sessão, job só com o id; a lista mostra excluindo', TAG85, async () => {
+  const c = await clienteExclusao();
+  const r = await excluir(c, { confirmacao: ` ${c.caixa.endereco.toUpperCase()} ` });
+  assert.equal(r.statusCode, 202, r.body);
+  assert.deepEqual(r.json(), { estado: 'excluindo' });
+  const { rows: [op] } = await c.alvo.pool.query('SELECT *, host(ip) AS ip_texto FROM caixa_operacao WHERE cliente_id = $1', [c.clienteId]);
+  assert.deepEqual([op.acao, op.estado, op.caixa_id, op.de, op.para, op.valor_esperado_centavos, op.autor_id], ['excluir', 'pendente', c.caixa.id, 3, 2, recorrente(2), c.contaId]);
+  assert.ok(op.ip_texto);
+  assert.deepEqual(jobs.lista.map((j) => j.data), [{ operacaoId: op.id }]);
+  const { caixas } = (await chamar(c, { url: '/api/painel/caixas' })).json();
+  assert.equal(caixas.find((x) => x.id === c.caixa.id).estado, 'excluindo');
+  assert.equal(caixas.find((x) => x.id === c.outra.id).estado, 'ativa');
+});
+
+test('CIT-85 X1: fila fora depois do commit: 202 e a operação fica para o laço', TAG85, async () => {
+  const c = await clienteExclusao();
+  jobs.falhar = true;
+  assert.equal((await excluir(c)).statusCode, 202);
+  assert.equal((await contagens(c)).operacoes, 1);
+});
+
+test('CIT-85 CA2: valor diferente do esperado: 409 valor_mudou com a prévia, nada gravado', TAG85, async () => {
+  const c = await clienteExclusao();
+  const r = await excluir(c, { valorEsperado: 1 });
+  await nadaExcluido(c, r, 409);
+  assert.equal(r.json().erro, 'valor_mudou');
+  assert.equal(r.json().previa.valorNovoCentavos, recorrente(2));
+});
+
+const BLOQUEIOS = [
+  ['minimo_do_tipo', { pagas: 2, adicionais: 1 }, async () => {}],
+  ['limite_de_addons', {}, async (c) => {
+    const o = calcularOrcamento({ ciclo: 'mensal', contas: { '5gb': 3 }, addons: { grupoEmail: 3 } });
+    await c.alvo.pool.query('UPDATE pedido SET itens = $2::jsonb WHERE id = $1', [c.pedidoId, JSON.stringify({ itens: o.itens, avulsos: [] })]);
+    await c.alvo.pool.query('UPDATE assinatura SET valor_centavos = $2 WHERE pedido_id = $1', [c.pedidoId, o.totais.recorrente_ciclo_centavos]);
+  }],
+  ['cobranca_em_ajuste', {}, (c) => c.alvo.pool.query(
+    `INSERT INTO assinatura_alteracao (assinatura_id, tipo, de, para, valor_anterior_centavos, valor_novo_centavos, versao_tabela, autor_tipo, autor_id)
+     VALUES ($1, '5gb', 3, 4, 3000, 4000, 'teste', 'cliente', $2)`, [c.assinaturaIds.contas, c.contaId])],
+  ['cancelamento_solicitado', { assinatura: 'cancelamento_solicitado' }, async () => {}],
+  ['exclusao_indisponivel', { adicionais: 4 }, async () => {}],
+];
+for (const [motivo, opcoes, preparar] of BLOQUEIOS) {
+  test(`CIT-85 CA4: ${motivo}: a prévia traz só o bloqueio e o POST dá 422, sem efeito`, TAG85, async () => {
+    const c = await clienteExclusao(opcoes);
+    await preparar(c);
+    assert.deepEqual((await previaExclusao(c)).json(), { acao: 'excluir', tamanho: '5gb', minimo: 2, bloqueio: motivo });
+    await nadaExcluido(c, await excluir(c), 422, { erro: 'exclusao_bloqueada', motivo, minimo: 2 });
+  });
+}
+
+test('CIT-85 CA4: com outra operação aberta, a 2ª exclusão dá 422 cobranca_em_ajuste', TAG85, async () => {
+  const c = await clienteExclusao({ pagas: 5, adicionais: 4 });
+  assert.equal((await excluir(c)).statusCode, 202);
+  const r = await excluir(c, { confirmacao: c.outra.endereco, valorEsperado: recorrente(4) }, { id: c.outra.id });
+  assert.equal(r.statusCode, 422, r.body);
+  assert.equal(r.json().motivo, 'cobranca_em_ajuste');
+  assert.equal((await contagens(c)).operacoes, 1);
+});
+
+test('CIT-85 CA4: dois POSTs paralelos de caixas diferentes: um 202 e um 422, com 1 operação e 1 caixa excluindo', TAG85, async () => {
+  const c = await clienteExclusao({ pagas: 5, adicionais: 4 });
+  const bloqueio = await c.alvo.pool.connect();
+  let respostas;
+  try {
+    await bloqueio.query('BEGIN; LOCK TABLE caixa_adicional IN SHARE MODE');
+    const pedidos = [c.caixa, c.outra].map((x) => excluir(c, { confirmacao: x.endereco }, { id: x.id }).then((r) => r));
+    const prazo = Date.now() + 5000;
+    while ((await bloqueio.query("SELECT count(*)::int AS n FROM pg_locks WHERE relation = 'caixa_adicional'::regclass AND NOT granted")).rows[0].n < 2) {
+      assert.ok(Date.now() < prazo, 'os dois POSTs chegam ao UPDATE');
+      await new Promise((resolver) => setTimeout(resolver, 10));
+    }
+    await bloqueio.query('COMMIT');
+    respostas = await Promise.all(pedidos);
+  } finally {
+    await bloqueio.query('ROLLBACK');
+    bloqueio.release();
+  }
+  assert.deepEqual(respostas.map((r) => r.statusCode).sort(), [202, 422]);
+  const { rows } = await c.alvo.pool.query("SELECT count(*)::int AS n FROM caixa_adicional WHERE cliente_id = $1 AND estado = 'excluindo'", [c.clienteId]);
+  assert.equal(rows[0].n, 1);
+  assert.equal((await contagens(c)).operacoes, 1);
+});
+
+test('CIT-85 CA6: caixa de outro cliente: 404 na prévia e na exclusão, sem efeito nos dois', TAG85, async () => {
+  const a = await clienteExclusao();
+  const b = await clienteExclusao();
+  assert.equal((await previaExclusao(a, b.caixa.id)).statusCode, 404);
+  const r = await excluir(a, { confirmacao: b.caixa.endereco }, { id: b.caixa.id });
+  await nadaExcluido(a, r, 404, { erro: 'caixa_nao_encontrada' });
+  await nadaExcluido(b, r, 404);
+});
+
+test('CIT-85 CA4: uma linha com o endereço do titular não pode ser excluída', TAG85, async () => {
+  const c = await clienteExclusao();
+  const titular = `contato@${c.dominio}`;
+  await c.alvo.pool.query('UPDATE caixa_adicional SET endereco = $2 WHERE id = $1', [c.caixa.id, titular]);
+  const r = await excluir(c, { confirmacao: titular });
+  await nadaExcluido(c, r, 422);
+  assert.equal(r.json().motivo, 'exclusao_indisponivel');
+});
+
+test('CIT-85 CA6: confirmação diferente 400, corpo aberto 400, Origin errado 403, sem sessão 401, sem efeito', TAG85, async () => {
+  const c = await clienteExclusao();
+  await nadaExcluido(c, await excluir(c, { confirmacao: c.outra.endereco }), 400, { erro: 'confirmacao_invalida' });
+  await nadaExcluido(c, await excluir(c, { clienteId: c.clienteId }), 400, { erro: 'dados_invalidos' });
+  await nadaExcluido(c, await excluir(c, { senhaAtual: undefined }), 400, { erro: 'dados_invalidos' });
+  await nadaExcluido(c, await excluir(c, {}, { id: 'contato' }), 400, { erro: 'dados_invalidos' });
+  await nadaExcluido(c, await excluir(c, {}, { origem: 'http://evil.exemplo.com.br' }), 403, { erro: 'origem_recusada' });
+  await nadaExcluido(c, await excluir(c, {}, { cookie: null }), 401);
+});
+
+test('CIT-85 CA6: senha do painel errada 403; a 6ª tentativa, mesmo certa, 429', TAG85, async () => {
+  const c = await clienteExclusao();
+  for (let n = 0; n < 5; n += 1) await nadaExcluido(c, await excluir(c, { senhaAtual: 'Senha-errada-456' }), 403, { erro: 'reautenticacao' });
+  await nadaExcluido(c, await excluir(c), 429);
+});
+
+test('CIT-85 CA6: a 11ª exclusão na janela dá 429', TAG85, async () => {
+  const c = await clienteExclusao();
+  for (let n = 0; n < 10; n += 1) assert.equal((await excluir(c, { confirmacao: 'x' })).statusCode, 400);
+  await nadaExcluido(c, await excluir(c), 429);
+});
+
+test('CIT-85 CA5: a lista traz cobrancaEmAjuste com a caixa já fora, e exclusaoFalhou por 24 h na caixa devolvida', TAG85, async () => {
+  const c = await clienteExclusao();
+  assert.equal((await excluir(c)).statusCode, 202);
+  const ler = async () => (await chamar(c, { url: '/api/painel/caixas' })).json();
+  await c.alvo.pool.query("UPDATE caixa_operacao SET estado = 'cobranca_pendente' WHERE cliente_id = $1", [c.clienteId]);
+  await c.alvo.pool.query("UPDATE caixa_adicional SET estado = 'excluida', encerrada_em = now() WHERE id = $1", [c.caixa.id]);
+  const pendente = await ler();
+  assert.equal(pendente.cobrancaEmAjuste, true);
+  assert.ok(pendente.caixas.every((x) => x.id !== c.caixa.id));
+  await c.alvo.pool.query("UPDATE caixa_operacao SET estado = 'falhou', codigo = 'servico_recusou', ip = NULL, concluida_em = now() WHERE cliente_id = $1", [c.clienteId]);
+  await c.alvo.pool.query("UPDATE caixa_adicional SET estado = 'ativa', encerrada_em = NULL WHERE id = $1", [c.caixa.id]);
+  const falha = await ler();
+  assert.equal(falha.cobrancaEmAjuste, undefined);
+  assert.equal(falha.caixas.find((x) => x.id === c.caixa.id).exclusaoFalhou, 'servico_recusou');
+  await c.alvo.pool.query("UPDATE caixa_operacao SET concluida_em = now() - interval '25 hours' WHERE cliente_id = $1", [c.clienteId]);
+  assert.equal((await ler()).caixas.find((x) => x.id === c.caixa.id).exclusaoFalhou, undefined);
 });

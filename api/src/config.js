@@ -492,15 +492,17 @@ export function carregarConfig(
   // CIT-82 (ADR 0017, item 11): troca da senha da caixa. Mesma flag e variáveis do worker, lidas só com o painel ligado
   // (menor privilégio: sem ele, a API não guarda a credencial da revenda).
   const skymailHabilitado = painel.painelHabilitado && lerBooleano(env, 'CITMAIL_SERVICO_EMAIL_HABILITADO', false)
-  // CIT-84: criação de caixa pelo painel. A API só grava a operação; quem cobra e cria é o worker.
-  const caixaCriarHabilitado = lerBooleano(env, 'CITMAIL_CAIXA_CRIAR_HABILITADO', false)
-  if (caixaCriarHabilitado) {
-    if (!painel.painelHabilitado) throw new Error('CITMAIL_CAIXA_CRIAR_HABILITADO inválida: exige PAINEL_HABILITADO=true')
-    if (!skymailHabilitado) {
-      throw new Error('CITMAIL_CAIXA_CRIAR_HABILITADO inválida: exige CITMAIL_SERVICO_EMAIL_HABILITADO=true')
-    }
-    if (!asaas.asaasApiKey) throw new Error('CITMAIL_CAIXA_CRIAR_HABILITADO inválida: exige ASAAS_API_KEY')
+  // Criação (CIT-84) e exclusão de caixa (CIT-85) pelo painel, uma flag para cada. A API só grava a operação; quem mexe na
+  // cobrança e na caixa é o worker.
+  const lerFlagDeCaixa = (nome) => {
+    if (!lerBooleano(env, nome, false)) return false
+    if (!painel.painelHabilitado) throw new Error(`${nome} inválida: exige PAINEL_HABILITADO=true`)
+    if (!skymailHabilitado) throw new Error(`${nome} inválida: exige CITMAIL_SERVICO_EMAIL_HABILITADO=true`)
+    if (!asaas.asaasApiKey) throw new Error(`${nome} inválida: exige ASAAS_API_KEY`)
+    return true
   }
+  const caixaCriarHabilitado = lerFlagDeCaixa('CITMAIL_CAIXA_CRIAR_HABILITADO')
+  const caixaExcluirHabilitado = lerFlagDeCaixa('CITMAIL_CAIXA_EXCLUIR_HABILITADO')
   // CIT-233: a criação de pedido usa o limitador (Redis e segredo), como os domínios.
   if (asaas.pedidosHabilitado && nodeEnv === 'production' && !fila.redisUrl) {
     throw new Error('REDIS_URL não definida')
@@ -521,6 +523,7 @@ export function carregarConfig(
     ...painel,
     skymailHabilitado,
     caixaCriarHabilitado,
+    caixaExcluirHabilitado,
     ...(skymailHabilitado ? lerSkymail(env, nodeEnv === 'production') : {}),
     // Rotas de DNS do painel (CIT-74): só com `PAINEL_HABILITADO` também; desligada por padrão.
     dnsVerificacaoHabilitado: lerBooleano(env, 'CITMAIL_DNS_VERIFICACAO_HABILITADO', false)

@@ -149,7 +149,7 @@ export function montarTextoAlerta(dados = {}) {
   if (dados.tipo === 'inadimplencia') {
     return `Inadimplência parada: conta=${pedidoSeguro(dados.contaId)} codigo=${codigoInadimplenciaSeguro(dados.codigo)}`
   }
-  // `{ tipo: 'caixa_operacao', operacaoId, codigo }` (CIT-84): criação de caixa parada ou desfeita depois da cobrança.
+  // `{ tipo: 'caixa_operacao', operacaoId, codigo }` (CIT-84, CIT-85): criação ou exclusão de caixa que precisa da equipe.
   if (dados.tipo === 'caixa_operacao') {
     return `Operação de caixa: operacao=${pedidoSeguro(dados.operacaoId)} codigo=${codigoCaixaSeguro(dados.codigo)}`
   }

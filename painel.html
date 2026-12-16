@@ -9,7 +9,7 @@
   <link rel="apple-touch-icon" sizes="180x180" href="assets/brand/apple-touch-icon.png" />
   <link rel="stylesheet" href="assets/fonts.css" />
   <link rel="stylesheet" href="assets/tokens.css" />
-  <link rel="stylesheet" href="assets/painel.css?v=14" />
+  <link rel="stylesheet" href="assets/painel.css?v=15" />
 </head>
 <body class="sessao-pendente">
 
@@ -520,9 +520,45 @@
   </div>
 </div>
 
+<!-- DIÁLOGO DE EXCLUSÃO DE CAIXA (CIT-85; fora de .app para o JS tornar o fundo inerte) -->
+<div class="dialogo-fundo" id="excluirCaixaFundo" hidden>
+  <div class="dialogo dialogo-excluir" id="dlgExcluirCaixa" role="dialog" aria-modal="true" aria-labelledby="excluirCaixaTitulo" aria-describedby="excluirCaixaEndereco">
+    <h2 class="dialogo-titulo" id="excluirCaixaTitulo" tabindex="-1">Excluir caixa</h2>
+    <p class="senha-caixa-endereco" id="excluirCaixaEndereco"></p>
+    <p class="caixa-dica" id="excluirCaixaCarregando" role="status" hidden>Calculando o novo valor…</p>
+    <form class="senha-caixa-form" id="formExcluirCaixa" novalidate>
+      <div class="excluir-dados" id="excluirCaixaDados" hidden>
+        <p class="excluir-aviso">As mensagens desta caixa serão apagadas na hora e não podem ser recuperadas.</p>
+        <div class="caixa-previa">
+          <p class="caixa-previa-linha"><span>Valor atual</span> <span id="excluirValorAtual"></span></p>
+          <p class="caixa-previa-linha caixa-previa-novo"><span>Novo valor</span> <span id="excluirValorNovo"></span></p>
+          <p class="caixa-previa-nota">A partir da próxima fatura</p>
+        </div>
+        <div class="dados-campo">
+          <label for="fConfirmaEndereco">Digite o endereço da caixa para confirmar</label>
+          <input type="text" id="fConfirmaEndereco" maxlength="320" inputmode="email" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="excluirCaixaErroMsg">
+        </div>
+        <div class="dados-campo">
+          <label for="fExcluirSenha">Sua senha do painel</label>
+          <input type="password" id="fExcluirSenha" autocomplete="current-password" aria-describedby="fExcluirSenhaDica excluirCaixaErroMsg">
+          <p class="senha-caixa-dica" id="fExcluirSenhaDica">A que você usa para entrar aqui, não a da caixa.</p>
+        </div>
+      </div>
+      <div class="alert alert-error dialogo-aviso" id="excluirCaixaErro" role="alert" hidden>
+        <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#circle-x"></use></svg>
+        <span id="excluirCaixaErroMsg"></span>
+      </div>
+      <div class="cancelamento-acoes dialogo-acoes">
+        <button type="button" class="btn cancelamento-botao cancelamento-voltar" id="btnCancelarExclusao">Cancelar</button>
+        <button type="submit" class="btn btn-primary cancelamento-botao" id="btnConfirmarExclusao" disabled>Excluir caixa</button>
+      </div>
+    </form>
+  </div>
+</div>
+
 <!-- TOAST CONTAINER -->
 <div class="toast-wrap" id="toastWrap" role="status" aria-live="polite"></div>
 
-<script src="assets/painel.js?v=21"></script>
+<script src="assets/painel.js?v=22"></script>
 </body>
 </html>

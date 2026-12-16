@@ -163,8 +163,8 @@ const inadimplencia = montarInadimplencia({
   config, pool, adaptador: adaptadorSkymail, asaas, trava: travaSkymail, filas: filasPublicador, log
 })
 Object.assign(handlersProvisionamento, inadimplencia.handlers)
-// Caixas adicionais (CIT-84): handler `caixa_operacao` e laço sempre que houver os dois adaptadores. A flag
-// `CITMAIL_CAIXA_CRIAR_HABILITADO` é só da API: desligada, o worker continua fechando as operações abertas.
+// Caixas adicionais (CIT-84 e CIT-85): handler `caixa_operacao` e laço sempre que houver os dois adaptadores. As flags
+// `CITMAIL_CAIXA_CRIAR_HABILITADO` e `CITMAIL_CAIXA_EXCLUIR_HABILITADO` são só da API: desligadas, o worker continua fechando as operações abertas.
 const caixas = montarCaixas({
   config, pool, adaptador: adaptadorSkymail, asaas, trava: travaSkymail, filas: filasPublicador, log
 })
