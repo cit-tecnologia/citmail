@@ -9,7 +9,7 @@
   <link rel="apple-touch-icon" sizes="180x180" href="assets/brand/apple-touch-icon.png" />
   <link rel="stylesheet" href="assets/fonts.css" />
   <link rel="stylesheet" href="assets/tokens.css" />
-  <link rel="stylesheet" href="assets/painel.css?v=11" />
+  <link rel="stylesheet" href="assets/painel.css?v=13" />
 </head>
 <body class="sessao-pendente">
 
@@ -142,7 +142,7 @@
 
     <!-- ===================== E-MAILS (CIT-81) ===================== -->
     <section class="section" id="sec-emails">
-      <h1 class="sr-only" id="emailsTitulo">E-mails</h1>
+      <h1 class="sr-only" id="emailsTitulo" tabindex="-1">E-mails</h1>
       <p class="caixas-nota" id="emailsCarregando" role="status" hidden>Carregando caixas…</p>
       <div class="alert alert-error" id="emailsErro" role="alert" hidden>
         <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#circle-x"></use></svg>
@@ -150,6 +150,10 @@
           <span id="emailsErroMsg">Não foi possível consultar as caixas agora.</span>
           <button type="button" class="btn btn-primary" id="btnTentarCaixas"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#refresh-cw"></use></svg> Tentar novamente</button>
         </span>
+      </div>
+      <div class="alert alert-success" id="emailsAviso" role="status" hidden>
+        <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#circle-check"></use></svg>
+        <span id="emailsAvisoTexto"></span>
       </div>
       <div class="caixas-vazio" id="emailsVazio" hidden>
         <p class="caixas-nota">Nenhuma caixa de e-mail até agora.</p>
@@ -334,20 +338,23 @@
           <div class="config-bloco">
             <p class="config-subtitulo">O que é removido</p>
             <ul class="config-lista" id="exclusao-removido">
-              <li>E-mail e telefone de contato: anonimizados 30 dias após o encerramento do serviço.</li>
-              <li>Endereço IP e registros de acesso ao painel: anonimizados em 30 dias.</li>
+              <li>E-mail e telefone no nosso cadastro: trocados por dados fictícios, a partir de 30 dias após a aprovação do pedido ou o encerramento do serviço, o que for mais recente.</li>
+              <li>Endereço IP do aceite dos termos e comentário do cancelamento: removidos no mesmo prazo.</li>
               <li>Acesso ao painel: senha apagada e login desativado.</li>
-              <li>Caixas de e-mail e todo o conteúdo: disponíveis para exportação por 30 dias após o encerramento e depois apagados.</li>
+              <li>Caixas de e-mail e todo o conteúdo: disponíveis para exportação por 30 dias após o encerramento e depois apagados pela nossa equipe.</li>
             </ul>
           </div>
           <div class="config-bloco">
             <p class="config-subtitulo">O que é mantido</p>
             <ul class="config-lista" id="exclusao-mantido">
               <li>Nome, CPF ou CNPJ e faturas: guardados por 5 anos, como exige a lei.</li>
-              <li>Registros de cobrança e da trilha de auditoria exigidos por obrigação legal.</li>
+              <li>E-mail e telefone no Asaas, empresa que processa os pagamentos: continuam no cadastro de cobrança.</li>
+              <li>Registros de acesso, com o endereço IP: guardados por no mínimo 6 meses, como exige o Marco Civil da Internet.</li>
+              <li>Registros de cobrança, dos domínios contratados e da trilha de auditoria.</li>
             </ul>
           </div>
         </div>
+        <p class="config-texto" id="exclusao-pseudonimizacao">Os dados mantidos ainda podem ser ligados a você pelo CPF ou CNPJ. Por isso, o resultado é uma pseudonimização, e não o apagamento de tudo.</p>
 
         <div class="alert alert-blue config-estado" id="exclusao-servico-ativo" role="status" hidden>
           <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#info"></use></svg>
@@ -372,7 +379,7 @@
         </div>
 
         <div class="config-estado config-aberto" id="exclusao-aberto" hidden>
-          <p class="config-titulo-aberto" id="exclusao-aberto-titulo" tabindex="-1"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#circle-check"></use></svg> Pedido de exclusão registrado <span class="config-badge">Em análise</span></p>
+          <p class="config-titulo-aberto" id="exclusao-aberto-titulo" tabindex="-1"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#circle-check"></use></svg> Pedido de exclusão registrado <span class="config-badge" id="exclusao-situacao">Em análise</span></p>
           <dl class="config-dados">
             <div class="config-dado"><dt>Protocolo</dt><dd class="cancelamento-protocolo" id="exclusao-protocolo"></dd></div>
             <div class="config-dado"><dt>Solicitado em</dt><dd id="exclusao-data"></dd></div>
@@ -424,7 +431,7 @@
     <h2 class="dialogo-titulo" id="exclusao-dialogo-titulo" tabindex="-1">Confirmar exclusão dos seus dados</h2>
     <div class="alert alert-error dialogo-alerta">
       <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#triangle-alert"></use></svg>
-      <span>Essa ação não pode ser desfeita. Se o pedido for aceito, seus dados de contato e o histórico de acesso são anonimizados e suas caixas de e-mail são apagadas; nome, CPF ou CNPJ e registros fiscais e de cobrança continuam guardados conforme a lei.</span>
+      <span>Essa ação não pode ser desfeita. Se o pedido for aceito, seu e-mail e telefone são trocados por dados fictícios no nosso cadastro, o acesso ao painel é desativado e nossa equipe apaga suas caixas de e-mail; nome, CPF ou CNPJ, registros de acesso e registros fiscais e de cobrança continuam guardados.</span>
     </div>
     <label class="dialogo-ciente" for="exclusao-ciente">
       <input type="checkbox" id="exclusao-ciente" />
@@ -444,9 +451,41 @@
   </div>
 </div>
 
+<!-- DIÁLOGO DE TROCA DE SENHA DA CAIXA (CIT-82; fora de .app para o JS tornar o fundo inerte) -->
+<div class="dialogo-fundo" id="senha-caixa-fundo" hidden>
+  <div class="dialogo" id="senha-caixa-dialogo" role="dialog" aria-modal="true" aria-labelledby="senha-caixa-titulo" aria-describedby="senha-caixa-endereco">
+    <h2 class="dialogo-titulo" id="senha-caixa-titulo">Trocar senha da caixa</h2>
+    <p class="senha-caixa-endereco" id="senha-caixa-endereco"></p>
+    <form class="senha-caixa-form" id="senha-caixa-form" novalidate>
+      <div class="dados-campo">
+        <label for="senha-caixa-nova">Nova senha da caixa</label>
+        <input type="password" id="senha-caixa-nova" autocomplete="new-password" aria-describedby="senha-caixa-dica senha-caixa-erro">
+        <p class="senha-caixa-dica" id="senha-caixa-dica">De 12 a 128 caracteres.</p>
+      </div>
+      <div class="dados-campo">
+        <label for="senha-caixa-confirmacao">Confirme a nova senha da caixa</label>
+        <input type="password" id="senha-caixa-confirmacao" autocomplete="new-password" aria-describedby="senha-caixa-erro">
+      </div>
+      <div class="dados-campo">
+        <label for="senha-caixa-atual">Sua senha do painel</label>
+        <input type="password" id="senha-caixa-atual" autocomplete="current-password" aria-describedby="senha-caixa-atual-dica senha-caixa-erro">
+        <p class="senha-caixa-dica" id="senha-caixa-atual-dica">A que você usa para entrar aqui, não a da caixa.</p>
+      </div>
+      <div class="alert alert-error dialogo-aviso" id="senha-caixa-aviso" role="alert" hidden>
+        <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#circle-x"></use></svg>
+        <span id="senha-caixa-erro"></span>
+      </div>
+      <div class="cancelamento-acoes dialogo-acoes">
+        <button type="button" class="btn cancelamento-botao cancelamento-voltar" id="senha-caixa-cancelar">Cancelar</button>
+        <button type="submit" class="btn btn-primary cancelamento-botao" id="senha-caixa-confirmar">Trocar senha</button>
+      </div>
+    </form>
+  </div>
+</div>
+
 <!-- TOAST CONTAINER -->
 <div class="toast-wrap" id="toastWrap" role="status" aria-live="polite"></div>
 
-<script src="assets/painel.js?v=18"></script>
+<script src="assets/painel.js?v=20"></script>
 </body>
 </html>

@@ -6,7 +6,8 @@
 // acesso e o job do "esqueci a senha" (CIT-71), o consumidor do e-mail do link (CIT-72) e o
 // do alerta de cancelamento (CIT-88); com o adaptador do Asaas, a varredura de reconciliação das
 // alterações de assinatura pendentes (CIT-83); com `PAINEL_HABILITADO`, a varredura da data dos
-// cancelamentos registrados sem data (CIT-289: cálculo só com o adaptador, alerta sempre); com
+// cancelamentos registrados sem data (CIT-289: cálculo só com o adaptador, alerta sempre) e a anonimização
+// dos pedidos de exclusão aprovados (CIT-382); com
 // `EXPIRACAO_HABILITADA` e o adaptador, a expiração do pedido não pago (CIT-291); com
 // `CITMAIL_SERVICO_EMAIL_HABILITADO`, os consumidores e o job do provisionamento na Skymail (CIT-68) e, com
 // `CITMAIL_DNS_HABILITADO` também, o consumidor e o job do DNS e DKIM do domínio (CIT-333) e, com
@@ -28,12 +29,15 @@ import { criarHandlerEmail, JOB_EMAIL } from './email/servico.js'
 import { iniciarEnfileiradorEmail } from './email/enfileirador.js'
 import { modelosDoAmbiente } from './email/modelos/index.js'
 import { criarTransporte } from './email/transporte.js'
+import { iniciarVarreduraFaturas } from './email/varredura-faturas.js'
 import { iniciarTarefasDominio } from './dominios/laco.js'
 import { criarHandlersSenha } from './senhas/job-esqueci.js'
 import { criarTrava } from './painel/trava.js'
 import { iniciarReconciliacaoAssinaturas } from './assinaturas/reconciliacao.js'
 import { iniciarCalculoDatasCancelamento } from './painel/data-cancelamento.js'
 import { iniciarEfetivacaoCancelamentos } from './painel/efetivacao-cancelamento.js'
+import { iniciarAnonimizacaoExclusoes } from './painel/anonimizacao-exclusao.js'
+import { criarSessoes } from './painel/sessoes.js'
 import { iniciarExpiracaoPedidos } from './pedidos/expiracao.js'
 import { criarAdaptadorSkymail } from './skymail/index.js'
 import { criarHandlerProvisionamento, JOB_PROVISIONAMENTO } from './provisionamento/job.js'
@@ -65,6 +69,12 @@ const filas = criarFilas({ conexao, ...opcoesFilas })
 const conexaoProdutor = criarConexaoProdutor(config.redisUrl)
 const filasPublicador = criarFilas({ conexao: conexaoProdutor, ...opcoesFilas })
 
+// Add-ons (CIT-76): sem a flag, `conta_ativada` é marcado como publicado sem o consumidor `addons_conta` e o
+// estado dos add-ons não é registrado; recuperável com `npm run addons -- sync`.
+if (config.skymailHabilitado && !config.addonsHabilitado) {
+  log.warn('CITMAIL_ADDONS_HABILITADO desligada com a Skymail ligada: add-ons de contas ativadas agora não serão registrados; ligue a flag e rode `npm run addons -- sync`')
+}
+
 // O publicador e os handlers usam o mesmo registro: consumidor sem handler iria a `failed`.
 // O alerta do cancelamento (CIT-88) enfileira pelas filas do publicador (falha rápida).
 // Provisionamento (CIT-68): consumidores só com `CITMAIL_SERVICO_EMAIL_HABILITADO`, enfileirando pelas
@@ -74,6 +84,7 @@ const consumidores = consumidoresDoAmbiente({
   filas: filasPublicador,
   servicoEmailHabilitado: config.skymailHabilitado,
   dnsHabilitado: config.dnsHabilitado,
+  addonsHabilitado: config.addonsHabilitado,
   inadimplenciaHabilitado: config.inadimplenciaHabilitado
 })
 const handlersConsumidores = criarHandlersDeConsumidores({ pool, consumidores })
@@ -95,6 +106,7 @@ if (config.webhookAsaasHabilitado) {
 // até haver credencial, #57), o job grava `nao_enviado`; em produção, a partida avisa.
 const transporteEmail = criarTransporte(config)
 if (config.nodeEnv === 'production' && !transporteEmail.ligado) log.warn('e-mail desligado em produção')
+if (config.nodeEnv === 'production' && config.painelHabilitado) log.warn('painel liberado em produção pelo responsável')
 const handlersEmail = {
   [JOB_EMAIL]: criarHandlerEmail({
     pool,
@@ -182,6 +194,9 @@ const enfileiradorEmail = iniciarEnfileiradorEmail({
 })
 const lacoVerificacaoDns = verificacaoDns.iniciarLaco?.() ?? null
 const varreduraInadimplencia = inadimplencia.iniciarLaco?.() ?? null
+// Aviso de fatura nova (CIT-102): varredura de `listarFaturas` só com `CITMAIL_AVISO_FATURA_HABILITADO` (que
+// exige o e-mail e `ASAAS_API_KEY`).
+const varreduraFaturas = config.avisoFaturaHabilitado ? iniciarVarreduraFaturas({ pool, asaas, log }) : null
 const tarefasDominio = iniciarTarefasDominio({
   pool,
   filas: filasPublicador,
@@ -224,6 +239,16 @@ const efetivacaoCancelamentos = config.painelHabilitado
   })
   : null
 if (efetivacaoCancelamentos && !asaas) log.warn('efetivação do cancelamento sem adaptador do asaas: só o alerta')
+// Anonimização dos pedidos de exclusão aprovados com o prazo vencido (CIT-382): só banco, sessões do painel
+// (mesmo prefixo da API) e alertas pelas filas do publicador.
+const anonimizacaoExclusoes = config.painelHabilitado
+  ? iniciarAnonimizacaoExclusoes({
+    pool,
+    sessoes: criarSessoes({ redis: conexaoProdutor, prefixo: config.filaPrefixo }),
+    filas: filasPublicador,
+    log
+  })
+  : null
 // Expiração do pedido não pago (CIT-291): com `EXPIRACAO_HABILITADA` e o adaptador do Asaas (sem ele, não
 // inicia e avisa), independente de `PAINEL_HABILITADO`; trava `expiracao` por pedido.
 const expiracaoPedidos = iniciarExpiracaoPedidos({
@@ -237,8 +262,8 @@ const expiracaoPedidos = iniciarExpiracaoPedidos({
 })
 
 // Ordem: o publicador, os enfileiradores (webhook e e-mail), o laço das tarefas de domínio, a
-// reconciliação de assinaturas, as varreduras da data e da efetivação do cancelamento e a da expiração
-// do pedido param de criar jobs; `workers.close()` espera o job ativo terminar
+// reconciliação de assinaturas, as varreduras da data e da efetivação do cancelamento, a da anonimização
+// e a da expiração do pedido param de criar jobs; `workers.close()` espera o job ativo terminar
 // e os alertas em curso serem enfileirados; depois filas, pool e conexões. Um segundo
 // sinal durante o encerramento é ignorado (a unidade systemd mata o processo após
 // `TimeoutStopSec`).
@@ -256,9 +281,11 @@ for (const sinal of ['SIGTERM', 'SIGINT']) {
       await tarefasDominio.close()
       await lacoVerificacaoDns?.close()
       await varreduraInadimplencia?.close()
+      await varreduraFaturas?.close()
       await reconciliacaoAssinaturas?.close()
       await datasCancelamento?.close()
       await efetivacaoCancelamentos?.close()
+      await anonimizacaoExclusoes?.close()
       await expiracaoPedidos?.close()
       await workers.close()
       await filas.close()

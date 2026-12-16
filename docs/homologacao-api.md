@@ -111,6 +111,41 @@ A VPS real pode divergir deste roteiro (servidor web, caminho do `node`, nome da
 - [ ] Proxy sobrescreve o IP: `curl -s -o /dev/null -w '%{http_code}' -H 'X-Forwarded-For: 203.0.113.9' https://apihomol.citmail.com.br/api/x-forwarded-for-teste` = `404`, e a linha `request completed` dessa rota em `journalctl --namespace=citmail-homolog` tem `remoteAddress` = IP real de quem chamou, não `203.0.113.9` (o health não serve para isso: não aparece no log de acesso).
 - [ ] 1ª execução por "Run workflow" verde (jobs `publicar-api` e `smoke` do site na mesma execução).
 - [ ] Telegram próprio da homologação.
+- [ ] Backup (CIT-95): `lsblk -o NAME,TYPE,PKNAME,MOUNTPOINT` e `df` mostram para `<diretorio-de-backup>` um **disco físico distinto** do que guarda o `data_directory` (outro disco pai em `PKNAME`; outra partição ou volume lógico do mesmo disco não vale); sem ele, o timer fica desligado e o item vira pendência (wiki `pendencias-validacao-2`).
+- [ ] Backup: diretório `<diretorio-de-backup>` com `stat -c '%a %U'` = `700 postgres`; `backup.sh` e `restaurar.sh` em `/usr/local/lib/citmail-homolog/` (`backup` e `restaurar`, dono root, `755`); as 3 unidades de backup com os placeholders preenchidos; `systemd-analyze verify` sem erro; `systemctl enable --now citmail-homolog-backup.timer`.
+- [ ] Backup: `systemctl start citmail-homolog-backup.service` gera um arquivo `600` em `<diretorio-de-backup>`.
+- [ ] Backup, alerta forçado: `chmod 755` no diretório, nova execução manual falha com código 4 e o alerta chega ao Telegram da homologação; depois `chmod 700` de volta.
+- [ ] Backup, ensaio de restauração num banco descartável, com as contagens de tabelas anotadas na história.
+
+## Backup e restauração
+
+Backup diário do banco da homologação (CIT-95; ADR 0006), no recorte do MVP: o dump fica num disco diferente do disco do banco, com acesso restrito. Cópia fora da VPS e criptografia com `age` seguem pendentes (issue que bloqueia a #93).
+
+- **Arquivos.** `api/deploy/homologacao/backup.sh` e `restaurar.sh`, instalados em `/usr/local/lib/citmail-homolog/` como `backup` e `restaurar` (dono root, `755`), e as unidades `citmail-homolog-backup.service`, `citmail-homolog-backup.timer` e `citmail-homolog-backup-alerta.service` em `/etc/systemd/system/`. Preencher `<banco>` e `<diretorio-de-backup>` (o mesmo valor em `Environment=`, `ReadWritePaths=` e `InaccessiblePaths=`). O timer roda às 03:30 de São Paulo, com até 15 min de atraso aleatório.
+- **Onde ficam.** `<diretorio-de-backup>/citmail-<banco>-AAAA-MM-DDTHHMMSSZ.dump` (UTC, modo `600`, diretório `700 postgres`, nunca link simbólico). O mais recente deste banco: `ls <diretorio-de-backup>/citmail-<banco>-*.dump | sort | tail -n 1` (o filtro `citmail-<banco>-*.dump` deixa de fora `.parcial` e arquivos alheios). Retenção: apaga os de data anterior a 30 dias, mas os 7 mais recentes ficam sempre, qualquer que seja a idade (relógio errado ou backups parados não esvaziam o diretório). Cada dump só vira arquivo depois de lido inteiro e de conter a tabela `pgmigrations`; no início de cada execução o script apaga os `.parcial` deste banco que uma execução morta deixou.
+- **Falha e acompanhamento.** A unidade `OnFailure=` (`citmail-homolog-backup-alerta.service`, que espera `network-online.target` e tenta de novo até 5 vezes em 10 min) roda `src/cli/alerta-backup.js` como `citmail-homolog` e manda ao Telegram `Backup do banco falhou: unidade=citmail-homolog-backup.service`, sem dado pessoal. Códigos do `backup.sh`: 2 configuração, 3 backup no mesmo disco do banco, 4 diretório sem modo `700`, de outro dono ou link simbólico, 6 dump sem `pgmigrations`. O log de cada execução e do alerta está em `sudo journalctl --namespace=citmail-homolog -u citmail-homolog-backup -u citmail-homolog-backup-alerta`. **Timer desligado ou que nunca disparou não gera alerta** (só falha de execução gera; alerta de "nenhum backup recente" fica com a E2-H11). Enquanto isso, conferir toda semana: `systemctl list-timers citmail-homolog-backup.timer` (com próxima execução) e a data do último dump (comando acima), que não pode ter mais de 2 dias.
+- **Cluster novo.** Antes de restaurar, recriar os papéis do item 6 do roteiro: `<login-migracao>`, `<banco>_aplicacao` (NOLOGIN), `<login-app>` e o `GRANT`. O mesmo item já cria o `<banco>` vazio, com dono `<login-migracao>`: por isso, em cluster novo, **pular os passos 2, 3 e 5** da restauração real (não há banco a renomear, a criar nem a comparar). O dump referencia só `<banco>_aplicacao` (os `GRANT` das tabelas). `<banco>_retencao` não é criado pelas migrações nem aparece em `GRANT` do dump (só pelo nome, dentro de uma função da auditoria): não é pré-requisito da restauração.
+- **Quem faz o quê.** `sudo` (usuário de administração) para `systemctl`; `postgres` (`sudo -u postgres`) para `psql`, `createdb` e `restaurar`, que lê os dumps (`700 postgres`); `citmail-homolog` para o `migrar`. A restauração conecta ao PostgreSQL como `<login-migracao>`, **nunca** como superusuário (um `CHECK` com função do dono do schema executa durante o `COPY`): `PGUSER=<login-migracao>`, `PGHOST=127.0.0.1` e a senha num arquivo `PGPASSFILE` com modo `600` (formato `127.0.0.1:<porta-do-postgres>:*:<login-migracao>:<senha-migracao>`; o `*` serve ao banco real e ao do ensaio, e a porta costuma ser 5432: conferir com `SHOW port`; se for outra, definir também `PGPORT`), criado com um editor e apagado depois; **a senha nunca vai na linha de comando**. O `restaurar` recusa `PGUSER` superusuário (código 6), banco `postgres`, `template0` e `template1` (código 2) e destino que já tenha tabelas (código 5). Usa `pg_restore --no-owner`: os objetos ficam do `<login-migracao>`, e os `GRANT` ao `<banco>_aplicacao` voltam. Se alguma extensão ou função futura exigir mais privilégio, **parar e decidir com o responsável**; não trocar para superusuário.
+- **Restauração real, com o mesmo nome de banco.** Em ordem:
+  1. Como administração: parar o timer e as duas unidades, para nenhum dump novo nem escrita entrar no meio: `sudo systemctl stop citmail-homolog-backup.timer citmail-homolog-api.service citmail-homolog-worker.service`.
+  2. Como `postgres`: `psql -c 'ALTER DATABASE <banco> RENAME TO <banco>_quebrado_<AAAAMMDD>;'` (sem conexões abertas).
+  3. Como `postgres`: `createdb -O <login-migracao> <banco>`.
+  4. Como `postgres`: `PGUSER=<login-migracao> PGHOST=127.0.0.1 PGPASSFILE=<arquivo-pgpass> /usr/local/lib/citmail-homolog/restaurar <diretorio-de-backup>/<arquivo> <banco>` (o `<arquivo>` é o dump mais recente, escolhido pelo comando acima, ou um anterior ao defeito).
+  5. Conferir as contagens com a consulta do ensaio abaixo, nos dois bancos. Os números **não** são iguais: o banco novo tem o que existia no dump, e o `<banco>_quebrado_<AAAAMMDD>` tem também o que entrou depois; a diferença é o que se perdeu e precisa ser avisado.
+  6. Como `citmail-homolog`, com o sha do release em uso, aplicar as migrações que o dump ainda não tinha, **antes** de religar a API: `sudo -u citmail-homolog /usr/local/lib/citmail-homolog/migrar "$(basename "$(readlink -f /srv/citmail-homolog/current)")"`.
+  7. Reaplicar as exclusões de dados feitas depois do dump (seção seguinte), ainda com a API desligada.
+  8. Religar: `sudo systemctl start citmail-homolog-api.service citmail-homolog-worker.service citmail-homolog-backup.timer`.
+  9. Conferir `curl -fsS http://127.0.0.1:3100/api/health` e, depois de 2 dias no máximo, um dump novo. Apagar o banco antigo no prazo de 7 dias, como `postgres`: `dropdb <banco>_quebrado_<AAAAMMDD>` (ele guarda dados de clientes; não deixar para sempre).
+- **Exclusões feitas depois do dump (LGPD).** Restaurar traz de volta dados que o titular já pediu para apagar. Por isso, a cada exclusão executada a equipe anota, **fora do banco** (arquivo de texto ou planilha da equipe, sem copiar para PR ou Taiga), só: protocolo (`EXC-AAAAMMDD-XXXXXXXX`), id da conta e data da execução. Antes de religar a API, para cada linha cuja data seja posterior ao dump restaurado: conferir o estado do pedido com `npm run exclusao -- listar` (CIT-382, no release em uso; saída 0). Se o pedido restaurado estiver `aprovada` com o prazo vencido, a varredura de anonimização do worker (ciclo de 10 min, `anonimizar_cliente`, que reconfere estado e prazo) o executa sozinha ao religar o worker; confirmar o resultado pelo mesmo `listar` e pela auditoria. **Pendência (não há comando):** se o pedido foi aprovado ou executado só depois do dump, a restauração não o traz e a CLI não executa a anonimização fora do prazo de 30 dias; isso precisa de uma decisão do responsável (reaplicação manual autorizada ou um subcomando novo) e fica registrado na história e na wiki `pendencias-validacao-2`. O registro externo também ainda não tem dono nem local definidos; o responsável define.
+- **Ensaio em banco descartável.** Como `postgres`, com `createdb -O <login-migracao> ensaio_restauracao`, o mesmo `restaurar` do passo 4 (com `ensaio_restauracao` no lugar de `<banco>`) e a consulta de conferência, rodada em cada banco:
+  ```sql
+  SELECT table_name, (xpath('/row/c/text()', query_to_xml(format('SELECT count(*) AS c FROM %I', table_name), false, true, '')))[1]::text AS linhas
+  FROM information_schema.tables
+  WHERE table_type = 'BASE TABLE' AND table_schema NOT IN ('pg_catalog', 'information_schema')
+  ORDER BY table_name;
+  ```
+  Depois, `dropdb ensaio_restauracao`. Repetir o ensaio mensalmente.
+- **Tempo de recuperação.** A duração de uma restauração com dados de teste aparece no log da spec `CIT-95 CA7` (`api/test/backup-restauracao.test.js`, que roda no CI a cada PR). O RTO de referência é de 4 h; não há medição formal.
 
 ## Runbook
 
@@ -146,6 +181,25 @@ systemctl is-active citmail-homolog-worker.service
 - **A migração não volta sozinha.** As migrações seguem expandir e contrair (*expand/contract*): a versão anterior do código precisa funcionar com o schema novo. Migração destrutiva quebra o rollback e precisa ser dividida em duas entregas.
 - `npm run migrar:reverter` (`node-pg-migrate down`) só manual e só com decisão explícita, com o login de migração: `cd /srv/citmail-homolog/current && sudo -u citmail-homolog /usr/bin/node --env-file=/etc/citmail-homolog/migracao.env node_modules/node-pg-migrate/bin/node-pg-migrate.js down -m migrations` (fora do sudoers do deploy: exige um administrador).
 - Depois do rollback, a próxima implantação da `develop` com o código corrigido segue normal.
+
+### Restaurar backup e pedidos de exclusão [roteiro]
+
+Restaurar um dump (cópia do banco) anterior a uma anonimização traz de volta os dados pessoais de quem já teve a exclusão executada (CIT-382, ADR 0013). Depois de restaurar e **antes de religar a API e o worker**, rodar de novo a anonimização. Manual, com `<login-migracao>` no `psql`; a lista tem só ids e protocolos, mas não vai para PR, Taiga nem issue.
+
+1. **Listar, no banco atual, antes de restaurar por cima dele**, o que foi executado depois da data do dump, e guardar a saída na VPS (arquivo `600`):
+   ```sql
+   SELECT s.protocolo, s.conta_titular_id, s.cliente_id, s.solicitado_em, s.decidido_em, s.decidido_por, c.anonimizado_em
+     FROM solicitacao_exclusao s JOIN cliente c ON c.id = s.cliente_id
+    WHERE s.estado = 'executada' AND c.anonimizado_em >= '<data-do-dump>' ORDER BY c.anonimizado_em;
+   ```
+   Banco atual perdido: os protocolos estão no journald do worker (`dados do titular anonimizados`), com retenção de até 30 dias.
+2. **Restaurar** o dump e aplicar as migrações pendentes.
+3. **Repor a solicitação** de cada linha da lista, conforme o que o dump trouxe:
+   - `aprovada`: nada a fazer;
+   - `aberta`: `UPDATE solicitacao_exclusao SET estado = 'aprovada', decidido_em = '<decidido_em>', decidido_por = '<decidido_por>' WHERE protocolo = '<protocolo>';` (o trigger só aceita a data passada para o dono da função, que é `<login-migracao>`; ele grava de novo a auditoria e o alerta da aprovação);
+   - ausente: `INSERT INTO solicitacao_exclusao (conta_titular_id, cliente_id, protocolo, solicitado_em, estado, decidido_em, decidido_por) VALUES (...)`, com os valores da lista e `estado = 'aprovada'`.
+4. **Executar:** `SELECT protocolo, public.anonimizar_cliente(id) FROM solicitacao_exclusao WHERE protocolo IN (...);`. Todas devem devolver `executada`. `bloqueada`, `pedido_parado` ou `fora_do_prazo` (o cancelamento ou o pedido voltou a um estado anterior no dump): não religar antes de resolver com o responsável.
+5. **Conferir:** a consulta do item 1 devolve os mesmos protocolos. Encerrar as sessões se o Redis não foi recriado: a API já recusa a sessão de conta sem data de senha.
 
 ### Primeiro deploy
 

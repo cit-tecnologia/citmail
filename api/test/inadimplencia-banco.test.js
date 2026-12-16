@@ -146,7 +146,7 @@ const temCheck = async (pool) => (await pool.query(
 )).rows[0].n === 1;
 
 async function downRecusado(url) {
-  await assert.rejects(aplicarMigracoes(url, 'down', 2), (erro) => {
+  await assert.rejects(aplicarMigracoes(url, 'down', 5), (erro) => {
     assert.match(erro.message, /inadimplencia: down recusado/);
     assert.equal(erro.code, 'P0001');
     return true;
@@ -177,7 +177,7 @@ test('CIT-79 CA1: o down é recusado (P0001) com pendência, com estado da conta
 test('CIT-79 CA1: o down limpo remove tabelas e CHECK, o da 74 continua funcionando e o up recria', TAG, async () => {
   await comBancoMigrado(async (url, pool) => {
     await semearConta(pool, { estado: 'suspensa' });
-    await aplicarMigracoes(url, 'down', 2);
+    await aplicarMigracoes(url, 'down', 5);
     assert.equal(await tabelasNovas(pool), 0);
     assert.equal(await temCheck(pool), false);
     await assert.doesNotReject(aplicarMigracoes(url, 'down', 1), 'down da dns-verificacao (CIT-74)');

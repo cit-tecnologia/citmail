@@ -2,7 +2,7 @@
 
 História CIT-93 (épico #40). A API de produção roda na VPS da CIT, atrás do Caddy, em `https://api.citmail.com.br` ([ADR 0006](adr/0006-execucao-na-vps-proxy-e-backup.md), [ADR 0007](adr/0007-dominios-cors-e-cookies-por-ambiente.md)). Uma tag `vX.Y.Z` da `main` (a partir de `v1.1.0`) dispara `.github/workflows/publicar-producao.yml`, que, com os testes verdes, a aprovação do environment `producao` e a variable `API_PRODUCAO_HABILITADA=true`, chama por ssh o instalador `/usr/local/lib/citmail/implantar` na VPS.
 
-Este documento tem quatro partes: a **release para a `main`**, que vem antes de tudo; o **roteiro** de preparação da VPS, executado uma vez pelo responsável (início previsto: 2026-12-18); os **checklists**; e o **runbook**, para quando uma implantação falha. O agente não executa nada na VPS nem no environment `producao`: todo item aqui é manual.
+Este documento tem quatro partes: a **release para a `main`**, que vem antes de tudo; o **roteiro** de preparação da VPS, executado uma vez pelo responsável (início previsto: 2026-12-18); os **checklists**; e o **runbook**, para quando uma implantação falha. O site em `https://citmail.com.br` tem roteiro próprio em [producao-site.md](producao-site.md) (CIT-404). O agente não executa nada na VPS nem no environment `producao`: todo item aqui é manual.
 
 **Placeholders obrigatórios:** este documento nunca cita host, IP, porta SSH ou usuário de deploy reais. Usar `<host-da-vps>`, `<porta-ssh>`, `<usuario-de-deploy-producao>`, `<banco>`, `<login-app>`, `<login-migracao>`. São fixos e não secretos: os usuários `citmail` e `citmail-build`, a porta local `3200`, a raiz `/srv/citmail`, o repositório `/var/lib/citmail/git` e as unidades `citmail-api.service` e `citmail-worker.service`.
 
@@ -33,7 +33,7 @@ Este documento tem quatro partes: a **release para a `main`**, que vem antes de 
 4. antes de qualquer `npm ci`, migração ou restart, o instalador compara o próprio sha256 com o `deploy/producao/implantar.sh` da tag; se diferirem, sai com o código 9 (deriva);
 5. o `npm ci --omit=dev --ignore-scripts` roda como `citmail-build`, com `HOME` e cache numa pasta temporária; depois o release volta a ser do root, sem escrita para grupo e outros, e só então a migração roda como `citmail`.
 
-O que sobra para quem tem o secret SSH: um shell sem privilégio e a reimplantação de uma tag que já está na `main`. Chave dedicada com `command=` forçado fica como follow-up.
+O que sobra para quem tem o secret SSH: um shell sem privilégio, a reimplantação de uma tag que já está na `main` e, pelo mesmo usuário de deploy, a escrita no site em `/var/www/citmail.com.br` (CIT-404). Chave dedicada com `command=` forçado fica como follow-up.
 
 **Ponto de decisão (desenho B).** Se os testes do instalador (CA2) não estiverem verdes até o fim de 2026-12-16, vale o desenho B: o molde da homologação (rsync mais `implantar.sh` do usuário de deploy dedicado), com o Asaas e a Skymail de produção desligados e sem nenhum segredo de pagamento ou de provisionamento na VPS antes de o A entrar. O dia 18 não muda: o modelo de ambiente já sobe sem esses segredos. A decisão vai para o comentário da história e para o ADR 0006.
 
@@ -63,6 +63,7 @@ A VPS real pode divergir deste roteiro (servidor web, caminho do `node`, nome da
    sudo useradd --system --no-create-home --shell /usr/sbin/nologin citmail
    sudo useradd --system --no-create-home --shell /usr/sbin/nologin citmail-build
    sudo useradd --create-home --shell /bin/bash <usuario-de-deploy-producao>
+   sudo passwd <usuario-de-deploy-producao>   # o workflow entra por senha (secret USER_PASSWORD); testar o SSH antes de criar a tag
    id <usuario-de-deploy-producao>    # sem sudo, adm e wheel
    ```
 4. **DNS propagado.** Registro de `api.citmail.com.br` apontando para `<host-da-vps>`; `dig +short api.citmail.com.br` = endereço da VPS **antes** do item 15, senão o Caddy não emite o certificado.
@@ -110,10 +111,10 @@ A VPS real pode divergir deste roteiro (servidor web, caminho do `node`, nome da
     ```
     O arquivo preenchido nunca volta ao repositório.
 14. **Unidades systemd.** Copiar as duas unidades para `/etc/systemd/system/`, `sudo systemd-analyze verify /etc/systemd/system/citmail-api.service /etc/systemd/system/citmail-worker.service` (sem erro), `sudo systemctl daemon-reload` e `sudo systemctl enable citmail-api.service citmail-worker.service`. Não iniciar ainda: o `current` só existe depois da 1ª implantação.
-15. **Caddy.** Conferir que o `cabecalhos.caddy` da #94 é importado uma única vez no topo do Caddyfile global: `grep -c 'import .*cabecalhos' /etc/caddy/Caddyfile` = 1. Se não for 1, instalar antes o arquivo `api/deploy/comum/cabecalhos.caddy` da mesma tag (#94 e #98), como manda o roteiro de `docs/homologacao-api.md`; sem ele, `import csp_api` não passa na validação. Acrescentar o bloco de `api/deploy/producao/Caddyfile` em `/etc/caddy/Caddyfile` e rodar **`caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile` = 0 antes de `sudo systemctl reload caddy`**. Nunca recarregar sem validar: o Caddy é compartilhado com a homologação e o site. Sem `tls internal`: o certificado é do Let's Encrypt.
+15. **Caddy.** Conferir que o `cabecalhos.caddy` da #94 é importado uma única vez no topo do Caddyfile global: `grep -c 'import .*cabecalhos' /etc/caddy/Caddyfile` = 1. Se não for 1, instalar antes o arquivo `api/deploy/comum/cabecalhos.caddy` da mesma tag (#94 e #98), como manda o roteiro de `docs/homologacao-api.md`; sem ele, `import csp_api` não passa na validação. Copiar só o bloco `api.citmail.com.br` de `api/deploy/producao/Caddyfile` para `/etc/caddy/Caddyfile` e rodar **`caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile` = 0 antes de `sudo systemctl reload caddy`**. Nunca recarregar sem validar: o Caddy é compartilhado com a homologação e o site. Sem `tls internal`: o certificado é do Let's Encrypt.
 16. **Environment `producao`** (Settings → Environments). **Criar o environment, com o aprovador e a restrição de tag, antes de cadastrar qualquer secret.** Deployment branches e tags só `main` e `v*.*.*`; **um único aprovador** (o responsável), sem "prevent self-review"; secrets `SSH_HOST`, `SSH_PORT`, `SSH_USER` (= `<usuario-de-deploy-producao>`), `USER_PASSWORD` e `SSH_KNOWN_HOSTS` (`ssh-keyscan -p <porta-ssh> <mesmo valor de SSH_HOST>`, impressão digital conferida na VPS); nenhum desses valores vai em variable, porque o log do Actions (público) mostra o valor das variables. Senha mais `sshpass` no dia 18; chave com `command=` forçado como follow-up.
 17. **Ruleset de tag (obrigatório antes da primeira publicação, isto é, antes do item 18).** Ruleset do repositório para tags `v*`: criação, atualização e exclusão só por administradores. Sem ele, quem escreve no repositório cria a tag que dispara o workflow.
-18. **Ligar a implantação (por último).** Criar a variable `API_PRODUCAO_HABILITADA=true` no environment `producao`, criar a tag `v1.1.0` na `main` (item 6 da release; `git rev-parse v1.1.0^{commit}` = `SHA_TAG` do item 8) e acompanhar a 1ª implantação: aprovar o deployment, conferir as linhas `etapa:` e o `resultado: 0`, e o smoke de health e CORS. Antes deste item, o job entra no environment, pula os steps e termina verde com aviso no resumo. Se a execução falhar, pôr a variable em `false` até corrigir.
+18. **Ligar a implantação (por último).** Criar a variable `API_PRODUCAO_HABILITADA=true` no environment `producao`, criar a tag `v1.1.0` na `main` (item 6 da release; `git rev-parse v1.1.0^{commit}` = `SHA_TAG` do item 8) e acompanhar a 1ª implantação: aprovar o deployment, conferir as linhas `etapa:` e o `resultado: 0`, e o smoke de health e CORS. O mesmo run também chega ao `publicar-site` (#404) e pede uma 2ª aprovação, mesmo com o site desligado: aprovar, que ele termina verde sem publicar; pendente, bloqueia as próximas execuções. Antes deste item, o job entra no environment, pula os steps e termina verde com aviso no resumo. Se a execução falhar, pôr a variable em `false` até corrigir.
 
 ### Checklist dos itens [roteiro]
 
@@ -151,7 +152,7 @@ Nenhum valor abaixo entra no repositório, em PR, no Taiga ou no log do Actions.
 | `REDIS_URL` | `/etc/citmail/app.env` | API e worker (`citmail`) | apontar para o Redis da homologação | CIT-93 |
 | `TELEGRAM_BOT_TOKEN` | `/etc/citmail/app.env` | worker (`citmail`) | usar o bot da equipe ou da homologação | CIT-93 |
 | `TELEGRAM_CHAT_ID` | `/etc/citmail/app.env` | worker (`citmail`) | usar o chat da equipe ou da homologação | CIT-93 |
-| Secrets SSH do environment `producao` (`SSH_HOST`, `SSH_PORT`, `SSH_USER`, `USER_PASSWORD`, `SSH_KNOWN_HOSTS`) | environment `producao` do GitHub | só o job `publicar-api` de `publicar-producao.yml` | criar no nível do repositório; reaproveitar o usuário de deploy da homologação | CIT-93 |
+| Secrets SSH do environment `producao` (`SSH_HOST`, `SSH_PORT`, `SSH_USER`, `USER_PASSWORD`, `SSH_KNOWN_HOSTS`) | environment `producao` do GitHub | os jobs `publicar-api` e `publicar-site` de `publicar-producao.yml` | criar no nível do repositório; reaproveitar o usuário de deploy da homologação | CIT-93 |
 
 Agentes não leem nenhum desses arquivos (`.env*`, `/etc/citmail/*`). Achado de segredo no repositório não se corrige com allowlist: vira issue com rotação da credencial.
 

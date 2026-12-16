@@ -13,6 +13,7 @@ import { compraConfirmada } from './compra-confirmada.js'
 import { contaAtivada } from './conta-ativada.js'
 import { dnsInstrucoes, dominioVerificado } from './dns.js'
 import { exclusaoSolicitada } from './exclusao.js'
+import { faturaNova } from './fatura.js'
 import { contaReativada, contaSuspensa } from './inadimplencia.js'
 import { senhaPrimeiroAcesso, senhaRedefinicao } from './senha.js'
 import { testeExemplo } from './teste-exemplo.js'
@@ -24,7 +25,7 @@ const NOME_MODELO = /^[a-z][a-z0-9_]{0,47}$/
  * `senha_primeiro_acesso` e `senha_redefinicao` (CIT-72), `cancelamento_solicitado`
  * (CIT-89), `cancelamento_data_calculada` (CIT-289) e os de DNS `dns_instrucoes` e
  * `dominio_verificado` (CIT-75) e os de inadimplência `conta_suspensa` e `conta_reativada`
- * (CIT-80), `exclusao_solicitada` (CIT-101) e `conta_ativada` (CIT-227). Credenciais chegam com a #102.
+ * (CIT-80), `exclusao_solicitada` (CIT-101), `conta_ativada` (CIT-227) e `fatura_nova` (CIT-102).
  */
 export const modelosPadrao = Object.freeze({
   compra_confirmada: compraConfirmada,
@@ -37,7 +38,8 @@ export const modelosPadrao = Object.freeze({
   conta_suspensa: contaSuspensa,
   conta_reativada: contaReativada,
   exclusao_solicitada: exclusaoSolicitada,
-  conta_ativada: contaAtivada
+  conta_ativada: contaAtivada,
+  fatura_nova: faturaNova
 })
 
 /** Modelos fora de produção: os de produção e o `teste_exemplo` (como o `jobExemplo`). */
