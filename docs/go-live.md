@@ -219,7 +219,7 @@ sudo install -o root -g root -m 644 api/deploy/comum/cabecalhos.caddy /etc/caddy
 sudoedit /etc/caddy/Caddyfile
 ```
 
-No editor: `import cabecalhos.caddy` uma única vez, no topo; e `import csp_site https://apihomol.citmail.com.br` dentro do bloco de `novo.citmail.com.br`. Depois:
+No editor: `import cabecalhos.caddy` uma única vez, no topo; e `import csp_site https://apihomol.citmail.com.br` dentro do bloco de `novo.citmail.com.br`. O endereço `apihomol` pode ainda não existir no DNS: aqui ele só entra na política de segurança, e nada quebra. Depois:
 
 ```sh
 grep -cE '^import .*cabecalhos' /etc/caddy/Caddyfile
@@ -346,10 +346,10 @@ caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile && sudo systemc
 **Volta atrás.** Não há versão anterior para onde voltar. Para tirar a API do ar, pôr `API_PRODUCAO_HABILITADA` em `false` e:
 
 ```sh
-sudo systemctl stop citmail-worker.service citmail-api.service
+sudo systemctl disable --now citmail-worker.service citmail-api.service
 ```
 
-A tag fica onde está.
+O `disable` impede que um reinício da VPS ligue a API de novo. Para voltar a ligá-la: `sudo systemctl enable --now citmail-api.service citmail-worker.service`. A tag fica onde está.
 
 ### B6. Conferir a API (até 15h)
 
@@ -367,7 +367,7 @@ Depois, o roteiro da API, "Checklist dos itens [roteiro]": os itens CA8 e CA9, "
 
 **O que deve aparecer.** `{"status":"ok","banco":"ok"}`, três vezes `404` (venda, painel e webhook desligados) e duas vezes `active`.
 
-**Se não aparecer.** Resposta diferente de `404`: alguma flag está ligada. Parar os serviços (volta atrás do B5), corrigir o `app.env` e iniciar os dois. Serviço parado: `sudo journalctl --namespace=citmail -u citmail-api -u citmail-worker -n 50 --no-pager`.
+**Se não aparecer.** Resposta diferente de `404`: alguma flag está ligada. Parar os serviços (volta atrás do B5), corrigir o `app.env` e ligar os dois de novo com o `enable --now` de lá. Serviço parado: `sudo journalctl --namespace=citmail -u citmail-api -u citmail-worker -n 50 --no-pager`.
 
 **Volta atrás.** A do B5.
 
@@ -412,15 +412,15 @@ ls /var/www/citmail.com.br
    ```
 
    Sem `200`, **não virar**.
-3. No painel do DNS, trocar **só o registro A do apex** para `<ip-da-vps>`, em "DNS only". Não tocar em `www`, MX nem TXT.
-4. Repetir a cada minuto até os dois mostrarem o IP da VPS (TTL de 5 min):
+3. **A partir daqui o site fica fora do ar por alguns minutos**, até o passo 5. No painel do DNS, trocar **só o registro A do apex** para `<ip-da-vps>`, em "DNS only". Não tocar em `www`, MX nem TXT.
+4. Repetir a cada 30 segundos até **um dos dois** mostrar o IP da VPS (TTL de 5 min):
 
    ```sh
    dig +short citmail.com.br @one.one.one.one
    dig +short citmail.com.br @dns.google
    ```
 
-5. Só então aplicar. Entre a troca e este passo, o visitante pode ver erro de certificado:
+5. Aplicar logo em seguida, sem esperar o outro. Até o Caddy obter o certificado, quem já chega à VPS vê erro; se a primeira tentativa falhar, ele tenta de novo sozinho:
 
    ```sh
    sudo cp -p /etc/caddy/Caddyfile.novo /etc/caddy/Caddyfile
@@ -561,8 +561,8 @@ Flag que não aparece no `app.env` vale `false` em produção: para manter desli
 | Aviso de fatura nova (`CITMAIL_AVISO_FATURA_HABILITADO`) | SMTP de produção testado e chave de produção do Asaas |
 | Cupom (`CUPOM_HABILITADO`) | CIT-100 publicada, expiração ligada e premissa P13 do Asaas conferida no sandbox (`CUPOM_P13_CONFIRMADA`) |
 | Criar caixa pelo painel (`CITMAIL_CAIXA_CRIAR_HABILITADO`) | CIT-84 publicada, painel, Skymail e Asaas ligados e P13 conferida |
-| Excluir caixa pelo painel (`CITMAIL_CAIXA_EXCLUIR_HABILITADO`, nome previsto) | CIT-85, ainda sem código: conferir o nome quando entrar. Depois, o mesmo que criar caixa |
-| Inadimplência, DNS automático | Roteiro próprio de cada um |
+| Excluir caixa pelo painel (`CITMAIL_CAIXA_EXCLUIR_HABILITADO`) | CIT-85 publicada e o mesmo que criar caixa |
+| Inadimplência (`CITMAIL_INADIMPLENCIA_HABILITADO`), DNS automático (`CITMAIL_DNS_HABILITADO`, `CITMAIL_DNS_VERIFICACAO_HABILITADO`) | Roteiro próprio de cada um |
 | Qualquer dado real de cliente | Backup de produção em outro disco e cópia fora da VPS (issue #411) |
 
 ## Ordem para abrir a venda
@@ -573,7 +573,7 @@ Flag que não aparece no `app.env` vale `false` em produção: para manter desli
 4. Premissas do Asaas (S1 a S7 do cancelamento e E1 a E4 da expiração) e contrato da Skymail conferidos.
 5. **Issue #472 fechada, ou domínio novo fora da venda.** Hoje, pedido com domínio novo fica pago e a conta não é criada. Enquanto ela estiver aberta, a venda de domínio novo não pode abrir, e não há flag só para isso: ou a correção entra na tag, ou a tag tira a opção do checkout e a recusa na API.
 6. Backup de produção ativo, com restauração ensaiada, e equipe treinada.
-7. Papel do banco e SMTP de produção: roteiro do painel, itens (b) e (c). O teste do SMTP não liga o painel.
+7. Papel do banco e SMTP de produção: roteiro do painel, itens (b) e (c). Para o teste, `EMAIL_TRANSPORTE=smtp` e os `SMTP_*` entram já agora no `app.env`, sem reiniciar os serviços; o teste não liga o painel.
 8. Nova tag pronta na `main`, com os termos finais e o site ligado à API (roteiro do site, "Ligar o front à API de produção").
 9. **Virada**, em horário acompanhado:
    1. guardar cópia do `app.env` e preencher chaves e flags pelo bloco "go-live" de `api/deploy/producao/app.env.modelo`, **sem reiniciar**: a versão antiga recusa subir com a venda ligada. `EXPIRACAO_HABILITADA=true` entra **neste** preenchimento, antes da venda: sem ela, a cobrança não paga de cliente anonimizado continua no Asaas e a contagem de usos do cupom fica errada. Conferir:
