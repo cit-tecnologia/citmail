@@ -40,7 +40,7 @@ export const CHAMADAS_LICENCA = 6
 // Esperas de 429 do transporte POR REQUISIÇÃO (até 3 × 60 s cada, `skymail/cliente.js`) e o banco sob a trava.
 export const ESPERA_429_MS = 3 * 60000
 export const PIOR_CASO_BANCO_MS = 30000
-const ESTADOS_DO_JOB = ['pago', 'falha_no_provisionamento']
+export const ESTADOS_DO_JOB = ['pago', 'falha_no_provisionamento']
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 /** Teto de uma requisição: o timeout do transporte mais o intervalo mínimo entre envios. */

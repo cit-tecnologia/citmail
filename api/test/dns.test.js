@@ -412,11 +412,18 @@ test('CIT-333 CA1: com zona, lê as entradas, faz um default-entries com force=f
 
 test('CIT-472: domínio principal novo de pedido ativo tem o DNS e o DKIM configurados como o existente', { tag: '@CIT-472' }, async () => {
   const pedido = await semearAtivo({ tipo: 'novo' });
+  const EXTRA = 'extra-ficticio.com.br';
+  await banco.admin.query("INSERT INTO pedido_dominio (pedido_id, nome, tipo, papel) VALUES ($1, $2, 'novo', 'extra')", [pedido.pedidoId, EXTRA]);
   prepararDns();
 
   await executar(pedido.pedidoId);
 
-  const linha = await linhaDns(pedido.pedidoId);
+  const { rows } = await banco.admin.query(
+    'SELECT papel, dns_estado, dkim_estado FROM pedido_dominio WHERE pedido_id = $1 ORDER BY papel DESC', [pedido.pedidoId],
+  );
+  const [linha, extra] = rows;
+  assert.deepEqual(extra, { papel: 'extra', dns_estado: null, dkim_estado: null });
+  assert.equal(stub.chamadas.some((c) => c.caminho.includes(EXTRA)), false, 'nenhuma requisição do extra');
   assert.equal(linha.dns_estado, 'configurado');
   assert.equal(linha.dkim_estado, 'configurado');
   assert.equal((await eventosDns(pedido.pedidoId)).length, 1);

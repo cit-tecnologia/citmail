@@ -11,6 +11,8 @@ export function hmacRecurso(nome, segredo) {
  * Pedido com o que a elegibilidade e o job usam, ou null. `quantidades`: `{ tipo: quantidade }` de
  * `assinatura_quantidade` da assinatura `contas` (precedência) ou null; `itens`: o retrato do pedido.
  * `titular`: existe `conta_titular` do cliente do pedido (mesmo critério do webhook).
+ * `contas_vigente`: a assinatura `contas` está `ativa` ou com o cancelamento pedido e ainda sem data ou até o
+ * dia do encerramento (America/Sao_Paulo, inclusive, como na efetivação).
  * `dominio_sem_registro`: há domínio novo do pedido (principal ou extra) sem a baixa da equipe.
  */
 export async function lerPedidoParaProvisionar(executor, pedidoId) {
@@ -20,6 +22,12 @@ export async function lerPedidoParaProvisionar(executor, pedidoId) {
             d.nome AS dominio_nome,
             EXISTS (SELECT 1 FROM pedido_dominio n
                      WHERE n.pedido_id = p.id AND n.tipo = 'novo' AND n.registrado_em IS NULL) AS dominio_sem_registro,
+            EXISTS (SELECT 1 FROM assinatura v
+                     WHERE v.pedido_id = p.id AND v.tipo = 'contas'
+                       AND (v.estado = 'ativa'
+                            OR (v.estado = 'cancelamento_solicitado'
+                                AND (v.encerra_em IS NULL OR v.encerra_em >= (now() AT TIME ZONE 'America/Sao_Paulo')::date)))
+                   ) AS contas_vigente,
             EXISTS (SELECT 1 FROM conta_titular c WHERE c.cliente_id = p.cliente_id) AS titular,
             (SELECT json_object_agg(q.tipo, q.quantidade)
                FROM assinatura_quantidade q
@@ -43,6 +51,7 @@ export function motivoInelegivel(pedido, estados) {
   if (pedido.dominio_sem_registro) return 'dominio_novo_sem_registro'
   if (!estados.includes(pedido.estado)) return 'estado'
   if (pedido.fatura_retida) return 'fatura_retida'
+  if (!pedido.contas_vigente) return 'assinatura_encerrada'
   if (!pedido.dominio_nome) return 'sem_dominio_principal'
   if (!pedido.titular) return 'sem_titular'
   return null

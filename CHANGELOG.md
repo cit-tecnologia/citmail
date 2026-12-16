@@ -5,7 +5,7 @@ Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). 
 ## [Não lançado]
 
 ### Corrigido
-- Pedido com domínio novo chega a conta ativa depois da baixa do registro: o provisionamento consome `dominio_registrado` e aceita domínio novo com todos os registros feitos; DNS, aba DNS do painel e e-mails de DNS também passam a valer para ele. `npm run reprocessar -- provisionar-<pedidoId>` retoma o pedido que já estava parado em `pago` (CIT-472).
+- Pedido com domínio novo chega a conta ativa depois da baixa do registro: o provisionamento consome `dominio_registrado` e aceita domínio novo com todos os registros feitos; DNS, aba DNS do painel e e-mails de DNS também passam a valer para ele. `npm run reprocessar -- provisionar-<pedidoId>` retoma o pedido que já estava parado em `pago` e recusa, com o motivo, o que não pode ser provisionado. Pedido com a assinatura de contas encerrada não é mais provisionado, e job de provisionamento falho não bloqueia o gatilho seguinte (CIT-472).
 
 ## [1.1.0] - 2026-12-17
 

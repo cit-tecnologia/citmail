@@ -45,8 +45,16 @@ export function criarConsumidoresProvisionamento({ filas }) {
     }
     // `removeOnComplete`: job concluído não segura o `jobId` (a retomada pelo titular enfileira de novo);
     // o falho fica retido (30 dias) para o `job.retry()`.
-    await comPrazo(filas.jobs.add(JOB_PROVISIONAMENTO, { pedidoId },
-      { jobId: `provisionar-${pedidoId}`, removeOnComplete: true }))
+    const jobId = `provisionar-${pedidoId}`
+    const anterior = await comPrazo(filas.jobs.getJob(jobId))
+    if (anterior && (await comPrazo(anterior.getState())) === 'failed') {
+      // Job falho com o pedido ainda em `pago`: o `add` com o mesmo `jobId` seria ignorado em silêncio. O retry é
+      // seguro: o job relê o pedido sob a trava e consulta a Skymail antes de criar.
+      await comPrazo(anterior.retry('failed', { resetAttemptsMade: true, resetAttemptsStarted: true }))
+      log.info({ pedidoId }, 'provisionamento falho reenfileirado')
+      return
+    }
+    await comPrazo(filas.jobs.add(JOB_PROVISIONAMENTO, { pedidoId }, { jobId, removeOnComplete: true }))
     log.info({ pedidoId }, 'provisionamento enfileirado')
   }
 

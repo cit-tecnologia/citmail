@@ -1,14 +1,16 @@
 // Reprocessamento de job em `failed` (ADR 0005; CIT-56): `npm run reprocessar -- <jobId>`.
-// Devolve o job para `waiting` com o mesmo id e as tentativas zeradas. Não usa banco
-// nem CORS e nunca imprime `job.data`.
-// `provisionar-<pedidoId>` sem job na fila é criado (CIT-472): retoma o pedido parado em `pago` cujo evento já foi
-// publicado, ou cujo job falho já expirou. O job relê o pedido e sai sem efeito se ele não for elegível.
+// Devolve o job para `waiting` com o mesmo id e as tentativas zeradas. Não usa CORS e
+// nunca imprime `job.data`. O banco (`DATABASE_URL`) só é lido em `provisionar-<pedidoId>` (CIT-472): pedido
+// inexistente ou não elegível é recusado com o motivo, e o job que não está na fila é criado (pedido parado em
+// `pago` cujo evento já foi publicado, ou cujo job falho já expirou).
 import { pathToFileURL } from 'node:url'
 import { Job } from 'bullmq'
-import { carregarConfigFila } from '../config.js'
+import { criarPool } from '../banco.js'
+import { carregarConfigBanco, carregarConfigFila } from '../config.js'
 import { criarConexaoProdutor } from '../fila/conexao.js'
 import { criarFilas } from '../fila/filas.js'
-import { JOB_PROVISIONAMENTO } from '../provisionamento/job.js'
+import { ESTADOS_DO_JOB, JOB_PROVISIONAMENTO } from '../provisionamento/job.js'
+import { lerPedidoParaProvisionar, motivoInelegivel } from '../provisionamento/repositorio.js'
 
 // Ids do BullMQ (números ou `jobId` próprio, ex.: `alerta-<id>-<ts>`); outro formato
 // nem chega ao Redis.
@@ -20,10 +22,11 @@ const JOB_ID_PROVISIONAMENTO = /^provisionar-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4
 const LIMITE_MS = 10000
 
 /**
- * @returns {Promise<number>} 0 reenfileirado (ou provisionamento criado); 1 uso, `jobId` inválido ou job não
- *   encontrado; 2 fora de `failed`.
+ * `pool` só é usado em `provisionar-<pedidoId>`.
+ * @returns {Promise<number>} 0 reenfileirado (ou provisionamento criado); 1 uso, `jobId` inválido, job não
+ *   encontrado ou pedido inexistente; 2 fora de `failed` ou pedido não elegível ao provisionamento.
  */
-export async function reprocessar({ filas, jobId, saida = process.stdout }) {
+export async function reprocessar({ filas, pool, jobId, saida = process.stdout }) {
   if (!jobId) {
     saida.write('uso: npm run reprocessar -- <jobId>\n')
     return 1
@@ -33,20 +36,32 @@ export async function reprocessar({ filas, jobId, saida = process.stdout }) {
     return 1
   }
   const job = await Job.fromId(filas.jobs, jobId)
-  if (!job) {
-    const pedidoId = JOB_ID_PROVISIONAMENTO.exec(jobId)?.[1]
-    if (pedidoId) {
-      await filas.jobs.add(JOB_PROVISIONAMENTO, { pedidoId }, { jobId, removeOnComplete: true })
-      saida.write(`job ${jobId} criado\n`)
-      return 0
-    }
+  const pedidoId = JOB_ID_PROVISIONAMENTO.exec(jobId)?.[1]
+  if (!job && !pedidoId) {
     saida.write('job não encontrado\n')
     return 1
   }
-  const estado = await job.getState()
-  if (estado !== 'failed') {
+  const estado = await job?.getState()
+  if (job && estado !== 'failed') {
     saida.write(`job não está em failed (estado: ${estado})\n`)
     return 2
+  }
+  if (pedidoId) {
+    const pedido = await lerPedidoParaProvisionar(pool, pedidoId)
+    if (!pedido) {
+      saida.write('pedido inexistente\n')
+      return 1
+    }
+    const motivo = motivoInelegivel(pedido, ESTADOS_DO_JOB)
+    if (motivo) {
+      saida.write(`pedido não elegível (motivo: ${motivo === 'estado' ? `estado ${pedido.estado}` : motivo}): nada enfileirado\n`)
+      return 2
+    }
+  }
+  if (!job) {
+    await filas.jobs.add(JOB_PROVISIONAMENTO, { pedidoId }, { jobId, removeOnComplete: true })
+    saida.write(`job ${jobId} criado\n`)
+    return 0
   }
   await job.retry('failed', { resetAttemptsMade: true, resetAttemptsStarted: true })
   saida.write(`job ${job.id} reenfileirado\n`)
@@ -54,9 +69,12 @@ export async function reprocessar({ filas, jobId, saida = process.stdout }) {
 }
 
 async function main() {
+  const jobId = process.argv[2]
   let config
+  let databaseUrl
   try {
     config = carregarConfigFila()
+    if (JOB_ID_PROVISIONAMENTO.test(jobId)) databaseUrl = carregarConfigBanco().databaseUrl
   } catch (erro) {
     console.error(`Configuração inválida: ${erro.message}`)
     return 1
@@ -71,10 +89,11 @@ async function main() {
     backoffMs: config.filaBackoffMs,
     log
   })
+  const pool = databaseUrl ? criarPool(databaseUrl) : undefined
   let timer
   try {
     return await Promise.race([
-      reprocessar({ filas, jobId: process.argv[2] }),
+      reprocessar({ filas, pool, jobId }),
       new Promise((_, rejeitar) => {
         timer = setTimeout(() => rejeitar(Object.assign(new Error('limite'), { name: 'TimeoutError' })), LIMITE_MS)
       })
@@ -85,6 +104,7 @@ async function main() {
   } finally {
     clearTimeout(timer)
     conexao.disconnect()
+    await pool?.end()
   }
 }
 

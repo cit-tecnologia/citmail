@@ -131,7 +131,7 @@ function criarFilasFalsas() {
     if (opts?.jobId !== undefined && lista.some((item) => item.opts?.jobId === opts.jobId)) return;
     lista.push({ name, data, opts });
   };
-  return { estado, jobs: { add: aceitar(estado.jobs) }, alertas: { add: aceitar(estado.alertas) } };
+  return { estado, jobs: { add: aceitar(estado.jobs), getJob: async () => undefined }, alertas: { add: aceitar(estado.alertas) } };
 }
 
 function configDeTeste(extras = {}) {
@@ -1321,6 +1321,77 @@ test('CIT-472: dominio_registrado com pedidoId diferente do agregado é recusado
 
   await assert.rejects(rodarConsumidores('dominio_registrado', eventoId, filas), UnrecoverableError);
   assert.equal(filas.estado.jobs.length, 0);
+});
+
+/** Assinatura `contas` em `cancelamento_solicitado` com `encerra_em` a `dias` de hoje em Brasília (null: sem data). */
+async function pedirCancelamento(pedido, dias) {
+  const solicitacao = (await banco.admin.query(
+    `INSERT INTO solicitacao_cancelamento (conta_titular_id, cliente_id, protocolo, motivo, encerra_em)
+     VALUES ($1, $2, 'CAN-20270101-0A1B2C3D', 'preco', (now() AT TIME ZONE 'America/Sao_Paulo')::date + $3::int) RETURNING id, encerra_em::text`,
+    [pedido.contaId, pedido.clienteId, dias],
+  )).rows[0];
+  await banco.admin.query(
+    `UPDATE assinatura SET estado = 'cancelamento_solicitado', solicitacao_cancelamento_id = $2, encerra_em = $3::date
+      WHERE pedido_id = $1 AND tipo = 'contas'`, [pedido.pedidoId, solicitacao.id, solicitacao.encerra_em],
+  );
+}
+
+for (const [rotulo, preparar, vigente] of [
+  ['ativa', async () => {}, true],
+  ['com cancelamento solicitado ainda sem data', (pedido) => pedirCancelamento(pedido, null), true],
+  ['com encerramento futuro', (pedido) => pedirCancelamento(pedido, 1), true],
+  ['com encerramento hoje', (pedido) => pedirCancelamento(pedido, 0), true],
+  ['com encerramento passado', (pedido) => pedirCancelamento(pedido, -1), false],
+  ['cancelada', (pedido) => banco.admin.query("UPDATE assinatura SET estado = 'cancelada' WHERE pedido_id = $1 AND tipo = 'contas'", [pedido.pedidoId]), false],
+]) {
+  test(`CIT-472: assinatura de contas ${rotulo}: domínio novo e existente ${vigente ? 'são provisionados' : 'não são provisionados'}`, TAG_472, async () => {
+    for (const dominio of [NOVO, EXISTENTE]) {
+      const pedido = await semearElegivel({ dominios: [dominio] });
+      await banco.admin.query("UPDATE pedido_dominio SET registrado_em = now() WHERE pedido_id = $1 AND tipo = 'novo'", [pedido.pedidoId]);
+      // A assinatura de domínios segue ativa: não vale pela de contas.
+      await banco.admin.query(
+        `INSERT INTO assinatura (pedido_id, cliente_id, tipo, ciclo, valor_centavos, asaas_assinatura_id)
+         VALUES ($1, $2, 'dominios', 'anual', 4000, $3)`, [pedido.pedidoId, pedido.clienteId, `sub_ficticio_dom_${sequencia}`],
+      );
+      await preparar(pedido);
+      const antes = stub.chamadas.length;
+      stub.semearLicenca({ productId: PRODUTO_50GB, amount: 3, count: 0 });
+
+      await publicarContaTitularCriada(pedido, pedido.contaId);
+      assert.equal(filas.estado.jobs.some((job) => job.data.pedidoId === pedido.pedidoId), vigente, 'consumidor');
+      await executar(pedido.pedidoId);
+
+      assert.equal((await pedidoDoBanco(pedido.pedidoId)).estado, vigente ? 'ativo' : 'pago', dominio.tipo);
+      if (!vigente) {
+        assert.equal(stub.chamadas.length, antes);
+        assert.deepEqual(motivosDoLog().slice(-2), ['assinatura_encerrada', 'assinatura_encerrada']);
+      }
+      await banco.admin.query('TRUNCATE solicitacao_cancelamento CASCADE');
+    }
+  });
+}
+
+test('CIT-472: job falho com o pedido ainda em pago é reenfileirado pelo gatilho seguinte, com as tentativas zeradas', { ...TAG_472, timeout: 60_000 }, async (t) => {
+  const pedido = await semearComNovos([NOVO]);
+  const aux = criarFilasTeste({ tentativas: 1, backoffMs: 50 });
+  t.after(() => aux.fechar());
+  // Worker sem o handler (flag desligada): o job vai a `failed` sem tocar no pedido.
+  const semHandler = aux.criarWorkers({ handlers: {} });
+  const jobId = `provisionar-${pedido.pedidoId}`;
+  await aux.filas.jobs.add(JOB_PROVISIONAMENTO, { pedidoId: pedido.pedidoId }, { jobId, removeOnComplete: true });
+  await esperarAte(async () => (await (await aux.filas.jobs.getJob(jobId)).getState()) === 'failed', 'job falho');
+  await semHandler.close();
+  await darBaixa(pedido.tarefas[0]);
+
+  await consumirDominioRegistrado(pedido.pedidoId, aux.filas);
+
+  const job = await aux.filas.jobs.getJob(jobId);
+  assert.equal(await job.getState(), 'waiting');
+  assert.equal(job.attemptsMade, 0);
+  aux.criarWorkers({ handlers: { [JOB_PROVISIONAMENTO]: montarHandler({ filasUsadas: aux.filas }) } });
+  await esperarAte(async () => (await pedidoDoBanco(pedido.pedidoId)).estado === 'ativo', 'pedido ativo depois do retry');
+  assert.equal(posts('/domain'), 1);
+  assert.equal(posts('/mailbox'), 1);
 });
 
 test('CIT-472: com a flag desligada nenhum consumidor assina dominio_registrado; com ela ligada, um', TAG_472, () => {

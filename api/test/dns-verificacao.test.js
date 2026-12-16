@@ -488,11 +488,18 @@ test('CIT-74 CA3: sem_dominio quando o pedido do cliente não está ativo', TAG,
 test('CIT-472: domínio principal novo de pedido ativo aparece na aba DNS do painel e entra na verificação', { tag: '@CIT-472' }, async () => {
   const { app } = appPainel();
   const { cookie, clienteId } = await contaComSessao(app);
-  const { dominioItemId } = await semear({ clienteId, tipo: 'novo' });
+  const { dominioItemId, pedidoId } = await semear({ clienteId, tipo: 'novo' });
+  // Extra novo com desfecho gravado: só o papel o deixa fora.
+  const extraId = (await banco.admin.query(
+    `INSERT INTO pedido_dominio (pedido_id, nome, tipo, papel, dns_estado, dkim_estado, dns_instrucoes)
+     SELECT pedido_id, 'extra-ficticio.com.br', 'novo', 'extra', dns_estado, dkim_estado, dns_instrucoes
+       FROM pedido_dominio WHERE pedido_id = $1 RETURNING id`, [pedidoId],
+  )).rows[0].id;
 
   assert.equal((await dnsOk(app, cookie)).dominio, DOMINIO);
   assert.deepEqual(await buscarVencidosVerificacao(banco.app, new Date().toISOString(), 50), [dominioItemId]);
   assert.equal((await lerDominioParaVerificacao(banco.app, dominioItemId)).elegivel, true);
+  assert.equal((await lerDominioParaVerificacao(banco.app, extraId)).elegivel, false);
 });
 
 test('CIT-74 CA3: em_configuracao quando dns_estado é nulo', TAG, async () => {
