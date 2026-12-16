@@ -28,20 +28,22 @@ Nenhum item abaixo é feito por agente (exige conta, secret ou produção). Evid
 - [ ] Criar o 2º bot no Telegram (BotFather) e adicioná-lo ao mesmo grupo de alertas. Ele só envia alerta de disponibilidade (exceção restrita do ADR 0011 à regra de token só no worker).
 - [ ] No GitHub, criar o environment `monitoramento`, com deployment branches só `develop`. Valor esperado: Settings > Environments mostra a regra "Selected branches: develop".
 - [ ] Secrets do environment: `TELEGRAM_BOT_TOKEN` (token do 2º bot) e `TELEGRAM_CHAT_ID` (id do grupo). Não repetir no repositório nem no worker.
-- [ ] Variables do environment: `MONITOR_HOMOLOGACAO_HABILITADO=true` (liga `landing-homologacao`); `MONITOR_API_HOMOLOGACAO_HABILITADO=true` só depois de `API_HOMOLOG_HABILITADA=true` (docs/homologacao-api.md), senão o health da API ainda não responde e o monitor abriria um incidente falso; `MONITOR_PRODUCAO_HABILITADO=true` só no go-live (#99).
+- [ ] Variables do environment: `MONITOR_HOMOLOGACAO_HABILITADO` fica **desligada** enquanto `novo.citmail.com.br` estiver atrás do Cloudflare Access: o monitor não se identifica, recebe 403 e abriria um incidente falso (ela liga `landing-homologacao`); `MONITOR_API_HOMOLOGACAO_HABILITADO=true` só depois de `API_HOMOLOG_HABILITADA=true` (docs/homologacao-api.md), senão o health da API ainda não responde e o monitor abriria um incidente falso; `MONITOR_PRODUCAO_HABILITADO=true` só no go-live (#99).
 - [ ] Conferir os rulesets da organização: o push do `GITHUB_TOKEN` no branch `monitoramento` precisa passar (o ruleset do repositório só exige checks em `main` e `develop`). Se a 1ª execução criar o branch sem erro, está certo; se o push for recusado, a execução fica vermelha e o alerta se repete a cada 5 min até a correção.
 - [ ] Volume de deployments: o job usa `deployment: false` no `environment:` (documentação do GitHub, "Using environments without deployments"), então não há cerca de 288 deployments por dia. Conferir em Environments > monitoramento que o histórico de deployments não cresce. Se a chave não for aceita no plano da organização, o workflow deve ser ajustado e o volume aceito.
 - [ ] "Run workflow" numa branch que não seja `develop` deve falhar antes do step Monitorar (confirma que `deployment: false` mantém a regra de branches do environment); se rodar, remover `deployment: false`.
 - [ ] Rodar "Run workflow" na `develop` sem simulação. Valor esperado: execução verde, resumo com a tabela de percentuais, nenhum commit no branch `monitoramento` (sem transição).
 
-### CA7: queda simulada em homologação (2026-12-18)
+### CA7: queda simulada em homologação
+
+Só com o alvo habilitado: com `MONITOR_HOMOLOGACAO_HABILITADO` desligada, `landing-homologacao` é recusado. Em 2026-12-18, simular com `landing-producao` ([go-live.md](go-live.md), B10).
 
 - [ ] "Run workflow" na `develop` com `simular_alvo` = `landing-homologacao` (ou `api-homologacao`, se `MONITOR_API_HOMOLOGACAO_HABILITADO=true`). Esperado: o grupo recebe `Disponibilidade: alvo=landing ambiente=homologacao estado=fora codigo=http_404 minutos=0 (simulado)`, a execução fica vermelha e o branch `monitoramento` ganha um commit com o incidente.
 - [ ] A execução agendada seguinte (sem simulação) envia `estado=normalizado` e fecha o incidente (novo commit no branch). Evidência: horário e texto dos dois alertas.
 
 ### CA8: painel externo (UptimeRobot)
 
-- [ ] 2026-12-18, homologação: monitores para `https://novo.citmail.com.br/` e `https://apihomol.citmail.com.br/api/health` (palavra-chave `"banco":"ok"`), alerta pelo Telegram e percentual do mês visível no painel.
+- [ ] Homologação, depois de publicada a API e resolvido o acesso do monitor a `novo` (Cloudflare Access): monitores para `https://novo.citmail.com.br/` e `https://apihomol.citmail.com.br/api/health` (palavra-chave `"banco":"ok"`), alerta pelo Telegram e percentual do mês visível no painel.
 - [ ] Go-live (#99): os mesmos monitores para `https://citmail.com.br/` e `https://api.citmail.com.br/api/health`, e `MONITOR_PRODUCAO_HABILITADO=true`.
 
 ## Runbook

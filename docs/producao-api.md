@@ -37,7 +37,7 @@ O que sobra para quem tem o secret SSH: um shell sem privilégio, a reimplantaç
 
 **Ponto de decisão (desenho B).** Se os testes do instalador (CA2) não estiverem verdes até o fim de 2026-12-16, vale o desenho B: o molde da homologação (rsync mais `implantar.sh` do usuário de deploy dedicado), com o Asaas e a Skymail de produção desligados e sem nenhum segredo de pagamento ou de provisionamento na VPS antes de o A entrar. O dia 18 não muda: o modelo de ambiente já sobe sem esses segredos. A decisão vai para o comentário da história e para o ADR 0006.
 
-**Valores do dia 18.** `PEDIDOS_HABILITADO`, `WEBHOOK_ASAAS_HABILITADO`, `PAINEL_HABILITADO` e `CITMAIL_SERVICO_EMAIL_HABILITADO` em `false`; CORS só para `https://citmail.com.br`; consulta de domínio ligada (`DOMINIOS_HABILITADO=true`). Ligar o resto é da #99 (go-live).
+**Valores do dia 18.** `PEDIDOS_HABILITADO`, `WEBHOOK_ASAAS_HABILITADO`, `PAINEL_HABILITADO` e `CITMAIL_SERVICO_EMAIL_HABILITADO` em `false`; CORS só para `https://citmail.com.br`; consulta de domínio ligada (`DOMINIOS_HABILITADO=true`). Ligar o resto é da #99 (go-live). O banco de produção ainda não tem backup: isso (issue #411) bloqueia a venda e o painel, não o dia 18.
 
 ## Release para a main
 

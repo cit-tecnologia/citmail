@@ -48,5 +48,5 @@ Passo do roteiro da #99, **no mesmo deploy que ligar `PAINEL_HABILITADO` e `PEDI
 
 1. **Mapa `ORIGENS_API`.** Em cada uma das seis cópias, acrescentar a entrada exata `'https://citmail.com.br': 'https://api.citmail.com.br'` ao objeto: `assets/checkout.js`, `assets/landing.js`, `assets/login.js`, `assets/definir-senha.js`, `assets/painel.js`, `assets/pedido.js`.
 2. **`connect-src` das metas CSP** (linha 5 de cada página): de `connect-src 'self'` para `connect-src 'self' https://api.citmail.com.br`; no `checkout.html`, de `connect-src 'self' https://viacep.com.br` para `connect-src 'self' https://api.citmail.com.br https://viacep.com.br`.
-3. **Specs que fixam a política e mudam junto:** `tests/csp.spec.js` (linhas 20-25 e 849), `tests/checkout-pedido.spec.js` (938-940), `tests/pedido.spec.js` (464), `tests/checkout-orcamento.spec.js` (561) e o CA4 de `tests/csp-cabecalho.spec.js` (126-136).
-4. **Homologação** (`https://novo.citmail.com.br`) continua fora do mapa até a #405 e as flags da homologação.
+3. **Specs que fixam a política e mudam junto:** `tests/csp.spec.js` (linhas 20-26, 834 e 849), `tests/checkout-pedido.spec.js` (949-951), `tests/pedido.spec.js` (464), `tests/checkout-orcamento.spec.js` (561) e o CA4 de `tests/csp-cabecalho.spec.js` (126-136).
+4. **Homologação** (`https://novo.citmail.com.br`) continua fora do mapa até o ensaio do painel, feito só por `curl` na API ([producao-painel.md](producao-painel.md), item (a)); depois dele, mapear `novo` → `https://apihomol.citmail.com.br`.

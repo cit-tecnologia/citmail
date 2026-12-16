@@ -409,3 +409,64 @@ test('CIT-404 CA4: bloco do site com csp_site, root e file_server; www redirecio
   assert.ok(linhas.includes('redir https://citmail.com.br{uri} permanent'));
   assert.ok(!linhas.some((l) => /^header\b|Strict-Transport|nosniff|Referrer-Policy/i.test(l)), 'cabeçalhos vêm do csp_site (CIT-98)');
 });
+
+// ---------------------------------------------------------------------------
+// CIT-99 CA5: bloco de go-live do modelo, descomentado, com valores fictícios
+// ---------------------------------------------------------------------------
+
+const TERMOS_FINAIS = { termosMinuta: false, privacidadeProvisoria: false };
+
+const chave = Buffer.from('chave-ficticia').toString('base64');
+async function envGoLive() {
+  const texto = await lerDeploy('app.env.modelo');
+  const inicio = texto.indexOf('# go-live (#99)');
+  assert.ok(inicio !== -1, 'bloco de go-live ausente do modelo');
+  const bloco = texto.slice(inicio).replace(/^# (?=[A-Z][A-Z0-9_]*=)/gm, '');
+  const ficticios = {
+    ASAAS_API_KEY: 'chave-ficticia',
+    CITMAIL_PRIVATE_KEY: chave,
+    CITMAIL_SERVICO_EMAIL_CLIENT_ID: '1',
+    CITMAIL_SERVICO_EMAIL_ACCOUNTTYPE_5GB: '5',
+    CITMAIL_SERVICO_EMAIL_ACCOUNTTYPE_25GB: '25',
+    CITMAIL_SERVICO_EMAIL_ACCOUNTTYPE_50GB: '50',
+    CITMAIL_WEBMAIL_URL: 'https://webmail.exemplo.test/',
+    SMTP_HOST: 'smtp.exemplo.test',
+  };
+  const goLive = lerEnv(bloco);
+  for (const [chave, valor] of Object.entries(goLive)) {
+    if (/^<.*>$/.test(valor)) goLive[chave] = ficticios[chave] ?? 'f'.repeat(64);
+  }
+  return { ...(await envFicticio()), ...goLive };
+}
+
+test('CIT-99 CA5: com o bloco de go-live, a API carrega com os termos finais e liga venda, webhook e painel', async () => {
+  const config = carregarConfig(await envGoLive(), TERMOS_FINAIS);
+  assert.equal(config.nodeEnv, 'production');
+  for (const chave of ['pedidosHabilitado', 'webhookAsaasHabilitado', 'painelHabilitado', 'skymailHabilitado']) {
+    assert.equal(config[chave], true, chave);
+  }
+  assert.equal(config.aceiteLiberado, false);
+});
+
+test('CIT-99 CA5: com o bloco de go-live, o worker carrega e liga expiração, add-ons, Skymail e painel', async () => {
+  const config = carregarConfigWorker(await envGoLive());
+  for (const chave of ['webhookAsaasHabilitado', 'painelHabilitado', 'skymailHabilitado', 'expiracaoHabilitada', 'addonsHabilitado']) {
+    assert.equal(config[chave], true, chave);
+  }
+  assert.equal(config.emailTransporte, 'smtp');
+  assert.equal(config.painelUrlBase, 'https://citmail.com.br/');
+});
+
+test('CIT-99 CA5: com termos em minuta ou política provisória, a venda continua recusada em produção', async () => {
+  const env = await envGoLive();
+  for (const injecao of [{ ...TERMOS_FINAIS, termosMinuta: true }, { ...TERMOS_FINAIS, privacidadeProvisoria: true }]) {
+    assert.throws(() => carregarConfig(env, injecao), /PEDIDOS_HABILITADO recusada em produção/);
+  }
+});
+
+test('CIT-99 CA5: no modelo do dia 18, as flags fora dele ficam desligadas por padrão', async () => {
+  const config = carregarConfigWorker(await envFicticio());
+  for (const chave of ['avisoFaturaHabilitado', 'addonsHabilitado', 'expiracaoHabilitada', 'inadimplenciaHabilitado', 'dnsHabilitado']) {
+    assert.equal(config[chave], false, chave);
+  }
+});
