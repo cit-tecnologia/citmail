@@ -37,6 +37,7 @@ import assert from 'node:assert/strict';
 import { UnrecoverableError } from 'bullmq';
 import { Pool } from 'pg';
 import { montarTextoAlerta } from '../src/alertas/telegram.js';
+import { reterPedido, travarPedido } from '../src/asaas/webhook-repositorio.js';
 import { carregarConfigWorker } from '../src/config.js';
 import { consumidoresDoAmbiente, processarEvento } from '../src/eventos/consumidores.js';
 import { marcarRegistrado } from '../src/dominios/servico.js';
@@ -46,7 +47,7 @@ import { criarTrava } from '../src/painel/trava.js';
 import { liberarPedido } from '../src/pedidos/retencao.js';
 import { criarConsumidoresProvisionamento } from '../src/provisionamento/consumidor.js';
 import { criarHandlerProvisionamento, JOB_PROVISIONAMENTO } from '../src/provisionamento/job.js';
-import { lerPedidoParaProvisionar, motivoInelegivel } from '../src/provisionamento/repositorio.js';
+import { ativarPedido, lerPedidoParaProvisionar, motivoInelegivel } from '../src/provisionamento/repositorio.js';
 import { criarAdaptadorSkymail } from '../src/skymail/index.js';
 import { criarCapturaDeLog, criarFilasTeste, criarSessoesTeste } from './auxiliares.js';
 import { AMBIENTE_BASE_WORKER, ambienteSkymail, criarRelogioFalso } from './skymail-fixtures.js';
@@ -1435,7 +1436,62 @@ test('CIT-481: com o pedido retido, nenhum gatilho enfileira o provisionamento',
   await reter(pedido.pedidoId);
   await publicarPedidoPago(pedido);
   await publicarContaTitularCriada(pedido, pedido.contaId);
+  const registrado = await emitirEvento(
+    'dominio_registrado', { tipo: 'pedido', id: pedido.pedidoId }, { pedidoId: pedido.pedidoId, clienteId: pedido.clienteId },
+    `dominio_registrado-${pedido.pedidoId}`,
+  );
+  await rodarConsumidores('dominio_registrado', registrado, filas);
   assert.deepEqual(filas.estado.jobs, []);
+});
+
+// Duas transações ao mesmo tempo, cada uma na sua conexão: a 2ª só começa a esperar depois que a 1ª tem a trava do pedido.
+async function disputar(primeira, segunda) {
+  const [c1, c2] = [await banco.app.connect(), await banco.app.connect()];
+  try {
+    const pid = async (c) => (await c.query('SELECT pg_backend_pid() AS pid')).rows[0].pid;
+    const [pid1, pid2] = [await pid(c1), await pid(c2)];
+    await c1.query('BEGIN');
+    await c2.query('BEGIN');
+    const resultado1 = await primeira(c1);
+    const espera = segunda(c2);
+    espera.catch(() => {});
+    await esperarAte(async () => (await banco.admin.query(
+      'SELECT $1::int = ANY(pg_blocking_pids($2::int)) AS presa', [pid1, pid2],
+    )).rows[0].presa, 'a 2ª transação esperar a 1ª');
+    await c1.query('COMMIT');
+    const resultado2 = await espera;
+    await c2.query('COMMIT');
+    return [resultado1, resultado2];
+  } finally {
+    // Conexões descartadas: uma falha no meio não devolve transação aberta ao pool.
+    c1.release(true);
+    c2.release(true);
+  }
+}
+
+// Como no webhook: trava, relê o estado e só retém sem conta ativa.
+async function reterComoWebhook(cliente, pedidoId) {
+  const pedido = await travarPedido(cliente, pedidoId);
+  if (pedido.estado !== 'ativo') await reterPedido(cliente, pedidoId, 'estorno');
+  return pedido.estado;
+}
+
+const estadoERetencao = async (pedidoId) => (await banco.admin.query(
+  'SELECT estado, retido_motivo FROM pedido WHERE id = $1', [pedidoId],
+)).rows[0];
+
+test('CIT-481: ativação que espera a retenção em curso não ativa o pedido', TAG_481, async () => {
+  const { pedidoId } = await semearElegivel();
+  const resultado = await disputar((c) => reterComoWebhook(c, pedidoId), (c) => ativarPedido(c, pedidoId));
+  assert.deepEqual(resultado, ['pago', false]);
+  assert.deepEqual(await estadoERetencao(pedidoId), { estado: 'pago', retido_motivo: 'estorno' });
+});
+
+test('CIT-481: retenção que espera a ativação em curso encontra a conta ativa e não retém', TAG_481, async () => {
+  const { pedidoId } = await semearElegivel();
+  const resultado = await disputar((c) => ativarPedido(c, pedidoId), (c) => reterComoWebhook(c, pedidoId));
+  assert.deepEqual(resultado, [true, 'ativo']);
+  assert.deepEqual(await estadoERetencao(pedidoId), { estado: 'ativo', retido_motivo: null });
 });
 
 for (const [momento, rotulo, dominios, caixas] of [

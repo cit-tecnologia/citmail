@@ -346,7 +346,7 @@ Os alertas trazem só números e códigos, nunca dados do cliente.
 | Código | O que fazer |
 |---|---|
 | `sem_licenca` | Contratar a licença na Skymail e reprocessar com `provisionar-<número do pedido>` |
-| `esgotado` | Houve, no mesmo dia, alerta de estorno ou `webhook_parado`? Conferir antes o pagamento no Asaas: o sistema não cria a conta enquanto houver aviso de estorno sem processar. Sem isso, conferir se a Skymail está no ar e reprocessar, uma vez, com `provisionar-<número do pedido>` |
+| `esgotado` | Houve, no mesmo dia, alerta de estorno ou `webhook_parado`? Conferir antes o pagamento no Asaas: o sistema não cria a conta enquanto houver aviso de estorno sem processar. Nesse caso, reprocessar primeiro o aviso, com `asaas_webhook-<número de bruto= no alerta>` (ou o código depois de `job=`, no alerta `Job falhou`), e esperar o resultado: se o pedido for retido, parar aqui e ver "Pedido retido por estorno ou contestação"; se não for, reprocessar `provisionar-<número do pedido>`. Reprocessar só o provisionamento adia de novo. Sem aviso de estorno, conferir se a Skymail está no ar e reprocessar, uma vez, com `provisionar-<número do pedido>` |
 | Qualquer outro | Chamar o desenvolvimento |
 
 ### Alertas de cancelamento
