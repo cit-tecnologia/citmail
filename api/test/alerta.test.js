@@ -751,6 +751,11 @@ test('CIT-96: campos extras (URL, corpo da resposta, token) nunca entram no text
   assert.equal(texto, 'Disponibilidade: alvo=api ambiente=homologacao estado=fora codigo=corpo_invalido minutos=3');
 });
 
+test('CIT-85: contas divergentes: só o id da conta, validado', { tag: '@CIT-85' }, () => {
+  assert.equal(montarTextoAlerta({ tipo: 'contas_divergentes', contaId: UUID_FICTICIO, endereco: 'a@b.com' }), `Mais caixas do que contas pagas: conta=${UUID_FICTICIO}`);
+  assert.equal(montarTextoAlerta({ tipo: 'contas_divergentes', contaId: 'a@b.com' }), 'Mais caixas do que contas pagas: conta=-');
+});
+
 test('CIT-84: os códigos de caixa do alerta são os do vocabulário das caixas', { tag: '@CIT-84' }, () => {
   assert.deepEqual([...CODIGOS_CAIXA], [...CODIGOS_ALERTA]);
 });

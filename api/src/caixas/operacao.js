@@ -6,7 +6,7 @@
 //   `desfazendo`    a quantidade volta a `de`; só se chega aqui com a caixa comprovadamente ausente.
 // Excluir uma caixa adicional (CIT-85) segue a ordem inversa, a caixa antes da cobrança:
 //   `pendente`          confere posse, limites e o valor no Asaas; nada apagado, e só aqui a exclusão é recusada;
-//   `excluindo`         os dois DELETE na Skymail, repetidos até a caixa sair; a posse é relida antes de cada um;
+//   `excluindo`         os dois DELETE na Skymail, repetidos até a leitura não achar a caixa; a posse é relida antes;
 //   `cobranca_pendente` `alterarQuantidadeContas` até a quantidade confirmada em `para`; sem ela, não fecha.
 // Invariantes: nenhum POST sem a cobrança confirmada; nenhuma volta da cobrança com a caixa existente ou em dúvida;
 // nenhuma operação fecha com a cobrança em dúvida. Quem repete é o banco (`proxima_tentativa_em` e o laço): a falha é
@@ -31,7 +31,8 @@ import { hmacCaixa } from '../skymail/registro.js'
 import { avaliarCriacao, avaliarExclusao } from './calculo.js'
 
 // Requisições à Skymail no pior caso de uma execução: login 1 + pré-checagem 3 + ausência antes do POST 2 + licença 1 +
-// `criarCaixa` 5 + leitura que decide 2.
+// `criarCaixa` 5 + leitura que decide 2. A exclusão cabe nele: login 1 + leitura depois das 8 falhas 2 + `excluirCaixa` 3 +
+// leitura que confirma 2.
 export const CHAMADAS_OPERACAO = 14
 // Falhas seguidas em `criando_caixa` antes de desistir (sem POST enviado) ou de decidir pela leitura, sem novo POST.
 export const MAX_FALHAS_CRIACAO = 8
@@ -592,6 +593,8 @@ export function criarHandlerCaixaOperacao({ pool, adaptador, asaas, trava, filas
   // Nada é apagado antes de saber que a cobrança pode descer.
   async function prechecarExclusao(operacao, execucao) {
     if (!(await temPosse(operacao))) return devolverCaixa(operacao, 'posse_divergente', execucao, { alerta: true })
+    const conta = await lerContaDoCliente(pool, operacao.cliente_id)
+    if (conta?.estado !== 'ativa') return devolverCaixa(operacao, 'exclusao_indisponivel', execucao)
     const avaliacao = await avaliarExclusao(pool, { clienteId: operacao.cliente_id, caixaId: operacao.caixa_id, operacao })
     if (avaliacao.recusa) return devolverCaixa(operacao, 'posse_divergente', execucao, { alerta: true })
     if (avaliacao.bloqueio === 'cobranca_em_ajuste') throw new FalhaOperacao('cobranca_pendente')
@@ -610,33 +613,37 @@ export function criarHandlerCaixaOperacao({ pool, adaptador, asaas, trava, filas
     await mudarEstado(operacao, 'excluindo')
   }
 
-  async function lerSituacaoNaExclusao(operacao, execucao) {
+  async function lerSituacaoNaExclusao(operacao, execucao, { alerta }) {
     try {
       return await situacaoDaCaixa(operacao, execucao)
     } catch (erro) {
-      if (erro instanceof ErroSkymail) throw new FalhaOperacao('caixa_sem_leitura', { alerta: true })
+      if (erro instanceof ErroSkymail) throw new FalhaOperacao('caixa_sem_leitura', { alerta })
       throw erro
     }
   }
 
-  // Daqui em diante só a leitura da caixa ainda ativa a devolve; na lixeira ou em dúvida, segue excluindo.
+  // Daqui em diante só a leitura decide: ausente → excluída; ativa → volta, se a Skymail recusou de vez ou falhou 8 vezes;
+  // na lixeira, em dúvida ou ainda ativa depois de um DELETE aceito → segue excluindo e repete.
   async function excluirCaixa(operacao, execucao) {
     if (!(await temPosse(operacao))) throw new FalhaOperacao('posse_divergente', { alerta: true })
     // As falhas repetíveis esperam ao menos 1 min: nenhum DELETE anterior está em curso nesta leitura.
     if (operacao.tentativas >= MAX_FALHAS_EXCLUSAO) {
-      const situacao = await lerSituacaoNaExclusao(operacao, execucao)
+      const situacao = await lerSituacaoNaExclusao(operacao, execucao, { alerta: true })
       if (situacao === 'ativa') return devolverCaixa(operacao, 'servico_indisponivel', execucao, { alerta: true })
       if (situacao === 'ausente') return marcarExcluida(operacao, execucao)
     }
+    let recusada = false
     try {
-      await execucao.chamar(3, () => adaptador.excluirCaixa({ endereco: operacao.endereco, definitiva: true }, execucao.contexto))
+      // Reserva também as 2 da leitura.
+      await execucao.chamar(5, () => adaptador.excluirCaixa({ endereco: operacao.endereco, definitiva: true }, execucao.contexto))
     } catch (erro) {
       if (!definitivo(erro, 'caixa')) throw erro
-      const situacao = await lerSituacaoNaExclusao(operacao, execucao)
-      if (situacao === 'ativa') return devolverCaixa(operacao, 'servico_recusou', execucao, { alerta: true })
-      if (situacao === 'lixeira') throw new FalhaOperacao('caixa_na_lixeira', { alerta: true })
+      recusada = true
     }
-    return marcarExcluida(operacao, execucao)
+    const situacao = await lerSituacaoNaExclusao(operacao, execucao, { alerta: recusada })
+    if (situacao === 'ausente') return marcarExcluida(operacao, execucao)
+    if (situacao === 'ativa' && recusada) return devolverCaixa(operacao, 'servico_recusou', execucao, { alerta: true })
+    throw new FalhaOperacao(situacao === 'lixeira' ? 'caixa_na_lixeira' : 'skymail_indisponivel', { alerta: recusada })
   }
 
   async function marcarExcluida(operacao, { log }) {

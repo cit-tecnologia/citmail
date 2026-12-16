@@ -92,7 +92,7 @@ test.describe('CIT-85 painel: excluir caixa', { tag: '@CIT-85' }, () => {
     await expect(dialogo(page)).toContainText('As mensagens desta caixa serão apagadas na hora e não podem ser recuperadas.');
     await expect(dialogo(page)).toContainText('Valor atual R$ 47,50 por mês');
     await expect(dialogo(page)).toContainText('Novo valor R$ 40,00 por mês');
-    await expect(dialogo(page)).toContainText('A partir da próxima fatura');
+    await expect(dialogo(page)).toContainText('A partir da próxima fatura. Faturas já emitidas não mudam.');
     const url = new URL(m.reqs.previa[0]);
     expect([url.searchParams.get('acao'), url.searchParams.get('caixa')]).toEqual(['excluir', ID]);
     await expect(confirmar(page)).toBeDisabled();
@@ -146,6 +146,7 @@ test.describe('CIT-85 painel: excluir caixa', { tag: '@CIT-85' }, () => {
     await preencherEEnviar(page);
     await expect(dialogo(page)).toBeHidden();
     await expect(item(page, ENDERECO).locator('[data-campo="estado"]')).toHaveText('Excluindo…');
+    await expect(page.locator('#emailsAviso')).toContainText('Pedido recebido.');
     expect(m.reqs.post).toHaveLength(1);
     expect(new URL(m.reqs.post[0].url).pathname).toBe(`/api/painel/caixas/${ID}/exclusao`);
     expect(m.reqs.post[0].corpo).toEqual({ confirmacao: ENDERECO, valorEsperado: 4000, senhaAtual: SENHA_PAINEL });
@@ -209,6 +210,7 @@ test.describe('CIT-85 painel: excluir caixa', { tag: '@CIT-85' }, () => {
       await preencherEEnviar(page);
       await expect(page.locator('#excluirCaixaErro')).toContainText(texto);
       await expect(confirmar(page)).toBeEnabled();
+      await expect(confirmar(page)).toBeFocused();
       descartar(erros);
     });
   }
@@ -264,6 +266,28 @@ test.describe('CIT-85 painel: excluir caixa', { tag: '@CIT-85' }, () => {
     await expect(page.locator('#emailsAviso')).toBeHidden();
     descartar(erros);
   });
+
+  test('CA2 a exclusão que termina antes da lista recarregar não deixa o aviso de pedido recebido', async ({ page, erros }) => {
+    const m = await abrirEmails(page);
+    await abrirDialogo(page);
+    m.lista = lista([TITULAR]);
+    await preencherEEnviar(page);
+    await expect(item(page, ENDERECO)).toHaveCount(0);
+    await expect(item(page, TITULAR.endereco)).toHaveCount(1);
+    await expect(page.locator('#emailsAviso')).toBeHidden();
+    descartar(erros);
+  });
+
+  for (const [motivo, texto] of [
+    ['minimo_do_tipo', 'A caixa não foi excluída. É preciso manter o mínimo de contas de 5 GB.'],
+    ['limite_de_addons', 'A caixa não foi excluída. Os seus add-ons precisam da quantidade atual de contas.'],
+  ]) {
+    test(`CA5 exclusão devolvida pelo job por ${motivo}: a lista explica, com o texto do diálogo`, async ({ page, erros }) => {
+      await abrirEmails(page, { lista: lista([TITULAR, { ...CAIXA, exclusaoFalhou: motivo }]) });
+      await expect(item(page, ENDERECO).locator('[data-campo="exclusaoFalhou"]')).toContainText(texto);
+      descartar(erros);
+    });
+  }
 
   for (const [width, height] of [[320, 640], [375, 667]]) {
     test(`CA8 a ${width} × ${height}, o diálogo cabe sem rolagem horizontal e o botão de confirmar aparece sem rolar`, async ({ page, erros }) => {

@@ -24,6 +24,7 @@ import { comPrazo } from '../fila/prazo.js'
 import {
   emTransacao, LOCAL_TITULAR, normalizarDominio, orcamentoChamadaMs, PIOR_CASO_BANCO_MS
 } from '../provisionamento/job.js'
+import { ErroSkymail } from '../skymail/erros.js'
 import { hmacRecurso } from '../provisionamento/repositorio.js'
 import { classificarErro, FalhaInadimplencia, InadimplenciaAdiada } from './erros.js'
 import {
@@ -183,6 +184,11 @@ export function criarHandlerInadimplencia({
     return [...titulares, ...await lerAdicionaisAtivas(pool, clienteId)].slice(0, MAX_CAIXAS)
   }
 
+  // 404 de uma adicional que deixou de ser `ativa` depois da leitura da lista (CIT-85): foi excluída, não é falha.
+  async function caixaSaiu(erro, clienteId, endereco) {
+    return erro instanceof ErroSkymail && erro.tipo === 'nao_encontrado' && !(await caixasConhecidas(clienteId)).includes(endereco)
+  }
+
   async function ajustar({ contaId, contexto, limite, log, execucao }) {
     const agora = relogio()
     const instante = new Date(agora).toISOString()
@@ -234,7 +240,7 @@ export function criarHandlerInadimplencia({
     const emAberto = vencidas.length > 0 || !relido
     const caixas = await caixasConhecidas(conta.cliente_id)
     const comMarca = marca.caixa_alvo !== null
-    const passo = { contaId, contexto, limite, log, execucao, caixas, agora, instante }
+    const passo = { contaId, contexto, limite, log, execucao, caixas, agora, instante, clienteId: conta.cliente_id }
 
     if (conta.estado === 'ativa' || conta.estado === 'sem_senha') {
       if (devendo.length > 0 && caixas.length > 0) return suspender({ ...passo, marca, cobranca: devendo[0], modo: 'suspender' })
@@ -259,7 +265,7 @@ export function criarHandlerInadimplencia({
   }
 
   // S: sentido `disabled` (`suspender`: linha 2, com a 2ª releitura e o CAS da conta; `reafirmar`: linha 5).
-  async function suspender({ contaId, contexto, limite, log, execucao, caixas, agora, instante, marca, cobranca, modo }) {
+  async function suspender({ contaId, contexto, limite, log, execucao, caixas, agora, instante, clienteId, marca, cobranca, modo }) {
     const nascida = marca.caixa_alvo === null && (await criarMarca(pool, contaId, 'disabled', instante))
     if (!nascida) await reescreverMarca(pool, contaId, 'disabled', instante)
     let aplicados = 0
@@ -268,9 +274,13 @@ export function criarHandlerInadimplencia({
         // Reserva da volta: a ida restante, a 2ª releitura e todo o PUT `active` de uma corrida (mais o login, na
         // 1ª chamada à Skymail da execução).
         const reserva = (modo === 'suspender' ? caixas.length - i + caixas.length : caixas.length - i) + reservarLogin(execucao)
-        await chamar(limite, reserva, () => adaptador.suspenderCaixa({ endereco: caixas[i] }, contexto),
-          modo === 'suspender' ? asaasMs : 0)
-        aplicados += 1
+        try {
+          await chamar(limite, reserva, () => adaptador.suspenderCaixa({ endereco: caixas[i] }, contexto),
+            modo === 'suspender' ? asaasMs : 0)
+          aplicados += 1
+        } catch (erro) {
+          if (!(await caixaSaiu(erro, clienteId, caixas[i]))) throw erro
+        }
       }
     } catch (erro) {
       if (classificarErro(erro).incerto) {
@@ -293,7 +303,7 @@ export function criarHandlerInadimplencia({
     if (leitura.resultado !== 'vencida') {
       await emTransacao(pool, (cliente) => gravarReleitura(cliente, { id: cobranca.id, ...leitura }, instante))
       log.info({ contaId, correlacaoId: contexto.correlacaoId, status: leitura.status }, 'inadimplencia: corrida revertida')
-      return restaurar({ contaId, contexto, limite, log, execucao, caixas, agora, instante, reativar: false })
+      return restaurar({ contaId, contexto, limite, log, execucao, caixas, agora, instante, clienteId, reativar: false })
     }
     const suspensa = await emTransacao(pool, async (cliente) => {
       if (!(await suspenderConta(cliente, contaId, instante))) return false
@@ -324,12 +334,16 @@ export function criarHandlerInadimplencia({
 
   // R: sentido `active` (`reativar`: linha 9, com o CAS da conta; senão linha 3 ou volta da corrida). A marca
   // nunca é limpa em erro.
-  async function restaurar({ contaId, contexto, limite, log, execucao, caixas, reativar, cobrancaSuspensao, suspensaEm }) {
+  async function restaurar({ contaId, contexto, limite, log, execucao, caixas, clienteId, reativar, cobrancaSuspensao, suspensaEm }) {
     const instante = new Date(relogio()).toISOString()
     await reescreverMarca(pool, contaId, 'active', instante)
     try {
       for (let i = 0; i < caixas.length; i += 1) {
-        await chamar(limite, caixas.length - i + reservarLogin(execucao), () => adaptador.reativarCaixa({ endereco: caixas[i] }, contexto))
+        try {
+          await chamar(limite, caixas.length - i + reservarLogin(execucao), () => adaptador.reativarCaixa({ endereco: caixas[i] }, contexto))
+        } catch (erro) {
+          if (!(await caixaSaiu(erro, clienteId, caixas[i]))) throw erro
+        }
       }
     } catch (erro) {
       if (classificarErro(erro).incerto) await gravarIncerto(pool, contaId, instante)

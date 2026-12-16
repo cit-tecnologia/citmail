@@ -371,17 +371,23 @@ export function criarOperacoes(cliente, { timeoutEntradasPadraoMs = TIMEOUT_ENTR
 
     // DELETE /mailbox/{m} (exclusão lógica) e, com `definitiva`, DELETE /mailbox/deleted/{m}
     // (libera a licença). Repetível: 404 no lógico consulta a lixeira (presente → segue; ausente
-    // → `{ jaRemovida: true }`); 404 no definitivo → `{ jaRemovida: true }`.
+    // → `{ jaRemovida: true }`); 404 no definitivo → `{ jaRemovida: true }`. 2xx com `success: false` não é exclusão:
+    // `resposta_invalida` com efeito incerto. Quem depende da ausência a confirma por leitura.
     async excluirCaixa({ endereco, definitiva = false }, contexto) {
       const caixa = normalizarEndereco(endereco)
+      const apagar = async (caminho) => {
+        const { status, corpo } = await chamar('excluirCaixa', 'DELETE', caminho, recursoCaixa(caixa), contexto)
+        if (corpo?.success === false) throw new ErroSkymail('resposta_invalida', { status, efeitoIncerto: true })
+        return true
+      }
       try {
-        await chamar('excluirCaixa', 'DELETE', `/mailbox/${caixa.endereco}`, recursoCaixa(caixa), contexto)
+        await apagar(`/mailbox/${caixa.endereco}`)
       } catch (erro) {
         if (!(erro instanceof ErroSkymail) || erro.tipo !== 'nao_encontrado') throw erro
         if (!(await ouNulo(lerCaixa('excluirCaixa', caixa, contexto, true)))) return { jaRemovida: true }
       }
       if (definitiva) {
-        const removida = await ouNulo(chamar('excluirCaixa', 'DELETE', `/mailbox/deleted/${caixa.endereco}`, recursoCaixa(caixa), contexto))
+        const removida = await ouNulo(apagar(`/mailbox/deleted/${caixa.endereco}`))
         if (removida === null) return { jaRemovida: true }
       }
       return { jaRemovida: false }

@@ -593,6 +593,13 @@ function botaoExcluirCaixa({ id, endereco }) {
   return btn;
 }
 
+function textoNaoExcluida({ exclusaoFalhou, tamanho }) {
+  if (exclusaoFalhou === 'minimo_do_tipo' || exclusaoFalhou === 'limite_de_addons') {
+    return `A caixa não foi excluída. ${textoBloqueioExcluir(exclusaoFalhou, { tamanho })}`;
+  }
+  return Object.prototype.hasOwnProperty.call(MOTIVOS_NAO_EXCLUIDA, exclusaoFalhou) ? MOTIVOS_NAO_EXCLUIDA[exclusaoFalhou] : MSG_NAO_EXCLUIDA;
+}
+
 function notaCaixa(campo, texto) {
   const p = document.createElement('p');
   p.className = 'caixa-motivo';
@@ -633,7 +640,7 @@ function criarItemCaixa(c, podeExcluir) {
   }
   if (podeExcluir && c.id === null) li.append(notaCaixa('principal', 'Caixa principal: não pode ser excluída.'));
   if (c.estado === 'ativa' && typeof c.exclusaoFalhou === 'string') {
-    li.append(notaCaixa('exclusaoFalhou', Object.prototype.hasOwnProperty.call(MOTIVOS_NAO_EXCLUIDA, c.exclusaoFalhou) ? MOTIVOS_NAO_EXCLUIDA[c.exclusaoFalhou] : MSG_NAO_EXCLUIDA));
+    li.append(notaCaixa('exclusaoFalhou', textoNaoExcluida(c)));
   }
   if (c.estado === 'nao_criada') {
     li.append(notaCaixa('motivo', Object.prototype.hasOwnProperty.call(MOTIVOS_NAO_CRIADA, c.motivo) ? MOTIVOS_NAO_CRIADA[c.motivo] : MSG_NAO_CRIADA));
@@ -675,7 +682,8 @@ async function carregarCaixas() {
     const podeExcluir = dados.podeExcluir === true;
     pintarCaixas(dados.caixas, podeExcluir);
     if (dados.cobrancaEmAjuste === true) avisoCaixas(MSG_COBRANCA_EM_AJUSTE);
-    else if (document.getElementById('emailsAvisoTexto').textContent === MSG_COBRANCA_EM_AJUSTE) avisoCaixas('');
+    else if (document.getElementById('emailsAvisoTexto').textContent === MSG_EXCLUIR_RECEBIDO &&
+      !dados.caixas.some(c => c?.estado === 'excluindo')) avisoCaixas('');
     if (dados.podeCriar === true) ligarCriacaoCaixa(dados.criacao);
     else {
       const some = [podeExcluir ? 'btnCriarCaixa' : 'emailsAcoes', 'formCriarCaixa'];
@@ -1133,10 +1141,12 @@ function pintarExcluirCaixa(previa) {
   atualizarExcluirCaixa();
 }
 
-function textoBloqueioExcluir(motivo, minimo) {
-  if (motivo === 'minimo_do_tipo' && Number.isSafeInteger(minimo)) {
-    const tamanho = ROTULOS_TAMANHO_CAIXA[caixaExcluir.tamanho];
-    return `É preciso manter ao menos ${minimo} ${minimo === 1 ? 'conta' : 'contas'}${tamanho ? ` de ${tamanho}` : ''}.`;
+// Sem `minimo` (na lista, que não o traz), o texto fica sem o número.
+function textoBloqueioExcluir(motivo, { minimo, tamanho }) {
+  if (motivo === 'minimo_do_tipo') {
+    const rotulo = ROTULOS_TAMANHO_CAIXA[tamanho];
+    const quantas = Number.isSafeInteger(minimo) ? `ao menos ${minimo} ${minimo === 1 ? 'conta' : 'contas'}` : 'o mínimo de contas';
+    return `É preciso manter ${quantas}${rotulo ? ` de ${rotulo}` : ''}.`;
   }
   return Object.prototype.hasOwnProperty.call(BLOQUEIOS_EXCLUIR_CAIXA, motivo) ? BLOQUEIOS_EXCLUIR_CAIXA[motivo] : MSG_EXCLUIR_BLOQUEADA;
 }
@@ -1175,7 +1185,7 @@ async function abrirExcluirCaixa(id, endereco, botao) {
   if (status === 200 && dados && typeof dados === 'object') {
     caixaExcluir.tamanho = dados.tamanho;
     if (typeof dados.bloqueio === 'string') {
-      bloquearExcluirCaixa(textoBloqueioExcluir(dados.bloqueio, dados.minimo));
+      bloquearExcluirCaixa(textoBloqueioExcluir(dados.bloqueio, dados));
       return;
     }
     if (previaValida(dados)) {
@@ -1244,7 +1254,7 @@ async function confirmarExcluirCaixa() {
     return;
   }
   if (status === 422 && typeof dados?.motivo === 'string') {
-    bloquearExcluirCaixa(textoBloqueioExcluir(dados.motivo, dados.minimo));
+    bloquearExcluirCaixa(textoBloqueioExcluir(dados.motivo, { minimo: dados.minimo, tamanho: caixaExcluir.tamanho }));
     return;
   }
   if (status === 404) {
@@ -1258,6 +1268,8 @@ async function confirmarExcluirCaixa() {
   }
   if (status === 429) erroExcluirCaixa(mensagemLimite(dados?.esperaSegundos));
   else erroExcluirCaixa(status === 0 ? MSG_CAIXA_INCERTA : MSG_EXCLUIR_FALHA);
+  // Os campos foram desabilitados no envio: sem isto, o foco se perde.
+  document.getElementById('btnConfirmarExclusao').focus();
 }
 
 /* ── DNS DO DOMÍNIO (CIT-345) ── */

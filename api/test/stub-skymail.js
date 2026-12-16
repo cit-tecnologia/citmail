@@ -74,6 +74,7 @@ function jwtConfere(token, chave) {
  * - `destruirSocket`: derruba a conexão sem responder.
  * - `criaESemResposta`: aplica o efeito e nunca responde.
  * - `respostaTardiaMs`: aplica o efeito já e responde só depois ("aceita e responde tarde").
+ * - `semEfeito` (+ `corpo`): responde 200 sem aplicar o efeito (aceite que não valeu, ou que atrasa).
  * - `redirecionarPara`: responde 302.
  * - `limiteReset` (+ `status` 429): envia `X-RateLimit-Reset` com esse valor.
  */
@@ -260,7 +261,7 @@ export async function criarStubSkymail({ chavePrivada } = {}) {
     esperas = esperas.filter((e) => !(e.rotulo === rotulo && e.n === n));
 
     const definido = comportamentos.get(rotulo);
-    const comportamento = (typeof definido === 'function' ? definido({ n, corpo, query, caminho }) : definido) ?? {};
+    const comportamento = (typeof definido === 'function' ? await definido({ n, corpo, query, caminho }) : definido) ?? {};
 
     if (comportamento.semResposta) return;
     if (comportamento.destruirSocket) {
@@ -316,6 +317,10 @@ export async function criarStubSkymail({ chavePrivada } = {}) {
     if (comportamento.status !== undefined && comportamento.status >= 400) {
       const cabecalhos = comportamento.limiteReset === undefined ? {} : { 'X-RateLimit-Reset': String(comportamento.limiteReset) };
       responder(res, comportamento.status, comportamento.corpo ?? { error: MARCADOR_CORPO }, cabecalhos);
+      return;
+    }
+    if (comportamento.semEfeito) {
+      responder(res, 200, comportamento.corpo ?? { success: true });
       return;
     }
     const padrao = efeito(metodo, caminho, query, corpo);

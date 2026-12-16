@@ -33,7 +33,7 @@ const montar = (habilitado, excluirHabilitado = false) => construirAppTeste({
     trava: ctx.trava,
     filas: {
       jobs: { add: async (name, data, opts) => { if (jobs.falhar) throw new Error('redis fora'); jobs.lista.push({ name, data, opts }); } },
-      alertas: { add: async () => {} },
+      alertas: { add: async (name, data, opts) => { jobs.alertas.push({ name, data, opts }); } },
     },
   },
 });
@@ -55,7 +55,7 @@ after(async () => {
 
 beforeEach(async () => {
   await ctx.limparLimites();
-  jobs = { lista: [], falhar: false };
+  jobs = { lista: [], alertas: [], falhar: false };
 });
 
 /** Cliente com sessão e `pagas` contas de 5 GB num pedido ativo (domínio principal), mais `adicionais` caixas `ativa`. */
@@ -409,6 +409,8 @@ async function nadaExcluido(c, resposta, status, corpo) {
   assert.equal(rows[0].n, 0, 'as caixas seguem ativas');
   assert.equal((await contagens(c)).operacoes, 0);
   assert.equal(jobs.lista.length, 0);
+  const eventos = await c.alvo.pool.query("SELECT 1 FROM evento WHERE nome = 'caixa_exclusao_solicitada' AND agregado_id = $1", [c.contaId]);
+  assert.equal(eventos.rowCount, 0, 'sem e-mail ao titular');
 }
 
 test('CIT-85 CA1: com a flag desligada, prévia e exclusão dão 404 e a lista não traz podeExcluir; com a de criar, só a de criar vale', TAG85, async () => {
@@ -452,6 +454,9 @@ test('CIT-85 CA2: 202, caixa excluindo, operação com autor e IP da sessão, jo
   assert.deepEqual([op.acao, op.estado, op.caixa_id, op.de, op.para, op.valor_esperado_centavos, op.autor_id], ['excluir', 'pendente', c.caixa.id, 3, 2, recorrente(2), c.contaId]);
   assert.ok(op.ip_texto);
   assert.deepEqual(jobs.lista.map((j) => j.data), [{ operacaoId: op.id }]);
+  const { rows: eventos } = await c.alvo.pool.query("SELECT * FROM evento WHERE nome = 'caixa_exclusao_solicitada' AND agregado_id = $1", [c.contaId]);
+  assert.equal(eventos.length, 1);
+  assert.deepEqual([eventos[0].agregado_tipo, eventos[0].payload], ['conta_titular', { contaId: c.contaId, operacaoId: op.id }]);
   const { caixas } = (await chamar(c, { url: '/api/painel/caixas' })).json();
   assert.equal(caixas.find((x) => x.id === c.caixa.id).estado, 'excluindo');
   assert.equal(caixas.find((x) => x.id === c.outra.id).estado, 'ativa');
@@ -584,3 +589,14 @@ test('CIT-85 CA5: a lista traz cobrancaEmAjuste com a caixa já fora, e exclusao
   await c.alvo.pool.query("UPDATE caixa_operacao SET concluida_em = now() - interval '25 hours' WHERE cliente_id = $1", [c.clienteId]);
   assert.equal((await ler()).caixas.find((x) => x.id === c.caixa.id).exclusaoFalhou, undefined);
 });
+
+for (const pagas of [2, 3]) {
+  test(`CIT-85 B1: ${pagas} contas pagas e 5 caixas: a divergência vem antes do mínimo, com alerta por conta, um por dia`, TAG85, async () => {
+    const c = await clienteExclusao({ pagas, adicionais: 4 });
+    assert.equal((await previaExclusao(c)).json().bloqueio, 'exclusao_indisponivel');
+    await nadaExcluido(c, await excluir(c), 422, { erro: 'exclusao_bloqueada', motivo: 'exclusao_indisponivel', minimo: 2 });
+    assert.equal(jobs.alertas.length, 2);
+    assert.equal(new Set(jobs.alertas.map((a) => a.opts.jobId)).size, 1, 'mesmo jobId: a fila guarda um');
+    assert.deepEqual(jobs.alertas[0].data, { tipo: 'contas_divergentes', contaId: c.contaId });
+  });
+}

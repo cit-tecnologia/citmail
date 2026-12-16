@@ -120,11 +120,11 @@ export async function avaliarExclusao(executor, { clienteId, caixaId, operacao =
   const contas = quantidadesAtuais(estado, retrato)
   const de = contas[caixa.tamanho]
   const para = de - 1
-  const { recusa } = avaliar(estado, { tipo: caixa.tamanho, quantidade: para, quantidadeEsperada: de })
-  if (recusa && para >= 0) return bloquear(bloqueioDa(recusa))
   if (para < linha.do_tipo + (titular.caixa.tamanho === caixa.tamanho ? 1 : 0)) {
     return bloquear('exclusao_indisponivel', { divergente: true })
   }
+  const { recusa } = avaliar(estado, { tipo: caixa.tamanho, quantidade: para, quantidadeEsperada: de })
+  if (recusa) return bloquear(bloqueioDa(recusa))
   return {
     caixa,
     pedidoId: caixa.pedido_id,

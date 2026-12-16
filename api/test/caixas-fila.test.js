@@ -188,6 +188,6 @@ for (const faltando of ['PAINEL_HABILITADO', 'CITMAIL_SERVICO_EMAIL_HABILITADO',
   test(`CIT-85 flag: ligada sem ${faltando} é recusada na partida`, { tag: '@CIT-85' }, () => {
     const ambiente = { ...SEM_FLAGS, CITMAIL_CAIXA_EXCLUIR_HABILITADO: 'true', [faltando]: 'false' };
     if (faltando === 'ASAAS_API_KEY') { delete ambiente.ASAAS_API_KEY; delete ambiente.ASAAS_BASE_URL; }
-    assert.throws(() => carregarConfig(ambiente), new RegExp(`CITMAIL_CAIXA_EXCLUIR_HABILITADO inválida.*${faltando}|ASAAS_API_KEY`));
+    assert.throws(() => carregarConfig(ambiente), (erro) => new RegExp(`^CITMAIL_CAIXA_EXCLUIR_HABILITADO inválida: exige ${faltando}`).test(erro.message));
   });
 }

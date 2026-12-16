@@ -161,6 +161,8 @@ export function montarTextoAlerta(dados = {}) {
   if (dados.tipo === 'caixa_operacao') {
     return `Operação de caixa: operacao=${pedidoSeguro(dados.operacaoId)} codigo=${codigoCaixaSeguro(dados.codigo)}`
   }
+  // `{ tipo: 'contas_divergentes', contaId }` (CIT-85): mais caixas do que contas pagas; a exclusão fica bloqueada.
+  if (dados.tipo === 'contas_divergentes') return `Mais caixas do que contas pagas: conta=${pedidoSeguro(dados.contaId)}`
   // `{ tipo: 'provisionamento', pedidoId, codigo }` (CIT-68): pedido em `falha_no_provisionamento`.
   if (dados.tipo === 'provisionamento') {
     return `Provisionamento parado: pedido=${pedidoSeguro(dados.pedidoId)} codigo=${codigoProvisionamentoSeguro(dados.codigo)}`
@@ -265,6 +267,7 @@ function camposDoLog(dados) {
   if (dados.tipo === 'caixa_operacao') {
     return { tipo: 'caixa_operacao', codigo: codigoCaixaSeguro(dados.codigo), operacao: pedidoSeguro(dados.operacaoId) }
   }
+  if (dados.tipo === 'contas_divergentes') return { tipo: 'contas_divergentes', conta: pedidoSeguro(dados.contaId) }
   if (dados.tipo === 'provisionamento') {
     return { tipo: 'provisionamento', codigo: codigoProvisionamentoSeguro(dados.codigo), pedido: pedidoSeguro(dados.pedidoId) }
   }

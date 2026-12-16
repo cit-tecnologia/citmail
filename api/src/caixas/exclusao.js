@@ -1,5 +1,6 @@
 // Prévia e pedido de exclusão de uma caixa adicional pelo painel (CIT-85). Como na criação, a API só avalia e grava numa
 // transação curta; quem apaga e reduz a cobrança é o worker (`operacao.js`). O endereço nunca vai a log nem à fila.
+import { registrarEvento } from '../eventos/servico.js'
 import { comPrazo } from '../fila/prazo.js'
 import { reautenticar } from '../painel/reautenticacao.js'
 import { LIMITES } from '../precos/tabela.js'
@@ -21,16 +22,23 @@ function corpoDaPrevia({ caixa: { tamanho }, ciclo, previa, bloqueio }) {
 
 const corpoDoBloqueio = (avaliacao) => ({ erro: 'exclusao_bloqueada', motivo: avaliacao.bloqueio, minimo: corpoDaPrevia(avaliacao).minimo })
 
-// Mais caixas do que contas pagas é erro anterior, que só a equipe resolve.
-function avisarDivergencia({ divergente }, conta, log) {
-  if (divergente) log.error({ contaId: conta.id, codigo: 'contas_divergentes' }, 'conta com mais caixas do que contas pagas')
+// Mais caixas do que contas pagas é erro anterior, que só a equipe resolve: um alerta por conta e por dia (`jobId`).
+async function avisarDivergencia(avaliacao, { conta, filas, log }) {
+  if (!avaliacao?.divergente) return
+  log.error({ contaId: conta.id, codigo: 'contas_divergentes' }, 'conta com mais caixas do que contas pagas')
+  try {
+    await comPrazo(filas.alertas.add('contas_divergentes', { tipo: 'contas_divergentes', contaId: conta.id },
+      { jobId: `alerta-contas_divergentes-${conta.id}-${new Date().toISOString().slice(0, 10)}` }))
+  } catch (erro) {
+    log.error({ erro: erro?.name, contaId: conta.id }, 'alerta de contas divergentes não enfileirado')
+  }
 }
 
 /** `GET /api/painel/caixas/previa?acao=excluir&caixa=` → `{ status, corpo }`: os valores ou `bloqueio`. */
-export async function preverExclusao({ banco, conta, caixaId, log }) {
+export async function preverExclusao({ banco, filas, conta, caixaId, log }) {
   try {
     const avaliacao = await avaliarExclusao(banco, { clienteId: conta.cliente_id, caixaId })
-    avisarDivergencia(avaliacao, conta, log)
+    await avisarDivergencia(avaliacao, { conta, filas, log })
     return avaliacao.recusa ?? resposta(200, corpoDaPrevia(avaliacao))
   } catch (erro) {
     log.error({ codigo: erro?.code ?? erro?.name }, 'falha na prévia da exclusão da caixa')
@@ -59,11 +67,11 @@ export async function solicitarExclusaoDeCaixa({
   })
   if (recusaDaSenha) return recusaDaSenha
   let operacaoId
+  let avaliacao
   try {
     operacaoId = await emTransacao(banco, async (cliente) => {
       await cliente.query(`SET LOCAL statement_timeout = ${STATEMENT_TIMEOUT_MS}; SET LOCAL lock_timeout = ${LOCK_TIMEOUT_MS}`)
-      const avaliacao = await avaliarExclusao(cliente, { clienteId: conta.cliente_id, caixaId })
-      avisarDivergencia(avaliacao, conta, log)
+      avaliacao = await avaliarExclusao(cliente, { clienteId: conta.cliente_id, caixaId })
       if (avaliacao.recusa) throw new Recusa(avaliacao.recusa)
       const { caixa, pedidoId, assinaturaId, previa, bloqueio } = avaliacao
       if (confirmacao.trim().toLowerCase() !== caixa.endereco) throw new Recusa(resposta(400, { erro: 'confirmacao_invalida' }))
@@ -87,10 +95,21 @@ export async function solicitarExclusaoDeCaixa({
           conta.id, ip, requestId]
       )
       if (!operacao) throw emAjuste
+      // O e-mail ao titular (`email_caixa_exclusao_solicitada`) sai deste evento.
+      await registrarEvento(cliente, {
+        nome: 'caixa_exclusao_solicitada',
+        agregado: { tipo: 'conta_titular', id: conta.id },
+        chaveIdempotencia: `caixa_exclusao_solicitada-${operacao.id}`,
+        payload: { contaId: conta.id, operacaoId: operacao.id },
+        requestId
+      })
       return operacao.id
     })
   } catch (erro) {
-    if (erro instanceof Recusa) return erro.saida
+    if (erro instanceof Recusa) {
+      await avisarDivergencia(avaliacao, { conta, filas, log })
+      return erro.saida
+    }
     log.error({ codigo: erro?.code ?? erro?.name }, 'falha ao gravar a exclusão da caixa')
     return indisponivel()
   }

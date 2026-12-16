@@ -851,7 +851,7 @@ export default async function rotasPainel(app, {
       const { acao, tamanho, caixa } = request.query
       if (!(await consumirPorConta({ limitador, request, reply, rota: 'caixaPrevia', contaId: conta.id }))) return reply
       const { status, corpo } = acao === 'excluir'
-        ? await preverExclusao({ banco: app.banco, conta, caixaId: caixa, log: request.log })
+        ? await preverExclusao({ banco: app.banco, filas, conta, caixaId: caixa, log: request.log })
         : await preverCriacao({ banco: app.banco, conta, tamanho, log: request.log })
       return reply.code(status).send(corpo)
     })

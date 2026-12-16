@@ -503,6 +503,12 @@ export function carregarConfig(
   }
   const caixaCriarHabilitado = lerFlagDeCaixa('CITMAIL_CAIXA_CRIAR_HABILITADO')
   const caixaExcluirHabilitado = lerFlagDeCaixa('CITMAIL_CAIXA_EXCLUIR_HABILITADO')
+  // CIT-85: criar e excluir em sequência usa caixa sem pagar (ADR 0014); em produção, as duas juntas exigem a regra de
+  // cobrança decidida pelo responsável. Validada sempre, mesmo sem uso.
+  const caixaCobrancaConfirmada = lerBooleano(env, 'CITMAIL_CAIXA_COBRANCA_CONFIRMADA', false)
+  if (caixaCriarHabilitado && caixaExcluirHabilitado && nodeEnv === 'production' && !caixaCobrancaConfirmada) {
+    throw new Error('CITMAIL_CAIXA_CRIAR_HABILITADO e CITMAIL_CAIXA_EXCLUIR_HABILITADO juntas recusadas em produção: regra de cobrança não confirmada, falta CITMAIL_CAIXA_COBRANCA_CONFIRMADA=true (CIT-85)')
+  }
   // CIT-233: a criação de pedido usa o limitador (Redis e segredo), como os domínios.
   if (asaas.pedidosHabilitado && nodeEnv === 'production' && !fila.redisUrl) {
     throw new Error('REDIS_URL não definida')
