@@ -4,9 +4,19 @@ Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). 
 
 ## [Não lançado]
 
-Ambiente de desenvolvimento e processo: história CIT-12 no Taiga.
+## [1.1.0] - 2026-12-17
+
+API, painel do cliente, cobrança e publicação em produção. Venda, painel, webhook e provisionamento nascem desligados.
 
 ### Adicionado
+- Página inicial e checkout: o domínio consultado e o cupom do link seguem para o checkout, sem digitar de novo (CIT-91).
+- E-mail de aviso quando o Asaas gera uma fatura nova, desligado por padrão em `CITMAIL_AVISO_FATURA_HABILITADO` (CIT-102).
+- Registro dos add-ons contratados na ativação da conta, com alerta à equipe e conclusão pelo comando `npm run addons`, desligado por padrão em `CITMAIL_ADDONS_HABILITADO` (CIT-76).
+- Pedido de exclusão de dados pelo painel (CIT-101) e anonimização do cadastro depois da aprovação da equipe (CIT-382).
+- Painel em produção atrás de liberação explícita (`PAINEL_PRODUCAO_LIBERADO`), com Redis e SMTP obrigatórios e roteiro de ativação (CIT-405).
+- Monitor de disponibilidade do site e da API, com alerta no Telegram (CIT-96).
+- Varredura de segurança com ZAP na homologação (CIT-98).
+- Testes de injeção em todas as rotas do painel (CIT-288).
 - Publicação do site em `https://citmail.com.br` (CIT-404): jobs `publicar-site` e `smoke-site` em `publicar-producao.yml` (atrás da variable `SITE_PRODUCAO_HABILITADA`, depois da API), bloco do Caddy e roteiro em `docs/producao-site.md`. O site vai no modo local; a ligação à API de produção fica com a CIT-99.
 - Teste de carga local do painel com 100 usuários (`api/carga/`), com stub do Asaas, teste rápido das funções puras e linha de base em `api/carga/linha-de-base.md` (CIT-97).
 - Vite como servidor de desenvolvimento (`npm run dev`), no mesmo subcaminho `/citmail/` do GitHub Pages.
@@ -142,6 +152,8 @@ Ambiente de desenvolvimento e processo: história CIT-12 no Taiga.
 - Login e painel: credencial de demonstração (`demo@citmail.com.br`), dados fictícios do painel (titular, contas, faturas, tickets, DNS e produtos) e os seis modais de demonstração; as seções do painel ficam em "Em breve" até as próximas histórias (CIT-70).
 
 ### Corrigido
+- Homologação: o teste pós-publicação se identifica no Cloudflare Access com service token, enviado só à origem do site (CIT-455).
+- Testes: folga no tempo limite da Skymail (CIT-457) e data calculada no fuso de São Paulo (CIT-316), que falhavam de vez em quando.
 - API: `POST /api/asaas/webhook` recusa com 400 `event` com caractere de controle e descarta `externalReference` com caractere de controle (fica nulo no bruto); o schema segue aberto a campos novos (ADR 0015). `POST /api/painel/senha/definir`: o 400 de validação passa a devolver os `campos` com `campo` e `mensagem`, que o schema de resposta cortava (CIT-92).
 - Checkout: o código Pix do domínio extra (passo 3) não muda mais ao alterar outros add-ons; só é gerado de novo quando o valor do domínio extra muda (CIT-30).
 - Checkout: ao copiar o código Pix do pagamento, o próprio botão mostra "Copiado"; antes, o aviso aparecia no botão do Pix do domínio, no passo 2 (CIT-153).
