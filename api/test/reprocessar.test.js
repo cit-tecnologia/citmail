@@ -72,6 +72,24 @@ test('CA3: reprocessar() com jobId inexistente devolve código 1 e não cria cha
   assert.deepEqual(chavesDepois, chavesAntes);
 });
 
+test('CIT-472: reprocessar() de provisionar-<pedidoId> sem job na fila cria o job do pedido parado; repetir não duplica', async (t) => {
+  const aux = criarFilasTeste({ tentativas: 3, backoffMs: 300 });
+  t.after(aux.fechar);
+  const pedidoId = '00000000-0000-4000-8000-000000000472';
+  const jobId = `provisionar-${pedidoId}`;
+  const saida = saidaDeTeste();
+
+  assert.equal(await reprocessar({ filas: aux.filas, jobId, saida }), 0);
+
+  assert.equal(saida.linhas.join(''), `job ${jobId} criado\n`);
+  const job = await aux.filas.jobs.getJob(jobId);
+  assert.equal(job.name, 'provisionar_pedido');
+  assert.deepEqual(job.data, { pedidoId });
+  assert.equal(job.opts.removeOnComplete, true);
+  assert.equal(await reprocessar({ filas: aux.filas, jobId, saida: saidaDeTeste() }), 2);
+  assert.equal(await reprocessar({ filas: aux.filas, jobId: 'provisionar-nao-e-uuid', saida: saidaDeTeste() }), 1);
+});
+
 for (const jobIdInvalido of ['../etc/passwd', 'id com espaço', 'a'.repeat(65), 'id;rm -rf', 'tem:dois-pontos']) {
   test(`CA3: reprocessar() rejeita jobId fora do formato (${JSON.stringify(jobIdInvalido)}) com código 1 e mensagem exata, sem alterar nada`, async (t) => {
     const aux = criarFilasTeste({ tentativas: 3, backoffMs: 300 });

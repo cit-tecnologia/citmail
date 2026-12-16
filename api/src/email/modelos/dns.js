@@ -1,7 +1,7 @@
 import { destinatarioValido, html, limparLinha, texto } from '../html.js'
 import { nomeNaSaudacao } from '../nome-saudacao.js'
 
-// E-mails de DNS do domínio existente (CIT-75): `dns_instrucoes`, do consumidor
+// E-mails de DNS do domínio principal (CIT-75): `dns_instrucoes`, do consumidor
 // `email_dns_instrucoes` (`dns_processado`), com os registros a publicar (ou os NS a apontar),
 // o prazo de até 48 h e o link da aba DNS do painel; e `dominio_verificado`, do consumidor
 // `email_dominio_verificado` (`dominio_verificado`). O estado é lido no envio, não no evento.
@@ -86,7 +86,7 @@ export const dnsInstrucoes = {
     if (typeof pedidoId !== 'string' || !UUID.test(pedidoId)) return { semEnvio: 'SEM_PEDIDO' }
     const { rows } = await cliente.query(
       `SELECT p.estado, p.fatura_retida, p.contato_nome, p.contato_email,
-              d.nome AS dominio, d.tipo, d.dns_estado, d.dkim_estado, d.dns_instrucoes,
+              d.nome AS dominio, d.dns_estado, d.dkim_estado, d.dns_instrucoes,
               d.dns_verificado_em IS NOT NULL AS verificado
          FROM pedido p
          LEFT JOIN pedido_dominio d ON d.pedido_id = p.id AND d.papel = 'principal'
@@ -96,7 +96,7 @@ export const dnsInstrucoes = {
     const linha = rows[0]
     if (!linha) return { semEnvio: 'SEM_PEDIDO' }
     if (pedidoInativo(linha)) return { semEnvio: 'PEDIDO_INATIVO' }
-    if (linha.tipo !== 'existente') return { semEnvio: 'SEM_DOMINIO' }
+    if (!linha.dominio) return { semEnvio: 'SEM_DOMINIO' }
     if (linha.verificado) return { semEnvio: 'JA_VERIFICADO' }
     if (linha.dns_estado === 'divergente') return { semEnvio: 'DNS_DIVERGENTE' }
     if (!ESTADOS_COM_INSTRUCOES.has(linha.dns_estado)) return { semEnvio: 'DNS_SEM_DESFECHO' }
@@ -180,7 +180,7 @@ export const dominioVerificado = {
       typeof dominioItemId !== 'string' || !UUID.test(dominioItemId)) return { semEnvio: 'SEM_PEDIDO' }
     const { rows } = await cliente.query(
       `SELECT p.estado, p.fatura_retida, p.contato_nome, p.contato_email,
-              d.id IS NOT NULL AS tem_dominio, d.pedido_id = p.id AS do_pedido, d.papel, d.tipo,
+              d.id IS NOT NULL AS tem_dominio, d.pedido_id = p.id AS do_pedido, d.papel,
               d.nome AS dominio, d.dns_verificado_em IS NOT NULL AS verificado
          FROM pedido p
          LEFT JOIN pedido_dominio d ON d.id = $2
@@ -190,7 +190,7 @@ export const dominioVerificado = {
     const linha = rows[0]
     if (!linha || !linha.tem_dominio) return { semEnvio: 'SEM_PEDIDO' }
     if (pedidoInativo(linha)) return { semEnvio: 'PEDIDO_INATIVO' }
-    if (!linha.do_pedido || linha.papel !== 'principal' || linha.tipo !== 'existente') return { semEnvio: 'SEM_DOMINIO' }
+    if (!linha.do_pedido || linha.papel !== 'principal') return { semEnvio: 'SEM_DOMINIO' }
     if (!linha.verificado) return { semEnvio: 'NAO_VERIFICADO' }
     if (!destinatarioValido(linha.contato_email)) return null
 

@@ -30,7 +30,7 @@ Os comandos que já têm roteiro próprio ficam lá; aqui estão a ordem, as con
 | Confirmação escrita da substituição do site atual | | sim | |
 | Cópia testada do site atual | | sim | |
 | HTTPS válido no servidor antigo | | sim | |
-| Termos finais, Asaas, Skymail, SMTP, ensaio do painel, issue #472, backup de produção, ZAP, treinamento | | | sim |
+| Termos finais, Asaas, Skymail, SMTP, ensaio do painel, correção da #472 na tag e ensaiada, backup de produção, ZAP, treinamento | | | sim |
 
 ## Pontos de decisão em 18/12
 
@@ -502,7 +502,7 @@ Estado em 2026-12-15. Nenhum item "antes da venda" em aberto permite ligar `PEDI
 | [ ] | Chaves de terceiros em produção (Asaas, Skymail, SMTP) | antes da venda | responsável | Nomes das variáveis preenchidas, sem valores |
 | [ ] | ZAP sem alerta High | antes da venda | responsável e agente | Run verde do job `zap` e "1º resultado real" de `docs/seguranca/zap-CIT-98.md` |
 | [ ] | Backup de produção, com restauração ensaiada | antes da venda | responsável e agente | Data do ensaio e contagens comparadas |
-| [ ] | Pedido com domínio novo chega a conta ativa (issue #472) | antes da venda | agente | Issue fechada e pedido de teste na homologação com a conta ativada |
+| [ ] | Pedido com domínio novo chega a conta ativa (issue #472, corrigida na versão seguinte à 1.1.0) | antes da venda | agente | Correção na tag e pedido de teste na homologação com a conta ativada |
 | [x] | Add-ons não suportados fora do checkout | feito (CIT-60, PR 80) | agente | `tests/checkout-addons.spec.js` verde |
 | [ ] | Equipe treinada | antes da venda | responsável | Comentário na #99 com data e participantes (`docs/operacao.md`, "Treinamento") |
 
@@ -571,7 +571,7 @@ Flag que não aparece no `app.env` vale `false` em produção: para manter desli
 2. Ensaio do painel na homologação: roteiro do painel, item (a). Ele pede uma conta nascida de compra, mas o checkout de `novo` ainda não fala com a API: criar o pedido direto na API, com ajuda do desenvolvimento.
 3. Ligar o site de homologação à API e fazer uma compra de ponta a ponta, do pagamento à conta ativa em até 5 min.
 4. Premissas do Asaas (S1 a S7 do cancelamento e E1 a E4 da expiração) e contrato da Skymail conferidos.
-5. **Issue #472 fechada, ou domínio novo fora da venda.** Hoje, pedido com domínio novo fica pago e a conta não é criada. Enquanto ela estiver aberta, a venda de domínio novo não pode abrir, e não há flag só para isso: ou a correção entra na tag, ou a tag tira a opção do checkout e a recusa na API.
+5. **Correção da #472 na tag da venda.** Na 1.1.0, pedido com domínio novo fica pago e a conta não é criada; a correção está na versão seguinte (`CHANGELOG.md`). Ensaiar na homologação, com a Skymail ligada, um pedido com domínio novo até a conta ativa, inclusive quem aponta o DNS do domínio registrado pela equipe. Sem a correção na tag, a venda de domínio novo não pode abrir, e não há flag só para isso. Pedido que já tenha parado em `pago`: `api/README.md`, "Provisionamento".
 6. Backup de produção ativo, com restauração ensaiada, e equipe treinada.
 7. Papel do banco e SMTP de produção: roteiro do painel, itens (b) e (c). Para o teste, `EMAIL_TRANSPORTE=smtp` e os `SMTP_*` entram já agora no `app.env`, sem reiniciar os serviços; o teste não liga o painel.
 8. Nova tag pronta na `main`, com os termos finais e o site ligado à API (roteiro do site, "Ligar o front à API de produção").

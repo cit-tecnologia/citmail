@@ -164,7 +164,7 @@ Ver "Pedidos de exclusão de dados".
    | `tarefa já concluída: nada gravado` | Outra pessoa já deu baixa |
    | `--expira-em inválida` | A data precisa ficar entre 300 dias e 10 anos a partir de hoje |
 
-6. **Avisar o desenvolvimento, com o número do pedido.** Hoje a criação automática da conta só atende domínio que o cliente já tinha. Com domínio novo, a conta **não** é ativada sozinha depois da baixa (issue CIT-472).
+6. **Conferir a ativação.** Depois da baixa, o sistema cria a conta sozinho, em alguns minutos, e o cliente recebe o e-mail de conta ativada. Se chegar alerta de provisionamento, ou se o pedido não ativar em 1 h, avisar o desenvolvimento com o número do pedido. **Nunca** criar o domínio ou a caixa à mão na Skymail: isso trava a ativação.
 
 **O domínio já foi registrado por outra pessoa:** não dar baixa. Falar com o cliente e chamar o desenvolvimento.
 
@@ -394,7 +394,7 @@ No treinamento, trocar `sudo /usr/bin/node --env-file=/etc/citmail/app.env` por 
 5. `registrado` com vencimento daqui a 1 ano. **Esperado:** `concluída: pedido pago e dominio_registrado emitido`.
 6. Repetir o passo 5. **Esperado:** `tarefa já concluída: nada gravado`.
 
-**Pergunta:** a conta do cliente já está ativa? **Resposta:** não. É preciso avisar o desenvolvimento.
+**Pergunta:** a conta do cliente já está ativa? **Resposta:** no treinamento, não, porque a Skymail está desligada. Em produção, o sistema ativa sozinho em alguns minutos; sem ativação em 1 h, avisar o desenvolvimento.
 
 ### Exercício 2: job que falhou
 
@@ -425,5 +425,5 @@ Ler cada alerta e dizer o que fazer, sem consultar o guia. Depois, conferir em "
 - Contatos marcados como **PENDENTE**, e quem terá acesso ao servidor.
 - Backup de produção e ensaio de restauração.
 - Local e dono do registro de exclusões de dados.
-- Ativação da conta em pedido com domínio novo, hoje sem automação (issue CIT-472). **Resolver, ou tirar o domínio novo do checkout, antes de abrir a venda.**
+- Domínio novo: definir quem aponta o DNS no Registro.br depois do registro, a equipe ou o cliente. **Antes de abrir a venda.**
 - Regra de reembolso e de cobrança de dívida depois do cancelamento (CIT-103).

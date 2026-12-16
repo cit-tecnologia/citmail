@@ -4,6 +4,9 @@ Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). 
 
 ## [Não lançado]
 
+### Corrigido
+- Pedido com domínio novo chega a conta ativa depois da baixa do registro: o provisionamento consome `dominio_registrado` e aceita domínio novo com todos os registros feitos; DNS, aba DNS do painel e e-mails de DNS também passam a valer para ele. `npm run reprocessar -- provisionar-<pedidoId>` retoma o pedido que já estava parado em `pago` (CIT-472).
+
 ## [1.1.0] - 2026-12-17
 
 API, painel do cliente, cobrança e publicação em produção. Venda, painel, webhook e provisionamento nascem desligados.

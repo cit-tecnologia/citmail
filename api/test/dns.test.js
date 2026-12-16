@@ -198,10 +198,10 @@ async function esperarRepetivel(pedidoId, opcoes) {
  * Pedido `ativo` com o domínio principal existente. `reserva`: `propria` (com `post_enviado_em`), `sem_post`,
  * `outro_pedido` (reserva do domínio no nome de outro pedido) ou `nenhuma`.
  */
-async function semearAtivo({ estado = 'ativo', dominio = DOMINIO, reserva = 'propria' } = {}) {
+async function semearAtivo({ estado = 'ativo', dominio = DOMINIO, reserva = 'propria', tipo = 'existente' } = {}) {
   sequencia += 1;
   const pedido = await semearPedido(banco.admin, {
-    estado, dominios: [{ nome: dominio, tipo: 'existente', papel: 'principal' }], assinaturas: { contas: `sub_ficticio_dns_${sequencia}` },
+    estado, dominios: [{ nome: dominio, tipo, papel: 'principal' }], assinaturas: { contas: `sub_ficticio_dns_${sequencia}` },
   });
   const dominioItemId = (await banco.admin.query('SELECT id FROM pedido_dominio WHERE pedido_id = $1', [pedido.pedidoId])).rows[0].id;
   if (reserva !== 'nenhuma') {
@@ -408,6 +408,18 @@ test('CIT-333 CA1: com zona, lê as entradas, faz um default-entries com force=f
   assert.equal(resto.length, 0);
   assert.equal(padrao.corpo.force, 'false');
   assert.equal(escritasEmDns().length, 1, 'a única escrita em /dns é o default-entries');
+});
+
+test('CIT-472: domínio principal novo de pedido ativo tem o DNS e o DKIM configurados como o existente', { tag: '@CIT-472' }, async () => {
+  const pedido = await semearAtivo({ tipo: 'novo' });
+  prepararDns();
+
+  await executar(pedido.pedidoId);
+
+  const linha = await linhaDns(pedido.pedidoId);
+  assert.equal(linha.dns_estado, 'configurado');
+  assert.equal(linha.dkim_estado, 'configurado');
+  assert.equal((await eventosDns(pedido.pedidoId)).length, 1);
 });
 
 test('CIT-333 CA1: com zona, grava configurado com origem zona, os 3 NS lidos e dns_configurado_em', { tag: '@CIT-333' }, async () => {

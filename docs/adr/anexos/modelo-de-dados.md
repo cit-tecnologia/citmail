@@ -255,7 +255,7 @@ Transições:
   - `dominio_pago` com o pedido ainda `aguardando_pagamento`: grava `dominio_pago_em` e abre a tarefa de registro (E4-H4), sem mudar o estado. Se a equipe marcar o registro nesse intervalo, grava `dominio_registrado_em` (quando todos os domínios novos do pedido estão registrados), sem mudar o estado nem emitir evento.
   - `pedido_pago` depois: vai direto ao estado que os dois campos indicam (tabela do diagrama). Com `dominio_pago_em` e `dominio_registrado_em` preenchidos, vai a `pago` e emite `pedido_pago` e `dominio_registrado` na mesma transação (CIT-77).
   - `dominio_pago` com o pedido `aguardando_pagamento_do_dominio`: vai a `aguardando_registro_de_dominio` e abre a tarefa.
-  - Equipe marca o registro com o pedido `aguardando_registro_de_dominio`: cada domínio novo tem a sua tarefa; quando o último é registrado, vai a `pago` e emite `dominio_registrado` (E4-H4; CIT-77), que o provisionamento de E4-H2 vai consumir (#68).
+  - Equipe marca o registro com o pedido `aguardando_registro_de_dominio`: cada domínio novo tem a sua tarefa; quando o último é registrado, vai a `pago` e emite `dominio_registrado` (E4-H4; CIT-77), consumido pelo provisionamento de E4-H2 (CIT-472).
 - `pago` → `ativo`: pelo job de E4-H2; emite `conta_ativada`.
 - `pago` → `falha_no_provisionamento` → `pago`: o reprocessamento (E2-H10) retoma de onde parou.
 - `ativo` → `cancelado`: a solicitação (E5-H10) não muda o estado; só a efetivação. Feita pela varredura do worker (CIT-290), na transação da fase B da última assinatura do pedido a sair, e só com todas as assinaturas do pedido `cancelada`.

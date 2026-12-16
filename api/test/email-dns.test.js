@@ -384,9 +384,19 @@ test('CIT-75 CA3: dns_estado falha no envio fica nao_enviado com DNS_SEM_DESFECH
   ajuste: ({ dominioItemId }) => ajustarDominio(dominioItemId, { dnsEstado: 'falha' })
 }));
 
-test('CIT-75 CA3: domínio principal que não é existente fica nao_enviado com SEM_DOMINIO', TAG, () => semEnvioInstrucoes({
-  erro: 'SEM_DOMINIO', opcoes: { tipoDominio: 'novo', dnsEstado: null, dkimEstado: null, instrucoes: null }
+test('CIT-75 CA3: pedido sem domínio principal fica nao_enviado com SEM_DOMINIO', TAG, () => semEnvioInstrucoes({
+  erro: 'SEM_DOMINIO',
+  ajuste: ({ pedidoId }) => banco.admin.query('DELETE FROM pedido_dominio WHERE pedido_id = $1', [pedidoId])
 }));
+
+test('CIT-472: domínio principal novo recebe as instruções de DNS e o aviso de verificado', { tag: '@CIT-472' }, async () => {
+  const instrucoes = await fluxoInstrucoes({ tipoDominio: 'novo' });
+  assert.equal((await linhaDe(banco, instrucoes.linha.id)).estado, 'enviado');
+  assert.equal(instrucoes.stub.mensagens.length, 1);
+  const verificado = await fluxoVerificado({ tipoDominio: 'novo', dominio: 'outro-cliente.com.br' });
+  assert.equal((await linhaDe(banco, verificado.linha.id)).estado, 'enviado');
+  assert.equal(verificado.stub.mensagens.length, 1);
+});
 
 test('CIT-75 CA3: pedido inexistente nos refs fica nao_enviado com SEM_PEDIDO', TAG, () => semEnvioInstrucoes({
   erro: 'SEM_PEDIDO',
@@ -689,17 +699,15 @@ test('CIT-75 CA6: fatura retida no envio do verificado fica nao_enviado com PEDI
   assert.equal((await linhaDe(banco, linha.id)).erro_codigo, 'PEDIDO_INATIVO');
 });
 
-test('CIT-75 CA6: domínio com papel extra ou tipo novo no verificado fica nao_enviado com SEM_DOMINIO', TAG, async () => {
+test('CIT-75 CA6: domínio com papel extra no verificado fica nao_enviado com SEM_DOMINIO', TAG, async () => {
   // O CHECK da tabela só aceita `extra` com `novo`.
-  for (const ajuste of ["papel = 'extra', tipo = 'novo'", "tipo = 'novo'"]) {
-    const { stub, linha } = await fluxoVerificado({}, {
-      aposConsumir: ({ dominioItemId }) => banco.admin.query(
-        `UPDATE pedido_dominio SET ${ajuste} WHERE id = $1`, [dominioItemId]
-      )
-    });
-    assert.equal(stub.mensagens.length, 0, ajuste);
-    assert.equal((await linhaDe(banco, linha.id)).erro_codigo, 'SEM_DOMINIO', ajuste);
-  }
+  const { stub, linha } = await fluxoVerificado({}, {
+    aposConsumir: ({ dominioItemId }) => banco.admin.query(
+      "UPDATE pedido_dominio SET papel = 'extra', tipo = 'novo' WHERE id = $1", [dominioItemId]
+    )
+  });
+  assert.equal(stub.mensagens.length, 0);
+  assert.equal((await linhaDe(banco, linha.id)).erro_codigo, 'SEM_DOMINIO');
 });
 
 test('CIT-75 CA6: pedido inexistente nos refs do verificado fica nao_enviado com SEM_PEDIDO', TAG, async () => {

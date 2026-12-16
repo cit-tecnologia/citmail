@@ -1,5 +1,5 @@
-// Job `provisionar_pedido` (CIT-68; ADR 0017, requisitos da #68): cria na Skymail o domínio existente do
-// pedido e só a caixa do titular (`contato@<domínio>`), depois leva o pedido a `ativo` e emite
+// Job `provisionar_pedido` (CIT-68; ADR 0017, requisitos da #68): cria na Skymail o domínio principal do
+// pedido (existente, ou novo já registrado pela equipe; CIT-472) e só a caixa do titular (`contato@<domínio>`), depois leva o pedido a `ativo` e emite
 // `conta_ativada` na mesma transação. Sob a trava `provisionamento` do pedido, sem transação aberta
 // durante o HTTP:
 //   1. relê o pedido (aceita `pago` e `falha_no_provisionamento`, para o `job.retry()`);

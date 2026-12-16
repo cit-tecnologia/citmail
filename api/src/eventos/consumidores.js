@@ -54,8 +54,8 @@ export const consumidoresPadrao = Object.freeze({
  * avisa a equipe a cada `cancelamento_solicitado`, e `alerta_exclusao` (CIT-101), a cada `exclusao_dados_solicitada`. Desligada, nenhum deles. Só
  * com `filas`, sem depender de flag, `alerta_exclusao_aprovada` (CIT-382), a cada `exclusao_dados_aprovada`: a aprovação sai
  * da CLI ou do banco mesmo com o painel desligado. Com
- * `servicoEmailHabilitado` (`CITMAIL_SERVICO_EMAIL_HABILITADO`) **e** `filas`, `provisionamento_conta` e
- * `provisionamento_titular` (CIT-68), que enfileiram o provisionamento na Skymail; com ela, `dnsHabilitado`
+ * `servicoEmailHabilitado` (`CITMAIL_SERVICO_EMAIL_HABILITADO`) **e** `filas`, `provisionamento_conta`,
+ * `provisionamento_titular` (CIT-68) e `provisionamento_dominio` (CIT-472), que enfileiram o provisionamento na Skymail; com ela, `dnsHabilitado`
  * (`CITMAIL_DNS_HABILITADO`) **e** `filas`, `dns_dominio` (CIT-333), que enfileira o DNS e o DKIM do domínio a
  * cada `conta_ativada`. Com `dnsHabilitado`, `email_dns_instrucoes` (`dns_processado`) e
  * `email_dominio_verificado` (`dominio_verificado`) (CIT-75): a condição é só a flag que produz os
