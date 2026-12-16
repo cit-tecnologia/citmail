@@ -27,7 +27,7 @@ const PROTOCOLO_2 = 'EXC-20261214-7K3M9QX2';
 const NOME_COOKIE = '__Host-citmail_sessao';
 const URL_FATURA = 'https://sandbox.asaas.com/i/ficticia';
 const TOKEN_PEDIDO = gerarToken();
-const TABELAS = ['solicitacao_exclusao', 'solicitacao_cancelamento', 'solicitacao_senha', 'email_envio', 'assinatura', 'pedido', 'conta_titular', 'cliente'];
+const TABELAS = ['caixa_operacao', 'caixa_adicional', 'solicitacao_exclusao', 'solicitacao_cancelamento', 'solicitacao_senha', 'email_envio', 'assinatura', 'pedido', 'conta_titular', 'cliente'];
 
 let banco;
 let ctx;
@@ -124,6 +124,65 @@ const entrar = (email) => app.inject({
 const cookieDe = (resposta) => /^__Host-citmail_sessao=([^;]+);/.exec(resposta.headers['set-cookie'])[1];
 async function sessoesVivas() {
   return (await ctx.redis.keys(`${ctx.prefixo}:sessao:*`)).length;
+}
+
+// ---- Caixas adicionais (CIT-84) --------------------------------------------------------------
+
+/** Caixa `local@caixas-anonimas.com.br`; com `operacao`, também a operação de criar nesse estado (aberta: com IP). */
+async function semearCaixa(t, local, { estado = 'ativa', operacao } = {}) {
+  const { rows: [caixa] } = await banco.admin.query(
+    `INSERT INTO caixa_adicional (cliente_id, pedido_id, endereco, tamanho, estado, encerrada_em)
+     VALUES ($1, $2, $3, '5gb', $4, CASE WHEN $4 IN ('excluida', 'falhou') THEN now() END) RETURNING id`,
+    [t.clienteId, t.pedidoId, `${local}@caixas-anonimas.com.br`, estado],
+  );
+  if (operacao) {
+    const fechada = ['concluida', 'falhou'].includes(operacao);
+    await banco.admin.query(
+      `INSERT INTO caixa_operacao (cliente_id, pedido_id, assinatura_id, caixa_id, acao, estado, tipo, de, para,
+                                   valor_esperado_centavos, autor_id, ip, concluida_em, codigo)
+       SELECT $1, $2, a.id, $3, 'criar', $4, '5gb', 2, 3, 2850, $5, $6::inet, CASE WHEN $6::inet IS NULL THEN now() END,
+              CASE WHEN $4 = 'falhou' THEN 'sem_licenca' END
+         FROM assinatura a WHERE a.pedido_id = $2`,
+      [t.clienteId, t.pedidoId, caixa.id, operacao, t.contaId, fechada ? null : '192.0.2.10'],
+    );
+  }
+  return caixa.id;
+}
+
+test('CIT-84: a anonimização troca o endereço de todas as caixas adicionais do titular, e só dele', TAG, async () => {
+  const t = await semearTitular();
+  const vizinho = await semearTitular({ email: OUTRO_EMAIL, protocolo: PROTOCOLO_2 });
+  const ids = [
+    await semearCaixa(t, 'maria.silva', { operacao: 'concluida' }),
+    await semearCaixa(t, 'joao.souza'),
+    await semearCaixa(t, 'ana.lima', { estado: 'falhou', operacao: 'falhou' }),
+    await semearCaixa(t, 'rui.reis', { estado: 'excluida' }),
+  ];
+  const doVizinho = await semearCaixa(vizinho, 'vizinha');
+  assert.equal(await chamar(t.id), 'executada');
+  for (const id of ids) assert.equal((await uma('caixa_adicional', id)).endereco, `anon-${id}@anonimizado.invalid`);
+  assert.equal((await uma('caixa_adicional', doVizinho)).endereco, 'vizinha@caixas-anonimas.com.br');
+  const restos = await banco.admin.query(
+    `SELECT (SELECT count(*)::int FROM caixa_operacao o WHERE o.cliente_id = $1 AND o.ip IS NOT NULL)
+          + (SELECT count(*)::int FROM caixa_operacao o WHERE o.cliente_id = $1 AND o::text LIKE '%caixas-anonimas%') AS n`, [t.clienteId],
+  );
+  assert.equal(restos.rows[0].n, 0);
+});
+
+for (const operacao of ['pendente', 'cobrando', 'criando_caixa', 'desfazendo']) {
+  test(`CIT-84: com operação de caixa aberta (${operacao}) a anonimização devolve bloqueada e nada muda; fechada, segue`, TAG, async () => {
+    const t = await semearTitular();
+    const id = await semearCaixa(t, 'maria.silva', { estado: 'criando', operacao });
+    const antes = await retrato();
+    assert.equal(await chamar(t.id), 'bloqueada');
+    assert.deepEqual(await retrato(), antes);
+    await banco.admin.query(
+      "UPDATE caixa_operacao SET estado = 'falhou', codigo = 'servico_indisponivel', ip = NULL, concluida_em = now() WHERE caixa_id = $1", [id],
+    );
+    await banco.admin.query("UPDATE caixa_adicional SET estado = 'falhou', encerrada_em = now() WHERE id = $1", [id]);
+    assert.equal(await chamar(t.id), 'executada');
+    assert.equal((await uma('caixa_adicional', id)).endereco, `anon-${id}@anonimizado.invalid`);
+  });
 }
 
 // ---- CA3 ----------------------------------------------------------------------------------

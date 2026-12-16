@@ -170,8 +170,8 @@ test('CIT-101 CA7: o CHECK da auditoria lista as 21 ações de vocabulario.js e 
   assert.equal(await codigoDeErro(inserir('exclusao_executada')), '23514');
 });
 
-// `descer`: migrações posteriores à testada, desfeitas vazias antes do corpo (padrão: a do cupom, CIT-100, e a da CIT-382).
-async function comBancoMigrado(corpo, descer = 2) {
+// `descer`: migrações posteriores à testada, desfeitas vazias antes do corpo (padrão: a das caixas, CIT-84, a do cupom, CIT-100, e a da CIT-382).
+async function comBancoMigrado(corpo, descer = 3) {
   const { nomeBanco, url } = await criarBancoTemporario();
   try {
     await aplicarMigracoes(url);
@@ -369,7 +369,7 @@ test('CIT-382 CA7: o down é recusado (P0001) com solicitação aprovada, com ex
     }
     await pool.query(INSERT_AUDITORIA, ['exclusao_aprovada']);
     await downRecusado382(url);
-  }, 1);
+  }, 2);
 });
 
 test('CIT-382 CA7: up/down/up: o down limpo tira a função e os estados novos, com pedido aberto preservado; o up recria', TAG_382, async () => {
@@ -386,5 +386,5 @@ test('CIT-382 CA7: up/down/up: o down limpo tira a função e os estados novos, 
     await aplicarMigracoes(url, 'up', 1);
     assert.ok(await temAnonimizar());
     await assert.doesNotReject(decidir(pool, id, 'aprovada'));
-  }, 1);
+  }, 2);
 });

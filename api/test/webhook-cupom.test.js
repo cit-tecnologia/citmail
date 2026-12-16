@@ -156,6 +156,15 @@ describe('CA6: valor da 1ª fatura com cupom no webhook', TAG, () => {
     assert.deepEqual(filas.estado.alertas, [alertaDivergente(brutoId, pedido.pedidoId)]);
   });
 
+  test('CIT-84: depois de criar uma caixa (2000 → 2850), 2850 é aceito e 1646 só na cobrança gravada', async () => {
+    const pedido = await pedidoComCupom({ estado: 'ativo' });
+    await alteracaoAplicada(pedido);
+    await banco.admin.query('UPDATE assinatura SET valor_centavos = 2850 WHERE id = $1', [pedido.assinaturaContasId]);
+    assert.notEqual((await pagar(pedido, 28.5)).resultado[0], 'divergente');
+    assert.notEqual((await pagar(pedido, 16.46, { pagamentoId: COM_CUPOM })).resultado[0], 'divergente');
+    assert.deepEqual((await pagar(pedido, 16.46)).resultado, ['divergente', 'valor_divergente']);
+  });
+
   test('CA6: 1500 (outro valor qualquer) sai valor_divergente mesmo antes do 1º pagamento', async () => {
     const pedido = await pedidoComCupom();
     const { resultado, brutoId } = await pagar(pedido, 15);

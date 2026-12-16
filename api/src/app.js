@@ -256,6 +256,8 @@ export function construirApp(config, { pool, logStream, filas, asaas, pedidos, p
       gerarSufixo: painel.gerarSufixoProtocolo,
       // CIT-74: rotas de DNS só com a flag; `painel.resolvedor` (testes) não é repassado: o HTTP nunca resolve DNS.
       dnsHabilitado: config.dnsVerificacaoHabilitado === true,
+      // CIT-84: criação de caixa; a API só grava e enfileira (o worker cobra e cria).
+      caixaCriarHabilitado: config.caixaCriarHabilitado === true,
       filas: filasPainel,
       agora: painel.agora,
       // #355: host da fatura por ambiente (`urlFaturaDoAmbiente`) nas faturas da conta suspensa.

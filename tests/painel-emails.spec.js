@@ -563,7 +563,7 @@ test.describe('CIT-82 painel: trocar a senha de uma caixa', { tag: '@CIT-82' }, 
 
   test('reautenticação recusada: aponta a senha do painel, limpa só esse campo e não volta ao login', async ({ page, erros }) => {
     await abrirDialogo(page, { senhaCaixa: 403, corpoSenhaCaixa: { erro: 'reautenticacao' } });
-    await expect(page.getByLabel('Sua senha do painel')).toHaveAttribute('autocomplete', 'current-password');
+    await expect(page.locator('#senha-caixa-dialogo').getByLabel('Sua senha do painel')).toHaveAttribute('autocomplete', 'current-password');
     await enviar(page, SENHA);
     await expect(page.locator('#senha-caixa-erro')).toHaveText('A senha do painel não confere. Use a senha com que você entra aqui, não a da caixa.');
     await expect(page.locator('#senha-caixa-atual')).toBeFocused();

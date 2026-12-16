@@ -64,7 +64,7 @@ const SQL_ESTADO = `
     JOIN pedido p ON p.id = a.pedido_id
    WHERE a.id = $1 AND a.cliente_id = $2 AND p.cliente_id = $2`
 
-async function lerEstado(executor, assinaturaId, clienteId) {
+export async function lerEstado(executor, assinaturaId, clienteId) {
   return (await executor.query(SQL_ESTADO, [assinaturaId, clienteId])).rows[0] ?? null
 }
 
@@ -88,8 +88,8 @@ export function retratoDoPedido(itens) {
 }
 
 // Quantidades atuais: as linhas de `assinatura_quantidade` (tipo ausente = 0) ou, sem nenhuma,
-// o retrato.
-function quantidadesAtuais(estado, retrato) {
+// o retrato. Exportada, como `lerEstado` e `avaliar`, para o cálculo da caixa nova (CIT-84).
+export function quantidadesAtuais(estado, retrato) {
   if (estado.quantidades && Object.keys(estado.quantidades).length > 0) {
     return Object.fromEntries(TIPOS.map((tipo) => [tipo, estado.quantidades[tipo] ?? 0]))
   }
@@ -102,7 +102,7 @@ function valorDe(ciclo, contas, addons) {
 
 // Recusas sem Asaas (D7, D11), no-op e limites (D6), com o estado sem pendente. Devolve
 // `{ recusa }` ou `{ plano }` com o que a alteração grava.
-function avaliar(estado, { tipo, quantidade, quantidadeEsperada }) {
+export function avaliar(estado, { tipo, quantidade, quantidadeEsperada, valorEsperado }) {
   if (estado.tipo !== 'contas') return { recusa: resposta(409, { erro: 'assinatura_de_dominios' }) }
   if (estado.estado === 'cancelamento_solicitado') return { recusa: resposta(409, { erro: 'cancelamento_solicitado' }) }
   if (estado.estado !== 'ativa') return { recusa: resposta(409, { erro: 'assinatura_inativa' }) }
@@ -124,14 +124,9 @@ function avaliar(estado, { tipo, quantidade, quantidadeEsperada }) {
   if (limites.length > 0) {
     return { recusa: resposta(400, { erro: 'dados_invalidos', campos: limites.map((l) => l.campo) }) }
   }
-  return {
-    plano: {
-      de: atual,
-      para: quantidade,
-      valorAnterior: anterior,
-      valorNovo: valorDe(estado.pedido_ciclo, novas, retrato.addons)
-    }
-  }
+  const valorNovo = valorDe(estado.pedido_ciclo, novas, retrato.addons)
+  if (valorEsperado !== undefined && valorEsperado !== valorNovo) return { recusa: resposta(409, { erro: 'valor_mudou' }) }
+  return { plano: { de: atual, para: quantidade, valorAnterior: anterior, valorNovo } }
 }
 
 function validarEntrada({ clienteId, assinaturaId, tipo, quantidade, quantidadeEsperada, autor, ip }) {
@@ -468,8 +463,9 @@ export function criarServicoAssinaturas({
 
   /**
    * `alterarQuantidadeContas({ clienteId, assinaturaId, tipo, quantidade, quantidadeEsperada,
-   * autor: { tipo, id }, ip?, requestId? })` → `{ status, corpo }`. `quantidade` é absoluta;
-   * `quantidadeEsperada` é a que o chamador viu (compare-and-set). `ip` obrigatório fora do autor
+   * valorEsperado?, autor: { tipo, id }, ip?, requestId? })` → `{ status, corpo }`. `quantidade` é absoluta;
+   * `quantidadeEsperada` é a que o chamador viu (compare-and-set); `valorEsperado`, o valor do `PUT` em centavos que o
+   * cliente confirmou (outro → 409 `valor_mudou`, sem `PUT`). `ip` obrigatório fora do autor
    * `sistema` (auditoria). Nunca lança.
    */
   async function alterarQuantidadeContas(entrada = {}) {

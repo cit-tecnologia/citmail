@@ -192,10 +192,10 @@ test('migração: o down é recusado (P0001) com pedido que usou cupom e passa s
                '11999990000', now(), '0.1', 'p1', '127.0.0.1', $3, 1646)`,
       [cliente.id, randomUUID(), cupom.id]
     );
-    await assert.rejects(aplicarMigracoes(temporario.url, 'down', 1), (erro) => erro.code === 'P0001' || /down recusado/.test(erro.message));
+    await assert.rejects(aplicarMigracoes(temporario.url, 'down', 2), (erro) => erro.code === 'P0001' || /down recusado/.test(erro.message));
     assert.equal((await pool.query("SELECT to_regclass('cupom')::text AS t")).rows[0].t, 'cupom');
     await pool.query('DELETE FROM pedido');
-    await aplicarMigracoes(temporario.url, 'down', 1);
+    await aplicarMigracoes(temporario.url, 'down', 2);
     const { rows } = await pool.query(
       `SELECT to_regclass('cupom')::text AS t,
               (SELECT count(*)::int FROM information_schema.columns

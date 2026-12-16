@@ -76,7 +76,7 @@ test('CIT-76 CA7: up, down e up limpos; down com linha ou auditoria addon_ativad
     try {
       const existe = async () => (await admin.query("SELECT to_regclass('pedido_addon') AS t")).rows[0].t !== null;
       assert.equal(await existe(), true);
-      await aplicarMigracoes(urlTemp, 'down', 3);
+      await aplicarMigracoes(urlTemp, 'down', 4);
       assert.equal(await existe(), false);
       await aplicarMigracoes(urlTemp, 'up');
       assert.equal(await existe(), true);
@@ -84,7 +84,7 @@ test('CIT-76 CA7: up, down e up limpos; down com linha ou auditoria addon_ativad
       const clienteId = await semearCliente(admin);
       const { pedidoId } = await semearPedidoPainel(admin, { clienteId });
       await inserir(admin, pedidoId);
-      await assert.rejects(aplicarMigracoes(urlTemp, 'down', 3), /down recusado/);
+      await assert.rejects(aplicarMigracoes(urlTemp, 'down', 4), /down recusado/);
       assert.equal(await existe(), true);
 
       await admin.query('DELETE FROM pedido_addon');
@@ -92,7 +92,7 @@ test('CIT-76 CA7: up, down e up limpos; down com linha ou auditoria addon_ativad
         `INSERT INTO auditoria (autor_tipo, autor_id, acao, alvo_tipo, alvo_id, ip, resultado)
          VALUES ('equipe', 'equipe_teste', 'addon_ativado', 'pedido', $1, '127.0.0.1', 'sucesso')`, [pedidoId],
       );
-      await assert.rejects(aplicarMigracoes(urlTemp, 'down', 3), /down recusado/);
+      await assert.rejects(aplicarMigracoes(urlTemp, 'down', 4), /down recusado/);
       assert.equal(await existe(), true);
     } finally {
       await admin.end();

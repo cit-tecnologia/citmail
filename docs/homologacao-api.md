@@ -202,6 +202,17 @@ Não mudar `tipo` nem `valor` de um cupom em uso: desativar e criar outro.
 
 Risco conhecido: se o comprador pagar a 1ª fatura entre uma queda do processo e a varredura, o webhook alerta `pedido_falhou_na_criacao` ou falha até esgotar as tentativas; conferir o pagamento no Asaas e tratar à mão.
 
+### Criação de caixa (CIT-84) [roteiro]
+
+Condição para ligar `CITMAIL_CAIXA_CRIAR_HABILITADO` (além das duas da emenda do [ADR 0014](adr/0014-criacao-do-pedido-no-asaas.md)), com o Asaas em sandbox:
+
+- [ ] Licenças livres na revenda, em cada tamanho a testar.
+- [ ] Criar uma caixa com conta já paga (a prévia diz "Já incluída na sua assinatura"): o valor no Asaas não muda.
+- [ ] Criar outra acima das contas pagas: o valor novo no Asaas é o da prévia.
+- [ ] Definir a senha das duas pelo painel e entrar no webmail.
+- [ ] Com a chave do Asaas inválida no worker, pedir uma caixa: nenhuma caixa na Skymail, alerta `caixa_operacao` no Telegram. Restaurar a chave.
+- [ ] Zero operações abertas (consulta em `api/README.md`, "Caixas adicionais").
+
 ## Runbook
 
 O job `publicar-api` mostra só as linhas `etapa: ...` e `resultado: <código>` (o Actions do repositório é público). O detalhe de cada etapa (saída do `npm`, do `node-pg-migrate`, do `systemctl` e do `curl`) fica na VPS, em `implantacoes/<sha>-<run_id>.log` (`/srv/citmail-homolog/implantacoes/`), legível só pelo usuário de deploy. Não copiar esse log para PR, Taiga ou issue sem antes tirar dados da VPS.
