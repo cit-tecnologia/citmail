@@ -13,7 +13,7 @@ import { ErroAsaas } from './cliente.js'
 import {
   buscarAssinaturaPorAsaasId, buscarBruto, buscarValoresDaAssinatura, buscarEstadoDoPedido, buscarNaoEnfileirados, buscarParados,
   clienteAnonimizado, marcarAlertadoPendente, marcarDominioPago, pagamentoJaAplicado, marcarEnfileirados, marcarResultado, mudarEstadoDoPedido,
-  travarBruto, travarPedido
+  reterPedido, travarBruto, travarPedido
 } from './webhook-repositorio.js'
 
 export const JOB_WEBHOOK = 'asaas_webhook'
@@ -25,6 +25,10 @@ const REFERENCIA_PEDIDO = /^pedido:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]
 
 const EVENTOS_PAGO = new Set(['PAYMENT_CONFIRMED', 'PAYMENT_RECEIVED'])
 const EVENTO_VENCIDO = 'PAYMENT_OVERDUE'
+// Estorno e contestação (CIT-481). Pelo começo do nome: evento novo da mesma família também é tratado.
+const EVENTO_ESTORNO = /^PAYMENT_(REFUND|PARTIALLY_REFUND|CHARGEBACK|AWAITING_CHARGEBACK|RECEIVED_IN_CASH_UNDONE)/
+// O estorno parcial não muda o status do pagamento, que segue pago.
+const EVENTO_ESTORNO_PARCIAL = 'PAYMENT_PARTIALLY_REFUNDED'
 const STATUS_PAGO = new Set(['CONFIRMED', 'RECEIVED', 'RECEIVED_IN_CASH'])
 const STATUS_NAO_CONFIRMADO = new Set(['PENDING', 'AWAITING_RISK_ANALYSIS'])
 const STATUS_ESTORNO = new Set([
@@ -78,10 +82,16 @@ async function valorAceito(executor, assinatura, valorCentavos, pagamentoId) {
   }
 }
 
-// Matriz evento × status atual no Asaas (decisão 6 d do plano). `pago` e `vencido` são
-// os únicos com efeito; o resto devolve `{ situacao, codigo, alerta }`.
+// Matriz evento × status atual no Asaas (decisão 6 d do plano). `pago`, `vencido` e `estorno` são
+// os únicos com efeito; o resto devolve `{ situacao, codigo, alerta }`. Evento de estorno com o pagamento
+// ainda pago (revertido, negado ou fora de ordem) só alerta; com qualquer outro status, é estorno.
 function decidirPelaMatriz(evento, status) {
-  if (STATUS_ESTORNO.has(status)) return { situacao: 'ignorado', codigo: 'estornado', alerta: true }
+  if (STATUS_ESTORNO.has(status)) return { efeito: 'estorno' }
+  if (EVENTO_ESTORNO.test(evento)) {
+    return STATUS_PAGO.has(status) && evento !== EVENTO_ESTORNO_PARCIAL
+      ? { situacao: 'ignorado', codigo: 'estorno_nao_confirmado', alerta: true }
+      : { efeito: 'estorno' }
+  }
   if (EVENTOS_PAGO.has(evento)) {
     if (STATUS_PAGO.has(status)) return { efeito: 'pago' }
     if (STATUS_NAO_CONFIRMADO.has(status)) return { situacao: 'ignorado', codigo: 'pagamento_nao_confirmado', alerta: true }
@@ -123,13 +133,14 @@ export function criarHandlerWebhook({ pool, asaas, filas, log: logRaiz }) {
       if (alerta) await enfileirarAlerta({ filas, log }, { codigo, brutoId, pedidoId })
     }
 
-    if (!(EVENTOS_PAGO.has(bruto.evento) || bruto.evento === EVENTO_VENCIDO) || !bruto.pagamento_id) {
+    const eventoEstorno = EVENTO_ESTORNO.test(bruto.evento)
+    if (!(EVENTOS_PAGO.has(bruto.evento) || bruto.evento === EVENTO_VENCIDO || eventoEstorno) || !bruto.pagamento_id) {
       // Evento fora da lista de cobrança de pedido expirado: `pedido_expirado`, com alerta pela lista.
       const daAssinatura = bruto.assinatura_id ? await buscarAssinaturaPorAsaasId(pool, bruto.assinatura_id) : null
       if (daAssinatura?.pedido_estado === 'expirado') {
         return terminar('ignorado', 'pedido_expirado', { alerta: alertaDoExpirado(bruto.evento), pedidoId: daAssinatura.pedido_id })
       }
-      return terminar('ignorado', 'evento_fora_da_lista')
+      return terminar('ignorado', 'evento_fora_da_lista', { alerta: eventoEstorno })
     }
 
     // (b) Achar o pedido: pela assinatura local; sem ela, pela referência externa.
@@ -213,20 +224,24 @@ export function criarHandlerWebhook({ pool, asaas, filas, log: logRaiz }) {
         ? { situacao: 'ignorado', codigo: 'pedido_expirado', alerta: alertaDoExpirado(bruto.evento) ? 'pedido_expirado' : null }
         : ESTADOS_SEM_EFEITO.has(pedido.estado)
           ? { situacao: 'ignorado', codigo: `pedido_${pedido.estado}`, alerta: `pedido_${pedido.estado}` }
-          : await clienteAnonimizado(cliente, pedido.cliente_id)
-            ? resultadoDoAnonimizado(decisao.efeito)
-            : await valorMudou()
-              ? { situacao: 'divergente', codigo: 'valor_divergente', alerta: 'valor_divergente' }
-              : decisao.efeito === 'vencido'
-                ? await aplicarVencido(cliente, contexto, pedido)
-                : assinatura.tipo === 'contas'
-                  ? await aplicarContasPagas(cliente, contexto, pedido)
-                  : await aplicarDominiosPagos(cliente, contexto, pedido)
+          : decisao.efeito === 'estorno'
+            ? await aplicarEstorno(cliente, contexto, pedido)
+            : await clienteAnonimizado(cliente, pedido.cliente_id)
+              ? resultadoDoAnonimizado(decisao.efeito)
+              : await valorMudou()
+                ? { situacao: 'divergente', codigo: 'valor_divergente', alerta: 'valor_divergente' }
+                : decisao.efeito === 'vencido'
+                  ? await aplicarVencido(cliente, contexto, pedido)
+                  : assinatura.tipo === 'contas'
+                    ? await aplicarContasPagas(cliente, contexto, pedido)
+                    : await aplicarDominiosPagos(cliente, contexto, pedido)
       await marcarResultado(cliente, brutoId, resultado.situacao, resultado.codigo)
       const fim = await cliente.query('COMMIT')
       if (fim.command === 'ROLLBACK') throw new Error('transação do webhook abortada')
       log.info({ brutoId, situacao: resultado.situacao, codigo: resultado.codigo }, 'webhook processado')
-      alerta = resultado.alerta ?? null
+      // Pagamento em pedido retido (contestação revertida, outra fatura paga): não solta; a equipe decide (CIT-481).
+      alerta = resultado.alerta ??
+        (decisao.efeito === 'pago' && pedido.retido_em !== null ? 'pagamento_de_pedido_retido' : null)
     } catch (err) {
       try {
         await cliente.query('ROLLBACK')
@@ -334,6 +349,17 @@ async function aplicarDominiosPagos(cliente, { bruto, assinatura, pedidoId, requ
     requestId
   })
   return { situacao: 'processado', codigo: null }
+}
+
+// Estorno ou contestação (CIT-481): retém o pedido cuja conta ainda não existe, e o provisionamento não a cria até a
+// equipe liberar (`npm run retidos`). Com a conta ativa, só alerta: suspender é decisão da equipe. O evento de
+// pagamento que já chega estornado fica `ignorado`, para não contar em `pagamentoJaAplicado`.
+async function aplicarEstorno(cliente, { bruto, pedidoId, pagamento }, pedido) {
+  const motivo = /CHARGEBACK/.test(`${bruto.evento} ${pagamento.status}`) ? 'contestacao' : 'estorno'
+  const situacao = EVENTO_ESTORNO.test(bruto.evento) ? 'processado' : 'ignorado'
+  const codigo = pedido.estado === 'ativo' ? `${motivo}_conta_ativa` : `pedido_retido_${motivo}`
+  if (pedido.estado !== 'ativo') await reterPedido(cliente, pedidoId, motivo)
+  return { situacao, codigo, alerta: codigo }
 }
 
 // Vencido: só o evento; pedido e conta não mudam.

@@ -542,11 +542,12 @@ describe('CA10: matriz evento x status atual no Asaas', () => {
 
   for (const evento of ['PAYMENT_CONFIRMED', 'PAYMENT_RECEIVED', 'PAYMENT_OVERDUE']) {
     for (const status of ESTORNOS) {
-      test(`CA10: ${evento} com ${status} fica ignorado estornado, com alerta e sem efeito`, async () => {
+      test(`CA10: ${evento} com ${status} fica ignorado, retém o pedido (CIT-481) e alerta, sem efeito de pagamento`, async () => {
         const { pedido, brutoId, bruto } = await rodar(evento, status);
-        assert.deepEqual([bruto.situacao, bruto.codigo], ['ignorado', 'estornado']);
+        const codigo = status.includes('CHARGEBACK') ? 'pedido_retido_contestacao' : 'pedido_retido_estorno';
+        assert.deepEqual([bruto.situacao, bruto.codigo], ['ignorado', codigo]);
         await verificarSemEfeito(pedido);
-        assert.deepEqual(filas.estado.alertas, [alertaEsperado('estornado', brutoId, pedido.pedidoId)]);
+        assert.deepEqual(filas.estado.alertas, [alertaEsperado(codigo, brutoId, pedido.pedidoId)]);
       });
     }
     test(`CA10: ${evento} com status desconhecido fica ignorado status_desconhecido, com alerta`, async () => {
@@ -573,6 +574,135 @@ describe('CA10: matriz evento x status atual no Asaas', () => {
       assert.deepEqual(filas.estado.alertas, []);
     });
   }
+});
+
+describe('CIT-481: estorno e contestação', () => {
+  const retencao = async (pedidoId) => (await banco.admin.query(
+    'SELECT estado, retido_em, retido_motivo FROM pedido WHERE id = $1', [pedidoId]
+  )).rows[0];
+
+  async function rodar(evento, status, opcoes = {}) {
+    const pedido = await semearPedido(banco.admin, opcoes);
+    const brutoId = await brutoDeContas(pedido, { bruto: { evento, status }, pagamento: { status } });
+    await processar(brutoId);
+    return { pedido, brutoId, bruto: await leituraDoBruto(banco.admin, brutoId), depois: await retencao(pedido.pedidoId) };
+  }
+
+  for (const [evento, status, motivo] of [
+    ['PAYMENT_REFUNDED', 'REFUNDED', 'estorno'],
+    ['PAYMENT_PARTIALLY_REFUNDED', 'RECEIVED', 'estorno'],
+    ['PAYMENT_REFUND_IN_PROGRESS', 'REFUND_IN_PROGRESS', 'estorno'],
+    ['PAYMENT_RECEIVED_IN_CASH_UNDONE', 'PENDING', 'estorno'],
+    ['PAYMENT_CHARGEBACK_REQUESTED', 'CHARGEBACK_REQUESTED', 'contestacao'],
+    ['PAYMENT_CHARGEBACK_DISPUTE', 'CHARGEBACK_DISPUTE', 'contestacao'],
+    ['PAYMENT_AWAITING_CHARGEBACK_REVERSAL', 'AWAITING_CHARGEBACK_REVERSAL', 'contestacao']
+  ]) {
+    test(`CIT-481: ${evento} com ${status} retém o pedido pago e alerta a equipe`, async () => {
+      const { pedido, brutoId, bruto, depois } = await rodar(evento, status, { estado: 'pago' });
+      assert.equal(depois.estado, 'pago');
+      assert.ok(depois.retido_em instanceof Date);
+      assert.equal(depois.retido_motivo, motivo);
+      assert.deepEqual([bruto.situacao, bruto.codigo], ['processado', `pedido_retido_${motivo}`]);
+      assert.deepEqual(filas.estado.alertas, [alertaEsperado(`pedido_retido_${motivo}`, brutoId, pedido.pedidoId)]);
+      assert.deepEqual(await eventosPublicados(banco.admin), []);
+    });
+  }
+
+  for (const estado of [
+    'aguardando_pagamento', 'aguardando_pagamento_do_dominio', 'aguardando_registro_de_dominio', 'falha_no_provisionamento'
+  ]) {
+    test(`CIT-481: estorno em ${estado} retém sem mudar o estado`, async () => {
+      const { depois } = await rodar('PAYMENT_REFUNDED', 'REFUNDED', { estado });
+      assert.equal(depois.estado, estado);
+      assert.equal(depois.retido_motivo, 'estorno');
+    });
+  }
+
+  test('CIT-481: estorno da fatura dos domínios também retém', async () => {
+    const pedido = await semearPedido(banco.admin, {
+      estado: 'aguardando_registro_de_dominio', dominios: DOMINIO_NOVO, assinaturas: ASSINATURAS_COM_DOMINIOS
+    });
+    await processar(await brutoDeDominios(pedido, {
+      bruto: { evento: 'PAYMENT_CHARGEBACK_REQUESTED' }, pagamento: { status: 'CHARGEBACK_REQUESTED' }
+    }));
+    assert.equal((await retencao(pedido.pedidoId)).retido_motivo, 'contestacao');
+  });
+
+  for (const [evento, status, codigo] of [
+    ['PAYMENT_REFUNDED', 'REFUNDED', 'estorno_conta_ativa'],
+    ['PAYMENT_CHARGEBACK_REQUESTED', 'CHARGEBACK_REQUESTED', 'contestacao_conta_ativa']
+  ]) {
+    test(`CIT-481: ${evento} com a conta ativa só alerta ${codigo}`, async () => {
+      const { pedido, brutoId, bruto, depois } = await rodar(evento, status, { estado: 'ativo' });
+      assert.deepEqual([depois.estado, depois.retido_em], ['ativo', null]);
+      assert.deepEqual([bruto.situacao, bruto.codigo], ['processado', codigo]);
+      assert.deepEqual(filas.estado.alertas, [alertaEsperado(codigo, brutoId, pedido.pedidoId)]);
+    });
+  }
+
+  for (const evento of ['PAYMENT_REFUND_DENIED', 'PAYMENT_CHARGEBACK_REQUESTED', 'PAYMENT_REFUNDED']) {
+    test(`CIT-481: ${evento} com o pagamento ainda pago no Asaas alerta e não retém`, async () => {
+      const { pedido, brutoId, bruto, depois } = await rodar(evento, 'RECEIVED', { estado: 'pago' });
+      assert.equal(depois.retido_em, null);
+      assert.deepEqual([bruto.situacao, bruto.codigo], ['ignorado', 'estorno_nao_confirmado']);
+      assert.deepEqual(filas.estado.alertas, [alertaEsperado('estorno_nao_confirmado', brutoId, pedido.pedidoId)]);
+    });
+  }
+
+  test('CIT-481: o 2º evento da mesma contestação alerta de novo e mantém a data da retenção', async () => {
+    const { pedido, depois } = await rodar('PAYMENT_CHARGEBACK_REQUESTED', 'CHARGEBACK_REQUESTED', { estado: 'pago' });
+    await processar(await brutoDeContas(pedido, {
+      bruto: { evento: 'PAYMENT_CHARGEBACK_DISPUTE' }, pagamento: { status: 'CHARGEBACK_DISPUTE' }
+    }));
+    const fim = await retencao(pedido.pedidoId);
+    assert.deepEqual(fim.retido_em, depois.retido_em);
+    assert.equal(filas.estado.alertas.length, 2);
+  });
+
+  test('CIT-481: contestação revertida não solta o pedido; o pagamento confirmado alerta', async () => {
+    const pedido = await semearPedido(banco.admin);
+    await processar(await brutoDeContas(pedido));
+    await processar(await brutoDeContas(pedido, {
+      bruto: { evento: 'PAYMENT_CHARGEBACK_REQUESTED' }, pagamento: { status: 'CHARGEBACK_REQUESTED' }
+    }));
+    filas.estado.alertas.length = 0;
+    const brutoId = await brutoDeContas(pedido, { bruto: { evento: 'PAYMENT_RECEIVED' }, pagamento: { status: 'RECEIVED' } });
+    await processar(brutoId);
+    assert.equal((await leituraDoBruto(banco.admin, brutoId)).codigo, 'pagamento_repetido');
+    assert.notEqual((await retencao(pedido.pedidoId)).retido_em, null);
+    assert.deepEqual(filas.estado.alertas, [alertaEsperado('pagamento_de_pedido_retido', brutoId, pedido.pedidoId)]);
+  });
+
+  test('CIT-481: confirmação atrasada, já estornada no Asaas, retém; a reversão paga o pedido e ele segue retido', async () => {
+    const { pedido, depois } = await rodar('PAYMENT_CONFIRMED', 'CHARGEBACK_REQUESTED');
+    assert.deepEqual([depois.estado, depois.retido_motivo], ['aguardando_pagamento', 'contestacao']);
+    await processar(await brutoDeContas(pedido));
+    const fim = await retencao(pedido.pedidoId);
+    assert.equal(fim.estado, 'pago');
+    assert.notEqual(fim.retido_em, null);
+  });
+
+  for (const estado of ['cancelado', 'expirado']) {
+    test(`CIT-481: estorno de pedido ${estado} alerta pelo estado e não retém`, async () => {
+      const { pedido, brutoId, depois } = await rodar('PAYMENT_REFUNDED', 'REFUNDED', { estado });
+      assert.equal(depois.retido_em, null);
+      assert.deepEqual(filas.estado.alertas, [alertaEsperado(`pedido_${estado}`, brutoId, pedido.pedidoId)]);
+    });
+  }
+
+  test('CIT-481: estorno de assinatura desconhecida alerta', async () => {
+    const brutoId = await semearBruto(banco.admin, { evento: 'PAYMENT_REFUNDED', assinaturaId: 'sub_sem_dono' });
+    await processar(brutoId);
+    assert.deepEqual(filas.estado.alertas, [alertaEsperado('assinatura_desconhecida', brutoId, null)]);
+  });
+
+  test('CIT-481: Asaas fora do ar no estorno lança, e o bruto segue pendente', async () => {
+    const pedido = await semearPedido(banco.admin, { estado: 'pago' });
+    const brutoId = await brutoDeContas(pedido, { bruto: { evento: 'PAYMENT_REFUNDED' }, pagamento: { status: 'REFUNDED' } });
+    const semAsaas = criarHandlerWebhook({ pool: banco.app, asaas: null, filas, log });
+    await assert.rejects(semAsaas({ log }, { brutoId }));
+    assert.equal((await leituraDoBruto(banco.admin, brutoId)).situacao, 'pendente');
+  });
 });
 
 describe('CA11: fatura retida e conflito de conta', () => {
@@ -625,7 +755,7 @@ describe('CA11: fatura retida e conflito de conta', () => {
 describe('CA12 e CA8: eventos fora da lista, assinatura desconhecida e erros recuperáveis', () => {
   for (const [rotulo, opcoes] of [
     ['SUBSCRIPTION_CREATED sem payment', { evento: 'SUBSCRIPTION_CREATED', pagamentoId: null, assinaturaId: null }],
-    ['PAYMENT_REFUNDED', { evento: 'PAYMENT_REFUNDED' }]
+    ['PAYMENT_DUNNING_RECEIVED', { evento: 'PAYMENT_DUNNING_RECEIVED' }]
   ]) {
     test(`CA12(b): ${rotulo} fica ignorado evento_fora_da_lista, sem publicar nem chamar o Asaas`, async () => {
       const pedido = await semearPedido(banco.admin);

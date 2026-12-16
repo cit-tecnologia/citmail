@@ -9,9 +9,11 @@
 // consumidores `alerta_exclusao` e `email_exclusao_solicitada`. `exclusao_dados_aprovada` (CIT-382): gravado pelo
 // trigger de `solicitacao_exclusao` em toda aprovação; consumidor `alerta_exclusao_aprovada`.
 // `caixa_exclusao_solicitada` (CIT-85): pedido de exclusão de uma caixa adicional; consumidor `email_caixa_exclusao_solicitada`.
+// `pedido_liberado` (CIT-481): a equipe liberou um pedido retido por estorno ou contestação; consumidor `provisionamento_liberado`.
 export const NOMES_EVENTOS = Object.freeze([
   'pedido_pago', 'dominio_pago', 'dominio_registrado', 'conta_titular_criada', 'cobranca_vencida', 'cobranca_paga',
   'definicao_senha_solicitada', 'conta_ativada', 'dominio_verificado', 'conta_suspensa', 'conta_reativada',
   'cancelamento_solicitado', 'assinatura_cancelada', 'cancelamento_data_calculada', 'dns_processado',
-  'exclusao_dados_solicitada', 'exclusao_dados_aprovada', 'caixa_exclusao_solicitada'
+  'exclusao_dados_solicitada', 'exclusao_dados_aprovada', 'caixa_exclusao_solicitada',
+  'pedido_liberado'
 ])

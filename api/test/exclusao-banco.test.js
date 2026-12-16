@@ -153,12 +153,12 @@ test('CIT-101 CA7: uma solicitação viva por conta (23505); depois de recusada,
   assert.equal(await codigoDeErro(solicitar(banco.app, outra.contaId, PROTOCOLO)), '23505', 'protocolo duplicado');
 });
 
-test('CIT-101 CA7: o CHECK da auditoria lista as 21 ações de vocabulario.js e recusa ação fora dele (23514)', TAG, async () => {
+test('CIT-101 CA7: o CHECK da auditoria lista as 22 ações de vocabulario.js e recusa ação fora dele (23514)', TAG, async () => {
   const { rows: [{ definicao }] } = await banco.admin.query(
     "SELECT pg_get_constraintdef(oid) AS definicao FROM pg_constraint WHERE conname = 'auditoria_acao_check'",
   );
   const doBanco = [...definicao.matchAll(/'([a-z_]+)'/g)].map((m) => m[1]).sort();
-  assert.equal(ACOES.length, 21);
+  assert.equal(ACOES.length, 22);
   assert.deepEqual(doBanco, [...ACOES].sort());
   const inserir = (acao) => banco.admin.query(
     `INSERT INTO auditoria (autor_tipo, autor_id, acao, alvo_tipo, alvo_id, resultado, ip, detalhes)
@@ -171,7 +171,7 @@ test('CIT-101 CA7: o CHECK da auditoria lista as 21 ações de vocabulario.js e 
 });
 
 // `descer`: migrações posteriores à testada, desfeitas vazias antes do corpo (padrão: a das caixas, CIT-84, a do cupom, CIT-100, e a da CIT-382).
-async function comBancoMigrado(corpo, descer = 3) {
+async function comBancoMigrado(corpo, descer = 4) {
   const { nomeBanco, url } = await criarBancoTemporario();
   try {
     await aplicarMigracoes(url);
@@ -369,7 +369,7 @@ test('CIT-382 CA7: o down é recusado (P0001) com solicitação aprovada, com ex
     }
     await pool.query(INSERT_AUDITORIA, ['exclusao_aprovada']);
     await downRecusado382(url);
-  }, 2);
+  }, 3);
 });
 
 test('CIT-382 CA7: up/down/up: o down limpo tira a função e os estados novos, com pedido aberto preservado; o up recria', TAG_382, async () => {
@@ -386,5 +386,5 @@ test('CIT-382 CA7: up/down/up: o down limpo tira a função e os estados novos, 
     await aplicarMigracoes(url, 'up', 1);
     assert.ok(await temAnonimizar());
     await assert.doesNotReject(decidir(pool, id, 'aprovada'));
-  }, 2);
+  }, 3);
 });

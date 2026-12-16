@@ -33,6 +33,14 @@ export class ProvisionamentoAdiado extends Error {
   }
 }
 
+/** Pedido retido por estorno ou contestação no meio do job (CIT-481): o job termina sem falha nem nova tentativa. */
+export class ProvisionamentoRetido extends Error {
+  constructor() {
+    super('provisionamento: pedido retido')
+    this.name = 'ProvisionamentoRetido'
+  }
+}
+
 /**
  * Tabela de erros do plano (P3). `etapa`: `dominio`, `licenca` ou `caixa`, a do passo em que o erro
  * saiu. Devolve `{ repetivel, motivo, incerto }`: `motivo` é o `falha_motivo` gravado ao parar

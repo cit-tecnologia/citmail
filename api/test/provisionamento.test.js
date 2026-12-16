@@ -43,6 +43,7 @@ import { marcarRegistrado } from '../src/dominios/servico.js';
 import { registrarEvento } from '../src/eventos/servico.js';
 import { criarLogger } from '../src/log.js';
 import { criarTrava } from '../src/painel/trava.js';
+import { liberarPedido } from '../src/pedidos/retencao.js';
 import { criarConsumidoresProvisionamento } from '../src/provisionamento/consumidor.js';
 import { criarHandlerProvisionamento, JOB_PROVISIONAMENTO } from '../src/provisionamento/job.js';
 import { lerPedidoParaProvisionar, motivoInelegivel } from '../src/provisionamento/repositorio.js';
@@ -1400,6 +1401,79 @@ test('CIT-472: com a flag desligada nenhum consumidor assina dominio_registrado;
 
   assert.deepEqual(assinantes(false), []);
   assert.deepEqual(assinantes(true), ['provisionamento_dominio']);
+});
+
+// ---------------------------------------------------------------------------
+// CIT-481: pedido retido por estorno ou contestação
+// ---------------------------------------------------------------------------
+
+const TAG_481 = { tag: '@CIT-481' };
+const reter = (pedidoId) => banco.admin.query(
+  "UPDATE pedido SET retido_em = now(), retido_motivo = 'contestacao' WHERE id = $1", [pedidoId],
+);
+const liberar = (pedidoId) => liberarPedido({ pool: banco.app, pedidoId, operador: 'equipe_teste', usuarioSistema: 'teste' });
+const eventoDe = async (nome, pedidoId) => (await banco.admin.query(
+  'SELECT id FROM evento WHERE nome = $1 AND agregado_id = $2', [nome, pedidoId],
+)).rows.map((linha) => linha.id);
+
+for (const estado of ['pago', 'falha_no_provisionamento']) {
+  test(`CIT-481: pedido retido em ${estado} não chama a Skymail, não vira falha nem alerta de novo`, TAG_481, async () => {
+    const pedido = await semearElegivel({ estado });
+    await reter(pedido.pedidoId);
+    await executar(pedido.pedidoId, { tentativa: { feita: 2, maxima: 3 } });
+    assert.equal(stub.chamadas.length, 0);
+    assert.equal((await pedidoDoBanco(pedido.pedidoId)).estado, estado);
+    assert.deepEqual(filas.estado.alertas, []);
+  });
+}
+
+test('CIT-481: com o pedido retido, nenhum gatilho enfileira o provisionamento', TAG_481, async () => {
+  const pedido = await semearElegivel();
+  await reter(pedido.pedidoId);
+  await publicarPedidoPago(pedido);
+  await publicarContaTitularCriada(pedido, pedido.contaId);
+  assert.deepEqual(filas.estado.jobs, []);
+});
+
+for (const [momento, rotulo, dominios, caixas] of [
+  ['antes de criar o domínio', 'GET /domain/{d}', 0, 0],
+  ['antes de criar a caixa', ROTULO_LICENCA, 1, 0],
+  ['durante a criação da caixa', 'POST /mailbox', 1, 1],
+]) {
+  test(`CIT-481: retenção que chega ${momento} não deixa o pedido ativo; liberado, ele conclui sem duplicar`, TAG_481, async () => {
+    const pedido = await semearElegivel();
+    // O stub espera a retenção gravada antes de responder: a ordem é determinística.
+    stub.definir(rotulo, async () => {
+      await reter(pedido.pedidoId);
+      return {};
+    });
+    await executar(pedido.pedidoId, { tentativa: { feita: 2, maxima: 3 } });
+    assert.equal((await pedidoDoBanco(pedido.pedidoId)).estado, 'pago');
+    assert.equal(posts('/domain'), dominios);
+    assert.equal(posts('/mailbox'), caixas);
+    assert.deepEqual(await eventoDe('conta_ativada', pedido.pedidoId), []);
+    assert.deepEqual(filas.estado.alertas, []);
+
+    stub.definir(rotulo, {});
+    await liberar(pedido.pedidoId);
+    const [eventoId] = await eventoDe('pedido_liberado', pedido.pedidoId);
+    await rodarConsumidores('pedido_liberado', eventoId, filas);
+    await drenarJobs();
+    assert.equal((await pedidoDoBanco(pedido.pedidoId)).estado, 'ativo');
+    assert.equal(posts('/domain'), 1);
+    assert.equal(posts('/mailbox'), 1);
+    assert.equal((await eventoDe('conta_ativada', pedido.pedidoId)).length, 1);
+  });
+}
+
+test('CIT-481: a liberação de pedido em falha_no_provisionamento também retoma a criação', TAG_481, async () => {
+  const pedido = await semearElegivel({ estado: 'falha_no_provisionamento' });
+  await reter(pedido.pedidoId);
+  await liberar(pedido.pedidoId);
+  const [eventoId] = await eventoDe('pedido_liberado', pedido.pedidoId);
+  await rodarConsumidores('pedido_liberado', eventoId, filas);
+  await drenarJobs();
+  assert.equal((await pedidoDoBanco(pedido.pedidoId)).estado, 'ativo');
 });
 
 // ---------------------------------------------------------------------------

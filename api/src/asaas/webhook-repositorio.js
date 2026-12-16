@@ -138,7 +138,7 @@ export async function buscarEstadoDoPedido(executor, pedidoId) {
 // domínio (CIT-77) trava o pedido por aqui, antes da tarefa: mesma ordem de trava.
 export async function travarPedido(executor, pedidoId) {
   const resultado = await executor.query(
-    `SELECT id, cliente_id, estado, ciclo, fatura_retida, dominio_pago_em, dominio_registrado_em, contato_email,
+    `SELECT id, cliente_id, estado, ciclo, fatura_retida, dominio_pago_em, dominio_registrado_em, contato_email, retido_em,
             EXISTS (SELECT 1 FROM pedido_dominio WHERE pedido_id = pedido.id AND tipo = 'novo') AS tem_dominio_novo
        FROM pedido WHERE id = $1 FOR UPDATE`,
     [pedidoId]
@@ -155,6 +155,14 @@ export async function clienteAnonimizado(executor, clienteId) {
 
 export async function mudarEstadoDoPedido(executor, pedidoId, estado) {
   await executor.query('UPDATE pedido SET estado = $2 WHERE id = $1', [pedidoId, estado])
+}
+
+// Retenção por estorno ou contestação (CIT-481), com o pedido já travado: a data da 1ª retenção em vigor fica.
+export async function reterPedido(executor, pedidoId, motivo) {
+  await executor.query(
+    'UPDATE pedido SET retido_em = COALESCE(retido_em, now()), retido_motivo = $2 WHERE id = $1',
+    [pedidoId, motivo]
+  )
 }
 
 // 1º pagamento dos domínios; com o pedido em `aguardando_pagamento_do_dominio`, passa

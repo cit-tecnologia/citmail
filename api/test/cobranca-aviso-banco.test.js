@@ -106,7 +106,7 @@ test('CIT-102 migração: o down com linhas em cobranca_aviso é recusado (P0001
   await comBancoMigrado(async (url, pool) => {
     const assinaturaId = await semearAssinatura(pool);
     await avisar(pool, assinaturaId);
-    await assert.rejects(aplicarMigracoes(url, 'down', 5), (erro) => {
+    await assert.rejects(aplicarMigracoes(url, 'down', 6), (erro) => {
       assert.match(erro.message, /cobranca_aviso com registros: down recusado/);
       assert.equal(erro.code, 'P0001');
       return true;
@@ -118,7 +118,7 @@ test('CIT-102 migração: o down com linhas em cobranca_aviso é recusado (P0001
 
 test('CIT-102 migração: o down limpo remove tabela e coluna e o up seguinte as recria', TAG, async () => {
   await comBancoMigrado(async (url, pool) => {
-    await aplicarMigracoes(url, 'down', 5);
+    await aplicarMigracoes(url, 'down', 6);
     assert.equal(await temTabela(pool), false);
     assert.equal(await temColuna(pool), false);
     await aplicarMigracoes(url, 'up', 1);

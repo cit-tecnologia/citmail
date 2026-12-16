@@ -17,7 +17,7 @@ export function hmacRecurso(nome, segredo) {
  */
 export async function lerPedidoParaProvisionar(executor, pedidoId) {
   const { rows } = await executor.query(
-    `SELECT p.id, p.estado, p.cliente_id, p.fatura_retida, p.itens,
+    `SELECT p.id, p.estado, p.cliente_id, p.fatura_retida, p.retido_em, p.itens,
             p.provisionamento_incerto_em, p.provisionamento_incerto_recurso,
             d.nome AS dominio_nome,
             EXISTS (SELECT 1 FROM pedido_dominio n
@@ -50,6 +50,7 @@ export function motivoInelegivel(pedido, estados) {
   if (!pedido) return 'pedido_inexistente'
   if (pedido.dominio_sem_registro) return 'dominio_novo_sem_registro'
   if (!estados.includes(pedido.estado)) return 'estado'
+  if (pedido.retido_em) return 'pedido_retido'
   if (pedido.fatura_retida) return 'fatura_retida'
   if (!pedido.contas_vigente) return 'assinatura_encerrada'
   if (!pedido.dominio_nome) return 'sem_dominio_principal'
@@ -97,12 +98,18 @@ export async function gravarIncerto(executor, pedidoId, recurso, instante) {
   )
 }
 
-/** CAS para `ativo` (de `pago` ou `falha_no_provisionamento`), limpando o motivo e o incerto. */
+/** Pedido retido por estorno ou contestação (CIT-481), relido antes de cada criação na Skymail. */
+export async function pedidoRetido(executor, pedidoId) {
+  const { rows } = await executor.query('SELECT retido_em IS NOT NULL AS retido FROM pedido WHERE id = $1', [pedidoId])
+  return rows[0].retido
+}
+
+/** CAS para `ativo` (de `pago` ou `falha_no_provisionamento`, sem retenção), limpando o motivo e o incerto. */
 export async function ativarPedido(cliente, pedidoId) {
   const { rowCount } = await cliente.query(
     `UPDATE pedido SET estado = 'ativo', falha_motivo = NULL,
                        provisionamento_incerto_em = NULL, provisionamento_incerto_recurso = NULL
-      WHERE id = $1 AND estado IN ('pago', 'falha_no_provisionamento')`,
+      WHERE id = $1 AND estado IN ('pago', 'falha_no_provisionamento') AND retido_em IS NULL`,
     [pedidoId]
   )
   return rowCount === 1
