@@ -95,7 +95,8 @@ export async function executarVarreduraFaturas({
   const resultado = { assinaturas: 0, avisos: 0, falhas: 0, lotes: 0 }
   const { hoje, limiteEmissao } = diasDeBrasilia(relogio(), JANELA_EMISSAO_DIAS)
   try {
-    const { rows: [{ inicio }] } = await pool.query('SELECT clock_timestamp() AS inicio')
+    // Texto: um Date perde os microssegundos e pularia uma assinatura marcada no mesmo milissegundo.
+    const { rows: [{ inicio }] } = await pool.query('SELECT clock_timestamp()::text AS inicio')
     const tentadas = []
     laco: while (!signal?.aborted) {
       const { rows: assinaturas } = await pool.query(SQL_LOTE, [lote, ESTADOS_SEM_1O_PAGAMENTO, inicio, tentadas])
