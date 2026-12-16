@@ -148,6 +148,16 @@ test('CA4: 404 no DELETE definitivo da lixeira devolve jaRemovida', TAG, async (
   assert.equal(resultado.jaRemovida, true);
 });
 
+for (const [nome, rota, excluida] of [['lógico', 'DELETE /mailbox/{m}', false], ['definitivo', 'DELETE /mailbox/deleted/{m}', true]]) {
+  test(`CIT-85: success:false no DELETE ${nome} é resposta_invalida com efeito incerto`, { tag: '@CIT-85' }, async () => {
+    stub.semearCaixa({ endereco: ENDERECO, excluida });
+    stub.definir(rota, { semEfeito: true, corpo: { success: false } });
+    const { adaptador } = criarAdaptadorDeTeste(stub);
+    const erro = await erroDe(adaptador.excluirCaixa({ endereco: ENDERECO, definitiva: true }, contexto()));
+    assert.deepEqual([erro.tipo, erro.efeitoIncerto], ['resposta_invalida', true]);
+  });
+}
+
 test('CA4: GET /domain sem clientId rejeita resposta_invalida e não faz POST', TAG, async () => {
   stub.definir('GET /domain/{d}', { status: 200, corpo: { data: { domain: DOMINIO } } });
   const { adaptador } = criarAdaptadorDeTeste(stub);

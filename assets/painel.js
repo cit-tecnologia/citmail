@@ -163,6 +163,7 @@ function ocultarPainel() {
   document.getElementById('btnTentarCaixas').disabled = false;
   limparCaixas();
   fecharSenhaCaixa(false);
+  fecharExcluirCaixa(false);
   document.getElementById('emailsErro').hidden = true;
   geracaoFaturas++;
   consultandoFaturas = false;
@@ -520,6 +521,13 @@ const MOTIVOS_NAO_CRIADA = Object.freeze({
   assinatura_encerrada: 'A assinatura foi encerrada.',
   cobranca_sem_caixa: 'A caixa não foi criada e a cobrança está em ajuste pela nossa equipe.',
 });
+// CIT-85: por que a exclusão pedida não aconteceu (`exclusaoFalhou` da API).
+const MSG_NAO_EXCLUIDA = 'Não foi possível excluir a caixa. Fale com o suporte.';
+const MOTIVOS_NAO_EXCLUIDA = Object.freeze({
+  valor_mudou: 'A caixa não foi excluída: o valor mudou. Confira e peça de novo.',
+  servico_indisponivel: 'A caixa não foi excluída: o serviço de e-mail não respondeu. Tente de novo mais tarde.',
+  cancelamento_solicitado: 'A caixa não foi excluída: há um cancelamento solicitado.',
+});
 const formatoDataCaixa = new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit', year: 'numeric' });
 
 let geracaoCaixas = 0;
@@ -573,9 +581,36 @@ function botaoTrocarSenha(endereco) {
   return btn;
 }
 
+// CIT-85: só na caixa adicional ativa, com a exclusão ligada.
+function botaoExcluirCaixa({ id, endereco }) {
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'btn caixa-excluir';
+  btn.dataset.acao = 'excluir-caixa';
+  btn.textContent = 'Excluir';
+  btn.setAttribute('aria-label', `Excluir ${endereco}`);
+  btn.addEventListener('click', () => abrirExcluirCaixa(id, endereco, btn));
+  return btn;
+}
+
+function textoNaoExcluida({ exclusaoFalhou, tamanho }) {
+  if (exclusaoFalhou === 'minimo_do_tipo' || exclusaoFalhou === 'limite_de_addons') {
+    return `A caixa não foi excluída. ${textoBloqueioExcluir(exclusaoFalhou, { tamanho })}`;
+  }
+  return Object.prototype.hasOwnProperty.call(MOTIVOS_NAO_EXCLUIDA, exclusaoFalhou) ? MOTIVOS_NAO_EXCLUIDA[exclusaoFalhou] : MSG_NAO_EXCLUIDA;
+}
+
+function notaCaixa(campo, texto) {
+  const p = document.createElement('p');
+  p.className = 'caixa-motivo';
+  p.dataset.campo = campo;
+  p.textContent = texto;
+  return p;
+}
+
 // Item sem endereço → null (ignorado). Tamanho ou estado fora do enum → "—" no campo, sem cor de estado (não some em
 // silêncio). Tudo por textContent.
-function criarItemCaixa(c) {
+function criarItemCaixa(c, podeExcluir) {
   if (!c || typeof c !== 'object' || typeof c.endereco !== 'string' || c.endereco === '') return null;
   const tamanhoConhecido = Object.prototype.hasOwnProperty.call(ROTULOS_TAMANHO_CAIXA, c.tamanho);
   const estadoConhecido = Object.prototype.hasOwnProperty.call(ROTULOS_ESTADO_CAIXA, c.estado);
@@ -596,21 +631,27 @@ function criarItemCaixa(c) {
     campoCaixa('Criada em', 'criadaEm', formatarDataCaixa(c.criadaEm)),
   );
   // CIT-82: só caixa ativa (ou sem o campo, API antiga) troca a senha.
-  if (c.estado === undefined || c.estado === 'ativa') li.append(botaoTrocarSenha(c.endereco));
+  if (c.estado === undefined || c.estado === 'ativa') {
+    const acoes = document.createElement('div');
+    acoes.className = 'caixa-acoes';
+    acoes.append(botaoTrocarSenha(c.endereco));
+    if (podeExcluir && typeof c.id === 'string') acoes.append(botaoExcluirCaixa(c));
+    li.append(acoes);
+  }
+  if (podeExcluir && c.id === null) li.append(notaCaixa('principal', 'Caixa principal: não pode ser excluída.'));
+  if (c.estado === 'ativa' && typeof c.exclusaoFalhou === 'string') {
+    li.append(notaCaixa('exclusaoFalhou', textoNaoExcluida(c)));
+  }
   if (c.estado === 'nao_criada') {
-    const motivo = document.createElement('p');
-    motivo.className = 'caixa-motivo';
-    motivo.dataset.campo = 'motivo';
-    motivo.textContent = Object.prototype.hasOwnProperty.call(MOTIVOS_NAO_CRIADA, c.motivo) ? MOTIVOS_NAO_CRIADA[c.motivo] : MSG_NAO_CRIADA;
-    li.append(motivo);
+    li.append(notaCaixa('motivo', Object.prototype.hasOwnProperty.call(MOTIVOS_NAO_CRIADA, c.motivo) ? MOTIVOS_NAO_CRIADA[c.motivo] : MSG_NAO_CRIADA));
   }
   return li;
 }
 
-function pintarCaixas(caixas) {
+function pintarCaixas(caixas, podeExcluir) {
   const lista = document.getElementById('emailsLista');
   caixas.forEach(c => {
-    const li = criarItemCaixa(c);
+    const li = criarItemCaixa(c, podeExcluir);
     if (li) lista.appendChild(li);
   });
   const vazia = lista.children.length === 0;
@@ -638,11 +679,16 @@ async function carregarCaixas() {
   btn.disabled = false;
   document.getElementById('emailsCarregando').hidden = true;
   if (status === 200 && dados && typeof dados === 'object' && Array.isArray(dados.caixas)) {
-    pintarCaixas(dados.caixas);
+    const podeExcluir = dados.podeExcluir === true;
+    pintarCaixas(dados.caixas, podeExcluir);
+    if (dados.cobrancaEmAjuste === true) avisoCaixas(MSG_COBRANCA_EM_AJUSTE);
+    else if (document.getElementById('emailsAvisoTexto').textContent === MSG_EXCLUIR_RECEBIDO &&
+      !dados.caixas.some(c => c?.estado === 'excluindo')) avisoCaixas('');
     if (dados.podeCriar === true) ligarCriacaoCaixa(dados.criacao);
     else {
-      const focoSome = ['emailsAcoes', 'formCriarCaixa'].some(id => document.getElementById(id).contains(document.activeElement));
-      desligarCriacaoCaixa();
+      const some = [podeExcluir ? 'btnCriarCaixa' : 'emailsAcoes', 'formCriarCaixa'];
+      const focoSome = some.some(id => document.getElementById(id).contains(document.activeElement));
+      desligarCriacaoCaixa(podeExcluir);
       if (focoSome) document.getElementById('emailsTitulo').focus();
     }
     return;
@@ -685,7 +731,8 @@ let previaCaixa = null;      // a prévia na tela; o POST leva o valor dela
 let enviandoCaixa = false;
 
 // Botão de volta ao estado vazio, desabilitado, como na página (criação desligada ou painel oculto).
-function desligarCriacaoCaixa() {
+// `comAtualizar`: com a exclusão ligada, #btnAtualizarCaixas continua na tela.
+function desligarCriacaoCaixa(comAtualizar = false) {
   fecharCriarCaixa();
   const btn = document.getElementById('btnCriarCaixa');
   const nota = document.getElementById('criarCaixaNota');
@@ -693,7 +740,7 @@ function desligarCriacaoCaixa() {
   nota.hidden = false;
   btn.disabled = true;
   btn.setAttribute('aria-describedby', 'criarCaixaNota');
-  document.getElementById('emailsAcoes').hidden = true;
+  document.getElementById('emailsAcoes').hidden = !comAtualizar;
   document.getElementById('caixaDominio').textContent = '';
   document.querySelectorAll('[data-preco]').forEach(el => { el.textContent = ''; });
 }
@@ -953,14 +1000,15 @@ function cancelarSenhaCaixa() {
   if (!enviandoSenhaCaixa) fecharSenhaCaixa(true);
 }
 
-function teclaSenhaCaixa(e) {
+// Esc cancela e Tab não sai do diálogo.
+function teclaDialogoCaixa(e, idDialogo, cancelar) {
   if (e.key === 'Escape') {
     e.preventDefault();
-    cancelarSenhaCaixa();
+    cancelar();
     return;
   }
   if (e.key !== 'Tab') return;
-  const controles = [...document.getElementById('senha-caixa-dialogo').querySelectorAll('input, button')].filter(el => !el.disabled);
+  const controles = [...document.getElementById(idDialogo).querySelectorAll('input, button')].filter(el => !el.disabled && el.offsetParent !== null);
   const indice = controles.indexOf(document.activeElement);
   const saida = e.shiftKey ? indice <= 0 : indice === -1 || indice === controles.length - 1;
   if (!saida) return;
@@ -1035,6 +1083,193 @@ async function confirmarSenhaCaixa() {
     return;
   }
   erroSenhaCaixa(textoErroSenhaCaixa(status, dados));
+}
+
+/* ── EXCLUIR CAIXA (CIT-85) ── */
+const MSG_COBRANCA_EM_AJUSTE = 'Caixa excluída. A redução da cobrança está em andamento.';
+const MSG_EXCLUIR_RECEBIDO = 'Pedido recebido. A caixa aparece como “Excluindo…” até sair da lista; use “Atualizar” para conferir.';
+const MSG_EXCLUIR_FALHA = 'Não foi possível excluir a caixa agora. Tente de novo em alguns minutos.';
+const MSG_EXCLUIR_SEM_CAIXA = 'Esta caixa não está mais na sua conta. Feche e atualize a lista.';
+const BLOQUEIOS_EXCLUIR_CAIXA = Object.freeze({
+  limite_de_addons: 'Os seus add-ons precisam da quantidade atual de contas. Para reduzir, fale com o suporte: comercial@citmail.com.br.',
+  cobranca_em_ajuste: 'Há outra alteração em andamento na sua conta. Aguarde alguns minutos e tente de novo.',
+  cancelamento_solicitado: 'Há um cancelamento solicitado na sua assinatura. A caixa não pode ser excluída agora.',
+});
+const MSG_EXCLUIR_BLOQUEADA = 'Esta caixa não pode ser excluída agora. Fale com o suporte: comercial@citmail.com.br.';
+const CAMPOS_EXCLUIR_CAIXA = ['fConfirmaEndereco', 'fExcluirSenha'];
+
+let geracaoExcluir = 0;        // sobe ao abrir, enviar e fechar: resposta antiga é descartada
+let caixaExcluir = null;       // `{ id, endereco }` do diálogo aberto
+let previaExcluir = null;      // a prévia na tela; o POST leva o valor dela
+let enviandoExcluir = false;
+let origemExcluir = null;      // botão que abriu o diálogo: recebe o foco de volta
+let inertesExcluir = [];
+
+function excluirCaixaAberta() {
+  return !document.getElementById('excluirCaixaFundo').hidden;
+}
+
+// O botão só habilita com a prévia na tela e o endereço digitado igual.
+function atualizarExcluirCaixa() {
+  const digitado = document.getElementById('fConfirmaEndereco').value.trim().toLowerCase();
+  document.getElementById('btnConfirmarExclusao').disabled =
+    enviandoExcluir || !previaExcluir || digitado !== caixaExcluir?.endereco.toLowerCase();
+  document.getElementById('btnCancelarExclusao').disabled = enviandoExcluir;
+  CAMPOS_EXCLUIR_CAIXA.forEach(id => { document.getElementById(id).disabled = enviandoExcluir; });
+}
+
+function erroExcluirCaixa(texto, campo) {
+  document.getElementById('excluirCaixaErroMsg').textContent = texto;
+  document.getElementById('excluirCaixaErro').hidden = texto === '';
+  CAMPOS_EXCLUIR_CAIXA.forEach(id => { document.getElementById(id).removeAttribute('aria-invalid'); });
+  if (!campo) return;
+  document.getElementById(campo).setAttribute('aria-invalid', 'true');
+  document.getElementById(campo).focus();
+}
+
+// Sem prévia, o diálogo fica só com a mensagem e "Cancelar".
+function pintarExcluirCaixa(previa) {
+  previaExcluir = previa;
+  document.getElementById('excluirCaixaDados').hidden = !previa;
+  document.getElementById('btnConfirmarExclusao').hidden = !previa;
+  document.getElementById('btnCancelarExclusao').textContent = previa ? 'Cancelar' : 'Fechar';
+  if (previa) {
+    const periodo = previa.ciclo === 'anual' ? 'por ano' : 'por mês';
+    document.getElementById('excluirValorAtual').textContent = `${formatarReais(previa.valorAtualCentavos)} ${periodo}`;
+    document.getElementById('excluirValorNovo').textContent = `${formatarReais(previa.valorNovoCentavos)} ${periodo}`;
+  }
+  atualizarExcluirCaixa();
+}
+
+// Sem `minimo` (na lista, que não o traz), o texto fica sem o número.
+function textoBloqueioExcluir(motivo, { minimo, tamanho }) {
+  if (motivo === 'minimo_do_tipo') {
+    const rotulo = ROTULOS_TAMANHO_CAIXA[tamanho];
+    const quantas = Number.isSafeInteger(minimo) ? `ao menos ${minimo} ${minimo === 1 ? 'conta' : 'contas'}` : 'o mínimo de contas';
+    return `É preciso manter ${quantas}${rotulo ? ` de ${rotulo}` : ''}.`;
+  }
+  return Object.prototype.hasOwnProperty.call(BLOQUEIOS_EXCLUIR_CAIXA, motivo) ? BLOQUEIOS_EXCLUIR_CAIXA[motivo] : MSG_EXCLUIR_BLOQUEADA;
+}
+
+// Só a explicação, sem campo: o foco volta ao diálogo, porque o campo em que estava pode ter sumido.
+function bloquearExcluirCaixa(texto) {
+  pintarExcluirCaixa(null);
+  erroExcluirCaixa(texto);
+  document.getElementById('btnCancelarExclusao').focus();
+}
+
+function limparExcluirCaixa() {
+  document.getElementById('formExcluirCaixa').reset();
+  document.getElementById('excluirCaixaEndereco').textContent = '';
+  document.getElementById('excluirCaixaCarregando').hidden = true;
+  erroExcluirCaixa('');
+  pintarExcluirCaixa(null);
+}
+
+// GET da prévia ao abrir: valores e campos de confirmação, ou só o motivo do bloqueio.
+async function abrirExcluirCaixa(id, endereco, botao) {
+  limparExcluirCaixa();
+  avisoCaixas('');
+  origemExcluir = botao;
+  caixaExcluir = { id, endereco };
+  document.getElementById('excluirCaixaEndereco').textContent = endereco;
+  document.getElementById('excluirCaixaCarregando').hidden = false;
+  inertesExcluir = [...document.querySelectorAll('body > *:not(#excluirCaixaFundo):not(script)')].filter(el => !el.inert);
+  inertesExcluir.forEach(el => { el.inert = true; });
+  document.getElementById('excluirCaixaFundo').hidden = false;
+  document.getElementById('excluirCaixaTitulo').focus();
+  const geracao = ++geracaoExcluir;
+  const { status, dados } = await chamarApi(`/api/painel/caixas/previa?acao=excluir&caixa=${encodeURIComponent(id)}`, { method: 'GET' });
+  if (geracao !== geracaoExcluir) return;
+  document.getElementById('excluirCaixaCarregando').hidden = true;
+  if (status === 200 && dados && typeof dados === 'object') {
+    caixaExcluir.tamanho = dados.tamanho;
+    if (typeof dados.bloqueio === 'string') {
+      bloquearExcluirCaixa(textoBloqueioExcluir(dados.bloqueio, dados));
+      return;
+    }
+    if (previaValida(dados)) {
+      pintarExcluirCaixa(dados);
+      document.getElementById('fConfirmaEndereco').focus();
+      return;
+    }
+  }
+  if (saiuDoPainel(status, dados)) return;
+  if (status === 404) bloquearExcluirCaixa(MSG_EXCLUIR_SEM_CAIXA);
+  else bloquearExcluirCaixa(status === 429 ? mensagemLimite(dados?.esperaSegundos) : MSG_PREVIA_FALHA);
+}
+
+function fecharExcluirCaixa(devolverFoco) {
+  geracaoExcluir++;
+  enviandoExcluir = false;
+  caixaExcluir = null;
+  limparExcluirCaixa();
+  if (!excluirCaixaAberta()) return;
+  document.getElementById('excluirCaixaFundo').hidden = true;
+  inertesExcluir.forEach(el => { el.inert = false; });
+  inertesExcluir = [];
+  if (devolverFoco) (origemExcluir?.isConnected ? origemExcluir : document.getElementById('emailsTitulo')).focus();
+  origemExcluir = null;
+}
+
+function cancelarExcluirCaixa() {
+  if (!enviandoExcluir) fecharExcluirCaixa(true);
+}
+
+// POST /api/painel/caixas/:id/exclusao: 202 fecha o diálogo e recarrega a lista (a caixa aparece como "Excluindo…").
+async function confirmarExcluirCaixa() {
+  if (document.getElementById('btnConfirmarExclusao').disabled || !previaExcluir) return;
+  const senhaAtual = document.getElementById('fExcluirSenha').value;
+  if (senhaAtual === '') {
+    erroExcluirCaixa(MSG_SENHA_ATUAL_VAZIA, 'fExcluirSenha');
+    return;
+  }
+  erroExcluirCaixa('');
+  const geracao = ++geracaoExcluir;
+  enviandoExcluir = true;
+  atualizarExcluirCaixa();
+  const { status, dados } = await chamarApi(`/api/painel/caixas/${encodeURIComponent(caixaExcluir.id)}/exclusao`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      confirmacao: document.getElementById('fConfirmaEndereco').value.trim(), valorEsperado: previaExcluir.valorNovoCentavos, senhaAtual,
+    }),
+  });
+  if (geracao !== geracaoExcluir) return;
+  enviandoExcluir = false;
+  atualizarExcluirCaixa();
+  if (status === 202) {
+    fecharExcluirCaixa(false);
+    document.getElementById('emailsTitulo').focus();
+    // Uma consulta em curso é anterior ao pedido: esta a substitui.
+    consultandoCaixas = false;
+    carregarCaixas();
+    avisoCaixas(MSG_EXCLUIR_RECEBIDO);
+    return;
+  }
+  if (saiuDoPainel(status, dados)) return;
+  if (status === 403 && dados?.erro === 'reautenticacao') {
+    document.getElementById('fExcluirSenha').value = '';
+    erroExcluirCaixa(MSG_SENHA_ATUAL_ERRADA, 'fExcluirSenha');
+    return;
+  }
+  if (status === 422 && typeof dados?.motivo === 'string') {
+    bloquearExcluirCaixa(textoBloqueioExcluir(dados.motivo, { minimo: dados.minimo, tamanho: caixaExcluir.tamanho }));
+    return;
+  }
+  if (status === 404) {
+    bloquearExcluirCaixa(MSG_EXCLUIR_SEM_CAIXA);
+    return;
+  }
+  if (status === 409 && dados?.erro === 'valor_mudou' && previaValida(dados.previa)) {
+    pintarExcluirCaixa(dados.previa);
+    erroExcluirCaixa(MSGS_ERRO_CAIXA.valor_mudou, 'fExcluirSenha');
+    return;
+  }
+  if (status === 429) erroExcluirCaixa(mensagemLimite(dados?.esperaSegundos));
+  else erroExcluirCaixa(status === 0 ? MSG_CAIXA_INCERTA : MSG_EXCLUIR_FALHA);
+  // Os campos foram desabilitados no envio: sem isto, o foco se perde.
+  document.getElementById('btnConfirmarExclusao').focus();
 }
 
 /* ── DNS DO DOMÍNIO (CIT-345) ── */
@@ -2268,6 +2503,15 @@ document.getElementById('senha-caixa-form').addEventListener('submit', e => {
 document.getElementById('senha-caixa-fundo').addEventListener('click', e => {
   if (e.target === e.currentTarget) cancelarSenhaCaixa();
 });
+document.getElementById('btnCancelarExclusao').addEventListener('click', () => cancelarExcluirCaixa());
+document.getElementById('fConfirmaEndereco').addEventListener('input', () => atualizarExcluirCaixa());
+document.getElementById('formExcluirCaixa').addEventListener('submit', e => {
+  e.preventDefault();
+  confirmarExcluirCaixa();
+});
+document.getElementById('excluirCaixaFundo').addEventListener('click', e => {
+  if (e.target === e.currentTarget) cancelarExcluirCaixa();
+});
 document.getElementById('faturasTentar').addEventListener('click', () => carregarFaturas());
 document.getElementById('btnTentarDns').addEventListener('click', () => carregarDns());
 document.getElementById('btnVerificarDns').addEventListener('click', () => verificarDns());
@@ -2297,7 +2541,8 @@ document.getElementById('exclusao-confirmar').addEventListener('click', () => co
 // No documento (e não no diálogo): o foco pode cair no body quando o botão focado é desabilitado durante o envio.
 document.addEventListener('keydown', e => {
   if (dialogoExclusaoAberto()) teclaDialogoExclusao(e);
-  if (senhaCaixaAberta()) teclaSenhaCaixa(e);
+  if (senhaCaixaAberta()) teclaDialogoCaixa(e, 'senha-caixa-dialogo', cancelarSenhaCaixa);
+  if (excluirCaixaAberta()) teclaDialogoCaixa(e, 'dlgExcluirCaixa', cancelarExcluirCaixa);
 });
 document.getElementById('exclusao-fundo').addEventListener('click', e => {
   if (e.target === e.currentTarget) cancelarDialogoExclusao();

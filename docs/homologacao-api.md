@@ -213,6 +213,19 @@ Condição para ligar `CITMAIL_CAIXA_CRIAR_HABILITADO` (além das duas da emenda
 - [ ] Com a chave do Asaas inválida no worker, pedir uma caixa: nenhuma caixa na Skymail, alerta `caixa_operacao` no Telegram. Restaurar a chave.
 - [ ] Zero operações abertas (consulta em `api/README.md`, "Caixas adicionais").
 
+### Exclusão de caixa (CIT-85) [roteiro]
+
+Condição para ligar `CITMAIL_CAIXA_EXCLUIR_HABILITADO`, com o Asaas em sandbox e só em caixas de teste (a exclusão não tem volta). A flag é independente da de criar, mas a homologação roda com `NODE_ENV=production`: com as duas ligadas, a API só sobe com `CITMAIL_CAIXA_COBRANCA_CONFIRMADA=true`. Na homologação, ela pode ser ligada para o ensaio; em produção, só depois de o responsável definir a regra de cobrança ([ADR 0014](adr/0014-criacao-do-pedido-no-asaas.md)).
+
+- [ ] Anotar as licenças em uso na revenda (o `emUso` de `consultarLicenca`) e o valor da assinatura no Asaas.
+- [ ] Excluir uma caixa de teste criada no roteiro da CIT-84: ela mostra "Excluindo…" e some da lista.
+- [ ] O titular recebeu o e-mail com o endereço da caixa, a data e o contato do suporte.
+- [ ] As licenças em uso caíram 1, o valor no Asaas é o da prévia e o endereço não está na lixeira da Skymail. **Se a licença não for liberada, a flag fica desligada.**
+- [ ] Com 2 contas de 5 GB pagas, tentar excluir a adicional: o diálogo mostra só "É preciso manter ao menos 2 contas de 5 GB.".
+- [ ] `contato@` não tem o botão "Excluir".
+- [ ] Com a chave do Asaas inválida no worker, pedir uma exclusão: a caixa continua na Skymail e recebe mensagens. Restaurar a chave: a exclusão conclui sozinha.
+- [ ] Zero operações abertas.
+
 ## Runbook
 
 O job `publicar-api` mostra só as linhas `etapa: ...` e `resultado: <código>` (o Actions do repositório é público). O detalhe de cada etapa (saída do `npm`, do `node-pg-migrate`, do `systemctl` e do `curl`) fica na VPS, em `implantacoes/<sha>-<run_id>.log` (`/srv/citmail-homolog/implantacoes/`), legível só pelo usuário de deploy. Não copiar esse log para PR, Taiga ou issue sem antes tirar dados da VPS.

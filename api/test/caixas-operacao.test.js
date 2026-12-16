@@ -19,6 +19,7 @@ import { criarHandlerCaixaOperacao, REALERTA_MS } from '../src/caixas/operacao.j
 import { JOB_CAIXA_OPERACAO } from '../src/caixas/vocabulario.js';
 import { carregarConfigWorker } from '../src/config.js';
 import { JOB_INADIMPLENCIA } from '../src/inadimplencia/vocabulario.js';
+import { lerCaixasDoPainel } from '../src/painel/caixas.js';
 import { criarLogger } from '../src/log.js';
 import { calcularOrcamento } from '../src/precos/servico.js';
 import { criarAdaptadorSkymail } from '../src/skymail/index.js';
@@ -850,4 +851,587 @@ test('CIT-84 F14: trava inadimplencia ocupada: a transação final não roda (ca
   await confere(m, op, { operacao: 'concluida', caixa: 'ativa', pago: 3, nPosts: 1, naSkymail: true });
   assert.equal((await auditorias(m)).length, 1);
   assert.equal(sky.chamadasDe(POST_CAIXA).length, 1, 'sem 2º POST');
+});
+
+// ---------------------------------------------------------------------------
+// CIT-85: excluir (X1 a X12). Sem CONTRATO novo: o mesmo handler, com `acao = 'excluir'`.
+// ---------------------------------------------------------------------------
+
+const TAG85 = { tag: '@CIT-85' };
+const DELETE_CAIXA = 'DELETE /mailbox/{m}';
+const DELETE_LIXEIRA = 'DELETE /mailbox/deleted/{m}';
+const deletes = () => sky.chamadasDe(DELETE_CAIXA).length + sky.chamadasDe(DELETE_LIXEIRA).length;
+
+/** Operação de excluir a 1ª caixa adicional, como a rota a deixa (`excluindo`), ou já num estado adiante. */
+async function abrirExclusao(m, {
+  estado = 'pendente', de = m.pagasInicial, para = de - 1, tentativas = 0, valorErrado = false, tipo = '5gb', valor = recorrente(para),
+} = {}) {
+  const endereco = `extra1@${DOMINIO}`;
+  const saiu = estado === 'cobranca_pendente';
+  const { rows: [caixa] } = await banco.admin.query(
+    `UPDATE caixa_adicional SET estado = $2, encerrada_em = CASE WHEN $3 THEN now() END WHERE endereco = $1 RETURNING id`,
+    [endereco, saiu ? 'excluida' : 'excluindo', saiu],
+  );
+  const { rows: [op] } = await banco.admin.query(
+    `INSERT INTO caixa_operacao (cliente_id, pedido_id, assinatura_id, caixa_id, acao, estado, tipo, de, para, valor_esperado_centavos,
+                                 tentativas, autor_id, ip, request_id)
+     VALUES ($1, $2, $3, $4, 'excluir', $5, $11, $6, $7, $8, $9, $10, '127.0.0.1', 'req-cit85') RETURNING id`,
+    [m.clienteId, m.pedidoId, m.assinaturaId, caixa.id, estado, de, para, valor + (valorErrado ? 100 : 0), tentativas, m.contaId, tipo],
+  );
+  return { id: op.id, caixaId: caixa.id, endereco, de, para };
+}
+
+async function solicitarCancelamento(m) {
+  const { rows: [pedido] } = await banco.admin.query(
+    `INSERT INTO solicitacao_cancelamento (conta_titular_id, cliente_id, protocolo, motivo, encerra_em)
+     VALUES ($1, $2, 'CAN-20260101-TESTE085', 'preco', current_date + 30) RETURNING id`, [m.contaId, m.clienteId],
+  );
+  await banco.admin.query(
+    "UPDATE assinatura SET estado = 'cancelamento_solicitado', solicitacao_cancelamento_id = $2, encerra_em = current_date + 30 WHERE id = $1",
+    [m.assinaturaId, pedido.id],
+  );
+}
+const auditoriasExclusao = async (m) => (await banco.admin.query(
+  "SELECT * FROM auditoria WHERE id > $1 AND acao = 'caixa_excluida' AND autor_id = $2 ORDER BY id", [auditoriaAntes, m.contaId],
+)).rows;
+
+async function confereExclusao(m, op, { operacao, caixa, codigo, pago, naSkymail }) {
+  const o = await lerOp(op);
+  assert.equal(o.estado, operacao, `operação: ${o.estado} (${o.codigo})`);
+  if (codigo !== undefined) assert.equal(o.codigo, codigo, 'código da operação');
+  assert.equal(o.ip === null, ['concluida', 'falhou'].includes(operacao), 'IP só com a operação aberta');
+  assert.equal((await lerCaixa(op)).estado, caixa, 'caixa no banco');
+  assert.equal(await pagoNoBanco(m), pago, 'contas pagas no banco');
+  assert.equal(valorNoAsaas(), recorrente(pago), 'valor da assinatura no Asaas');
+  assert.equal(Boolean(sky.caixa(op.endereco)), naSkymail, 'caixa na Skymail');
+  if (caixa === 'excluida') assert.equal(sky.estaNaLixeira(op.endereco), false, 'fora da lixeira');
+  assert.ok(sky.caixa(TITULAR), 'o titular fica intacto');
+}
+const intacta = (codigo, pago = 3) => ({ operacao: 'falhou', caixa: 'ativa', codigo, pago, naSkymail: true });
+const EXCLUIDA = { operacao: 'concluida', caixa: 'excluida', pago: 2, naSkymail: false };
+
+test('CIT-85 CA2, CA3 e CA7: de 5 para 4 contas: os dois DELETE, PUT de R$ 40,00, 1 auditoria do cliente e nada sensível no log', TAG85, async () => {
+  const m = await semear({ pagas: 5, adicionais: 4 });
+  const op = await abrirExclusao(m);
+  await executar(op);
+  await confereExclusao(m, op, { ...EXCLUIDA, pago: 4 });
+  assert.equal(sky.chamadasDe(DELETE_CAIXA).length, 1);
+  assert.equal(sky.chamadasDe(DELETE_LIXEIRA).length, 1);
+  assert.deepEqual(puts(), [4000]);
+  for (const n of [2, 3, 4]) assert.ok(sky.caixa(`extra${n}@${DOMINIO}`), `extra${n} intacta`);
+  const linhas = await auditoriasExclusao(m);
+  assert.equal(linhas.length, 1);
+  assert.equal(linhas[0].autor_tipo, 'cliente');
+  assert.equal(linhas[0].alvo_tipo, 'caixa');
+  assert.equal(linhas[0].resultado, 'sucesso');
+  assert.equal(linhas[0].detalhes.plano, '5gb');
+  assert.equal(filas.estado.alertas.length, 0);
+  assert.ok(![captura.texto(), JSON.stringify(filas.estado), JSON.stringify(linhas)].join('\n').includes('extra1@'), 'endereço fora do log');
+});
+
+test('CIT-85 CA3: pagar 5 e ter 3 caixas: excluir uma leva a 4 pagas, não a 2', TAG85, async () => {
+  const m = await semear({ pagas: 5, adicionais: 2 });
+  const op = await abrirExclusao(m);
+  await executar(op);
+  await confereExclusao(m, op, { ...EXCLUIDA, pago: 4 });
+});
+
+test('CIT-85 X1: exclusão pendente sem job é enfileirada pelo laço', TAG85, async () => {
+  const m = await semear({ pagas: 3, adicionais: 2 });
+  const op = await abrirExclusao(m);
+  const r = await executarCicloCaixas({ pool: banco.app, filas, log, relogio: () => Date.now() + 5000 });
+  assert.equal(r.enfileiradas, 1);
+  assert.deepEqual(filas.estado.jobs[0].data, { operacaoId: op.id });
+});
+
+const comAddons = async (m, quantidade) => {
+  const o = calcularOrcamento({ ciclo: 'mensal', contas: { '5gb': 3 }, addons: { grupoEmail: quantidade } });
+  await banco.admin.query('UPDATE pedido SET itens = $2::jsonb WHERE id = $1', [m.pedidoId, JSON.stringify({ itens: o.itens, avulsos: [] })]);
+  await banco.admin.query('UPDATE assinatura SET valor_centavos = $2 WHERE id = $1', [m.assinaturaId, o.totais.recorrente_ciclo_centavos]);
+  asaas.assinatura(SUB).value = o.totais.recorrente_ciclo_centavos / 100;
+};
+const RECUSAS_X2 = [
+  ['mínimo do tipo', 'minimo_do_tipo', 0, { pagas: 2, adicionais: 1 }, async () => {}],
+  ['add-ons acima do teto', 'limite_de_addons', 0, {}, (m) => comAddons(m, 3)],
+  ['cancelamento solicitado', 'cancelamento_solicitado', 0, {}, (m) => solicitarCancelamento(m)],
+  ['pedido inativo', 'exclusao_indisponivel', 1, {}, (m) => banco.admin.query("UPDATE pedido SET estado = 'expirado' WHERE id = $1", [m.pedidoId])],
+  ['valor local divergente', 'exclusao_indisponivel', 1, {}, (m) => banco.admin.query('UPDATE assinatura SET valor_centavos = 1234 WHERE id = $1', [m.assinaturaId])],
+  ['mais caixas do que contas pagas', 'exclusao_indisponivel', 1, { adicionais: 4 }, async () => {}],
+  ['valor no Asaas divergente', 'cobranca_divergente', 1, {}, async () => { asaas.assinatura(SUB).value = 99.99; }],
+  ['assinatura inexistente no Asaas', 'cobranca_divergente', 1, {}, async () => asaas.definir(GET_ASSINATURA, { status: 404 })],
+];
+for (const [nome, codigo, nAlertas, mundo, preparar] of RECUSAS_X2) {
+  test(`CIT-85 X2: recusa antes do DELETE (${nome}): falhou, caixa ativa, sem DELETE nem PUT`, TAG85, async () => {
+    const m = await semear({ pagas: 3, adicionais: 2, ...mundo });
+    const op = await abrirExclusao(m);
+    await preparar(m);
+    await executar(op);
+    const o = await lerOp(op);
+    assert.equal(o.estado, 'falhou');
+    assert.equal(o.codigo, codigo);
+    assert.equal((await lerCaixa(op)).estado, 'ativa');
+    assert.ok(sky.caixa(op.endereco), 'caixa intacta');
+    assert.equal(deletes(), 0);
+    assert.equal(puts().length, 0);
+    assert.equal(alertasDe(op).length, nAlertas);
+    assert.deepEqual((await auditoriasExclusao(m)).map((a) => [a.resultado, a.detalhes.codigo]), [['falha', codigo]]);
+  });
+}
+
+test('CIT-85 X2: valor diferente do que o cliente confirmou: falhou valor_mudou, sem DELETE nem PUT', TAG85, async () => {
+  const m = await semear({ pagas: 3, adicionais: 2 });
+  const op = await abrirExclusao(m, { valorErrado: true });
+  await executar(op);
+  await confereExclusao(m, op, intacta('valor_mudou'));
+  assert.equal(deletes() + puts().length, 0);
+});
+
+const SEM_POSSE = [
+  ['caixa de outro cliente', async (m, op) => {
+    const outro = await semearContaPainel(banco.admin, { email: `outro-${sequencia}@exemplo.com.br`, senha: 'Senha-de-teste-123' });
+    const { pedidoId } = await semearPedidoPainel(banco.admin, {
+      clienteId: outro.clienteId, dominios: [{ nome: 'alheio.com.br', tipo: 'existente', papel: 'principal' }],
+    });
+    const { rows: [c] } = await banco.admin.query(
+      "INSERT INTO caixa_adicional (cliente_id, pedido_id, endereco, tamanho, estado) VALUES ($1, $2, 'vitima@alheio.com.br', '5gb', 'excluindo') RETURNING id",
+      [outro.clienteId, pedidoId],
+    );
+    sky.semearCaixa({ endereco: 'vitima@alheio.com.br' });
+    await banco.admin.query('UPDATE caixa_operacao SET caixa_id = $2 WHERE id = $1', [op.id, c.id]);
+    return { id: c.id, endereco: 'vitima@alheio.com.br', caixa: 'excluindo' };
+  }],
+  ['endereço do titular', async (m, op) => {
+    await banco.admin.query('UPDATE caixa_adicional SET endereco = $2 WHERE id = $1', [op.caixaId, TITULAR]);
+    return { id: op.caixaId, endereco: TITULAR, caixa: 'ativa' };
+  }],
+  ['endereço fora do domínio do pedido', async (m, op) => {
+    await banco.admin.query("UPDATE caixa_adicional SET endereco = 'vitima@alheio.com.br' WHERE id = $1", [op.caixaId]);
+    sky.semearCaixa({ endereco: 'vitima@alheio.com.br' });
+    return { id: op.caixaId, endereco: 'vitima@alheio.com.br', caixa: 'ativa' };
+  }],
+];
+for (const [nome, trocar] of SEM_POSSE) {
+  test(`CIT-85 CA6: ${nome}: o job recusa em pendente, com alerta e 0 DELETE`, TAG85, async () => {
+    const m = await semear({ pagas: 3, adicionais: 2 });
+    const op = await abrirExclusao(m);
+    const alvo = await trocar(m, op);
+    await executar(op);
+    const o = await lerOp(op);
+    assert.deepEqual([o.estado, o.codigo], ['falhou', 'posse_divergente']);
+    assert.equal((await lerCaixa({ caixaId: alvo.id })).estado, alvo.caixa);
+    assert.ok(sky.caixa(alvo.endereco));
+    assert.equal(deletes() + puts().length, 0);
+    assert.equal(alertasDe(op)[0].data.codigo, 'posse_divergente');
+  });
+
+  test(`CIT-85 CA6: ${nome}, já em excluindo: 0 DELETE, operação aberta e alerta`, TAG85, async () => {
+    const m = await semear({ pagas: 3, adicionais: 2 });
+    const op = await abrirExclusao(m, { estado: 'excluindo' });
+    const alvo = await trocar(m, op);
+    await executar(op);
+    const o = await lerOp(op);
+    assert.deepEqual([o.estado, o.codigo], ['excluindo', 'posse_divergente']);
+    assert.ok(sky.caixa(alvo.endereco));
+    assert.equal(deletes() + puts().length, 0);
+    assert.equal(alertasDe(op).length, 1);
+  });
+}
+
+test('CIT-85 X3: Asaas fora na conferência prévia: segue pendente, 0 DELETE, alerta na 3ª falha; de volta, conclui', TAG85, async () => {
+  const m = await semear({ pagas: 3, adicionais: 2 });
+  const op = await abrirExclusao(m);
+  asaas.definir(GET_ASSINATURA, { status: 503 });
+  for (let i = 1; i <= 3; i += 1) {
+    await executar(op);
+    await confereExclusao(m, op, { operacao: 'pendente', caixa: 'excluindo', codigo: 'cobranca_indisponivel', pago: 3, naSkymail: true });
+    assert.equal(alertasDe(op).length, i === 3 ? 1 : 0);
+    await avancar(UMA_HORA_MS);
+  }
+  assert.equal(deletes(), 0);
+  asaas.definir(GET_ASSINATURA, undefined);
+  await executar(op);
+  await confereExclusao(m, op, EXCLUIDA);
+});
+
+for (const [nome, comportamento] of [['sem resposta', { semResposta: true }], ['5xx', { status: 503 }], ['aplicado sem resposta', { criaESemResposta: true }]]) {
+  test(`CIT-85 X4a: 1º DELETE ${nome}: segue excluindo, sem PUT antes da exclusão confirmada; a repetição conclui`, TAG85, async () => {
+    const m = await semear({ pagas: 3, adicionais: 2 });
+    const op = await abrirExclusao(m);
+    sky.definir(DELETE_CAIXA, comportamento);
+    sky.definir(DELETE_LIXEIRA, { status: 503 });
+    await executar(op);
+    assert.equal((await lerOp(op)).estado, 'excluindo');
+    assert.equal((await lerCaixa(op)).estado, 'excluindo');
+    assert.equal(puts().length, 0);
+    sky.definir(DELETE_CAIXA, undefined);
+    sky.definir(DELETE_LIXEIRA, undefined);
+    await avancar(UMA_HORA_MS);
+    await executar(op);
+    await confereExclusao(m, op, EXCLUIDA);
+    assert.deepEqual(puts(), [recorrente(2)]);
+    assert.equal((await auditoriasExclusao(m)).length, 1);
+  });
+}
+
+test('CIT-85 X4b: cancelamento solicitado entre as tentativas: segue excluindo e a caixa não volta a ativa', TAG85, async () => {
+  const m = await semear({ pagas: 3, adicionais: 2 });
+  const op = await abrirExclusao(m);
+  sky.definir(DELETE_CAIXA, { status: 503 });
+  await executar(op);
+  await solicitarCancelamento(m);
+  await avancar(UMA_HORA_MS);
+  await executar(op);
+  assert.equal((await lerCaixa(op)).estado, 'excluindo');
+  sky.definir(DELETE_CAIXA, undefined);
+  await avancar(UMA_HORA_MS);
+  await executar(op);
+  await confereExclusao(m, op, { operacao: 'cobranca_pendente', caixa: 'excluida', pago: 3, naSkymail: false });
+});
+
+test('CIT-85 X5: 1º DELETE ok e o 2º falha: a caixa segue excluindo, nunca ativa; a repetição conclui pelo definitivo', TAG85, async () => {
+  const m = await semear({ pagas: 3, adicionais: 2 });
+  const op = await abrirExclusao(m);
+  sky.definir(DELETE_LIXEIRA, { status: 503 });
+  await executar(op);
+  await confereExclusao(m, op, { operacao: 'excluindo', caixa: 'excluindo', pago: 3, naSkymail: false });
+  const { corpo } = await lerCaixasDoPainel({ banco: banco.app, conta: { cliente_id: m.clienteId }, agora: Date.now() });
+  assert.equal(corpo.caixas.find((c) => c.endereco === op.endereco).estado, 'excluindo');
+  sky.definir(DELETE_LIXEIRA, undefined);
+  await avancar(UMA_HORA_MS);
+  await executar(op);
+  await confereExclusao(m, op, EXCLUIDA);
+});
+
+for (const [nome, tentativas, falha, codigo] of [['recusa definitiva', 0, { status: 400 }, 'servico_recusou'], ['8 falhas seguidas', 8, { status: 503 }, 'servico_indisponivel']]) {
+  const preparar = async () => {
+    const m = await semear({ pagas: 3, adicionais: 2 });
+    const op = await abrirExclusao(m, { estado: 'excluindo', tentativas });
+    sky.definir(DELETE_CAIXA, falha);
+    return { m, op };
+  };
+  test(`CIT-85 X6 (${nome}): a caixa existe ativa: falhou, volta a ativa e alerta`, TAG85, async () => {
+    const { m, op } = await preparar();
+    await executar(op);
+    await confereExclusao(m, op, intacta(codigo));
+    assert.equal(puts().length, 0);
+    assert.equal(alertasDe(op).length, 1);
+  });
+
+  test(`CIT-85 X6 (${nome}): a caixa está na lixeira: segue excluindo com alerta e conclui quando o definitivo passa`, TAG85, async () => {
+    const { m, op } = await preparar();
+    sky.definir(DELETE_CAIXA, undefined);
+    await excluirPorFora(op.endereco);
+    sky.semearCaixa({ endereco: op.endereco, excluida: true });
+    sky.definir(DELETE_LIXEIRA, falha);
+    await executar(op);
+    await confereExclusao(m, op, { operacao: 'excluindo', caixa: 'excluindo', pago: 3, naSkymail: false });
+    assert.equal(alertasDe(op).length, 1);
+    sky.definir(DELETE_LIXEIRA, undefined);
+    await avancar(UMA_HORA_MS);
+    await executar(op);
+    await confereExclusao(m, op, EXCLUIDA);
+  });
+
+  test(`CIT-85 X6 (${nome}): sem leitura: segue excluindo, com alerta`, TAG85, async () => {
+    const { m, op } = await preparar();
+    sky.definir(GET_CAIXA, { status: 503 });
+    sky.definir(GET_LIXEIRA, { status: 503 });
+    await executar(op);
+    await confereExclusao(m, op, { operacao: 'excluindo', caixa: 'excluindo', codigo: 'caixa_sem_leitura', pago: 3, naSkymail: true });
+    assert.equal(alertasDe(op).length, 1);
+    assert.equal(puts().length, 0);
+  });
+
+  test(`CIT-85 X6 (${nome}): a caixa não existe em lugar nenhum: excluída, segue para a cobrança`, TAG85, async () => {
+    const { m, op } = await preparar();
+    sky.definir(DELETE_CAIXA, undefined);
+    await excluirPorFora(op.endereco);
+    sky.definir(DELETE_CAIXA, falha);
+    await executar(op);
+    await confereExclusao(m, op, EXCLUIDA);
+  });
+}
+
+/** Tira a caixa da Skymail por fora da operação. */
+async function excluirPorFora(endereco) {
+  await criarAdaptadorSkymail(config(), { pool: banco.app, relogio: relogio.relogio, dormir: relogio.dormir })
+    .excluirCaixa({ endereco, definitiva: true }, { correlacaoId: 'teste-85', log });
+}
+
+test('CIT-85 X7a: PUT sem resposta e o valor não valeu: cobranca_pendente; a repetição refaz o PUT e conclui', TAG85, async () => {
+  const m = await semear({ pagas: 3, adicionais: 2 });
+  const op = await abrirExclusao(m);
+  asaas.definir(PUT, { semResposta: true });
+  await executar(op);
+  await confereExclusao(m, op, { operacao: 'cobranca_pendente', caixa: 'excluida', pago: 3, naSkymail: false });
+  const { corpo } = await lerCaixasDoPainel({ banco: banco.app, conta: { cliente_id: m.clienteId }, agora: Date.now() });
+  assert.equal(corpo.cobrancaEmAjuste, true);
+  asaas.definir(PUT, undefined);
+  await avancar(UMA_HORA_MS);
+  const antes = deletes();
+  await executar(op);
+  await confereExclusao(m, op, EXCLUIDA);
+  assert.equal(asaas.chamadasDe(PUT).length, 2);
+  assert.equal(deletes(), antes, 'nenhum DELETE depois de excluída');
+});
+
+test('CIT-85 X7b: PUT que valeu sem resposta: a repetição conclui sem 2º PUT', TAG85, async () => {
+  const m = await semear({ pagas: 3, adicionais: 2 });
+  const op = await abrirExclusao(m);
+  asaas.definir(PUT, { criaESemResposta: true });
+  await executar(op);
+  assert.equal((await lerOp(op)).estado, 'cobranca_pendente');
+  asaas.definir(PUT, undefined);
+  await avancar(UMA_HORA_MS);
+  await executar(op);
+  await confereExclusao(m, op, EXCLUIDA);
+  assert.equal(asaas.chamadasDe(PUT).length, 1);
+});
+
+const alertasSemCaixa = (op) => alertasDe(op).filter((a) => a.data.codigo === 'cobranca_sem_caixa').length;
+
+test('CIT-85 X8: PUT recusado: não fecha; alerta cobranca_sem_caixa já e a cada 24 h; corrigida a causa, conclui', TAG85, async () => {
+  const m = await semear({ pagas: 3, adicionais: 2 });
+  const op = await abrirExclusao(m);
+  asaas.definir(PUT, { status: 400 });
+  await executar(op);
+  const aberta = { operacao: 'cobranca_pendente', caixa: 'excluida', codigo: 'cobranca_sem_caixa', pago: 3, naSkymail: false };
+  await confereExclusao(m, op, aberta);
+  assert.equal(alertasSemCaixa(op), 1);
+  for (let i = 0; i < 3; i += 1) { await avancar(UMA_HORA_MS); await executar(op); }
+  assert.equal(alertasSemCaixa(op), 1, 'antes de 24 h');
+  const { proxima_tentativa_em: proxima } = await lerOp(op);
+  assert.ok(proxima.getTime() - relogio.relogio() <= 60 * 60000, 'tenta de novo em até 60 min');
+  for (const n of [2, 3]) {
+    await avancar(REALERTA_MS);
+    await executar(op);
+    assert.equal(alertasSemCaixa(op), n);
+  }
+  await confereExclusao(m, op, aberta);
+  asaas.definir(PUT, undefined);
+  await avancar(UMA_HORA_MS);
+  await executar(op);
+  await confereExclusao(m, op, EXCLUIDA);
+});
+
+test('CIT-85 X8: com alerta de outra falha há menos de 24 h, a cobrança recusada alerta já', TAG85, async () => {
+  const m = await semear({ pagas: 3, adicionais: 2 });
+  const op = await abrirExclusao(m, { estado: 'cobranca_pendente' });
+  await banco.admin.query("UPDATE caixa_operacao SET alertado_em = now(), codigo = 'cobranca_indisponivel' WHERE id = $1", [op.id]);
+  asaas.definir(PUT, { status: 400 });
+  await executar(op);
+  assert.equal(alertasSemCaixa(op), 1);
+});
+
+test('CIT-85 X8: a baixa da equipe, num UPDATE do dono do banco, fecha a operação e o alerta para', TAG85, async () => {
+  const m = await semear({ pagas: 3, adicionais: 2 });
+  const op = await abrirExclusao(m, { estado: 'cobranca_pendente' });
+  asaas.definir(PUT, { status: 400 });
+  await executar(op);
+  const { rowCount } = await banco.admin.query(
+    `UPDATE caixa_operacao o SET estado = 'falhou', codigo = 'cobranca_sem_caixa', ip = NULL, concluida_em = now(), baixa_em = now()
+      WHERE o.id = $1 AND o.acao = 'excluir' AND o.estado = 'cobranca_pendente'
+        AND NOT EXISTS (SELECT 1 FROM assinatura_alteracao x WHERE x.assinatura_id = o.assinatura_id AND x.estado = 'pendente')`, [op.id]);
+  assert.equal(rowCount, 1);
+  await avancar(REALERTA_MS + 60000);
+  await executarCicloCaixas({ pool: banco.app, filas, log, relogio: relogio.relogio });
+  await executar(op);
+  assert.equal(alertasSemCaixa(op), 1);
+  assert.equal(filas.estado.jobs.length, 0);
+});
+
+test('CIT-85 X9: cancelamento solicitado depois da exclusão não fecha; com a assinatura cancelada e a alteração presa, fecha sem chamar o Asaas', TAG85, async () => {
+  const m = await semear({ pagas: 3, adicionais: 2 });
+  const op = await abrirExclusao(m);
+  asaas.definir(PUT, { status: 503 });
+  await executar(op);
+  assert.equal((await banco.admin.query("SELECT count(*)::int AS n FROM assinatura_alteracao WHERE assinatura_id = $1 AND estado = 'pendente'", [m.assinaturaId])).rows[0].n, 1);
+  await solicitarCancelamento(m);
+  await avancar(UMA_HORA_MS);
+  await executar(op);
+  await confereExclusao(m, op, { operacao: 'cobranca_pendente', caixa: 'excluida', codigo: 'cobranca_sem_caixa', pago: 3, naSkymail: false });
+  await banco.admin.query(
+    `INSERT INTO assinatura_alteracao (assinatura_id, tipo, de, para, valor_anterior_centavos, valor_novo_centavos, versao_tabela, autor_tipo, autor_id)
+     SELECT assinatura_id, tipo, de, para, valor_anterior_centavos, valor_novo_centavos, versao_tabela, autor_tipo, autor_id
+       FROM assinatura_alteracao WHERE assinatura_id = $1 LIMIT 1`, [m.assinaturaId]);
+  await banco.admin.query("UPDATE assinatura SET estado = 'cancelada' WHERE id = $1", [m.assinaturaId]);
+  const antes = asaas.chamadasDe(PUT).length + asaas.chamadasDe(GET_ASSINATURA).length;
+  await avancar(UMA_HORA_MS);
+  await executar(op);
+  await confereExclusao(m, op, { operacao: 'concluida', caixa: 'excluida', codigo: 'assinatura_encerrada', pago: 3, naSkymail: false });
+  assert.equal(asaas.chamadasDe(PUT).length + asaas.chamadasDe(GET_ASSINATURA).length, antes);
+  assert.ok(alertasDe(op).some((a) => a.data.codigo === 'assinatura_encerrada'));
+});
+
+test('CIT-85 X10: banco falha ao fechar depois do PUT: a repetição conclui com 1 redução e 1 auditoria', TAG85, async () => {
+  const m = await semear({ pagas: 3, adicionais: 2 });
+  const op = await abrirExclusao(m);
+  const quando = (texto, parametros) => /UPDATE caixa_operacao SET estado = \$3/.test(texto) && parametros[2] === 'concluida';
+  await executar(op, montarHandler({ pool: comGancho([{ quando, lancar: true }]) }));
+  await confereExclusao(m, op, { operacao: 'cobranca_pendente', caixa: 'excluida', pago: 2, naSkymail: false });
+  await avancar(UMA_HORA_MS);
+  await executar(op);
+  await confereExclusao(m, op, EXCLUIDA);
+  assert.deepEqual(puts(), [recorrente(2)]);
+  assert.equal((await auditoriasExclusao(m)).length, 1);
+});
+
+test('CIT-85 X10: banco falha depois do DELETE: segue excluindo e a repetição conclui com 1 auditoria', TAG85, async () => {
+  const m = await semear({ pagas: 3, adicionais: 2 });
+  const op = await abrirExclusao(m);
+  await executar(op, montarHandler({ pool: comGancho([{ quando: paraEstado('cobranca_pendente'), lancar: true }]) }));
+  await confereExclusao(m, op, { operacao: 'excluindo', caixa: 'excluindo', pago: 3, naSkymail: false });
+  await avancar(UMA_HORA_MS);
+  await executar(op);
+  await confereExclusao(m, op, EXCLUIDA);
+  assert.equal((await auditoriasExclusao(m)).length, 1);
+});
+
+test('CIT-85 X11: valor desconhecido no Asaas: alteracao_pendente repetido não fecha e alerta; corrigido, conclui', TAG85, async () => {
+  const m = await semear({ pagas: 3, adicionais: 2 });
+  const op = await abrirExclusao(m);
+  asaas.definir(PUT, { status: 503 });
+  await executar(op);
+  asaas.definir(PUT, undefined);
+  asaas.assinatura(SUB).value = 99.99;
+  for (let i = 0; i < 4; i += 1) { await avancar(UMA_HORA_MS); await executar(op); }
+  const o = await lerOp(op);
+  assert.deepEqual([o.estado, o.codigo], ['cobranca_pendente', 'cobranca_pendente']);
+  assert.ok(alertasDe(op).length >= 1);
+  asaas.assinatura(SUB).value = recorrente(3) / 100;
+  await avancar(UMA_HORA_MS);
+  await ateFechar(op);
+  await confereExclusao(m, op, EXCLUIDA);
+});
+
+const reativada = (m) => () => banco.admin.query("UPDATE conta_titular SET estado = 'ativa', suspensa_em = NULL, motivo_suspensao = NULL WHERE id = $1", [m.contaId]);
+for (const [linha, opcoes, preparar, codigo] of [
+  ['linha 2', { valorErrado: true }, () => {}, (marca) => (marca === 'disabled' ? 'exclusao_indisponivel' : 'valor_mudou')],
+  ['linha 6', { estado: 'excluindo' }, () => sky.definir(DELETE_CAIXA, { status: 400 }), () => 'servico_recusou'],
+]) {
+  for (const [nome, mudar, marca] of [['X12a: conta suspensa', (m) => suspender(m)(), 'disabled'], ['X12b: conta reativada', async (m) => { await suspender(m)(); await reativada(m)(); }, 'active']]) {
+    test(`CIT-85 ${nome} com a caixa excluindo, devolvida pela ${linha}: ativa com a marca ${marca} e o ajuste enfileirado`, TAG85, async () => {
+      const m = await semear({ pagas: 3, adicionais: 2 });
+      const op = await abrirExclusao(m, opcoes);
+      preparar();
+      await mudar(m);
+      await executar(op, montarHandler({ extras: { inadimplenciaHabilitado: true } }));
+      await confereExclusao(m, op, intacta(codigo(marca)));
+      assert.equal(await marcaDe(m), marca);
+      assert.equal(filas.estado.jobs.filter((j) => j.name === JOB_INADIMPLENCIA).length, 1);
+    });
+  }
+}
+
+test('CIT-85: duas execuções simultâneas fazem 1 exclusão e 1 PUT', TAG85, async () => {
+  const m = await semear({ pagas: 3, adicionais: 2 });
+  const op = await abrirExclusao(m);
+  await Promise.all([executar(op, montarHandler()), executar(op, montarHandler())]);
+  await confereExclusao(m, op, EXCLUIDA);
+  assert.equal(sky.chamadasDe(DELETE_CAIXA).length, 1);
+  assert.deepEqual(puts(), [recorrente(2)]);
+});
+
+// --- Revisão da CIT-85: só a leitura `ausente` fecha a exclusão -------------------------------------------------------
+
+const RECUSA_2XX = { semEfeito: true, corpo: { success: false } };
+for (const [nome, rota, comportamento, naSkymail, naLixeira, codigo] of [
+  ['1º DELETE com success:false', DELETE_CAIXA, RECUSA_2XX, true, false, 'skymail_indisponivel'],
+  ['DELETE definitivo com success:false', DELETE_LIXEIRA, RECUSA_2XX, false, true, 'skymail_indisponivel'],
+  ['1º DELETE aceito e ainda sem efeito (o definitivo dá 404)', DELETE_CAIXA, { semEfeito: true }, true, false, 'skymail_indisponivel'],
+  ['DELETE definitivo aceito e ainda sem efeito', DELETE_LIXEIRA, { semEfeito: true }, false, true, 'caixa_na_lixeira'],
+]) {
+  test(`CIT-85 A1: ${nome}: segue excluindo, sem PUT nem auditoria; com o efeito, conclui`, TAG85, async () => {
+    const m = await semear({ pagas: 3, adicionais: 2 });
+    const op = await abrirExclusao(m);
+    sky.definir(rota, comportamento);
+    for (let i = 1; i <= 3; i += 1) {
+      await executar(op);
+      await confereExclusao(m, op, { operacao: 'excluindo', caixa: 'excluindo', codigo, pago: 3, naSkymail });
+      assert.equal(sky.estaNaLixeira(op.endereco), naLixeira);
+      assert.equal(alertasDe(op).length, i === 3 ? 1 : 0, 'alerta na 3ª falha');
+      await avancar(UMA_HORA_MS);
+    }
+    assert.equal(puts().length, 0);
+    assert.equal((await auditoriasExclusao(m)).length, 0);
+    sky.definir(rota, undefined);
+    await executar(op);
+    await confereExclusao(m, op, EXCLUIDA);
+  });
+}
+
+test('CIT-85 A1: DELETE aceito e a leitura fora: segue excluindo, sem PUT; de volta, conclui sem repetir a auditoria', TAG85, async () => {
+  const m = await semear({ pagas: 3, adicionais: 2 });
+  const op = await abrirExclusao(m);
+  sky.definir(GET_CAIXA, { status: 503 });
+  await executar(op);
+  await confereExclusao(m, op, { operacao: 'excluindo', caixa: 'excluindo', codigo: 'caixa_sem_leitura', pago: 3, naSkymail: false });
+  assert.equal(alertasDe(op).length, 0);
+  sky.definir(GET_CAIXA, undefined);
+  await avancar(UMA_HORA_MS);
+  await executar(op);
+  await confereExclusao(m, op, EXCLUIDA);
+  assert.equal((await auditoriasExclusao(m)).length, 1);
+});
+
+for (const [nome, mudar] of [
+  ['suspensa', (m) => suspender(m)()],
+  ['sem senha', (m) => banco.admin.query("UPDATE conta_titular SET estado = 'sem_senha', senha_hash = NULL, senha_definida_em = NULL WHERE id = $1", [m.contaId])],
+]) {
+  test(`CIT-85 B1: conta ${nome} antes do DELETE: caixa devolvida com exclusao_indisponivel, 0 DELETE, 0 PUT, sem alerta`, TAG85, async () => {
+    const m = await semear({ pagas: 3, adicionais: 2 });
+    const op = await abrirExclusao(m);
+    await mudar(m);
+    await executar(op);
+    await confereExclusao(m, op, intacta('exclusao_indisponivel'));
+    assert.equal(deletes() + puts().length, 0);
+    assert.equal(alertasDe(op).length, 0);
+  });
+}
+
+// O valor esperado é o do orçamento do checkout para o ciclo, as contas e os add-ons do caso.
+for (const [nome, ciclo, contas, addons, tipo] of [
+  ['plano anual', 'anual', { '5gb': 3 }, {}, '5gb'],
+  ['última conta de 25 GB', 'mensal', { '5gb': 2, '25gb': 1 }, {}, '25gb'],
+  ['tamanhos mistos com add-ons, no anual', 'anual', { '5gb': 3, '25gb': 2 }, { grupoEmail: 4 }, '25gb'],
+]) {
+  test(`CIT-85 M2: ${nome}: o PUT leva o valor do ciclo com uma conta de ${tipo} a menos`, TAG85, async () => {
+    const m = await semear({ pagas: contas['5gb'], adicionais: 1 });
+    const orcar = (c) => calcularOrcamento({ ciclo, contas: c, addons });
+    const antes = orcar(contas);
+    const depois = orcar({ ...contas, [tipo]: contas[tipo] - 1 }).totais.recorrente_ciclo_centavos;
+    const valorAntes = antes.totais.recorrente_ciclo_centavos;
+    assert.ok(depois < valorAntes);
+    await banco.admin.query('UPDATE pedido SET itens = $2::jsonb, ciclo = $3 WHERE id = $1', [m.pedidoId, JSON.stringify({ itens: antes.itens, avulsos: [] }), ciclo]);
+    await banco.admin.query('UPDATE assinatura SET valor_centavos = $2, ciclo = $3 WHERE id = $1', [m.assinaturaId, valorAntes, ciclo]);
+    asaas.assinatura(SUB).value = valorAntes / 100;
+    await banco.admin.query('UPDATE caixa_adicional SET tamanho = $2 WHERE cliente_id = $1', [m.clienteId, tipo]);
+    // O titular é de 5 GB: sem a auditoria do provisionamento, ele contaria no maior tamanho pago.
+    await banco.admin.query(
+      `INSERT INTO auditoria (autor_tipo, acao, alvo_tipo, alvo_id, resultado, detalhes) VALUES ('sistema', 'caixa_criada', 'pedido', $1, 'sucesso', '{"plano":"5gb"}')`,
+      [m.pedidoId]);
+    const op = await abrirExclusao(m, { tipo, de: contas[tipo], valor: depois });
+    await executar(op);
+    const o = await lerOp(op);
+    assert.equal(o.estado, 'concluida', o.codigo);
+    assert.equal((await lerCaixa(op)).estado, 'excluida');
+    assert.deepEqual([Boolean(sky.caixa(op.endereco)), sky.estaNaLixeira(op.endereco)], [false, false]);
+    assert.deepEqual(puts(), [depois]);
+    const { rows: [gravado] } = await banco.admin.query(
+      `SELECT a.valor_centavos, q.quantidade FROM assinatura a JOIN assinatura_quantidade q ON q.assinatura_id = a.id AND q.tipo = $2
+        WHERE a.id = $1`, [m.assinaturaId, tipo]);
+    assert.deepEqual(gravado, { valor_centavos: depois, quantidade: contas[tipo] - 1 });
+  });
+}
+
+test('CIT-85 M1: o procedimento do README para a operação parada em excluindo fecha a operação e devolve a caixa', TAG85, async () => {
+  const m = await semear({ pagas: 3, adicionais: 2 });
+  const op = await abrirExclusao(m, { estado: 'excluindo' });
+  await banco.admin.query(`WITH fechada AS (
+    UPDATE caixa_operacao SET estado = 'falhou', codigo = 'posse_divergente', ip = NULL, concluida_em = now()
+     WHERE id = '${op.id}' AND acao = 'excluir' AND estado = 'excluindo' RETURNING caixa_id
+  ) UPDATE caixa_adicional SET estado = 'ativa' WHERE id = (SELECT caixa_id FROM fechada) AND estado = 'excluindo'`);
+  await executar(op);
+  await confereExclusao(m, op, intacta('posse_divergente'));
+  assert.equal(deletes(), 0);
 });

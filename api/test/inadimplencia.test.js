@@ -2010,3 +2010,31 @@ test('CIT-84 CA7: com o titular e 19 adicionais (20 caixas), todas são suspensa
   for (const endereco of [pedido.endereco, ...ativas]) assert.equal(stub.caixa(endereco).accountstatus, 'disabled', endereco);
   assert.equal((await marcaDoBanco(pedido.contaId)).caixa_alvo, null, 'sem marca pendente: tudo confirmado');
 });
+
+for (const [nome, montar, pagamento, estado, alvo] of [
+  ['suspensão', cenario, () => asaasOverdue(), 'suspensa', 'disabled'],
+  ['reativação', cenarioSuspensa, () => criarAsaasFalso({ [COBRANCA]: [recebida()] }), 'ativa', 'active'],
+]) {
+  test(`CIT-85 B2: na ${nome}, a caixa que sai de ativa depois da leitura da lista e dá 404 é ignorada, sem caixa_inexistente`, { tag: '@CIT-85' }, async () => {
+    const pedido = await montar();
+    const [saiu, fica] = await semearAdicionais(pedido, 2, { status: alvo === 'disabled' ? 'active' : 'disabled' });
+    stub.definir('PUT /mailbox/{m}', async ({ caminho }) => {
+      if (!caminho.endsWith(saiu)) return undefined;
+      await banco.admin.query("UPDATE caixa_adicional SET estado = 'excluindo' WHERE endereco = $1", [saiu]);
+      return { status: 404 };
+    });
+    await executar(pedido.contaId, { asaas: pagamento() });
+    assert.equal((await contaDoBanco(pedido.contaId)).estado, estado);
+    for (const endereco of [pedido.endereco, fica]) assert.equal(stub.caixa(endereco).accountstatus, alvo, endereco);
+    assert.equal(alertasDe('caixa_inexistente').length, 0);
+    assert.equal((await marcaDoBanco(pedido.contaId)).caixa_alvo, null);
+  });
+
+  test(`CIT-85 B2: na ${nome}, 404 de uma adicional ainda ativa segue como caixa_inexistente`, { tag: '@CIT-85' }, async () => {
+    const pedido = await montar();
+    const [some] = await semearAdicionais(pedido, 1);
+    stub.definir('PUT /mailbox/{m}', ({ caminho }) => (caminho.endsWith(some) ? { status: 404 } : undefined));
+    await assert.rejects(executar(pedido.contaId, { asaas: pagamento() }));
+    assert.equal(alertasDe('caixa_inexistente').length, 1);
+  });
+}
