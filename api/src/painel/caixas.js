@@ -32,13 +32,18 @@ const SELECT_CAIXAS = `SELECT p.id AS pedido_id, p.ciclo, d.nome AS dominio, t.e
    LIMIT $2`
 
 // Adicionais vivas e, depois, as que falharam há menos de 24 h sem outra viva no mesmo endereço.
-const SELECT_ADICIONAIS = `SELECT c.id, c.endereco, c.tamanho, c.estado, c.criada_em, t.estado AS conta_estado, o.codigo
+const SELECT_ADICIONAIS = `SELECT c.id, c.endereco, c.tamanho, c.estado, c.criada_em, t.estado AS conta_estado, o.codigo, e.codigo AS exclusao_codigo
     FROM caixa_adicional c
     JOIN pedido p ON p.id = c.pedido_id
     LEFT JOIN conta_titular t ON t.cliente_id = c.cliente_id
     LEFT JOIN LATERAL (
       SELECT x.codigo FROM caixa_operacao x WHERE x.caixa_id = c.id AND x.acao = 'criar' ORDER BY x.criado_em DESC LIMIT 1
     ) o ON true
+    LEFT JOIN LATERAL (
+      SELECT x.codigo FROM caixa_operacao x
+       WHERE x.caixa_id = c.id AND x.acao = 'excluir' AND x.estado = 'falhou' AND x.concluida_em > $3::timestamptz - interval '24 hours'
+       ORDER BY x.concluida_em DESC LIMIT 1
+    ) e ON true
    WHERE c.cliente_id = $1 AND p.estado = 'ativo' AND (
      c.estado = ANY($2::text[])
      OR (c.estado = 'falhou' AND c.encerrada_em > $3::timestamptz - interval '24 hours' AND NOT EXISTS (
@@ -78,6 +83,8 @@ function adicionalDa(linha) {
   }
   if (caixa.estado === 'ativa' && linha.conta_estado === 'suspensa') caixa.estado = 'suspensa'
   if (caixa.estado === 'nao_criada') caixa.motivo = linha.codigo
+  // CIT-85: a exclusão pedida há menos de 24 h não aconteceu.
+  if (caixa.estado === 'ativa' && linha.exclusao_codigo) caixa.exclusaoFalhou = linha.exclusao_codigo
   return caixa
 }
 
@@ -94,18 +101,28 @@ export async function lerTitulares(executor, clienteId) {
 
 /**
  * `GET /api/painel/caixas`: `{ corpo, descartes: [{ pedidoId, motivo }], titulares }`. `agora`: ms. Titulares, adicionais
- * (juntos, até `TETO_CAIXAS`) e as não criadas das últimas 24 h (até `TETO_NAO_CRIADAS`).
+ * (juntos, até `TETO_CAIXAS`) e as não criadas das últimas 24 h (até `TETO_NAO_CRIADAS`). `cobrancaEmAjuste` (CIT-85): há
+ * caixa já excluída com a redução da cobrança em andamento.
  */
 export async function lerCaixasDoPainel({ banco, conta, agora }) {
   const titulares = await lerTitulares(banco, conta.cliente_id)
   const { rows } = await banco.query(SELECT_ADICIONAIS, [conta.cliente_id, ESTADOS_VIVOS, new Date(agora).toISOString()])
+  const { rows: [{ em_ajuste: emAjuste }] } = await banco.query(
+    `SELECT EXISTS (SELECT 1 FROM caixa_operacao WHERE cliente_id = $1 AND estado = 'cobranca_pendente') AS em_ajuste`,
+    [conta.cliente_id]
+  )
   const adicionais = rows.map(adicionalDa)
   const vivas = [
     ...titulares.filter((t) => t.caixa).map((t) => t.caixa), ...adicionais.filter((c) => c.estado !== 'nao_criada')
   ].slice(0, TETO_CAIXAS)
   const naoCriadas = adicionais.filter((c) => c.estado === 'nao_criada').slice(0, TETO_NAO_CRIADAS)
   return {
-    corpo: { fonte: 'local', atualizadoEm: new Date(agora).toISOString(), caixas: [...vivas, ...naoCriadas] },
+    corpo: {
+      fonte: 'local',
+      atualizadoEm: new Date(agora).toISOString(),
+      caixas: [...vivas, ...naoCriadas],
+      ...(emAjuste ? { cobrancaEmAjuste: true } : {})
+    },
     descartes: titulares.filter((t) => !t.caixa).map(({ pedidoId, motivo }) => ({ pedidoId, motivo })),
     titulares
   }

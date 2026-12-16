@@ -1,5 +1,5 @@
-// Senha do painel pedida de novo numa ação sensível da sessão: troca da senha de uma caixa (CIT-82) e criação de caixa
-// (CIT-84). As duas dividem a mesma contagem de falhas (`LIMITES.senhaCaixaReautenticacao`).
+// Senha do painel pedida de novo numa ação sensível da sessão: troca da senha de uma caixa (CIT-82), criação
+// (CIT-84) e exclusão de caixa (CIT-85). As três dividem a mesma contagem de falhas (`LIMITES.senhaCaixaReautenticacao`).
 import { buscarContaParaLogin } from '../contas/repositorio.js'
 import { HASH_FALSO } from './senha.js'
 

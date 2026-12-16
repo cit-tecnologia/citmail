@@ -11,7 +11,8 @@ import {
   CANCELAMENTO_TIMEOUT_MS, gerarSufixoProtocolo, lerCancelamento, MOTIVOS_CANCELAMENTO, solicitarCancelamento
 } from './cancelamento.js'
 import { dadosDeCriacao, preverCriacao, solicitarCriacao } from '../caixas/criacao.js'
-import { MOTIVOS_FALHA } from '../caixas/vocabulario.js'
+import { preverExclusao, solicitarExclusaoDeCaixa } from '../caixas/exclusao.js'
+import { BLOQUEIOS_EXCLUSAO, MOTIVOS_FALHA, MOTIVOS_FALHA_EXCLUSAO } from '../caixas/vocabulario.js'
 import { lerCaixasDoPainel, TETO_CAIXAS, TETO_NAO_CRIADAS } from './caixas.js'
 import { alterarDados, DADOS_TIMEOUT_MS, lerDados } from './dados.js'
 import { lerExclusao, solicitarExclusao } from './exclusao.js'
@@ -239,7 +240,8 @@ const respostaVerificarDns = objetoFechado({ enfileirado: { type: 'boolean', con
 
 // Caixas do painel (CIT-81): lista do banco local (`fonte` só `local` até a sincronização com a Skymail). CIT-84: `id` nulo
 // no titular; `motivo` só em `nao_criada`; `podeCriar` e `criacao` só com `CITMAIL_CAIXA_CRIAR_HABILITADO` (`criacao`
-// ausente sem um pedido ativo único). Valores em centavos.
+// ausente sem um pedido ativo único). CIT-85: `exclusaoFalhou` só na ativa; `cobrancaEmAjuste` só `true`; `podeExcluir` só com
+// `CITMAIL_CAIXA_EXCLUIR_HABILITADO`. Valores em centavos.
 const TAMANHO_CAIXA = { type: 'string', enum: ['5gb', '25gb', '50gb'] }
 const CENTAVOS = { type: 'integer', minimum: 0 }
 const CICLO = { type: 'string', enum: ['mensal', 'anual'] }
@@ -255,9 +257,12 @@ const respostaCaixas = objetoFechado({
       tamanho: TAMANHO_CAIXA,
       estado: { type: 'string', enum: ['ativa', 'suspensa', 'criando', 'excluindo', 'nao_criada'] },
       criadaEm: DATA_HORA,
-      motivo: { type: 'string', enum: MOTIVOS_FALHA }
+      motivo: { type: 'string', enum: MOTIVOS_FALHA },
+      exclusaoFalhou: { type: 'string', enum: MOTIVOS_FALHA_EXCLUSAO }
     }, ['id', 'endereco', 'tamanho', 'estado', 'criadaEm'])
   },
+  cobrancaEmAjuste: { type: 'boolean', const: true },
+  podeExcluir: { type: 'boolean', const: true },
   podeCriar: { type: 'boolean' },
   criacao: objetoFechado({
     dominio: { type: 'string' },
@@ -285,6 +290,30 @@ const corpoCriarCaixa = objetoFechado({
   tamanho: TAMANHO_CAIXA,
   valorEsperado: { type: 'integer', minimum: 1 },
   senhaAtual: { type: 'string', minLength: 1, maxLength: 1024 }
+})
+const CAIXA_ID = { type: 'string', pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' }
+// Exclusão de caixa (CIT-85). `previa`: os valores ou só `bloqueio`.
+const respostaPreviaExclusao = objetoFechado({
+  acao: { type: 'string', const: 'excluir' },
+  tamanho: TAMANHO_CAIXA,
+  minimo: CENTAVOS,
+  bloqueio: { type: 'string', enum: BLOQUEIOS_EXCLUSAO },
+  ciclo: CICLO,
+  de: CENTAVOS,
+  para: CENTAVOS,
+  mudaValor: { type: 'boolean' },
+  valorAtualCentavos: CENTAVOS,
+  valorNovoCentavos: CENTAVOS
+}, ['acao', 'tamanho', 'minimo'])
+const corpoExcluirCaixa = objetoFechado({
+  confirmacao: { type: 'string', maxLength: 320 },
+  valorEsperado: { type: 'integer', minimum: 1 },
+  senhaAtual: { type: 'string', minLength: 1, maxLength: 1024 }
+})
+const resposta202Exclusao = objetoFechado({ estado: { type: 'string', const: 'excluindo' } })
+const resposta409ExclusaoCaixa = objetoFechado({ erro: { type: 'string' }, previa: respostaPreviaExclusao }, ['erro'])
+const resposta422ExclusaoCaixa = objetoFechado({
+  erro: { type: 'string', const: 'exclusao_bloqueada' }, motivo: { type: 'string', enum: BLOQUEIOS_EXCLUSAO }, minimo: CENTAVOS
 })
 const resposta202Caixa = objetoFechado({ estado: { type: 'string', const: 'criando' } })
 const resposta400Caixa = objetoFechado({ erro: { type: 'string' }, campos: { type: 'array', items: { type: 'string' } } }, ['erro'])
@@ -382,7 +411,7 @@ export default async function rotasPainel(app, {
   origens, sessoes, limitador, trava, hash = hashPadrao, auditoria, asaas, faturaTimeoutMs = FATURA_TIMEOUT_MS,
   auditoriaTransacional = registrarAuditoria, dadosTimeoutMs = DADOS_TIMEOUT_MS,
   cancelamentoTimeoutMs = CANCELAMENTO_TIMEOUT_MS, gerarSufixo = gerarSufixoProtocolo,
-  dnsHabilitado = false, caixaCriarHabilitado = false, filas, agora = Date.now, asaasBaseUrl, skymail, hmacDaCaixa
+  dnsHabilitado = false, caixaCriarHabilitado = false, caixaExcluirHabilitado = false, filas, agora = Date.now, asaasBaseUrl, skymail, hmacDaCaixa
 }) {
   const registrar = auditoria ?? ((dados) => registrarAuditoria(app.banco, dados))
 
@@ -778,6 +807,7 @@ export default async function rotasPainel(app, {
       for (const { pedidoId, motivo } of descartes) {
         request.log.warn({ motivo: 'caixa_descartada', pedidoId, causa: motivo }, 'caixa descartada na lista do painel')
       }
+      if (caixaExcluirHabilitado) corpo.podeExcluir = true
       if (!caixaCriarHabilitado) return corpo
       const criacao = dadosDeCriacao(titulares)
       return { ...corpo, podeCriar: true, ...(criacao ? { criacao } : {}) }
@@ -787,30 +817,48 @@ export default async function rotasPainel(app, {
     }
   })
 
-  // Falhas da senha do painel pedida na troca da senha de uma caixa e na criação de caixa: uma contagem só por conta.
+  // Falhas da senha do painel pedida na troca da senha, na criação e na exclusão de caixa: uma contagem só por conta.
   const falhasDaSenha = (request, reply, conta) => ({
     consumirFalha: () => consumirPorConta({ limitador, request, reply, rota: 'senhaCaixaReautenticacao', contaId: conta.id }),
     zerarFalhas: () => limitador.limpar('senhaCaixaReautenticacao', 'conta', conta.id)
   })
 
-  // CIT-84: prévia do valor e criação de caixa, só com `CITMAIL_CAIXA_CRIAR_HABILITADO` (desligada, 404). Nenhuma das duas
-  // chama o Asaas ou a Skymail: quem cobra e cria é o worker.
-  if (caixaCriarHabilitado) {
+  // Prévia do valor de criar (CIT-84) e de excluir caixa (CIT-85), cada `acao` só com a flag dela (sem nenhuma, 404). Nada
+  // aqui nem no POST chama o Asaas ou a Skymail: quem mexe na cobrança e na caixa é o worker.
+  if (caixaCriarHabilitado || caixaExcluirHabilitado) {
+    const acoes = [
+      ...(caixaCriarHabilitado ? [objetoFechado({ acao: { type: 'string', const: 'criar' }, tamanho: TAMANHO_CAIXA })] : []),
+      ...(caixaExcluirHabilitado ? [objetoFechado({ acao: { type: 'string', const: 'excluir' }, caixa: CAIXA_ID })] : [])
+    ]
     // Schema fechado → sessão → limite por conta (`LIMITES.caixaPrevia`) → banco.
     app.get('/painel/caixas/previa', {
       preHandler: exigirSessao,
       schema: {
-        querystring: objetoFechado({ acao: { type: 'string', enum: ['criar'] }, tamanho: TAMANHO_CAIXA }),
+        querystring: { type: 'object', oneOf: acoes },
         response: {
-          200: respostaPrevia, 401: respostaErro, 403: respostaErro, 409: respostaErro, 422: respostaErro, 429: resposta429, 503: respostaErro
+          200: { oneOf: [respostaPrevia, respostaPreviaExclusao] },
+          401: respostaErro,
+          403: respostaErro,
+          404: respostaErro,
+          409: respostaErro,
+          422: respostaErro,
+          429: resposta429,
+          503: respostaErro
         }
       }
     }, async (request, reply) => {
       const { conta } = request.sessaoPainel
+      const { acao, tamanho, caixa } = request.query
       if (!(await consumirPorConta({ limitador, request, reply, rota: 'caixaPrevia', contaId: conta.id }))) return reply
-      const { status, corpo } = await preverCriacao({ banco: app.banco, conta, tamanho: request.query.tamanho, log: request.log })
+      const { status, corpo } = acao === 'excluir'
+        ? await preverExclusao({ banco: app.banco, filas, conta, caixaId: caixa, log: request.log })
+        : await preverCriacao({ banco: app.banco, conta, tamanho, log: request.log })
       return reply.code(status).send(corpo)
     })
+  }
+
+  // CIT-84: criação de caixa, só com `CITMAIL_CAIXA_CRIAR_HABILITADO` (desligada, 404).
+  if (caixaCriarHabilitado) {
 
     // `Origin` (403 antes do corpo) → sessão → schema fechado (400 `dados_invalidos`) → limite por conta
     // (`LIMITES.caixaCriar`) → nome → senha do painel (403 `reautenticacao`; a mesma contagem de falhas da CIT-82) →
@@ -840,6 +888,51 @@ export default async function rotasPainel(app, {
         banco: app.banco,
         filas,
         conta,
+        corpo: request.body,
+        verificarSenha: hash.verificar,
+        ...falhasDaSenha(request, reply, conta),
+        ip: request.ip,
+        requestId: request.id,
+        log: request.log
+      })
+      // O 429 ou o 503 da contagem de falhas já respondeu.
+      if (status === undefined) return reply
+      return reply.code(status).send(corpo)
+    })
+  }
+
+  // CIT-85: exclusão de uma caixa adicional, só com `CITMAIL_CAIXA_EXCLUIR_HABILITADO` (desligada, 404). Ordem: `Origin` →
+  // sessão → schema fechado (400 `dados_invalidos`) → limite por conta (`LIMITES.caixaExcluir`) → senha do painel (403
+  // `reautenticacao`) → transação curta (posse 404, endereço digitado 400, bloqueio 422, valor 409) → fila.
+  if (caixaExcluirHabilitado) {
+    app.post('/painel/caixas/:id/exclusao', {
+      onRequest: exigirOrigem,
+      preHandler: exigirSessao,
+      attachValidation: true,
+      schema: {
+        params: objetoFechado({ id: CAIXA_ID }),
+        body: corpoExcluirCaixa,
+        response: {
+          202: resposta202Exclusao,
+          400: respostaErro,
+          401: respostaErro,
+          403: respostaErro,
+          404: respostaErro,
+          409: resposta409ExclusaoCaixa,
+          422: resposta422ExclusaoCaixa,
+          429: resposta429,
+          503: respostaErro
+        }
+      }
+    }, async (request, reply) => {
+      if (request.validationError) return reply.code(400).send({ erro: 'dados_invalidos' })
+      const { conta } = request.sessaoPainel
+      if (!(await consumirPorConta({ limitador, request, reply, rota: 'caixaExcluir', contaId: conta.id }))) return reply
+      const { status, corpo } = await solicitarExclusaoDeCaixa({
+        banco: app.banco,
+        filas,
+        conta,
+        caixaId: request.params.id,
         corpo: request.body,
         verificarSenha: hash.verificar,
         ...falhasDaSenha(request, reply, conta),

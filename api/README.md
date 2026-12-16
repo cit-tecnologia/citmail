@@ -216,6 +216,7 @@ As chaves da sessão usam o prefixo `FILA_PREFIXO` (`<prefixo>:sessao:<sha256 do
   - 401 `sem_sessao` e 503 `sessao_indisponivel` como em `GET /api/painel/sessao` (conta suspensa por inadimplência dá 403 `conta_suspensa`, #355; outra `suspensa` ou `cancelada`, 401); falha do banco → 503 `caixas_indisponiveis`. Log só com o código do erro, nunca o endereço.
   - Limite por conta da sessão (ADR 0013, item 4; `LIMITES.caixas`): 120 cargas por janela de 15 min; a 121ª responde 429 (`muitas_tentativas`, `esperaSegundos`, `Retry-After`), sem banco; limitador fora → 503 `sessao_indisponivel`.
 - `GET /api/painel/caixas/previa?acao=criar&tamanho=5gb|25gb|50gb` e `POST /api/painel/caixas` (CIT-84): só com `CITMAIL_CAIXA_CRIAR_HABILITADO` (desligada, 404). Ver [Caixas adicionais](#caixas-adicionais).
+- `GET /api/painel/caixas/previa?acao=excluir&caixa=<id>` e `POST /api/painel/caixas/:id/exclusao` (CIT-85): só com `CITMAIL_CAIXA_EXCLUIR_HABILITADO` (desligada, 404; a prévia, com só a flag de criar ligada, dá 400 para `acao=excluir`). Ver [Caixas adicionais](#caixas-adicionais).
 - `POST /api/painel/caixas/senha` (CIT-82; [ADR 0017](../docs/adr/0017-log-de-chamadas-da-skymail.md), item 11): troca a senha de uma caixa da conta. Corpo fechado `{ endereco, senha, senhaAtual }` (`senhaAtual` é a senha do painel); sucesso 204. Ordem: `Origin` (403 `origem_recusada`) → schema → sessão → limite por conta (`LIMITES.senhaCaixa`: 10 por janela de 15 min; 429) → política → flag → senha do painel → posse → trava por conta → auditoria da intenção → Skymail → auditoria do resultado.
   - Política: 12 a 128 code points e diferente do endereço; senão 400 `senha_invalida`. Endereço fora de `GET /api/painel/caixas`: 404 `caixa_nao_encontrada`, com `warn` no log (id da conta, sem o endereço). Caixa com `estado` diferente de `ativa`: 409 `caixa_nao_ativa`. Nenhum deles chama a Skymail.
   - Senha do painel: errada dá 403 `reautenticacao`. Cada tentativa conta ao entrar (`LIMITES.senhaCaixaReautenticacao`: 5 por conta a cada 15 min; depois, 429 até com a senha certa) e o acerto zera a contagem.
@@ -560,7 +561,7 @@ Envio por fila em duas etapas ([ADR 0010](../docs/adr/0010-email-transacional.md
 
 ## Caixas adicionais
 
-Criação de caixa pelo painel (CIT-84; `src/caixas/`; ordem e tabela de falhas na emenda da decisão 5 do [ADR 0014](../docs/adr/0014-criacao-do-pedido-no-asaas.md)). Tabelas `caixa_adicional` e `caixa_operacao` (migração `caixa-adicional`). O titular `contato@` não entra nelas.
+Criação (CIT-84) e exclusão (CIT-85) de caixa pelo painel (`src/caixas/`; ordem e tabelas de falhas nas emendas da decisão 5 do [ADR 0014](../docs/adr/0014-criacao-do-pedido-no-asaas.md)). Tabelas `caixa_adicional` e `caixa_operacao` (migração `caixa-adicional`). O titular `contato@` não entra nelas.
 
 - **Flag:** `CITMAIL_CAIXA_CRIAR_HABILITADO`, só da API. Desligá-la impede operações novas; o worker continua fechando as abertas. O worker precisa dos adaptadores da Skymail e do Asaas; sem um deles, avisa na partida e as operações ficam em `pendente` (nada é cobrado).
 - **Prévia:** 200 `{ acao, tamanho, ciclo, de, para, mudaValor, valorAtualCentavos, valorNovoCentavos, minimoAplicado, minimo }`. `para = max(caixas do tipo + 1, contas pagas, mínimo)`; `mudaValor: false` é uma conta já paga sem caixa.
@@ -571,7 +572,60 @@ Criação de caixa pelo painel (CIT-84; `src/caixas/`; ordem e tabela de falhas 
   1. Consultar: `SELECT id, cliente_id, pedido_id, assinatura_id, tipo, de, para, concluida_em, alertado_em FROM caixa_operacao WHERE estado = 'falhou' AND codigo = 'cobranca_sem_caixa' AND baixa_em IS NULL ORDER BY concluida_em;`
   2. Resolver com o cliente: ou ele cria outra caixa do mesmo tamanho (a conta já paga é usada, sem nova cobrança), ou a equipe acerta a cobrança.
   3. Dar a baixa, com o dono do banco (o papel da aplicação não grava `baixa_em`): `UPDATE caixa_operacao SET baixa_em = now() WHERE id = '<id>' AND codigo = 'cobranca_sem_caixa' AND baixa_em IS NULL;` (esperado: `UPDATE 1`). O alerta para.
-- **Antes de ligar em produção:** o roteiro de `docs/homologacao-api.md` e as duas condições da emenda do [ADR 0014](../docs/adr/0014-criacao-do-pedido-no-asaas.md).
+- **Exclusão** (CIT-85; `src/caixas/exclusao.js` e `operacao.js`; só caixa adicional, nunca `contato@`):
+  - Prévia: 200 `{ acao, tamanho, minimo, ciclo, de, para, mudaValor, valorAtualCentavos, valorNovoCentavos }` (`para = de − 1`) ou `{ acao, tamanho, minimo, bloqueio }`; 404 `caixa_nao_encontrada`.
+  - Pedido: corpo fechado `{ confirmacao, valorEsperado, senhaAtual }` (`confirmacao`: o endereço, sem diferenciar maiúsculas). 202 `{ estado: 'excluindo' }`; 400 `dados_invalidos` ou `confirmacao_invalida`; 403 `reautenticacao` (mesma contagem da criação); 404 `caixa_nao_encontrada`; 409 `valor_mudou` (com `previa`); 422 `exclusao_bloqueada` com `motivo` (`minimo_do_tipo`, `limite_de_addons`, `cobranca_em_ajuste`, `cancelamento_solicitado`, `exclusao_indisponivel`) e `minimo`. Limite: 10 por conta em 15 min.
+  - Lista: com a flag, `podeExcluir: true`. `cobrancaEmAjuste: true` com uma caixa já excluída e a cobrança ainda por reduzir; `exclusaoFalhou` (motivo) por 24 h na caixa que voltou a `ativa`.
+  - Aviso ao titular: o pedido grava o evento `caixa_exclusao_solicitada`, e o worker (consumidor `email_caixa_exclusao_solicitada`, com `PAINEL_HABILITADO`) envia o e-mail com o endereço da caixa, a data e o contato do suporte.
+  - Alerta `contas_divergentes` (conta, um por dia): a conta tem mais caixas do que contas pagas; a exclusão fica bloqueada até a equipe corrigir.
+  - A caixa só conta como excluída quando a leitura na Skymail não a acha, nem na lixeira. `success: false` num `DELETE`, ou a caixa ainda lá, é falha que se repete.
+  - **Operação parada em `cobranca_pendente`** (alerta `cobranca_sem_caixa` ou `cobranca_pendente`): a caixa já saiu e a cobrança não desceu.
+    1. Comparar o banco com a operação:
+
+       ```sql
+       SELECT o.id, o.codigo, o.tipo, o.de, o.para, o.valor_esperado_centavos, a.estado AS assinatura, a.asaas_assinatura_id, a.valor_centavos,
+              (SELECT json_object_agg(q.tipo, q.quantidade) FROM assinatura_quantidade q WHERE q.assinatura_id = a.id) AS quantidades,
+              (SELECT count(*) FROM assinatura_alteracao x WHERE x.assinatura_id = a.id AND x.estado = 'pendente') AS pendentes
+         FROM caixa_operacao o JOIN assinatura a ON a.id = o.assinatura_id WHERE o.id = '<id>';
+       ```
+
+       `quantidades` nulo: valem as contas da compra (`pedido.itens`).
+    2. Ler no painel do Asaas o estado e o valor da assinatura `asaas_assinatura_id`.
+    3. Corrigir a causa no Asaas (assinatura inativa, ou valor diferente de `valor_centavos`) e **deixar o job concluir**: ele tenta em até 60 min, grava a quantidade, o valor e a alteração, e fecha a operação. Para tentar já: `UPDATE caixa_operacao SET proxima_tentativa_em = now() WHERE id = '<id>';`.
+    4. Baixa manual, só se a cobrança não puder descer e **apenas** com `valor_centavos` igual ao valor no Asaas e `pendentes` em 0. Ela não muda a cobrança: o cliente segue pagando `de` contas, com uma sem caixa, que a próxima criação do mesmo tamanho usa sem cobrar. Com o dono do banco:
+
+       ```sql
+       UPDATE caixa_operacao o SET estado = 'falhou', codigo = 'cobranca_sem_caixa', ip = NULL, concluida_em = now(), baixa_em = now()
+        WHERE o.id = '<id>' AND o.acao = 'excluir' AND o.estado = 'cobranca_pendente'
+          AND NOT EXISTS (SELECT 1 FROM assinatura_alteracao x WHERE x.assinatura_id = o.assinatura_id AND x.estado = 'pendente');
+       ```
+
+       Esperado: `UPDATE 1`. Baixar o valor só no Asaas, ou só no banco, deixa os dois diferentes: a criação e a exclusão seguintes são recusadas, ou a próxima caixa sai sem cobrança.
+    5. Conferir se alguma fatura foi emitida com o valor antigo depois da exclusão e devolver a diferença.
+  - **Operação parada em `excluindo`:** a caixa não saiu de todo, e a cobrança não mudou.
+    1. Consultar:
+
+       ```sql
+       SELECT o.id, o.codigo, o.tentativas, o.cliente_id, o.pedido_id, c.cliente_id AS caixa_cliente, c.pedido_id AS caixa_pedido,
+              c.endereco, c.tamanho, c.estado AS caixa_estado, o.tipo, d.nome AS dominio
+         FROM caixa_operacao o JOIN caixa_adicional c ON c.id = o.caixa_id
+         LEFT JOIN pedido_dominio d ON d.pedido_id = o.pedido_id AND d.papel = 'principal' WHERE o.id = '<id>';
+       ```
+
+       O endereço é dado pessoal: não copiar para Taiga, PR ou chat.
+    2. `caixa_na_lixeira`, `caixa_sem_leitura` ou `skymail_indisponivel`: conferir no portal da Skymail se a caixa está ativa ou na lixeira. Na lixeira, apagar em definitivo por lá. O job lê que ela não existe mais e conclui.
+    3. `posse_divergente`: dono, pedido, tamanho ou domínio da caixa não batem com a operação. **Não apagar nada na Skymail.** Achar a origem da diferença. Corrigido o dado, o job segue sozinho.
+    4. Para desistir da exclusão, só com a caixa **ativa** na Skymail (na lixeira ou ausente, não usar) e, em `posse_divergente`, só se a caixa for mesmo do cliente da operação. Com o dono do banco:
+
+       ```sql
+       WITH fechada AS (
+         UPDATE caixa_operacao SET estado = 'falhou', codigo = 'posse_divergente', ip = NULL, concluida_em = now()
+          WHERE id = '<id>' AND acao = 'excluir' AND estado = 'excluindo' RETURNING caixa_id
+       ) UPDATE caixa_adicional SET estado = 'ativa' WHERE id = (SELECT caixa_id FROM fechada) AND estado = 'excluindo';
+       ```
+
+       Esperado: `UPDATE 1`. Manter em `codigo` o motivo do alerta, se for outro. Se a conta foi suspensa ou reativada nesse meio tempo, acertar a caixa na Skymail.
+- **Antes de ligar em produção:** o roteiro de `docs/homologacao-api.md` e as condições das emendas do [ADR 0014](../docs/adr/0014-criacao-do-pedido-no-asaas.md).
 
 ## Tarefas de domínio
 
@@ -658,7 +712,7 @@ DNS e DKIM do domínio principal provisionado (CIT-333, a 68b; [ADR 0017](../doc
   - **Reprocessamento:** `npm run reprocessar -- dns-<pedidoId>`. Depois de `falha` (o job relê e recomeça; as marcas continuam valendo). Com `aguardando_dns_externo` ou `divergente`, o reprocessamento só atualiza leituras; a verificação periódica é a da CIT-74 (abaixo).
   - **`divergente`:** a zona da Skymail tem MX/SPF de outro provedor; corrigir com o cliente (editar ou apagar entradas é manual, fora da API do job) e reprocessar.
   - **Marca gravada e `POST` com efeito incerto** (timeout, rede depois do envio, 5xx): o job nunca repete; conferir na Skymail e, se preciso, refazer pelo roteiro da PoC e reprocessar. Nesse caso, limpar a marca é intervenção do DBA (o job só a limpa quando o erro garante que nada saiu).
-  - **Cancelamento:** remover o DKIM ao cancelar fica para a #85/#290.
+  - **Cancelamento:** remover o DKIM e as caixas ao cancelar fica para uma história própria, a criar (fora da CIT-85).
 
 | Variável | Uso | Padrão |
 |---|---|---|
@@ -668,6 +722,8 @@ DNS e DKIM do domínio principal provisionado (CIT-333, a 68b; [ADR 0017](../doc
 | `DNS_VERIFICACAO_INTERVALO_MS` | Worker: intervalo entre ciclos do laço da verificação, em ms (inteiro de 60000 a 3600000). | `300000` |
 | `CITMAIL_INADIMPLENCIA_HABILITADO` | Só o worker: liga os consumidores `inadimplencia_vencida`/`inadimplencia_paga`, o job `ajustar_inadimplencia` e a varredura (CIT-79); exige `CITMAIL_SERVICO_EMAIL_HABILITADO=true`, `WEBHOOK_ASAAS_HABILITADO=true` e `ASAAS_API_KEY`. Ver [Inadimplência](#inadimplência). | `false` |
 | `CITMAIL_CAIXA_CRIAR_HABILITADO` | Só a API: prévia e criação de caixa no painel (CIT-84); exige `PAINEL_HABILITADO=true`, `CITMAIL_SERVICO_EMAIL_HABILITADO=true` e `ASAAS_API_KEY`. Ver [Caixas adicionais](#caixas-adicionais). | `false` |
+| `CITMAIL_CAIXA_EXCLUIR_HABILITADO` | Só a API: prévia e exclusão de caixa no painel (CIT-85); mesmas exigências da de criar, e independente dela. | `false` |
+| `CITMAIL_CAIXA_COBRANCA_CONFIRMADA` | Só a API (CIT-85). `true` ou `false` (validada sempre). Com `NODE_ENV=production`, criar e excluir caixa ligadas juntas impedem a subida sem ela. Só o responsável a liga em produção, depois de definir a regra de cobrança ([ADR 0014](../docs/adr/0014-criacao-do-pedido-no-asaas.md)); na homologação, pode ser ligada para o ensaio. | `false` |
 | `CITMAIL_INADIMPLENCIA_TOLERANCIA_DIAS` | Só o worker, só com a flag: dias corridos depois do vencimento antes de suspender (inteiro de 1 a 60). | `10` |
 | `INADIMPLENCIA_INTERVALO_MS` | Só o worker, só com a flag: intervalo entre ciclos da varredura, em ms (inteiro de 60000 a 86400000). | `3600000` |
 
@@ -696,7 +752,7 @@ Suspensão e reativação da caixa do titular por inadimplência (CIT-79, a 79a;
 - **Tolerância e fuso:** `CITMAIL_INADIMPLENCIA_TOLERANCIA_DIAS` (1 a 60, padrão 10) dias corridos depois do vencimento relido no Asaas, na data de `America/Sao_Paulo`: vencimento `2026-11-20` com tolerância 10 suspende a partir de `2026-11-30 00:00` de São Paulo.
 - **Pendência** (`inadimplencia_cobranca`, uma por cobrança): o consumidor `inadimplencia_vencida` grava a de cada `cobranca_vencida` só se a conta do titular existe e o pedido da assinatura está `ativo` (fatura retida, 1ª fatura de pedido novo ou pedido expirado → só log com o motivo). `inadimplencia_paga` quita a pendência a cada `cobranca_paga` (só a da mesma assinatura do evento) e, se a assinatura é `contas` e a conta está `suspensa` ou tem marca das caixas, enfileira `ajustar_inadimplencia` (`jobId` `inadimplencia-<contaId>-pago-<cobrança>`). O webhook emite `cobranca_paga` sempre (independe da flag); sem consumidor, o evento se perde no publicador.
 - **Varredura** (a cada `INADIMPLENCIA_INTERVALO_MS`, padrão 1 h): grupo prioritário de até 50 contas (novas `ativa`/`sem_senha` com pendência `contas` além da tolerância, de assinatura vigente e pedido `ativo`; contas com marca das caixas; suspensas por inadimplência com pendência resolvida depois da última conferência), marca primeiro e depois a mais recente entre `inadimplencia_conta.conferida_em` e `tentada_em` (`NULLS FIRST`), e o rodízio de até 10 suspensas por inadimplência sem tentativa nas últimas 24 h. `tentada_em` é gravado em toda execução que chega à releitura, mesmo que falhe depois (4xx, `caixa_inexistente`): conta com falha persistente vai para o fim da fila em vez de prender o topo. `addBulk` com `jobId` `inadimplencia-<contaId>`. Não chama o Asaas nem alerta; fila fora → o próximo ciclo tenta.
-- **Job reconciliador** `ajustar_inadimplencia` (`data { contaId }`, trava `inadimplencia:<contaId>`): baixa sem HTTP (conta ou assinatura cancelada, pedido fora de `ativo`), relê no Asaas até 10 pendências `contas` abertas (`conferida_em NULLS FIRST`: pago → `quitada`; 404 ou `DELETED` → `descartada`; `OVERDUE` conta; outro status não conta nesta execução; pagamento cujo `subscription` difere da `asaas_assinatura_id` da pendência → `recusado`, irrecuperável e com alerta, sem tocar a pendência) e decide pela tabela "situação → ação" do plano: conta `ativa`/`sem_senha` devendo e com caixa conhecida → `PUT accountstatus=disabled` em cada caixa, 2ª releitura da cobrança e só então `suspensa` com `conta_suspensa` e auditoria; marca sem dívida → `PUT active` sem mexer na conta; `suspensa` por inadimplência sem nada em aberto (toda pendência `contas` aberta relida nesta execução e nenhuma `OVERDUE`; a releitura de execução anterior não vale, porque o status não é guardado), com a assinatura da suspensão vigente → `PUT active`, volta a `ativa` (com senha) ou `sem_senha`, `conta_reativada` e auditoria. Caixa conhecida = `contato@<domínio principal>` de cada pedido `ativo` do cliente com reserva do próprio pedido e `post_enviado_em` (até 5). Suspensa com assinatura encerrada fica suspensa (log `assinatura_encerrada`; exclusão das caixas é da #85). Com mais de 10 pendências abertas, a reativação espera uma execução que releia todas as que sobrarem abertas (sem job de continuação). Conta `suspensa` sem `motivo_suspensao = 'inadimplencia'` (ou sem `suspensa_em`) não é deste job: nada a fazer (log `outra_suspensao`), e a varredura não a seleciona.
+- **Job reconciliador** `ajustar_inadimplencia` (`data { contaId }`, trava `inadimplencia:<contaId>`): baixa sem HTTP (conta ou assinatura cancelada, pedido fora de `ativo`), relê no Asaas até 10 pendências `contas` abertas (`conferida_em NULLS FIRST`: pago → `quitada`; 404 ou `DELETED` → `descartada`; `OVERDUE` conta; outro status não conta nesta execução; pagamento cujo `subscription` difere da `asaas_assinatura_id` da pendência → `recusado`, irrecuperável e com alerta, sem tocar a pendência) e decide pela tabela "situação → ação" do plano: conta `ativa`/`sem_senha` devendo e com caixa conhecida → `PUT accountstatus=disabled` em cada caixa, 2ª releitura da cobrança e só então `suspensa` com `conta_suspensa` e auditoria; marca sem dívida → `PUT active` sem mexer na conta; `suspensa` por inadimplência sem nada em aberto (toda pendência `contas` aberta relida nesta execução e nenhuma `OVERDUE`; a releitura de execução anterior não vale, porque o status não é guardado), com a assinatura da suspensão vigente → `PUT active`, volta a `ativa` (com senha) ou `sem_senha`, `conta_reativada` e auditoria. Caixa conhecida = `contato@<domínio principal>` de cada pedido `ativo` do cliente com reserva do próprio pedido e `post_enviado_em` (até 5). Suspensa com assinatura encerrada fica suspensa (log `assinatura_encerrada`; a exclusão das caixas fica para a história da remoção no cancelamento). Com mais de 10 pendências abertas, a reativação espera uma execução que releia todas as que sobrarem abertas (sem job de continuação). Conta `suspensa` sem `motivo_suspensao = 'inadimplencia'` (ou sem `suspensa_em`) não é deste job: nada a fazer (log `outra_suspensao`), e a varredura não a seleciona.
 - **Marca** (`inadimplencia_conta.caixa_alvo`): nula ⇒ as caixas batem com o estado da conta. No sentido `active` nunca é limpa em erro; no `disabled`, só a nascida na própria execução e sem PUT aplicado. Padrões da #68: 30 s depois de efeito incerto antes de novo PUT, orçamento por chamada com a reserva da volta da corrida e do login da Skymail (na 1ª chamada à Skymail da execução), `FOLGA_MS` (60 s) antes do TTL da trava.
 - **Erros do Asaas:** 429 espera o `Retry-After` (ou 2 s, teto 60 s) e repete uma vez por execução, só na 1ª releitura; 2º 429 ou espera que não cabe → repetível (`limite`). 401 → `config_invalida`; demais 4xx → `recusado` (irrecuperáveis, com alerta).
 - **Alertas** (`{ tipo: 'inadimplencia', contaId, codigo }`): irrecuperável ou última tentativa (menos trava ocupada) grava `falha_codigo` por CAS e só então alerta (`jobId` `alerta-inadimplencia-<contaId>-<codigo>-<tentativa>-<instante>`). Códigos: `caixa_inexistente`, `config_invalida`, `resposta_invalida`, `recusado`, `dados_invalidos`, `esgotado`.

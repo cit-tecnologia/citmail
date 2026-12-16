@@ -114,9 +114,10 @@ const codigoInadimplenciaSeguro = (codigo) => CODIGOS_INADIMPLENCIA.has(codigo) 
 // sem instalar dependências. Um teste confere as duas listas.
 export const CODIGOS_CAIXA = Object.freeze([
   'caixa_existente', 'sem_licenca', 'valor_mudou', 'conta_indisponivel', 'cobranca_recusada',
-  'servico_recusou', 'servico_indisponivel', 'assinatura_encerrada', 'cobranca_sem_caixa', 'cobranca_pendente',
-  'cobranca_indisponivel', 'cobranca_divergente', 'caixa_na_lixeira', 'caixa_sem_leitura',
-  'skymail_indisponivel', 'trava_ocupada', 'aguardando_incerto', 'prazo', 'erro_interno'
+  'servico_recusou', 'servico_indisponivel', 'assinatura_encerrada', 'cobranca_sem_caixa', 'minimo_do_tipo',
+  'limite_de_addons', 'cobranca_em_ajuste', 'cancelamento_solicitado', 'exclusao_indisponivel',
+  'cobranca_divergente', 'posse_divergente', 'cobranca_pendente', 'cobranca_indisponivel', 'caixa_na_lixeira',
+  'caixa_sem_leitura', 'skymail_indisponivel', 'trava_ocupada', 'aguardando_incerto', 'prazo', 'erro_interno'
 ])
 const codigoCaixaSeguro = (codigo) => CODIGOS_CAIXA.includes(codigo) ? codigo : '-'
 
@@ -156,10 +157,12 @@ export function montarTextoAlerta(dados = {}) {
   if (dados.tipo === 'inadimplencia') {
     return `Inadimplência parada: conta=${pedidoSeguro(dados.contaId)} codigo=${codigoInadimplenciaSeguro(dados.codigo)}`
   }
-  // `{ tipo: 'caixa_operacao', operacaoId, codigo }` (CIT-84): criação de caixa parada ou desfeita depois da cobrança.
+  // `{ tipo: 'caixa_operacao', operacaoId, codigo }` (CIT-84, CIT-85): criação ou exclusão de caixa que precisa da equipe.
   if (dados.tipo === 'caixa_operacao') {
     return `Operação de caixa: operacao=${pedidoSeguro(dados.operacaoId)} codigo=${codigoCaixaSeguro(dados.codigo)}`
   }
+  // `{ tipo: 'contas_divergentes', contaId }` (CIT-85): mais caixas do que contas pagas; a exclusão fica bloqueada.
+  if (dados.tipo === 'contas_divergentes') return `Mais caixas do que contas pagas: conta=${pedidoSeguro(dados.contaId)}`
   // `{ tipo: 'provisionamento', pedidoId, codigo }` (CIT-68): pedido em `falha_no_provisionamento`.
   if (dados.tipo === 'provisionamento') {
     return `Provisionamento parado: pedido=${pedidoSeguro(dados.pedidoId)} codigo=${codigoProvisionamentoSeguro(dados.codigo)}`
@@ -264,6 +267,7 @@ function camposDoLog(dados) {
   if (dados.tipo === 'caixa_operacao') {
     return { tipo: 'caixa_operacao', codigo: codigoCaixaSeguro(dados.codigo), operacao: pedidoSeguro(dados.operacaoId) }
   }
+  if (dados.tipo === 'contas_divergentes') return { tipo: 'contas_divergentes', conta: pedidoSeguro(dados.contaId) }
   if (dados.tipo === 'provisionamento') {
     return { tipo: 'provisionamento', codigo: codigoProvisionamentoSeguro(dados.codigo), pedido: pedidoSeguro(dados.pedidoId) }
   }

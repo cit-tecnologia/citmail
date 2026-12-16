@@ -19,7 +19,7 @@ export async function executarCicloCaixas({ pool, filas, log, relogio = Date.now
   try {
     const { rows } = await pool.query(
       `SELECT id FROM caixa_operacao
-        WHERE acao = 'criar' AND estado NOT IN ('concluida', 'falhou') AND proxima_tentativa_em <= $1::timestamptz
+        WHERE estado NOT IN ('concluida', 'falhou') AND proxima_tentativa_em <= $1::timestamptz
         ORDER BY proxima_tentativa_em, id LIMIT $2`,
       [new Date(relogio()).toISOString(), LOTE_LACO]
     )

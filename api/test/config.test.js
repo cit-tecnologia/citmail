@@ -8,6 +8,7 @@ import { construirApp } from '../src/app.js';
 import { PRIVACIDADE_PROVISORIA, TERMOS_MINUTA } from '../src/pedidos/aceite.js';
 import { criarCapturaDeLog, criarConfigTeste, urlRedisTeste } from './auxiliares.js';
 import { criarAdaptadorSkymail } from '../src/skymail/index.js';
+import { ambienteSkymail } from './skymail-fixtures.js';
 
 // `carregarConfig(env = process.env)`: aceita um objeto de ambiente
 // explícito (conferido em `api/src/config.js`), então os testes abaixo não
@@ -1416,6 +1417,35 @@ for (const sufixo of ['?', '#']) {
 test('CA10: criarAdaptadorSkymail com a flag ligada e sem pool lança erro na montagem', TAG_67, () => {
   const config = carregarConfigWorker({ ...AMBIENTE_WORKER_DEV, ...SKYMAIL_COMPLETO, CITMAIL_SERVICO_EMAIL_BASE_URL: 'http://127.0.0.1:4321' });
   assert.throws(() => criarAdaptadorSkymail(config, {}), /pool/);
+});
+
+// CIT-85: criar e excluir caixa juntas, em produção, exigem a regra de cobrança confirmada pelo responsável.
+const CRIAR = { CITMAIL_CAIXA_CRIAR_HABILITADO: 'true' };
+const EXCLUIR = { CITMAIL_CAIXA_EXCLUIR_HABILITADO: 'true' };
+const CONFIRMADA = { CITMAIL_CAIXA_COBRANCA_CONFIRMADA: 'true' };
+const ambienteCaixas = (nodeEnv, ...flags) => Object.assign(
+  ambienteSkymail('https://api.skymail.net.br'), AMBIENTE_BASE, AMBIENTE_PAINEL,
+  {
+    NODE_ENV: nodeEnv, PAINEL_HABILITADO: 'true', PAINEL_PRODUCAO_LIBERADO: 'true', EMAIL_TRANSPORTE: 'smtp', PAINEL_LIMITE_SEGREDO: SEGREDO_32,
+    ASAAS_API_KEY: 'CHAVE-FICTICIA-ASAAS', ASAAS_BASE_URL: 'https://api.asaas.com/v3',
+  }, ...flags,
+);
+
+test('CIT-85: em produção, criar e excluir juntas sem CITMAIL_CAIXA_COBRANCA_CONFIRMADA=true são recusadas na partida', { tag: '@CIT-85' }, () => {
+  const mensagem = /^CITMAIL_CAIXA_CRIAR_HABILITADO e CITMAIL_CAIXA_EXCLUIR_HABILITADO juntas recusadas em produção: .*CITMAIL_CAIXA_COBRANCA_CONFIRMADA=true \(CIT-85\)$/;
+  for (const extra of [{}, { CITMAIL_CAIXA_COBRANCA_CONFIRMADA: 'false' }]) {
+    assert.throws(() => carregarConfig(ambienteCaixas('production', CRIAR, EXCLUIR, extra)), (erro) => { assert.match(erro.message, mensagem); return true; });
+  }
+});
+
+test('CIT-85: com a confirmação, com só uma das flags ou fora de produção, a API sobe', { tag: '@CIT-85' }, () => {
+  const ligadas = (...args) => { const c = carregarConfig(ambienteCaixas(...args)); return [c.caixaCriarHabilitado, c.caixaExcluirHabilitado]; };
+  assert.deepEqual(ligadas('production', CRIAR, EXCLUIR, CONFIRMADA), [true, true]);
+  assert.deepEqual(ligadas('production', CRIAR), [true, false]);
+  assert.deepEqual(ligadas('production', EXCLUIR), [false, true]);
+  assert.deepEqual(ligadas('production', CONFIRMADA), [false, false]);
+  assert.deepEqual(ligadas('development', CRIAR, EXCLUIR), [true, true]);
+  assert.throws(() => carregarConfig(ambienteCaixas('development', { CITMAIL_CAIXA_COBRANCA_CONFIRMADA: 'sim' })), /CITMAIL_CAIXA_COBRANCA_CONFIRMADA/);
 });
 
 // CIT-100 (CA0): `CUPOM_HABILITADO` nasce desligada em todo ambiente; em produção, ligada exige

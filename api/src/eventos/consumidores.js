@@ -5,6 +5,7 @@
 // Skymail vai num job próprio, `provisionar_pedido`, CIT-68).
 import { UnrecoverableError } from 'bullmq'
 import { tarefaRegistroDominio } from '../dominios/consumidor-tarefa-registro.js'
+import { emailCaixaExclusaoSolicitada } from '../email/consumidor-caixa-exclusao.js'
 import { emailCancelamentoData } from '../email/consumidor-cancelamento-data.js'
 import { emailCancelamentoSolicitado } from '../email/consumidor-cancelamento-solicitado.js'
 import { emailCompraConfirmada } from '../email/consumidor-compra-confirmada.js'
@@ -47,7 +48,8 @@ export const consumidoresPadrao = Object.freeze({
  * `definicao_senha_solicitada`, e `email_cancelamento_solicitado` (CIT-89), que pede o
  * e-mail ao titular a cada `cancelamento_solicitado`, e `email_cancelamento_data` (CIT-289), que
  * pede o e-mail da data calculada a cada `cancelamento_data_calculada`, e `email_exclusao_solicitada` (CIT-101), que
- * pede o e-mail de recebimento a cada `exclusao_dados_solicitada` (os três não usam fila
+ * pede o e-mail de recebimento a cada `exclusao_dados_solicitada`, e `email_caixa_exclusao_solicitada` (CIT-85), que avisa o
+ * titular a cada `caixa_exclusao_solicitada` (os quatro não usam fila
  * própria: independem de `filas`); com a flag **e** `filas` (as do publicador), `alerta_cancelamento` (CIT-88), que
  * avisa a equipe a cada `cancelamento_solicitado`, e `alerta_exclusao` (CIT-101), a cada `exclusao_dados_solicitada`. Desligada, nenhum deles. Só
  * com `filas`, sem depender de flag, `alerta_exclusao_aprovada` (CIT-382), a cada `exclusao_dados_aprovada`: a aprovação sai
@@ -85,6 +87,7 @@ export function consumidoresDoAmbiente({
         email_cancelamento_solicitado: emailCancelamentoSolicitado,
         email_cancelamento_data: emailCancelamentoData,
         email_exclusao_solicitada: emailExclusaoSolicitada,
+        email_caixa_exclusao_solicitada: emailCaixaExclusaoSolicitada,
         ...(filas
           ? {
             alerta_cancelamento: criarAlertaCancelamento({ filas }),

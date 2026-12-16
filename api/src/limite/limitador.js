@@ -56,10 +56,12 @@ export const LIMITES = {
   // CIT-84: prévias do valor (só banco) e pedidos de criação de caixa por conta da sessão.
   caixaPrevia: { conta: 60 },
   caixaCriar: { conta: 10 },
+  // CIT-85: pedidos de exclusão de caixa por conta da sessão.
+  caixaExcluir: { conta: 10 },
   // CIT-82: trocas de senha de caixa por conta da sessão. Cada uma faz 1 PUT na Skymail (e o login, se preciso), na fila
   // serial do processo (ADR 0017, item 11).
   senhaCaixa: { conta: 10 },
-  // Falhas da senha do painel pedida nessa troca e na criação de caixa (CIT-84): a tentativa conta ao entrar e o acerto
+  // Falhas da senha do painel pedida nessa troca e na criação (CIT-84) e na exclusão de caixa (CIT-85): a tentativa conta ao entrar e o acerto
   // zera, como no login.
   senhaCaixaReautenticacao: { conta: 5 },
   // #355: cargas das faturas da conta suspensa (`GET /api/painel/suspensao`) por conta da sessão. Cada carga faz
