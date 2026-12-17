@@ -4,7 +4,10 @@
 // `homologacao-workflow.test.js`). Sem rede.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { spawnSync } from 'node:child_process';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const caminho = fileURLToPath(new URL('../../.github/workflows/publicar-producao.yml', import.meta.url));
@@ -153,17 +156,59 @@ test('CIT-93 CA1: smoke público por HTTPS conferindo status e banco', () => {
   assert.ok(bloco.includes('"banco":"ok"'));
 });
 
-test('CIT-93 CA1: smoke de CORS com a origem de produção e com a de homologação', () => {
-  assert.ok(textoRunsApi.includes('Origin: https://citmail.com.br'));
-  assert.ok(textoRunsApi.includes('Origin: https://novo.citmail.com.br'));
-  assert.match(textoRunsApi, /access-control-allow-origin/i);
+test('CIT-93 CA1: smoke de CORS com a origem do site em uso (CIT-488) e com a de homologação', () => {
+  const bloco = runsApi.find((run) => run.includes(URL_HEALTH));
+  assert.ok(bloco.includes('origem="${SITE_URL%/}"'));
+  assert.ok(bloco.includes('-H "Origin: $origem"'));
+  assert.ok(bloco.includes('! grep -qixF "access-control-allow-origin: $origem"'), 'allow-origin exato da origem em uso');
+  assert.ok(bloco.includes("-H 'Origin: https://homolog.citmail.com.br'"));
+  assert.match(bloco, /if grep -qi '\^access-control-allow-origin:'/, 'a outra origem é recusada');
+  assert.equal(bloco.match(/Origin: /g).length, 2, 'só duas origens');
+  const step = stepsDoJob(jobApi).map((s) => s.join('\n')).find((s) => s.includes('origem="${SITE_URL%/}"'));
+  assert.match(step, /^\s+SITE_URL: \$\{\{ steps\.site\.outputs\.site_url \}\}\s*$/m);
 });
+
+// CIT-488: endereço do site pela variable SITE_PRODUCAO_URL
+const STEP_SITE = stepsDoJob(jobApi).map((s) => s.join('\n')).find((s) => /^\s+id: site\s*$/m.test(s));
+
+test('CIT-488 C5: SITE_PRODUCAO_URL é validada antes do SSH, só via env:, e sai no output site_url', () => {
+  assert.ok(STEP_SITE, 'era esperado o step com id: site');
+  assert.match(STEP_SITE, /^\s+SITE_PRODUCAO_URL: \$\{\{ vars\.SITE_PRODUCAO_URL \}\}\s*$/m);
+  assert.equal(linhas.filter((l) => l.includes('vars.SITE_PRODUCAO_URL')).length, 1, 'a variable é lida num lugar só');
+  const iSite = runsApi.findIndex((r) => r.includes('SITE_PRODUCAO_URL'));
+  const iSsh = runsApi.findIndex((r) => r.includes('sshpass -e ssh'));
+  assert.ok(iSite !== -1 && iSite < iSsh, 'validação antes do SSH');
+  assert.match(textoJobApi, /^ {6}site_url: \$\{\{ steps\.site\.outputs\.site_url \}\}\s*$/m);
+});
+
+for (const [valor, aceito] of [
+  ['https://citmail.com.br/', true],
+  ['https://staging.citmail.com.br/', true],
+  ['', false],
+  ['https://citmail.com.br', false],
+  ['http://citmail.com.br/', false],
+  ['https://homolog.citmail.com.br/', false],
+  ['https://citmail.com.br/\nsha=x', false],
+  ['*', false],
+]) {
+  test(`CIT-488 C5: SITE_PRODUCAO_URL ${JSON.stringify(valor)} é ${aceito ? 'aceita' : 'recusada'}`, async (t) => {
+    const dir = await mkdtemp(join(tmpdir(), 'citmail-site-url-'));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const saida = join(dir, 'output');
+    await writeFile(saida, '');
+    const run = runsApi.find((r) => r.includes('case "$SITE_PRODUCAO_URL"'));
+    const { status } = spawnSync('bash', ['-eo', 'pipefail', '-c', run], { env: { PATH: process.env.PATH, SITE_PRODUCAO_URL: valor, GITHUB_OUTPUT: saida } });
+    assert.equal(status, aceito ? 0 : 1);
+    assert.equal(await readFile(saida, 'utf8'), aceito ? `site_url=${valor}\n` : '');
+  });
+}
 
 test('CIT-93 CA1: nenhum run do publicar-api usa rsync, -k, --insecure, set -x, printenv nem cita homolog', () => {
   assert.doesNotMatch(textoRunsApi, /\brsync\b/);
   assert.doesNotMatch(textoRunsApi, /(^|\s)-k\s/);
   assert.ok(!textoRunsApi.includes('--insecure'));
-  assert.doesNotMatch(textoRunsApi, /homolog/i);
+  // única menção: a origem de homologação que o smoke de CORS confere como recusada (CIT-488)
+  assert.doesNotMatch(textoRunsApi.replaceAll('https://homolog.citmail.com.br', ''), /homolog/i);
   assert.doesNotMatch(textoRunsApi, /StrictHostKeyChecking=no|UserKnownHostsFile=\/dev\/null/);
   for (const linha of textoRunsApi.split('\n')) {
     assert.doesNotMatch(linha, /\bset -[a-z]*x/);
@@ -205,7 +250,7 @@ test('CIT-93 CA1: concurrency publicar-producao no workflow, sem cancelar implan
   assert.ok(!textoJobApi.includes('concurrency:'));
 });
 
-// CIT-404: jobs `publicar-site` e `smoke-site` (site em https://citmail.com.br, modo local)
+// CIT-404: jobs `publicar-site` e `smoke-site` (site no endereço de SITE_PRODUCAO_URL, CIT-488)
 const jobSite = blocoDoJob('publicar-site');
 const textoJobSite = jobSite.join('\n');
 const runsSite = blocosRun(jobSite);
@@ -231,7 +276,8 @@ test('CIT-404 CA1: publicar-site depende do publicar-api pelo output publicado e
   assert.match(textoJobSite, /^ {4}needs: publicar-api\s*$/m);
   assert.match(textoJobSite, /^ {4}if: needs\.publicar-api\.outputs\.publicado == 'true'\s*$/m);
   assert.match(textoJobSite, /name:\s*producao\s*$/m);
-  assert.match(textoJobSite, /url: https:\/\/citmail\.com\.br\/\s*$/m);
+  assert.match(textoJobSite, /^ {6}url: \$\{\{ needs\.publicar-api\.outputs\.site_url \}\}\s*$/m);
+  assert.match(textoJobSite, /^ {6}site_url: \$\{\{ needs\.publicar-api\.outputs\.site_url \}\}\s*$/m);
   const m = /^ {4}timeout-minutes:\s*(\d+)\s*$/m.exec(textoJobSite);
   assert.ok(m && Number(m[1]) > 0 && Number(m[1]) <= 15, 'timeout-minutes até 15');
   for (const linha of jobSite.filter((l) => /^ {4}if:/.test(l))) {
@@ -320,17 +366,82 @@ test('CIT-404 CA1: secrets do publicar-site só em env:, nunca dentro de run:', 
   }
 });
 
-test('CIT-404 CA1: smoke-site depende do publicar-site, confere o sha256 e roda paginas.spec.js em citmail.com.br', () => {
+test('CIT-404 CA1: smoke-site depende do publicar-site, confere o sha256 e roda paginas.spec.js no endereço publicado (CIT-488)', () => {
   assert.match(textoJobSmoke, /^ {4}needs: publicar-site\s*$/m);
   assert.match(textoJobSmoke, /^ {4}if: needs\.publicar-site\.outputs\.publicado == 'true'\s*$/m);
-  assert.match(textoJobSmoke, /CITMAIL_BASE_URL: https:\/\/citmail\.com\.br\/\s*$/m);
+  assert.match(textoJobSmoke, /^ {6}CITMAIL_BASE_URL: \$\{\{ needs\.publicar-site\.outputs\.site_url \}\}\s*$/m);
   assert.match(textoJobSmoke, /actions\/checkout@[\s\S]*?ref: \$\{\{ needs\.publicar-site\.outputs\.sha \}\}[\s\S]*?persist-credentials: false/);
   const comparacao = runsSmoke.find((r) => r.includes('sha256sum'));
   assert.ok(comparacao, 'era esperada a comparação de sha256');
-  assert.match(comparacao, /curl -fsS[^\n]*"\$\{CITMAIL_BASE_URL\}\$\{arquivo\}"/);
+  assert.match(comparacao, /curl_site -fsS[^\n]*"\$\{CITMAIL_BASE_URL\}\$\{arquivo\}"/);
   assert.match(comparacao, /\[ "\$esperado" = "\$publicado" \]/);
   assert.ok(runsSmoke.some((r) => r.includes('npx playwright test tests/paginas.spec.js --retries=0')));
-  assert.ok(!textoJobSmoke.includes('secrets.'), 'o smoke não usa secrets');
+});
+
+test('CIT-488 C5: smoke-site no environment producao-smoke, só com os dois secrets do Access, em env: de step', () => {
+  assert.match(textoJobSmoke, /^ {4}environment:\s*\n {6}name: producao-smoke\s*$/m);
+  const comSecrets = jobSmoke.filter((linha) => linha.includes('secrets.'));
+  assert.ok(comSecrets.length > 0);
+  for (const linha of comSecrets) {
+    assert.match(linha, /^ {10}(CF_ACCESS_CLIENT_ID|CF_ACCESS_CLIENT_SECRET): \$\{\{ secrets\.\1 \}\}\s*$/, `secret inesperado: ${linha.trim()}`);
+  }
+  const textoRuns = runsSmoke.join('\n');
+  assert.ok(!textoRuns.includes('${{'), 'nenhuma expressão ${{ }} dentro de run:');
+  assert.doesNotMatch(textoRuns, /\bset -[a-z]*x/);
+  // credencial nunca em argumento: só no printf (builtin) ligado à entrada padrão do curl
+  for (const linha of textoRuns.split('\n').filter((l) => /\$\{?CF_ACCESS/.test(l) && !l.includes('[ -z '))) {
+    assert.match(linha, /^\s*printf .*\| curl --config - "\$@"$/, linha.trim());
+  }
+  assert.ok(textoRuns.includes('--trace=off'), 'o trace guardaria os cabeçalhos no artefato');
+});
+
+// roda o step de comparação com um curl falso, que registra argumentos e entrada padrão
+async function rodarComparacao(t, env) {
+  const dir = await mkdtemp(join(tmpdir(), 'citmail-smoke-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await writeFile(join(dir, 'curl'), `#!/bin/bash
+printf '%s\\n' "$*" >> "$REGISTRO.args"
+if [ "$1" = --config ]; then cat >> "$REGISTRO.stdin"; fi
+for a in "$@"; do ultimo="$a"; done
+case "$*" in *http_code*) printf "$CODIGO" ;; *) cat "\${ultimo#https://*/}" ;; esac
+`, { mode: 0o755 });
+  await writeFile(join(dir, 'git'), '#!/bin/bash\necho index.html\n', { mode: 0o755 });
+  await writeFile(join(dir, 'index.html'), 'conteudo');
+  const registro = join(dir, 'registro');
+  const run = runsSmoke.find((r) => r.includes('sha256sum'));
+  const r = spawnSync('bash', ['-eo', 'pipefail', '-c', run], { cwd: dir, encoding: 'utf8', env: { PATH: `${dir}:${process.env.PATH}`, REGISTRO: registro, CODIGO: '200', ...env } });
+  const ler = (sufixo) => readFile(`${registro}.${sufixo}`, 'utf8').catch(() => '');
+  return { status: r.status, saida: r.stdout + r.stderr, args: await ler('args'), stdin: await ler('stdin') };
+}
+
+const CREDENCIAL = { CF_ACCESS_CLIENT_ID: 'id-ficticio', CF_ACCESS_CLIENT_SECRET: 'segredo-ficticio' };
+
+test('CIT-488 C5: em staging o smoke manda o service token pela entrada padrão, nunca em argumento nem no log', async (t) => {
+  const r = await rodarComparacao(t, { CITMAIL_BASE_URL: 'https://staging.citmail.com.br/', ...CREDENCIAL });
+  assert.equal(r.status, 0, r.saida);
+  assert.equal(r.stdin.match(/CF-Access-Client-Secret: segredo-ficticio/g).length, 2, 'nas duas chamadas');
+  assert.match(r.args, /https:\/\/staging\.citmail\.com\.br\/index\.html/);
+  assert.ok(!r.args.includes('ficticio'));
+  assert.ok(!r.saida.includes('ficticio'));
+});
+
+test('CIT-488 C5: no apex o smoke passa sem credencial e não a envia quando ela existe', async (t) => {
+  for (const credencial of [{}, CREDENCIAL]) {
+    const r = await rodarComparacao(t, { CITMAIL_BASE_URL: 'https://citmail.com.br/', ...credencial });
+    assert.equal(r.status, 0, r.saida);
+    assert.equal(r.stdin, '');
+    assert.ok(!r.args.includes('ficticio'));
+  }
+});
+
+test('CIT-488 C5: staging sem um dos secrets, endereço vazio ou resposta do Access reprovam o smoke', async (t) => {
+  const staging = { CITMAIL_BASE_URL: 'https://staging.citmail.com.br/' };
+  for (const env of [staging, { ...staging, CF_ACCESS_CLIENT_ID: 'id-ficticio' }, { ...staging, CF_ACCESS_CLIENT_SECRET: 'segredo-ficticio' }, { CITMAIL_BASE_URL: '', ...CREDENCIAL }]) {
+    const r = await rodarComparacao(t, env);
+    assert.equal(r.status, 1);
+    assert.equal(r.args, '', 'nenhuma requisição');
+  }
+  assert.equal((await rodarComparacao(t, { ...staging, ...CREDENCIAL, CODIGO: '302' })).status, 1);
 });
 
 test('CIT-404 CA1: o site só roda depois da API: o publicar-site é o único job que depende do publicar-api', () => {

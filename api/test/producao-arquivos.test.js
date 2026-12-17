@@ -288,9 +288,84 @@ test('CIT-93 CA5: Caddyfile com o bloco api.citmail.com.br, proxy local e import
   const linhas = semComentarios(await lerDeploy('Caddyfile'));
   assert.ok(linhas.includes('api.citmail.com.br {'));
   assert.ok(linhas.some((l) => /^reverse_proxy 127\.0\.0\.1:3200( \{)?$/.test(l)));
-  assert.ok(linhas.includes('header_up X-Forwarded-For {remote_host}'));
   assert.ok(linhas.includes('import csp_api'));
-  assert.deepEqual(linhas.filter((l) => /^[\w*.-]+ \{$/.test(l)), ['api.citmail.com.br {', 'citmail.com.br {', 'www.citmail.com.br {'], 'só os blocos da API, do site e do www');
+});
+
+// blocos de nível zero do Caddyfile: endereço → linhas do corpo (sem recuo); linha solta no nível zero reprova
+async function blocosDoCaddyfile() {
+  const blocos = new Map();
+  let atual = null;
+  let nivel = 0;
+  for (const linha of semComentarios(await lerDeploy('Caddyfile'))) {
+    if (nivel === 0) {
+      assert.ok(linha.endsWith(' {'), `linha fora de bloco: ${linha}`);
+      atual = linha.slice(0, -2);
+      assert.ok(!blocos.has(atual), `bloco repetido: ${atual}`);
+      blocos.set(atual, []);
+      nivel = 1;
+      continue;
+    }
+    if (linha === '}') nivel -= 1;
+    else if (linha.endsWith(' {')) nivel += 1;
+    if (nivel > 0) blocos.get(atual).push(linha);
+  }
+  assert.equal(nivel, 0, 'chaves sem fechamento');
+  return blocos;
+}
+
+const BLOCO_STAGING = 'http://staging.citmail.com.br:8088';
+
+test('CIT-488 C4: os blocos são só staging, api, apex e www, e cada header_up fica no seu bloco', async () => {
+  const blocos = await blocosDoCaddyfile();
+  assert.deepEqual([...blocos.keys()], [BLOCO_STAGING, 'api.citmail.com.br', 'citmail.com.br', 'www.citmail.com.br']);
+  const cabecalhos = Object.fromEntries([...blocos].map(([nome, linhas]) => [nome, linhas.filter((l) => l.startsWith('header_up'))]));
+  assert.deepEqual(cabecalhos, {
+    [BLOCO_STAGING]: ['header_up X-Forwarded-For {http.request.header.Cf-Connecting-Ip}'],
+    'api.citmail.com.br': ['header_up X-Forwarded-For {remote_host}'],
+    'citmail.com.br': [],
+    'www.citmail.com.br': [],
+  });
+});
+
+test('CIT-488 C2: o bloco de staging só escuta no loopback e entrega API e site na mesma origem', async () => {
+  assert.deepEqual((await blocosDoCaddyfile()).get(BLOCO_STAGING), [
+    'bind 127.0.0.1',
+    'import csp_site https://staging.citmail.com.br',
+    'handle /api/* {',
+    'reverse_proxy 127.0.0.1:3200 {',
+    'header_up X-Forwarded-For {http.request.header.Cf-Connecting-Ip}',
+    '}',
+    '}',
+    'handle {',
+    'root * /var/www/citmail.com.br',
+    'file_server',
+    '}',
+  ]);
+});
+
+test('CIT-488 C3: a API pública só atende health e webhook; o resto é 404', async () => {
+  assert.deepEqual((await blocosDoCaddyfile()).get('api.citmail.com.br'), [
+    'import csp_api',
+    '@publico path /api/health /api/asaas/webhook',
+    'handle @publico {',
+    'reverse_proxy 127.0.0.1:3200 {',
+    'header_up X-Forwarded-For {remote_host}',
+    '}',
+    '}',
+    'handle {',
+    'respond 404',
+    '}',
+  ]);
+});
+
+test('CIT-488 C2: apex e www têm, cada um, o aviso "SÓ NA VIRADA" no comentário acima do bloco', async () => {
+  const linhas = (await lerDeploy('Caddyfile')).split('\n');
+  for (const nome of ['citmail.com.br', 'www.citmail.com.br']) {
+    let i = linhas.indexOf(`${nome} {`) - 1;
+    const comentario = [];
+    for (; linhas[i]?.startsWith('#'); i -= 1) comentario.push(linhas[i]);
+    assert.ok(comentario.some((l) => l.startsWith('# SÓ NA VIRADA:')), nome);
+  }
 });
 
 test('CIT-93 CA5: Caddyfile sem declaração de snippet, import de arquivo, log nem tls internal', async () => {
@@ -299,7 +374,7 @@ test('CIT-93 CA5: Caddyfile sem declaração de snippet, import de arquivo, log 
   assert.ok(!linhas.some((l) => /^import\s+\S*[/.]/.test(l)), 'import de arquivo');
   assert.ok(!linhas.some((l) => /^log\b/.test(l)), 'o proxy não deve ter diretiva log');
   assert.ok(!linhas.some((l) => l.includes('tls internal')));
-  assert.ok(!linhas.some((l) => l.includes('*') && !l.startsWith('root * ')), 'curinga fora do matcher do root');
+  assert.ok(!linhas.some((l) => l.includes('*') && !l.startsWith('root * ') && l !== 'handle /api/* {'), 'curinga fora do matcher do root e do /api de staging');
 });
 
 test('CIT-93 CA5: porta 3200 coincide entre Caddyfile, modelo de env e health do instalador', async () => {

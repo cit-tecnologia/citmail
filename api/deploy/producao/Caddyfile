@@ -1,19 +1,45 @@
-# Proxy da API de produção (CIT-93; ADRs 0006, 0007 e 0013, item 3).
-# Bloco a acrescentar em /etc/caddy/Caddyfile; HTTPS automático (Let's Encrypt) para o host.
-# X-Forwarded-For é sobrescrito com o IP da conexão: o valor enviado pelo cliente é descartado,
+# Proxy da produção: API (CIT-93; ADRs 0006, 0007 e 0013, item 3), site (CIT-404) e teste fechado em staging (CIT-488).
+# Blocos a acrescentar em /etc/caddy/Caddyfile; HTTPS automático (Let's Encrypt) para os hosts da porta 443.
+# X-Forwarded-For é sobrescrito em cada bloco: o valor enviado pelo cliente é descartado,
 # e a API (trustProxy só no loopback) registra o IP real. Sem diretiva de log de acesso:
 # o log técnico é o da API, no journald (namespace citmail).
-# import csp_api: snippet da #94 (api/deploy/comum/cabecalhos.caddy), cujo arquivo já foi importado
+# import csp_api e csp_site: snippets da #94 (api/deploy/comum/cabecalhos.caddy), cujo arquivo já foi importado
 # uma única vez no topo do Caddyfile global; aqui não se reimporta o arquivo nem se declara snippet.
 # Sem a #94 aplicada na VPS, a linha "import csp_api" sai do bloco (roteiro, item 15).
-# O bloco do site (citmail.com.br, CIT-404) vem depois, com o mesmo import csp_site da #94; roteiro em docs/producao-site.md.
-api.citmail.com.br {
-	import csp_api
-	reverse_proxy 127.0.0.1:3200 {
-		header_up X-Forwarded-For {remote_host}
+
+# Teste fechado (CIT-488): site e API na mesma origem, só pelo túnel do Cloudflare (cloudflared, com "Protect with Access").
+# O bind 127.0.0.1 é obrigatório: sem ele, um Host forjado entraria pela internet sem passar pelo Access.
+# Cf-Connecting-Ip só neste bloco: quem chega pelo loopback é o cloudflared; na 443 o cliente poderia forjá-lo.
+http://staging.citmail.com.br:8088 {
+	bind 127.0.0.1
+	import csp_site https://staging.citmail.com.br
+	handle /api/* {
+		reverse_proxy 127.0.0.1:3200 {
+			header_up X-Forwarded-For {http.request.header.Cf-Connecting-Ip}
+		}
+	}
+	handle {
+		root * /var/www/citmail.com.br
+		file_server
 	}
 }
 
+# Durante o teste fechado só health e webhook do Asaas são públicos; as demais rotas são abertas na virada.
+api.citmail.com.br {
+	import csp_api
+	@publico path /api/health /api/asaas/webhook
+	handle @publico {
+		reverse_proxy 127.0.0.1:3200 {
+			header_up X-Forwarded-For {remote_host}
+		}
+	}
+	handle {
+		respond 404
+	}
+}
+
+# SÓ NA VIRADA: os dois blocos abaixo são proibidos no servidor até lá (CIT-488). Com eles, um Host forjado na 443
+# entregaria o site sem passar pelo Access.
 # Site estático (CIT-404): publicado pelo job publicar-site em /var/www/citmail.com.br. csp_site recebe a origem
 # da API; com a meta do HTML ainda em 'self' a interseção continua 'self' (a ligação à API é da CIT-99).
 citmail.com.br {
@@ -22,7 +48,7 @@ citmail.com.br {
 	file_server
 }
 
-# www redireciona para o apex (só vale se o registro DNS de www existir; roteiro em docs/producao-site.md).
+# SÓ NA VIRADA: www redireciona para o apex (só vale se o registro DNS de www existir; roteiro em docs/producao-site.md).
 www.citmail.com.br {
 	redir https://citmail.com.br{uri} permanent
 }

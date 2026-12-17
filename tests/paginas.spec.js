@@ -109,7 +109,8 @@ for (const { arquivo, titulo } of paginas) {
   });
 }
 
-// CIT-70: sem a API (modo local: homologação, 127.0.0.1) o painel não tem sessão e vai para o login.
+// CIT-70: sem a API (modo local: homologação, 127.0.0.1) o painel não tem sessão e vai para o login. Com a API ligada
+// (staging, CIT-488), o caminho é o mesmo, pelo 401 de GET /api/painel/sessao.
 // Roda também contra CITMAIL_BASE_URL (smoke da homologação); por isso não fixa o subcaminho /citmail/.
 test('painel.html sem sessão redireciona para login.html, com os assets do painel servidos', { tag: ['@CIT-70', '@CIT-158', '@CIT-152'] }, async ({ page, baseURL, erros }) => {
   await page.goto('painel.html', { waitUntil: 'networkidle' });
@@ -119,6 +120,10 @@ test('painel.html sem sessão redireciona para login.html, com os assets do pain
   // os assets de painel.html continuam publicados (a página nunca os usa no modo local, mas o modo API depende deles)
   const status = await page.evaluate(async lista => (await Promise.all(lista.map(c => fetch(new URL(c, location.href))))).map(r => r.status), ['assets/painel.js', 'assets/painel.css']);
   expect(status, 'assets/painel.js e assets/painel.css respondem 200').toEqual([200, 200]);
+
+  // CIT-488: só o 401 da sessão é esperado; outro status ou outra rota continua reprovando na fixture `erros`.
+  const semSessao = erros.indexOf(`401 ${new URL('/api/painel/sessao', baseURL).href}`);
+  if (semSessao !== -1) erros.splice(semSessao, 1);
 });
 
 // CIT-152, CA5: a 320 px, nenhuma das quatro páginas (nem os modais) rola na horizontal.
