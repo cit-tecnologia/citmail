@@ -11,7 +11,11 @@ let token = (PADRAO_TOKEN.exec(fragmento) || [])[1] || null;
 
 // Origem da página → origem da API. Cópia de assets/checkout.js (paridade por teste): as cópias mudam juntas, e com o
 // connect-src da CSP (#57). Fora do mapa (homologação, 127.0.0.1) a página fica no modo local, sem requisição.
-const ORIGENS_API = Object.freeze({ 'http://localhost:4200': 'http://localhost:4200' });
+// staging (teste fechado da produção, CIT-488): a API responde em /api da mesma origem, atrás do Cloudflare Access.
+const ORIGENS_API = Object.freeze({
+  'http://localhost:4200': 'http://localhost:4200',
+  'https://staging.citmail.com.br': 'https://staging.citmail.com.br',
+});
 const REQUISICAO_TIMEOUT_MS = 15000;
 const REGRA_SENHA = 'Use de 12 a 128 caracteres, diferente do seu e-mail.';
 const SENHA_MIN = 12;
@@ -58,7 +62,8 @@ async function postar(rota, corpo) {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(corpo),
-      credentials: 'omit',
+      // same-origin (CIT-488): leva o cookie do Cloudflare Access em staging; em outra origem segue sem cookie.
+      credentials: 'same-origin',
       cache: 'no-store',
       referrerPolicy: 'no-referrer',
       signal: controlador.signal,

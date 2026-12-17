@@ -114,7 +114,8 @@ async function goStep2Next() {
   let situacao = null;
   try {
     const r = await fetch(`${origem}/api/dominios/disponibilidade?nome=${encodeURIComponent(nome)}`, {
-      credentials: 'omit',
+      // same-origin (CIT-488): leva o cookie do Cloudflare Access em staging; em outra origem segue sem cookie.
+      credentials: 'same-origin',
       signal: controlador.signal,
     });
     if (r.status === 200) {
@@ -652,8 +653,12 @@ function updateSummary() {
    ORÇAMENTO DA API (POST /api/orcamento) — só quando a origem da página está em ORIGENS_API
 ================================================================ */
 // Origem da página → origem da API. Fora do mapa (homologação, 127.0.0.1) o checkout fica no modo local.
-// As origens publicadas entram com a #57, junto do connect-src da CSP.
-const ORIGENS_API = Object.freeze({ 'http://localhost:4200': 'http://localhost:4200' });
+// Origem publicada em outro host entra junto do connect-src da CSP.
+// staging (teste fechado da produção, CIT-488): a API responde em /api da mesma origem, atrás do Cloudflare Access.
+const ORIGENS_API = Object.freeze({
+  'http://localhost:4200': 'http://localhost:4200',
+  'https://staging.citmail.com.br': 'https://staging.citmail.com.br',
+});
 const ORCAMENTO_DEBOUNCE_MS = 300;
 const ORCAMENTO_TIMEOUT_MS  = 8000;
 const TIPOS_DOMINIO_API = { 'new-br': 'novo', 'existing': 'existente' };
@@ -786,7 +791,8 @@ async function pedirOrcamento() {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(corpo),
-      credentials: 'omit',
+      // same-origin (CIT-488): leva o cookie do Cloudflare Access em staging; em outra origem segue sem cookie.
+      credentials: 'same-origin',
       signal: controlador.signal,
     });
     status = r.status;
@@ -1335,7 +1341,8 @@ async function enviarPedido() {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: corpoTexto,
-      credentials: 'omit',
+      // same-origin (CIT-488): leva o cookie do Cloudflare Access em staging; em outra origem segue sem cookie.
+      credentials: 'same-origin',
       signal: controlador.signal,
     });
     status = r.status;
