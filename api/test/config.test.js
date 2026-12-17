@@ -466,6 +466,49 @@ test('CA7: TERMOS_MINUTA_ACEITA=sim impede a partida mesmo fora da trava (desenv
   }
 });
 
+// CIT-488: a liberação da minuta vale só no teste fechado; com o endereço público de produção no CORS, a API nunca sobe.
+const STAGING = 'https://staging.citmail.com.br';
+const FINAIS = { termosMinuta: false, privacidadeProvisoria: false };
+
+test('CIT-488: com a minuta liberada, staging sobe com a venda ligada', { tag: '@CIT-488' }, () => {
+  const config = carregarConfig(
+    { ...AMBIENTE_PRODUCAO, ...AMBIENTE_ASAAS, CORS_ORIGENS: STAGING, TERMOS_MINUTA_ACEITA: 'true' },
+    { termosMinuta: true, privacidadeProvisoria: true },
+  );
+  assert.equal(config.pedidosHabilitado, true);
+  assert.equal(config.aceiteLiberado, true);
+});
+
+for (const origem of ['https://citmail.com.br', 'https://www.citmail.com.br']) {
+  for (const corsOrigens of [origem, `${STAGING},${origem}`]) {
+    for (const [descricao, ambiente, aceite] of [
+      ['venda ligada e minuta', { ...AMBIENTE_PRODUCAO, ...AMBIENTE_ASAAS }, { termosMinuta: true, privacidadeProvisoria: true }],
+      ['venda ligada e termos finais', { ...AMBIENTE_PRODUCAO, ...AMBIENTE_ASAAS }, FINAIS],
+      ['venda desligada', AMBIENTE_PRODUCAO, { termosMinuta: true, privacidadeProvisoria: true }],
+      ['venda desligada e termos finais', AMBIENTE_PRODUCAO, FINAIS],
+      ['fora de produção', AMBIENTE_BASE, FINAIS],
+    ]) {
+      test(`CIT-488: TERMOS_MINUTA_ACEITA=true com CORS_ORIGENS ${corsOrigens} não sobe (${descricao})`, { tag: '@CIT-488' }, () => {
+        assert.throws(
+          () => carregarConfig({ ...ambiente, CORS_ORIGENS: corsOrigens, TERMOS_MINUTA_ACEITA: 'true' }, aceite),
+          (erro) => {
+            assert.match(erro.message, /TERMOS_MINUTA_ACEITA/);
+            assert.match(erro.message, /CORS_ORIGENS/);
+            return true;
+          },
+        );
+      });
+    }
+  }
+
+  test(`CIT-488: sem a liberação e com termos finais, ${origem} sobe com a venda ligada`, { tag: '@CIT-488' }, () => {
+    for (const liberacao of [{}, { TERMOS_MINUTA_ACEITA: 'false' }]) {
+      const config = carregarConfig({ ...AMBIENTE_PRODUCAO, ...AMBIENTE_ASAAS, CORS_ORIGENS: origem, ...liberacao }, FINAIS);
+      assert.equal(config.pedidosHabilitado, true);
+    }
+  });
+}
+
 test('CA7: o padrão de termosMinuta e privacidadeProvisoria são as constantes de pedidos/aceite.js', () => {
   const ambiente = { ...AMBIENTE_PRODUCAO, ...AMBIENTE_ASAAS };
   if (TERMOS_MINUTA || PRIVACIDADE_PROVISORIA) assert.throws(() => carregarConfig(ambiente), /TERMOS_MINUTA_ACEITA/);

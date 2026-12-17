@@ -68,8 +68,10 @@ function lerBooleano(env, nome, padrao) {
 // (sem URL padrão que aponte para produção).
 // Termos em minuta ou Política com rótulo provisório (CIT-62): ligada em produção, a API
 // não sobe, salvo com a liberação explícita `TERMOS_MINUTA_ACEITA=true`, só para a
-// homologação (a partida loga `warn`, app.js). A produção real nunca a usa.
+// homologação e o teste fechado em staging (a partida loga `warn`, app.js). Com o site público em
+// `CORS_ORIGENS`, a liberação impede a partida sempre, mesmo sem uso (CIT-488).
 // `TERMOS_MINUTA_ACEITA` é validada sempre, mesmo sem uso.
+const ORIGENS_PUBLICAS = ['https://citmail.com.br', 'https://www.citmail.com.br']
 const HOSTS_ASAAS = ['api.asaas.com', 'api-sandbox.asaas.com']
 
 // Chave, URL e timeout do Asaas, com a mesma validação na API (pedidos) e no worker
@@ -106,17 +108,23 @@ function lerCredenciaisAsaas(env, producao, obrigatorio) {
 
 // Pedidos (ADR 0014). `pedidosHabilitado` também decide, em `carregarConfig`, a exigência de
 // `REDIS_URL` e `PAINEL_LIMITE_SEGREDO` em produção (limitador da criação, CIT-233).
-function lerAsaas(env, nodeEnv, termosMinuta, privacidadeProvisoria) {
+function lerAsaas(env, nodeEnv, corsOrigens, termosMinuta, privacidadeProvisoria) {
   const producao = nodeEnv === 'production'
   const pedidosHabilitado = lerBooleano(env, 'PEDIDOS_HABILITADO', !producao)
   const termosMinutaAceita = lerBooleano(env, 'TERMOS_MINUTA_ACEITA', false)
+  if (termosMinutaAceita && corsOrigens.some((origem) => ORIGENS_PUBLICAS.includes(origem))) {
+    throw new Error(
+      `TERMOS_MINUTA_ACEITA=true recusada com ${ORIGENS_PUBLICAS.join(' ou ')} em CORS_ORIGENS: ` +
+      'a liberação só vale em homologação e no teste fechado (CIT-488)'
+    )
+  }
   const { asaasApiKey, asaasBaseUrl, asaasTimeoutMs } = lerCredenciaisAsaas(env, producao, pedidosHabilitado)
 
   const aceiteProvisorio = pedidosHabilitado && producao && (termosMinuta === true || privacidadeProvisoria === true)
   if (aceiteProvisorio && !termosMinutaAceita) {
     throw new Error(
       'PEDIDOS_HABILITADO recusada em produção: termos de uso em minuta ou política de privacidade provisória; ' +
-      'TERMOS_MINUTA_ACEITA=true só em homologação (CIT-62)'
+      'TERMOS_MINUTA_ACEITA=true só em homologação e no teste fechado (CIT-62, CIT-488)'
     )
   }
   // Liberação em uso: a partida loga `warn` (app.js).
@@ -486,7 +494,7 @@ export function carregarConfig(
 
   const fila = lerFila(env)
   const dominios = lerDominios(env, nodeEnv, fila.redisUrl)
-  const asaas = lerAsaas(env, nodeEnv, termosMinuta, privacidadeProvisoria)
+  const asaas = lerAsaas(env, nodeEnv, corsOrigens, termosMinuta, privacidadeProvisoria)
   const cupom = lerCupom(env, nodeEnv)
   const painel = lerPainel(env, nodeEnv, corsOrigens, dominios.dominiosHabilitado || asaas.pedidosHabilitado || cupom.cupomHabilitado, fila.redisUrl)
   // CIT-82 (ADR 0017, item 11): troca da senha da caixa. Mesma flag e variáveis do worker, lidas só com o painel ligado
