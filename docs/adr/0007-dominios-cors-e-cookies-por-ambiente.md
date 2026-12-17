@@ -77,3 +77,19 @@ Regras:
 - 2026-12-08: o responsável decidiu não usar o GitHub Pages (CIT-314). A produção será só `https://citmail.com.br`: sai da allow-list proposta a origem `github.io`, com a consequência da origem compartilhada e o período de transição. A API de homologação fica em `https://apihomol.citmail.com.br`.
 - 2026-12-11: API de homologação publicada (CIT-57): host `https://apihomol.citmail.com.br`, servido pelo Caddy na VPS e encaminhado para `127.0.0.1:3100` (código em `/srv/citmail-homolog/`, separado do site em `/var/www/novo.citmail.com.br/`). `CORS_ORIGENS` e `PAINEL_ORIGENS` da homologação = `https://novo.citmail.com.br`, com as integrações desligadas (`api/deploy/homologacao/app.env.modelo`). O front publicado ainda não chama a API: `ORIGENS_API` e o `connect-src` da CSP seguem sem a origem publicada (fora da CIT-57). Critérios 1 e 3 da E2-H5 aplicados (README, "Ajustes de critérios em outras histórias").
 - 2026-12-15: site de produção (CIT-404): `https://citmail.com.br` é publicado pelo workflow de produção (`publicar-site` e `smoke-site`) no modo local, com os mesmos arquivos da homologação: `ORIGENS_API` e as metas CSP não mudam. A entrada `https://citmail.com.br` → `https://api.citmail.com.br` e o `connect-src` correspondente entram no mesmo deploy que ligar o painel e os pedidos (CIT-99; `docs/producao-site.md`).
+- 2026-12-17: teste fechado da produção e endereços novos da homologação (CIT-488), decididos pelo responsável. Esta tabela substitui a da Decisão nos endereços:
+
+  | Uso | Endereço | Origem permitida | Quem acessa |
+  |---|---|---|---|
+  | Teste fechado da produção, site e API (`/api`) | `https://staging.citmail.com.br` | `https://staging.citmail.com.br` | Equipe, pelo Cloudflare Access |
+  | API de produção no teste | `https://api.citmail.com.br` | a mesma | Aberta, só `/api/health` e `/api/asaas/webhook` |
+  | API de produção depois da virada | `https://api.citmail.com.br` | `https://citmail.com.br` | Aberta, todas as rotas |
+  | Produção depois da virada, site | `https://citmail.com.br` | — | Público. Até lá, continua o site antigo |
+  | Homologação, site | `https://homolog.citmail.com.br` (era `novo`) | — | Equipe, pelo Access |
+  | Homologação, API | `https://api-homolog.citmail.com.br` (era `apihomol`) | `https://homolog.citmail.com.br` | Como antes |
+
+  - **No teste, site e API ficam na mesma origem.** Com a API em `api`, pedidos e painel ficariam fora do Access; com ela em outro nome atrás do Access, o preflight `OPTIONS`, que não leva cookie, seria barrado. Por isso as chamadas do front com `credentials: 'omit'` passam a `same-origin`: levam o cookie do Access em `staging` e nenhum cookie em outra origem.
+  - **`staging` só entra pelo túnel da Cloudflare**, num bloco do Caddy preso ao loopback. Os blocos do apex e do `www` são proibidos no servidor até a virada.
+  - **O cookie de sessão** fica preso a `staging` no teste e a `api` depois da virada: as sessões do teste não valem em produção aberta.
+  - **`staging` nunca vira homologação**: os links e as sessões dele são de produção.
+  - A homologação responde pelos nomes antigos até a troca, feita em PR próprio. Roteiro: [producao-teste-fechado.md](../producao-teste-fechado.md).
