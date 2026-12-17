@@ -537,21 +537,21 @@ test.describe('CIT-71 mobile', { tag: '@CIT-71' }, () => {
   }
 });
 
-// CA12 (CIT-71, atualizado na CIT-78: login.js?v=5 e definir-senha.js?v=3): versões dos assets alterados (padrão de tests/checkout-pedido.spec.js, CA15).
+// CA12 (CIT-71, atualizado nas CIT-78 e CIT-488: login.js?v=6 e definir-senha.js?v=4): versões dos assets alterados (padrão de tests/checkout-pedido.spec.js, CA15).
 test.describe('CIT-71 versões dos assets', { tag: ['@CIT-71', '@CIT-78'] }, () => {
   test.beforeEach(({}, testInfo) => {
     test.skip(testInfo.project.name !== 'desktop', 'leitura de arquivo: roda num perfil só');
   });
 
-  test('CA12 login.html referencia login.js?v=5 e login.css?v=3', () => {
+  test('CA12 login.html referencia login.js?v=6 e login.css?v=3', () => {
     const html = ler('login.html');
-    expect(html).toContain('assets/login.js?v=5"');
+    expect(html).toContain('assets/login.js?v=6"');
     expect(html).toContain('assets/login.css?v=3"');
   });
 
-  test('CA12 definir-senha.html referencia definir-senha.js?v=3 e definir-senha.css?v=1', () => {
+  test('CA12 definir-senha.html referencia definir-senha.js?v=4 e definir-senha.css?v=1', () => {
     const html = ler('definir-senha.html');
-    expect(html).toContain('assets/definir-senha.js?v=3"');
+    expect(html).toContain('assets/definir-senha.js?v=4"');
     expect(html).toContain('assets/definir-senha.css?v=1"');
   });
 });
