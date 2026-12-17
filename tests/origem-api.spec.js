@@ -1,7 +1,7 @@
 // @ts-check
 import { readFileSync } from 'node:fs';
 import { test, expect } from './fixtures.js';
-import { BASE_API, EMAIL, SENHA, mockarPainel, chamadas, descartarPainel } from './painel-mock.js';
+import { BASE_API, EMAIL, SENHA, mockarPainel, chamadas, descartarPainel, descartarSemSessao } from './painel-mock.js';
 
 // CIT-488: origem da página → origem da API nas páginas publicadas. Em staging (teste fechado da produção) a API fica na
 // mesma origem, atrás do Cloudflare Access: as chamadas precisam levar o cookie dele (credentials same-origin, nunca omit).
@@ -175,6 +175,25 @@ test.describe('CIT-488 C1 — staging: API na mesma origem', { tag: '@CIT-488' }
     expect(chamadas(estado, 'sessao')).toBe(2);
     expect(urls.filter(u => new URL(u).origin !== STAGING), 'chamadas fora da origem').toEqual([]);
     descartarPainel(erros);
+  });
+
+  test('C5 o smoke sem sessão tolera só o 401 de /api/painel/sessao: outro 401 e outro status reprovam', async ({ page, baseURL, erros }) => {
+    const estado = await mockarPainel(page, { resumo: 401 });
+    await page.goto('painel.html', { waitUntil: 'networkidle' });
+    await expect(page).toHaveURL(`${STAGING}/login.html`);
+    expect(erros).toEqual([`401 ${STAGING}/api/painel/sessao`]);
+    await page.evaluate(() => fetch('/api/painel/resumo'));
+    await expect.poll(() => erros.length).toBe(2);
+    descartarSemSessao(erros, baseURL);
+    expect(erros, 'outro 401').toEqual([`401 ${STAGING}/api/painel/resumo`]);
+
+    erros.length = 0;
+    estado.sessao = 503;
+    await page.evaluate(() => fetch('/api/painel/sessao'));
+    await expect.poll(() => erros.length).toBe(1);
+    descartarSemSessao(erros, baseURL);
+    expect(erros, 'outro status').toEqual([`503 ${STAGING}/api/painel/sessao`]);
+    erros.length = 0;
   });
 
   test.describe('C9 — 320 px em modo API', () => {

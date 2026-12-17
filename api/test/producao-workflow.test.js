@@ -392,27 +392,32 @@ test('CIT-488 C5: smoke-site no environment producao-smoke, só com os dois secr
   for (const linha of textoRuns.split('\n').filter((l) => /\$\{?CF_ACCESS/.test(l) && !l.includes('[ -z '))) {
     assert.match(linha, /^\s*printf .*\| curl --config - "\$@"$/, linha.trim());
   }
-  assert.ok(textoRuns.includes('--trace=off'), 'o trace guardaria os cabeçalhos no artefato');
+  assert.ok(textoRuns.includes('--trace=off'), 'o trace guardaria os cabeçalhos');
+  assert.ok(!textoJobSmoke.includes('upload-artifact'), 'artefato de repositório público');
+  assert.ok(runsSmoke.includes('npm ci --ignore-scripts'));
 });
 
-// roda o step de comparação com um curl falso, que registra argumentos e entrada padrão
-async function rodarComparacao(t, env) {
+// roda um step do smoke com um curl falso, que registra argumentos e entrada padrão; CODIGO_<caminho> troca o código de um caminho
+async function rodarStep(t, trecho, env) {
   const dir = await mkdtemp(join(tmpdir(), 'citmail-smoke-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   await writeFile(join(dir, 'curl'), `#!/bin/bash
 printf '%s\\n' "$*" >> "$REGISTRO.args"
 if [ "$1" = --config ]; then cat >> "$REGISTRO.stdin"; fi
 for a in "$@"; do ultimo="$a"; done
-case "$*" in *http_code*) printf "$CODIGO" ;; *) cat "\${ultimo#https://*/}" ;; esac
+case "$*" in *http_code*) case "$ultimo" in */api/health) printf "\${CODIGO_HEALTH:-$CODIGO}" ;; *) printf "$CODIGO" ;; esac ;; *) cat "\${ultimo#https://*/}" ;; esac
 `, { mode: 0o755 });
   await writeFile(join(dir, 'git'), '#!/bin/bash\necho index.html\n', { mode: 0o755 });
   await writeFile(join(dir, 'index.html'), 'conteudo');
   const registro = join(dir, 'registro');
-  const run = runsSmoke.find((r) => r.includes('sha256sum'));
+  const run = runsSmoke.find((r) => r.includes(trecho));
   const r = spawnSync('bash', ['-eo', 'pipefail', '-c', run], { cwd: dir, encoding: 'utf8', env: { PATH: `${dir}:${process.env.PATH}`, REGISTRO: registro, CODIGO: '200', ...env } });
   const ler = (sufixo) => readFile(`${registro}.${sufixo}`, 'utf8').catch(() => '');
   return { status: r.status, saida: r.stdout + r.stderr, args: await ler('args'), stdin: await ler('stdin') };
 }
+
+const rodarComparacao = (t, env) => rodarStep(t, 'sha256sum', env);
+const rodarSemCredencial = (t, env) => rodarStep(t, 'sem credencial', env);
 
 const CREDENCIAL = { CF_ACCESS_CLIENT_ID: 'id-ficticio', CF_ACCESS_CLIENT_SECRET: 'segredo-ficticio' };
 
@@ -442,6 +447,29 @@ test('CIT-488 C5: staging sem um dos secrets, endereço vazio ou resposta do Acc
     assert.equal(r.args, '', 'nenhuma requisição');
   }
   assert.equal((await rodarComparacao(t, { ...staging, ...CREDENCIAL, CODIGO: '302' })).status, 1);
+});
+
+test('CIT-488 C2: em staging, / e /api/health sem credencial exigem 302, 401 ou 403, antes do Playwright', async (t) => {
+  const staging = { CITMAIL_BASE_URL: 'https://staging.citmail.com.br/' };
+  for (const codigo of ['302', '401', '403']) {
+    const r = await rodarSemCredencial(t, { ...staging, ...CREDENCIAL, CODIGO: codigo });
+    assert.equal(r.status, 0, r.saida);
+    assert.deepEqual(r.args.trim().split('\n').map((l) => l.split(' ').at(-1)), ['https://staging.citmail.com.br/', 'https://staging.citmail.com.br/api/health']);
+    assert.equal(r.stdin, '');
+    assert.ok(!r.args.includes('ficticio'));
+  }
+  for (const codigo of ['200', '301', '404', '502', '000']) {
+    assert.equal((await rodarSemCredencial(t, { ...staging, CODIGO: codigo })).status, 1, `/ com ${codigo}`);
+    assert.equal((await rodarSemCredencial(t, { ...staging, CODIGO: '302', CODIGO_HEALTH: codigo })).status, 1, `/api/health com ${codigo}`);
+  }
+  const ordem = (trecho) => runsSmoke.findIndex((r) => r.includes(trecho));
+  assert.ok(ordem('sem credencial') < ordem('npx playwright test'));
+});
+
+test('CIT-488 C2: no apex, a conferência sem credencial não faz requisição', async (t) => {
+  const r = await rodarSemCredencial(t, { CITMAIL_BASE_URL: 'https://citmail.com.br/', CODIGO: '200' });
+  assert.equal(r.status, 0, r.saida);
+  assert.equal(r.args, '');
 });
 
 test('CIT-404 CA1: o site só roda depois da API: o publicar-site é o único job que depende do publicar-api', () => {

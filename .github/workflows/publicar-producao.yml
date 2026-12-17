@@ -339,6 +339,19 @@ jobs:
           ref: ${{ needs.publicar-site.outputs.sha }}
           persist-credentials: false
 
+      # CIT-488: staging aberto ao público é falha de publicação; aqui nenhuma credencial é enviada
+      - name: Staging fechado para quem não tem credencial
+        run: |
+          if [ "$CITMAIL_BASE_URL" = https://staging.citmail.com.br/ ]; then
+            for caminho in '' api/health; do
+              codigo=$(curl -sS -o /dev/null -w '%{http_code}' --retry 3 --retry-all-errors -H 'Cache-Control: no-cache' "${CITMAIL_BASE_URL}${caminho}")
+              case "$codigo" in
+                302|401|403) echo "/$caminho sem credencial: HTTP $codigo" ;;
+                *) echo "::error::/$caminho de staging respondeu HTTP $codigo sem credencial (esperado 302, 401 ou 403): confira a aplicação do Cloudflare Access"; exit 1 ;;
+              esac
+            done
+          fi
+
       - name: Conteúdo publicado igual ao commit
         # secrets só via env; o curl lê os cabeçalhos de --config na entrada padrão (printf é builtin: o segredo não vai a argv nem ao log)
         env:
@@ -376,11 +389,13 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - run: npm ci
+      # sem scripts de pacote no job que recebe a credencial do Access; o navegador vem do step seguinte
+      - run: npm ci --ignore-scripts
       - run: npx playwright install --with-deps chromium
 
       - name: Páginas no domínio
-        # CF_ACCESS_*: a fixture de tests/fixtures.js os manda só à origem do site; --trace=off porque o trace guardaria os cabeçalhos no artefato
+        # CF_ACCESS_*: a fixture de tests/fixtures.js os manda só à origem do site; --trace=off porque o trace guardaria os cabeçalhos.
+        # Sem upload de test-results: o repositório é público, e o artefato também (o motivo da falha está no log)
         env:
           CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
           CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
@@ -388,10 +403,3 @@ jobs:
           # sem Access no apex: a credencial não é enviada
           if [ "$CITMAIL_BASE_URL" != https://staging.citmail.com.br/ ]; then unset CF_ACCESS_CLIENT_ID CF_ACCESS_CLIENT_SECRET; fi
           npx playwright test tests/paginas.spec.js --retries=0 --trace=off
-
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        if: failure()
-        with:
-          name: smoke-site-producao
-          path: test-results/
-          retention-days: 1

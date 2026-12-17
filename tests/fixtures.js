@@ -21,9 +21,15 @@ export async function enviarCredencialAccess(context, origem, id, segredo) {
   // `route.continue` reenviaria os cabeçalhos ao destino de um redirecionamento, mesmo em outra origem; por isso, sem seguir 3xx.
   await context.route(url => url.origin === origem, async route => {
     const headers = { ...route.request().headers(), 'cf-access-client-id': id, 'cf-access-client-secret': segredo };
-    const response = await route.fetch({ headers, maxRedirects: 0 });
-    if (response.status() >= 300 && response.status() < 400) return route.abort();
-    await route.fulfill({ response });
+    try {
+      const response = await route.fetch({ headers, maxRedirects: 0 });
+      if (response.status() >= 300 && response.status() < 400) return await route.abort();
+      await route.fulfill({ response });
+    } catch {
+      // CIT-488: o erro do Playwright lista os cabeçalhos enviados, com o segredo: não repassar nem registrar a mensagem.
+      // A falha continua visível pelo requestfailed (fixture `erros`) e pelo goto.
+      await route.abort().catch(() => {});
+    }
   });
 }
 

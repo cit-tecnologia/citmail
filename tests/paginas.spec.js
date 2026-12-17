@@ -1,6 +1,6 @@
 // @ts-check
 import { test, expect } from './fixtures.js';
-import { BASE_API, CONTRA_SITE_PUBLICADO, mockarPainel, descartarPainel } from './painel-mock.js';
+import { BASE_API, CONTRA_SITE_PUBLICADO, mockarPainel, descartarPainel, descartarSemSessao } from './painel-mock.js';
 
 const paginas = [
   { arquivo: 'index.html', titulo: 'CITMail — E-mail corporativo com domínio próprio' },
@@ -122,8 +122,7 @@ test('painel.html sem sessão redireciona para login.html, com os assets do pain
   expect(status, 'assets/painel.js e assets/painel.css respondem 200').toEqual([200, 200]);
 
   // CIT-488: só o 401 da sessão é esperado; outro status ou outra rota continua reprovando na fixture `erros`.
-  const semSessao = erros.indexOf(`401 ${new URL('/api/painel/sessao', baseURL).href}`);
-  if (semSessao !== -1) erros.splice(semSessao, 1);
+  descartarSemSessao(erros, baseURL);
 });
 
 // CIT-152, CA5: a 320 px, nenhuma das quatro páginas (nem os modais) rola na horizontal.

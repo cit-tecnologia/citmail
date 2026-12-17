@@ -453,7 +453,7 @@ curl -s -o /dev/null -w '%{http_code}\n' https://api.citmail.com.br/api/painel/s
 
 **O que deve aparecer.** `publicar-api`, `publicar-site` e `smoke-site` verdes. No navegador, com login no Access, `staging` abre; no celular não há rolagem lateral e os botões são alcançáveis. `https://citmail.com.br` continua com o site **antigo**.
 
-**Se não aparecer.** `smoke-site` com 302, 401 ou 403: token do T1, política do T2 ou secrets do T6. Diferença de arquivo só em `.html`: T5.
+**Se não aparecer.** `smoke-site` com 302, 401 ou 403: token do T1, política do T2 ou secrets do T6. Diferença de arquivo só em `.html`: T5. Conferência sem credencial com `200`: `staging` está **aberto**; parar o túnel (T4). Depois de mudar `SITE_PRODUCAO_URL`, usar sempre "Run workflow", e não "Re-run failed jobs", que reaproveita o endereço antigo.
 
 **Volta atrás.** `SITE_PRODUCAO_HABILITADA=false`. Para tirar o site do ar, parar o túnel (T4).
 
