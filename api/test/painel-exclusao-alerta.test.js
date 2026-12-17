@@ -198,7 +198,7 @@ test('CIT-382 CA1: aprovação → o evento do trigger vira 1 alerta exclusao_ap
   const consumidor = 'alerta_exclusao_aprovada';
   // Com o painel desligado: a aprovação vem da CLI ou do banco, e o alerta não pode se perder (só exige as filas).
   const registro = consumidoresDoAmbiente({ painelHabilitado: false, filas: fila.filas });
-  assert.deepStrictEqual(Object.keys(registro), [...Object.keys(consumidoresPadrao), 'alerta_exclusao_aprovada']);
+  assert.deepStrictEqual(Object.keys(registro), [...Object.keys(consumidoresPadrao), 'alerta_exclusao_aprovada', 'alerta_estorno']);
   assert.deepStrictEqual(registro[consumidor].eventos, ['exclusao_dados_aprovada']);
   for (let i = 0; i < 2; i += 1) {
     await processarEvento({ pool: banco.app, consumidor, tratar: registro[consumidor].tratar, log }, { eventoId: eventos[0].id });

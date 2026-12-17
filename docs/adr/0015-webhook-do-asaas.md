@@ -41,7 +41,9 @@ Opção 3. Proposto (CIT-64), a validar no sandbox (#57):
    |---|---|---|
    | `PAYMENT_CONFIRMED`, `PAYMENT_RECEIVED` | `CONFIRMED`, `RECEIVED`, `RECEIVED_IN_CASH` | efeito de pago |
    | `PAYMENT_CONFIRMED`, `PAYMENT_RECEIVED` | `PENDING`, `AWAITING_RISK_ANALYSIS` | `ignorado` `pagamento_nao_confirmado` + alerta |
-   | qualquer um dos três | estorno ou chargeback | `ignorado` `estornado` + alerta |
+   | qualquer um dos três | estorno ou chargeback | retém o pedido: `ignorado` `pedido_retido_<motivo>` + alerta (CIT-481) |
+   | estorno ou contestação (CIT-481) | pago, salvo `PAYMENT_PARTIALLY_REFUNDED` | `ignorado` `estorno_nao_confirmado` + alerta |
+   | estorno ou contestação (CIT-481) | qualquer outro | retém o pedido: `processado` `pedido_retido_<motivo>` + alerta; conta ativa: só `<motivo>_conta_ativa` + alerta |
    | `PAYMENT_CONFIRMED`, `PAYMENT_RECEIVED` | `OVERDUE` | `ignorado` `status_divergente` + alerta |
    | `PAYMENT_OVERDUE` | `OVERDUE` | `cobranca_vencida` |
    | `PAYMENT_OVERDUE` | pago | `ignorado` `ja_pago` |
@@ -86,3 +88,4 @@ Opção 3. Proposto (CIT-64), a validar no sandbox (#57):
 - 2026-12-05: o schema do webhook segue aberto a campos novos (sem `additionalProperties: false`, a exceção à DoD da API), mas `event` ganha o `pattern` `^\P{C}*$` (sem caractere de controle) e `externalReference` com caractere de controle é descartado (vira nulo no bruto, como o que passa do limite de 100 caracteres), em vez de gravado (CIT-92).
 
 - 2026-12-08: item 7 (CIT-291): ramo `expirado` do handler (ignorado `pedido_expirado`, com alerta salvo `EVENTOS_EXPIRADO_SEM_ALERTA`, inclusive para evento fora da lista); `pagamento_inexistente` mantido com alerta durante as retentativas da expiração.- 2026-12-15: item 7 (CIT-382): cliente anonimizado, conferido depois da trava do pedido: pagamento ignorado com o código `pagamento_apos_anonimizacao` e alerta à equipe para estornar; vencimento ignorado como `cliente_anonimizado`, sem alerta. Nenhum evento é emitido.
+- 2026-12-16: item 7 (CIT-481): estorno e contestação deixam de ser `evento_fora_da_lista`; retêm o pedido sem conta (`pedido.retido_em`, `retido_motivo`; `<motivo>` é `estorno` ou `contestacao`) e alertam. Nada solta o pedido sozinho, nem a reversão: pagamento de pedido retido alerta (`pagamento_de_pedido_retido`) e a equipe decide por `npm run retidos`. O bruto de estorno ainda `pendente` já segura a criação da conta (adia o job do provisionamento), porque a fila roda um job por vez e o do webhook espera o que está em curso. Os alertas saem pelo outbox (`estorno_sinalizado`), e não depois do COMMIT. Suspender conta ativa por estorno fica fora, como decisão de produto.

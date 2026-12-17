@@ -4,6 +4,7 @@
 // transação. Efeito externo (e-mail, Skymail) não é transacional: consultar antes de criar (a
 // Skymail vai num job próprio, `provisionar_pedido`, CIT-68).
 import { UnrecoverableError } from 'bullmq'
+import { criarAlertaEstorno } from '../asaas/consumidor-alerta-estorno.js'
 import { tarefaRegistroDominio } from '../dominios/consumidor-tarefa-registro.js'
 import { emailCaixaExclusaoSolicitada } from '../email/consumidor-caixa-exclusao.js'
 import { emailCancelamentoData } from '../email/consumidor-cancelamento-data.js'
@@ -53,9 +54,9 @@ export const consumidoresPadrao = Object.freeze({
  * própria: independem de `filas`); com a flag **e** `filas` (as do publicador), `alerta_cancelamento` (CIT-88), que
  * avisa a equipe a cada `cancelamento_solicitado`, e `alerta_exclusao` (CIT-101), a cada `exclusao_dados_solicitada`. Desligada, nenhum deles. Só
  * com `filas`, sem depender de flag, `alerta_exclusao_aprovada` (CIT-382), a cada `exclusao_dados_aprovada`: a aprovação sai
- * da CLI ou do banco mesmo com o painel desligado. Com
+ * da CLI ou do banco mesmo com o painel desligado; e `alerta_estorno` (CIT-481), a cada `estorno_sinalizado` do webhook. Com
  * `servicoEmailHabilitado` (`CITMAIL_SERVICO_EMAIL_HABILITADO`) **e** `filas`, `provisionamento_conta`,
- * `provisionamento_titular` (CIT-68) e `provisionamento_dominio` (CIT-472), que enfileiram o provisionamento na Skymail; com ela, `dnsHabilitado`
+ * `provisionamento_titular` (CIT-68), `provisionamento_dominio` (CIT-472) e `provisionamento_liberado` (CIT-481), que enfileiram o provisionamento na Skymail; com ela, `dnsHabilitado`
  * (`CITMAIL_DNS_HABILITADO`) **e** `filas`, `dns_dominio` (CIT-333), que enfileira o DNS e o DKIM do domínio a
  * cada `conta_ativada`. Com `dnsHabilitado`, `email_dns_instrucoes` (`dns_processado`) e
  * `email_dominio_verificado` (`dominio_verificado`) (CIT-75): a condição é só a flag que produz os
@@ -96,7 +97,9 @@ export function consumidoresDoAmbiente({
           : {})
       }
       : {}),
-    ...(filas ? { alerta_exclusao_aprovada: criarAlertaExclusaoAprovada({ filas }) } : {}),
+    ...(filas
+      ? { alerta_exclusao_aprovada: criarAlertaExclusaoAprovada({ filas }), alerta_estorno: criarAlertaEstorno({ filas }) }
+      : {}),
     ...(servicoEmailHabilitado ? { email_conta_ativada: emailContaAtivada } : {}),
     ...(servicoEmailHabilitado && filas ? criarConsumidoresProvisionamento({ filas }) : {}),
     ...(servicoEmailHabilitado && dnsHabilitado && filas ? criarConsumidoresDns({ filas }) : {}),

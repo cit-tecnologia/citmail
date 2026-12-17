@@ -191,14 +191,14 @@ test('CIT-84 dados: o down com linha em caixa_adicional é recusado (P0001) e a 
       "INSERT INTO caixa_adicional (cliente_id, pedido_id, endereco, tamanho, estado) VALUES ($1, $2, 'x@down-caixa.com.br', '5gb', 'ativa')",
       [c.clienteId, p],
     );
-    assert.equal(await codigoDe(aplicarMigracoes(url, 'down', 1)), 'P0001');
+    assert.equal(await codigoDe(aplicarMigracoes(url, 'down', 2)), 'P0001');
     assert.equal((await pool.query("SELECT to_regclass('caixa_adicional') AS t")).rows[0].t, 'caixa_adicional');
   });
 });
 
 test('CIT-84 dados: o down com as duas tabelas vazias as remove e o up seguinte as recria', TAG, async () => {
   await comBancoMigrado(async (url, pool) => {
-    await aplicarMigracoes(url, 'down', 1);
+    await aplicarMigracoes(url, 'down', 2);
     const resto = async () => (await pool.query("SELECT to_regclass('caixa_adicional') AS a, to_regclass('caixa_operacao') AS o")).rows[0];
     assert.deepEqual(await resto(), { a: null, o: null });
     await aplicarMigracoes(url, 'up', Infinity);
@@ -214,7 +214,7 @@ test('CIT-84 dados: a migração estende anonimizar_cliente e o down volta à ve
     )).rows[0];
     const { texto: comCaixas, ...atributos } = await funcao();
     assert.match(comCaixas, /UPDATE public\.caixa_adicional/);
-    await aplicarMigracoes(url, 'down', 1);
+    await aplicarMigracoes(url, 'down', 2);
     const { texto: semCaixas, ...atributosDoDown } = await funcao();
     assert.doesNotMatch(semCaixas, /caixa_/);
     assert.deepEqual(atributosDoDown, atributos);

@@ -1,5 +1,6 @@
 // Acesso ao banco do provisionamento (CIT-68). `executor` é o pool (fora de transação) ou o client da
 // transação do chamador. Nenhuma função grava domínio ou endereço em claro: a reserva usa o HMAC.
+import { ESTORNO_PENDENTE } from '../asaas/webhook-repositorio.js'
 import { hmacCaixa } from '../skymail/registro.js'
 
 // Nome normalizado do recurso (minúsculas, sem ponto final) → HMAC-SHA256 hex com o segredo do log.
@@ -17,7 +18,7 @@ export function hmacRecurso(nome, segredo) {
  */
 export async function lerPedidoParaProvisionar(executor, pedidoId) {
   const { rows } = await executor.query(
-    `SELECT p.id, p.estado, p.cliente_id, p.fatura_retida, p.itens,
+    `SELECT p.id, p.estado, p.cliente_id, p.fatura_retida, p.retido_em, p.itens,
             p.provisionamento_incerto_em, p.provisionamento_incerto_recurso,
             d.nome AS dominio_nome,
             EXISTS (SELECT 1 FROM pedido_dominio n
@@ -50,6 +51,7 @@ export function motivoInelegivel(pedido, estados) {
   if (!pedido) return 'pedido_inexistente'
   if (pedido.dominio_sem_registro) return 'dominio_novo_sem_registro'
   if (!estados.includes(pedido.estado)) return 'estado'
+  if (pedido.retido_em) return 'pedido_retido'
   if (pedido.fatura_retida) return 'fatura_retida'
   if (!pedido.contas_vigente) return 'assinatura_encerrada'
   if (!pedido.dominio_nome) return 'sem_dominio_principal'
@@ -97,12 +99,26 @@ export async function gravarIncerto(executor, pedidoId, recurso, instante) {
   )
 }
 
-/** CAS para `ativo` (de `pago` ou `falha_no_provisionamento`), limpando o motivo e o incerto. */
+/**
+ * Retenção por estorno ou contestação (CIT-481), relida antes de cada criação na Skymail: `{ estado, retido,
+ * estorno_pendente }`. `estorno_pendente`: o webhook já chegou e ainda não foi processado. Um comando só: o webhook
+ * grava a retenção e o resultado do bruto na mesma transação, e não há instante sem nenhum dos dois.
+ */
+export async function lerRetencao(executor, pedidoId) {
+  const { rows } = await executor.query(
+    `SELECT p.estado, p.retido_em IS NOT NULL AS retido, ${ESTORNO_PENDENTE} AS estorno_pendente FROM pedido p WHERE p.id = $1`,
+    [pedidoId]
+  )
+  return rows[0]
+}
+
+/** CAS para `ativo` (de `pago` ou `falha_no_provisionamento`, sem retenção nem estorno pendente), limpando o motivo e o incerto. */
 export async function ativarPedido(cliente, pedidoId) {
   const { rowCount } = await cliente.query(
-    `UPDATE pedido SET estado = 'ativo', falha_motivo = NULL,
+    `UPDATE pedido p SET estado = 'ativo', falha_motivo = NULL,
                        provisionamento_incerto_em = NULL, provisionamento_incerto_recurso = NULL
-      WHERE id = $1 AND estado IN ('pago', 'falha_no_provisionamento')`,
+      WHERE id = $1 AND estado IN ('pago', 'falha_no_provisionamento') AND retido_em IS NULL
+        AND NOT ${ESTORNO_PENDENTE}`,
     [pedidoId]
   )
   return rowCount === 1

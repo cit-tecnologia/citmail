@@ -3,6 +3,18 @@
 // Client de uma transação. Datas `date` saem em texto (`::text`): o `pg` as converteria
 // em Date no fuso local.
 
+// Estorno e contestação (CIT-481). Pelo começo do nome: evento novo da mesma família também é tratado. Vale em JS e
+// no `~` do PostgreSQL.
+export const EVENTO_ESTORNO = /^PAYMENT_(REFUND|PARTIALLY_REFUND|CHARGEBACK|AWAITING_CHARGEBACK|RECEIVED_IN_CASH_UNDONE)/
+
+// Condição SQL: há bruto de estorno ou contestação ainda `pendente` do pedido `p` (o job do webhook não rodou ou está
+// tentando de novo), pela assinatura local ou pela referência externa.
+export const ESTORNO_PENDENTE = `EXISTS (
+  SELECT 1 FROM asaas_webhook_evento e
+   WHERE e.situacao = 'pendente' AND e.evento ~ '${EVENTO_ESTORNO.source}'
+     AND (EXISTS (SELECT 1 FROM assinatura s WHERE s.pedido_id = p.id AND s.asaas_assinatura_id = e.assinatura_id)
+          OR e.referencia_externa IN ('pedido:' || p.id || ':contas', 'pedido:' || p.id || ':dominios')))`
+
 // Lista branca (decisão 4 do plano): só estas colunas recebem dados do corpo.
 // null se o `asaas_evento_id` já foi gravado (evento repetido).
 export async function inserirBruto(executor, bruto) {
@@ -138,7 +150,8 @@ export async function buscarEstadoDoPedido(executor, pedidoId) {
 // domínio (CIT-77) trava o pedido por aqui, antes da tarefa: mesma ordem de trava.
 export async function travarPedido(executor, pedidoId) {
   const resultado = await executor.query(
-    `SELECT id, cliente_id, estado, ciclo, fatura_retida, dominio_pago_em, dominio_registrado_em, contato_email,
+    `SELECT id, cliente_id, estado, ciclo, fatura_retida, dominio_pago_em, dominio_registrado_em, contato_email, retido_em,
+            retido_motivo, retencao_id,
             EXISTS (SELECT 1 FROM pedido_dominio WHERE pedido_id = pedido.id AND tipo = 'novo') AS tem_dominio_novo
        FROM pedido WHERE id = $1 FOR UPDATE`,
     [pedidoId]
@@ -155,6 +168,18 @@ export async function clienteAnonimizado(executor, clienteId) {
 
 export async function mudarEstadoDoPedido(executor, pedidoId, estado) {
   await executor.query('UPDATE pedido SET estado = $2 WHERE id = $1', [pedidoId, estado])
+}
+
+// Retenção por estorno ou contestação (CIT-481), com o pedido já travado: a data da 1ª retenção em vigor fica, e o
+// `retencao_id` muda a cada chamada. Devolve o `retencao_id`.
+export async function reterPedido(executor, pedidoId, motivo) {
+  const { rows } = await executor.query(
+    `UPDATE pedido SET retido_em = COALESCE(retido_em, now()), retido_motivo = $2, retencao_id = gen_random_uuid()
+      WHERE id = $1
+      RETURNING retencao_id`,
+    [pedidoId, motivo]
+  )
+  return rows[0].retencao_id
 }
 
 // 1º pagamento dos domínios; com o pedido em `aguardando_pagamento_do_dominio`, passa

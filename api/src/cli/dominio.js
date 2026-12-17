@@ -127,6 +127,9 @@ function validarExpiraEm(opcoes, hoje, erro) {
   return expiraEm
 }
 
+// Estado do pedido com a marca da retenção (CIT-481).
+const estadoExibido = (linha) => linha.pedido_retido ? `${linha.pedido_estado} (retido: não registrar)` : linha.pedido_estado
+
 async function listar({ pool, opcoes, saida, agora }) {
   const tarefas = await listarAbertas(pool, { todas: opcoes['--todas'] === true })
   if (tarefas.length === 0) {
@@ -137,7 +140,8 @@ async function listar({ pool, opcoes, saida, agora }) {
   saida.write('tarefa\ttipo\tpedido\testado do pedido\tdomínio\taberta em\tdias úteis\n')
   for (const tarefa of tarefas) {
     // Pedido cancelado (só com --todas): marcado; `registrado`/`renovado` nela devolvem 2.
-    const estado = tarefa.pedido_estado === 'cancelado' ? 'cancelado (não registrar)' : tarefa.pedido_estado
+    // Pedido retido por estorno ou contestação (CIT-481): marcado, e a equipe decide antes de registrar.
+    const estado = tarefa.pedido_estado === 'cancelado' ? 'cancelado (não registrar)' : estadoExibido(tarefa)
     const colunas = [
       tarefa.id, tarefa.tipo, tarefa.pedido_id, estado, tarefa.dominio, dataLocal(tarefa.aberta_em),
       diasUteisEntre(tarefa.aberta_em, instante)
@@ -160,7 +164,7 @@ function escreverDetalhe(saida, detalhe) {
   const linhas = [
     ['tarefa', detalhe.id],
     ['tipo', detalhe.tipo],
-    ['pedido', `${detalhe.pedido_id} (${detalhe.pedido_estado})`],
+    ['pedido', `${detalhe.pedido_id} (${estadoExibido(detalhe)})`],
     ['domínio', detalhe.dominio],
     ['expira em', detalhe.registro_expira_em ?? '-'],
     ['aberta em', dataLocal(detalhe.aberta_em)],
@@ -262,6 +266,9 @@ export async function executarDominio({
     saida.write(`tarefa ${tarefaId} concluída: registro gravado; o pedido vai a pago com o pagamento das contas\n`)
   } else {
     saida.write(`tarefa ${tarefaId} concluída: registro gravado\n`)
+  }
+  if (operacao === 'registro' && resultado.retido) {
+    saida.write('atenção: pedido retido por estorno ou contestação; a conta não será criada até a liberação (npm run retidos)\n')
   }
   return 0
 }

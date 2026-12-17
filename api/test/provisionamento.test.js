@@ -37,20 +37,22 @@ import assert from 'node:assert/strict';
 import { UnrecoverableError } from 'bullmq';
 import { Pool } from 'pg';
 import { montarTextoAlerta } from '../src/alertas/telegram.js';
+import { reterPedido, travarPedido } from '../src/asaas/webhook-repositorio.js';
 import { carregarConfigWorker } from '../src/config.js';
 import { consumidoresDoAmbiente, processarEvento } from '../src/eventos/consumidores.js';
 import { marcarRegistrado } from '../src/dominios/servico.js';
 import { registrarEvento } from '../src/eventos/servico.js';
 import { criarLogger } from '../src/log.js';
 import { criarTrava } from '../src/painel/trava.js';
+import { liberarPedido } from '../src/pedidos/retencao.js';
 import { criarConsumidoresProvisionamento } from '../src/provisionamento/consumidor.js';
 import { criarHandlerProvisionamento, JOB_PROVISIONAMENTO } from '../src/provisionamento/job.js';
-import { lerPedidoParaProvisionar, motivoInelegivel } from '../src/provisionamento/repositorio.js';
+import { ativarPedido, lerPedidoParaProvisionar, motivoInelegivel } from '../src/provisionamento/repositorio.js';
 import { criarAdaptadorSkymail } from '../src/skymail/index.js';
 import { criarCapturaDeLog, criarFilasTeste, criarSessoesTeste } from './auxiliares.js';
 import { AMBIENTE_BASE_WORKER, ambienteSkymail, criarRelogioFalso } from './skymail-fixtures.js';
 import { criarStubSkymail, MARCADOR_CORPO } from './stub-skymail.js';
-import { criarBancoWebhook, semearPedido } from './webhook-fixtures.js';
+import { criarBancoWebhook, semearBruto, semearPedido } from './webhook-fixtures.js';
 
 const DOMINIO = 'exemplo-cliente.com.br';
 const CAIXA = `contato@${DOMINIO}`;
@@ -1400,6 +1402,237 @@ test('CIT-472: com a flag desligada nenhum consumidor assina dominio_registrado;
 
   assert.deepEqual(assinantes(false), []);
   assert.deepEqual(assinantes(true), ['provisionamento_dominio']);
+});
+
+// ---------------------------------------------------------------------------
+// CIT-481: pedido retido por estorno ou contestação
+// ---------------------------------------------------------------------------
+
+const TAG_481 = { tag: '@CIT-481' };
+const reter = (pedidoId) => banco.admin.query(
+  "UPDATE pedido SET retido_em = now(), retido_motivo = 'contestacao', retencao_id = gen_random_uuid() WHERE id = $1", [pedidoId],
+);
+const liberar = async (pedidoId) => {
+  const { rows: [{ retencao_id: retencaoId }] } = await banco.admin.query('SELECT retencao_id FROM pedido WHERE id = $1', [pedidoId]);
+  return liberarPedido({ pool: banco.app, pedidoId, retencaoId, operador: 'equipe_teste', usuarioSistema: 'teste' });
+};
+const eventoDe = async (nome, pedidoId) => (await banco.admin.query(
+  'SELECT id FROM evento WHERE nome = $1 AND agregado_id = $2', [nome, pedidoId],
+)).rows.map((linha) => linha.id);
+
+for (const estado of ['pago', 'falha_no_provisionamento']) {
+  test(`CIT-481: pedido retido em ${estado} não chama a Skymail, não vira falha nem alerta de novo`, TAG_481, async () => {
+    const pedido = await semearElegivel({ estado });
+    await reter(pedido.pedidoId);
+    await executar(pedido.pedidoId, { tentativa: { feita: 2, maxima: 3 } });
+    assert.equal(stub.chamadas.length, 0);
+    assert.equal((await pedidoDoBanco(pedido.pedidoId)).estado, estado);
+    assert.deepEqual(filas.estado.alertas, []);
+  });
+}
+
+test('CIT-481: com o pedido retido, nenhum gatilho enfileira o provisionamento', TAG_481, async () => {
+  const pedido = await semearElegivel();
+  await reter(pedido.pedidoId);
+  await publicarPedidoPago(pedido);
+  await publicarContaTitularCriada(pedido, pedido.contaId);
+  const registrado = await emitirEvento(
+    'dominio_registrado', { tipo: 'pedido', id: pedido.pedidoId }, { pedidoId: pedido.pedidoId, clienteId: pedido.clienteId },
+    `dominio_registrado-${pedido.pedidoId}`,
+  );
+  await rodarConsumidores('dominio_registrado', registrado, filas);
+  assert.deepEqual(filas.estado.jobs, []);
+});
+
+// Duas transações ao mesmo tempo, cada uma na sua conexão: a 2ª só começa a esperar depois que a 1ª tem a trava do pedido.
+async function disputar(primeira, segunda) {
+  const [c1, c2] = [await banco.app.connect(), await banco.app.connect()];
+  try {
+    const pid = async (c) => (await c.query('SELECT pg_backend_pid() AS pid')).rows[0].pid;
+    const [pid1, pid2] = [await pid(c1), await pid(c2)];
+    await c1.query('BEGIN');
+    await c2.query('BEGIN');
+    const resultado1 = await primeira(c1);
+    const espera = segunda(c2);
+    espera.catch(() => {});
+    await esperarAte(async () => (await banco.admin.query(
+      'SELECT $1::int = ANY(pg_blocking_pids($2::int)) AS presa', [pid1, pid2],
+    )).rows[0].presa, 'a 2ª transação esperar a 1ª');
+    await c1.query('COMMIT');
+    const resultado2 = await espera;
+    await c2.query('COMMIT');
+    return [resultado1, resultado2];
+  } finally {
+    // Conexões descartadas: uma falha no meio não devolve transação aberta ao pool.
+    c1.release(true);
+    c2.release(true);
+  }
+}
+
+// Como no webhook: trava, relê o estado e só retém sem conta ativa.
+async function reterComoWebhook(cliente, pedidoId) {
+  const pedido = await travarPedido(cliente, pedidoId);
+  if (pedido.estado !== 'ativo') await reterPedido(cliente, pedidoId, 'estorno');
+  return pedido.estado;
+}
+
+const estadoERetencao = async (pedidoId) => (await banco.admin.query(
+  'SELECT estado, retido_motivo FROM pedido WHERE id = $1', [pedidoId],
+)).rows[0];
+
+test('CIT-481: ativação que espera a retenção em curso não ativa o pedido', TAG_481, async () => {
+  const { pedidoId } = await semearElegivel();
+  const resultado = await disputar((c) => reterComoWebhook(c, pedidoId), (c) => ativarPedido(c, pedidoId));
+  assert.deepEqual(resultado, ['pago', false]);
+  assert.deepEqual(await estadoERetencao(pedidoId), { estado: 'pago', retido_motivo: 'estorno' });
+});
+
+test('CIT-481: retenção que espera a ativação em curso encontra a conta ativa e não retém', TAG_481, async () => {
+  const { pedidoId } = await semearElegivel();
+  const resultado = await disputar((c) => ativarPedido(c, pedidoId), (c) => reterComoWebhook(c, pedidoId));
+  assert.deepEqual(resultado, [true, 'ativo']);
+  assert.deepEqual(await estadoERetencao(pedidoId), { estado: 'ativo', retido_motivo: null });
+});
+
+for (const [momento, rotulo, dominios, caixas] of [
+  ['antes de criar o domínio', 'GET /domain/{d}', 0, 0],
+  ['antes de criar a caixa', ROTULO_LICENCA, 1, 0],
+  ['durante a criação da caixa', 'POST /mailbox', 1, 1],
+]) {
+  test(`CIT-481: retenção que chega ${momento} não deixa o pedido ativo; liberado, ele conclui sem duplicar`, TAG_481, async () => {
+    const pedido = await semearElegivel();
+    // O stub espera a retenção gravada antes de responder: a ordem é determinística.
+    stub.definir(rotulo, async () => {
+      await reter(pedido.pedidoId);
+      return {};
+    });
+    await executar(pedido.pedidoId, { tentativa: { feita: 2, maxima: 3 } });
+    assert.equal((await pedidoDoBanco(pedido.pedidoId)).estado, 'pago');
+    assert.equal(posts('/domain'), dominios);
+    assert.equal(posts('/mailbox'), caixas);
+    assert.deepEqual(await eventoDe('conta_ativada', pedido.pedidoId), []);
+    assert.deepEqual(filas.estado.alertas, []);
+
+    stub.definir(rotulo, {});
+    await liberar(pedido.pedidoId);
+    const [eventoId] = await eventoDe('pedido_liberado', pedido.pedidoId);
+    await rodarConsumidores('pedido_liberado', eventoId, filas);
+    await drenarJobs();
+    assert.equal((await pedidoDoBanco(pedido.pedidoId)).estado, 'ativo');
+    assert.equal(posts('/domain'), 1);
+    assert.equal(posts('/mailbox'), 1);
+    assert.equal((await eventoDe('conta_ativada', pedido.pedidoId)).length, 1);
+  });
+}
+
+test('CIT-481: a liberação de pedido em falha_no_provisionamento também retoma a criação', TAG_481, async () => {
+  const pedido = await semearElegivel({ estado: 'falha_no_provisionamento' });
+  await reter(pedido.pedidoId);
+  await liberar(pedido.pedidoId);
+  const [eventoId] = await eventoDe('pedido_liberado', pedido.pedidoId);
+  await rodarConsumidores('pedido_liberado', eventoId, filas);
+  await drenarJobs();
+  assert.equal((await pedidoDoBanco(pedido.pedidoId)).estado, 'ativo');
+});
+
+// Bruto de estorno ou contestação gravado e ainda `pendente`: o worker de jobs processa um por vez, então o job do webhook
+// espera o provisionamento em curso.
+const asaasIdDe = async (pedidoId) => (await banco.admin.query(
+  "SELECT asaas_assinatura_id FROM assinatura WHERE pedido_id = $1 AND tipo = 'contas'", [pedidoId],
+)).rows[0].asaas_assinatura_id;
+const brutoPendente = async (pedidoId, extras = {}) => semearBruto(banco.admin, {
+  evento: 'PAYMENT_CHARGEBACK_REQUESTED', status: 'CHARGEBACK_REQUESTED', assinaturaId: await asaasIdDe(pedidoId), ...extras,
+});
+const resolverBruto = (brutoId) => banco.admin.query(
+  "UPDATE asaas_webhook_evento SET situacao = 'ignorado', codigo = 'estorno_nao_confirmado', processado_em = now() WHERE id = $1",
+  [brutoId],
+);
+
+for (const [rotulo, extras] of [
+  ['contestação pela assinatura', () => ({})],
+  ['estorno pela assinatura', () => ({ evento: 'PAYMENT_REFUNDED', status: 'REFUNDED' })],
+  ['estorno só com a referência externa', (id) => ({ evento: 'PAYMENT_REFUNDED', assinaturaId: null, referenciaExterna: `pedido:${id}:dominios` })],
+]) {
+  test(`CIT-481: ${rotulo}, ainda pendente, adia a criação sem chamar a Skymail; resolvida, a conta sai`, TAG_481, async () => {
+    const pedido = await semearElegivel();
+    const brutoId = await brutoPendente(pedido.pedidoId, extras(pedido.pedidoId));
+    await publicarPedidoPago(pedido);
+    assert.equal(filas.estado.jobs.length, 1, 'o consumidor continua enfileirando');
+
+    const erro = await esperarRepetivel(pedido.pedidoId);
+    assert.deepEqual([erro.name, erro.code], ['ProvisionamentoAdiado', 'estorno_pendente']);
+    assert.equal(stub.chamadas.length, 0);
+    assert.equal((await pedidoDoBanco(pedido.pedidoId)).estado, 'pago');
+    assert.deepEqual(filas.estado.alertas, []);
+
+    await resolverBruto(brutoId);
+    await drenarJobs();
+    assert.equal((await pedidoDoBanco(pedido.pedidoId)).estado, 'ativo');
+  });
+}
+
+test('CIT-481: estorno que segue pendente até a última tentativa para o pedido e alerta a equipe', TAG_481, async () => {
+  const pedido = await semearElegivel();
+  await brutoPendente(pedido.pedidoId);
+  await esperarRepetivel(pedido.pedidoId, { tentativa: { feita: 2, maxima: 3 } });
+  const { estado, falha_motivo: motivo } = await pedidoDoBanco(pedido.pedidoId);
+  assert.deepEqual([estado, motivo], ['falha_no_provisionamento', 'esgotado']);
+  assert.equal(alertasDe('provisionamento', pedido.pedidoId).length, 1);
+  assert.equal(stub.chamadas.length, 0);
+});
+
+test('CIT-481: não segura o pedido o estorno de outro pedido, o já processado nem outro evento pendente', TAG_481, async () => {
+  const pedido = await semearElegivel();
+  await semearBruto(banco.admin, { evento: 'PAYMENT_REFUNDED', assinaturaId: 'sub_de_outro_pedido' });
+  await resolverBruto(await brutoPendente(pedido.pedidoId));
+  await brutoPendente(pedido.pedidoId, { evento: 'PAYMENT_RECEIVED', status: 'RECEIVED' });
+  await executar(pedido.pedidoId);
+  assert.equal((await pedidoDoBanco(pedido.pedidoId)).estado, 'ativo');
+});
+
+for (const [momento, rotulo, dominios, caixas] of [
+  ['antes de criar o domínio', 'GET /domain/{d}', 0, 0],
+  ['antes de criar a caixa', ROTULO_LICENCA, 1, 0],
+  ['durante a criação da caixa', 'POST /mailbox', 1, 1],
+]) {
+  test(`CIT-481: estorno pendente que chega ${momento} adia o job; resolvido, conclui sem duplicar`, TAG_481, async () => {
+    const pedido = await semearElegivel();
+    let brutoId;
+    stub.definir(rotulo, async () => {
+      brutoId ??= await brutoPendente(pedido.pedidoId);
+      return {};
+    });
+    const erro = await esperarRepetivel(pedido.pedidoId);
+    assert.equal(erro.code, 'estorno_pendente');
+    assert.equal((await pedidoDoBanco(pedido.pedidoId)).estado, 'pago');
+    assert.deepEqual([posts('/domain'), posts('/mailbox')], [dominios, caixas]);
+    assert.deepEqual(await eventoDe('conta_ativada', pedido.pedidoId), []);
+
+    stub.definir(rotulo, {});
+    await resolverBruto(brutoId);
+    await executar(pedido.pedidoId);
+    assert.equal((await pedidoDoBanco(pedido.pedidoId)).estado, 'ativo');
+    assert.deepEqual([posts('/domain'), posts('/mailbox')], [1, 1]);
+  });
+}
+
+test('CIT-481: na nova tentativa, com o POST da caixa já marcado, a retenção que chega no meio impede outro POST', TAG_481, async () => {
+  const pedido = await semearElegivel();
+  stub.definir('POST /mailbox', { status: 500 });
+  await esperarRepetivel(pedido.pedidoId);
+  const antes = posts('/mailbox');
+  stub.definir('POST /mailbox', {});
+  await banco.admin.query(
+    'UPDATE pedido SET provisionamento_incerto_em = NULL, provisionamento_incerto_recurso = NULL WHERE id = $1', [pedido.pedidoId],
+  );
+  stub.definir('GET /domain/{d}', async () => {
+    await reter(pedido.pedidoId);
+    return {};
+  });
+  await executar(pedido.pedidoId);
+  assert.equal(posts('/mailbox'), antes);
+  assert.equal((await pedidoDoBanco(pedido.pedidoId)).estado, 'pago');
+  stub.definir('GET /domain/{d}', {});
 });
 
 // ---------------------------------------------------------------------------

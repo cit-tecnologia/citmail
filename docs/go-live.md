@@ -592,7 +592,7 @@ Flag que não aparece no `app.env` vale `false` em produção: para manter desli
       ```
 
       Esperado: `0` e `pedidos registrados: 0; com falha: 0` (na abertura ainda não há pedido). O `sync` pode ser repetido; rodar de novo sempre que os add-ons forem ligados depois de um tempo desligados. Com outro resultado, não aprovar o `publicar-site`: fazer a volta atrás;
-   4. cadastrar e testar o webhook no Asaas;
+   4. cadastrar e testar o webhook no Asaas, inscrito em todos os eventos de cobrança (`PAYMENT_*`), inclusive os de estorno e contestação: sem eles, o sistema não retém o pedido estornado (CIT-481);
    5. aprovar o `publicar-site` e conferir os pré-requisitos 2 e 4.
 10. Acompanhar a primeira compra real.
 

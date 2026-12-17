@@ -116,6 +116,7 @@ export async function buscarRenovacoesNaoAlertadas(executor, lote) {
 export async function listarAbertas(executor, { todas = false } = {}) {
   const resultado = await executor.query(
     `SELECT t.id, t.tipo, pd.pedido_id, p.estado AS pedido_estado, pd.nome AS dominio, t.aberta_em,
+            p.retido_em IS NOT NULL AS pedido_retido,
             t.referencia_expira_em::text AS referencia_expira_em
        FROM tarefa_dominio t
        JOIN pedido_dominio pd ON pd.id = t.pedido_dominio_id
@@ -131,7 +132,7 @@ export async function listarAbertas(executor, { todas = false } = {}) {
 export async function buscarDetalheTarefa(executor, tarefaId) {
   const resultado = await executor.query(
     `SELECT t.id, t.tipo, t.concluida_em, t.aberta_em, t.referencia_expira_em::text AS referencia_expira_em,
-            pd.pedido_id, p.estado AS pedido_estado, pd.nome AS dominio, pd.registro_expira_em::text AS registro_expira_em,
+            pd.pedido_id, p.estado AS pedido_estado, p.retido_em IS NOT NULL AS pedido_retido, pd.nome AS dominio, pd.registro_expira_em::text AS registro_expira_em,
             CASE WHEN t.tipo = 'renovacao' THEN ${situacaoFaturaSql('t.referencia_expira_em')} END AS situacao_fatura,
             c.id AS cliente_id, c.nome AS titular_nome, c.tipo_pessoa AS titular_tipo_pessoa,
             c.documento AS titular_documento, c.email AS titular_email, c.telefone AS titular_telefone
