@@ -784,7 +784,7 @@ test('CIT-290: encerrarAssinatura com resposta de outro id → resposta_invalida
 test('CIT-290: lerAssinatura com 404 → removida: true', TAG_290, async () => {
   assert.deepStrictEqual(
     await adaptador().lerAssinatura('sub_ficticia_inexistente'),
-    { removida: true, status: null, dataFim: null },
+    { removida: true, status: null, dataFim: null, referencia: null },
   );
 });
 
@@ -795,9 +795,23 @@ test('CIT-290: lerAssinatura com deleted: true → removida: true', TAG_290, asy
 
 test('CIT-290: lerAssinatura devolve status e dataFim do endDate; sem endDate → dataFim null', TAG_290, async () => {
   stub.semearAssinatura({ id: 'sub_stub_contas', externalReference: 'pedido:x', nextDueDate: '2027-01-10' });
-  assert.deepStrictEqual(await adaptador().lerAssinatura('sub_stub_contas'), { removida: false, status: 'ACTIVE', dataFim: null });
+  assert.deepStrictEqual(await adaptador().lerAssinatura('sub_stub_contas'), { removida: false, status: 'ACTIVE', dataFim: null, referencia: 'pedido:x' });
   stub.definirEndDate('sub_stub_contas', '2027-01-09');
-  assert.deepStrictEqual(await adaptador().lerAssinatura('sub_stub_contas'), { removida: false, status: 'ACTIVE', dataFim: '2027-01-09' });
+  assert.deepStrictEqual(await adaptador().lerAssinatura('sub_stub_contas'), { removida: false, status: 'ACTIVE', dataFim: '2027-01-09', referencia: 'pedido:x' });
+});
+
+test('CIT-488: lerAssinatura devolve a referência em texto, ou null sem ela; outro tipo → resposta_invalida', { tag: '@CIT-488' }, async () => {
+  const responder = (extra) => stub.definir('GET /subscriptions/{id}', { status: 200, corpo: { id: 'sub_stub_contas', status: 'ACTIVE', ...extra } });
+  responder({ externalReference: 'outra-empresa-1' });
+  assert.equal((await adaptador().lerAssinatura('sub_stub_contas')).referencia, 'outra-empresa-1');
+  for (const extra of [{}, { externalReference: null }]) {
+    responder(extra);
+    assert.equal((await adaptador().lerAssinatura('sub_stub_contas')).referencia, null);
+  }
+  for (const externalReference of [123, true, {}]) {
+    responder({ externalReference });
+    assert.equal((await erroDe(adaptador().lerAssinatura('sub_stub_contas'))).tipo, 'resposta_invalida');
+  }
 });
 
 test('CIT-290: lerAssinatura com id diferente ou endDate fora do formato → resposta_invalida; 500 → http_5xx', TAG_290, async () => {

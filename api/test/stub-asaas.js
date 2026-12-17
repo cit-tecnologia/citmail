@@ -173,7 +173,7 @@ export async function criarStubAsaas() {
     }
     const remocao = caminho.match(/^\/subscriptions\/([^/]+)$/);
     // Assinatura por id (cancelamento, CIT-88): `status` (padrão `ACTIVE`), `nextDueDate`,
-    // `deleted` e, CIT-83, `value` (reais; padrão 0) da semeada; inexistente → 404. O `PUT`
+    // `deleted`, `externalReference` (CIT-488) e, CIT-83, `value` (reais; padrão 0) da semeada; inexistente → 404. O `PUT`
     // (CIT-83, P13) aplica `value` e, com `updatePendingPayments: true`, também às cobranças
     // `PENDING` da assinatura; devolve `{ id, value, nextDueDate }`.
     if ((metodo === 'GET' || metodo === 'PUT') && remocao) {
@@ -207,6 +207,7 @@ export async function criarStubAsaas() {
           value: achada.value === undefined ? 0 : achada.value,
           ...(achada.nextDueDate === undefined ? {} : { nextDueDate: achada.nextDueDate }),
           ...(achada.endDate === undefined ? {} : { endDate: achada.endDate }),
+          ...(achada.externalReference === undefined ? {} : { externalReference: achada.externalReference }),
           ...(achada.deleted ? { deleted: true } : {}),
         },
       };

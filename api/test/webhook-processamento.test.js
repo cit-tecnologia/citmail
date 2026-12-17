@@ -715,6 +715,8 @@ describe('CIT-481: estorno e contestação', () => {
     const brutoId = await semearBruto(banco.admin, { evento: 'PAYMENT_REFUNDED', assinaturaId: 'sub_sem_dono' });
     await processar(brutoId);
     assert.deepEqual(filas.estado.alertas, [alertaEsperado('assinatura_desconhecida', brutoId, null)]);
+    // CIT-488: sem referência, a assinatura é lida no Asaas (aqui, 404).
+    assert.deepEqual(stub.chamadas.map((c) => c.caminho), ['/subscriptions/sub_sem_dono']);
   });
 
   test('CIT-481: Asaas fora do ar no estorno lança, e o bruto segue pendente', async () => {
@@ -852,13 +854,13 @@ describe('CA12 e CA8: eventos fora da lista, assinatura desconhecida e erros rec
     });
   }
 
-  test('CA12(d): assinatura desconhecida e sem referência válida fica ignorada assinatura_desconhecida, com alerta', async () => {
+  test('CA12(d): assinatura desconhecida com referência de outro sistema fica ignorada cobranca_alheia, sem alerta (CIT-488)', async () => {
     const brutoId = await semearBruto(banco.admin, { assinaturaId: 'sub_sem_dono', referenciaExterna: 'texto-livre' });
     await processar(brutoId);
 
     const bruto = await leituraDoBruto(banco.admin, brutoId);
-    assert.deepEqual([bruto.situacao, bruto.codigo], ['ignorado', 'assinatura_desconhecida']);
-    assert.deepEqual(filas.estado.alertas, [alertaEsperado('assinatura_desconhecida', brutoId, null)]);
+    assert.deepEqual([bruto.situacao, bruto.codigo], ['ignorado', 'cobranca_alheia']);
+    assert.deepEqual(filas.estado.alertas, []);
     assert.equal(stub.chamadas.length, 0);
   });
 
@@ -1405,5 +1407,118 @@ describe('CIT-102 CA3: PAYMENT_CREATED não ativa pedido', { concurrency: false 
     assert.deepEqual([bruto.situacao, bruto.codigo], ['ignorado', 'evento_fora_da_lista']);
     assert.equal((await estadoDoPedido(banco.admin, pedido.pedidoId)).dominio_pago_em, null);
     assert.deepEqual(await eventosPublicados(banco.admin), []);
+  });
+});
+
+describe('CIT-488: cobrança de outra empresa na mesma conta do Asaas', { tag: '@CIT-488' }, () => {
+  const ALHEIA = 'sub_alheia_1';
+  const lidas = () => stub.chamadas.map((c) => `${c.metodo} ${c.caminho}`);
+  const UMA_LEITURA = [`GET /subscriptions/${ALHEIA}`];
+  let pedido;
+
+  // Um pedido do CITMail no banco: nenhum ramo pode mudá-lo.
+  beforeEach(async () => { pedido = await semearPedido(banco.admin); });
+
+  async function conferir(brutoId, codigo, { alerta, leituras, situacao = 'ignorado', pedidoId = null }) {
+    const bruto = await leituraDoBruto(banco.admin, brutoId);
+    assert.deepEqual([bruto.situacao, bruto.codigo], [situacao, codigo]);
+    assert.deepEqual(filas.estado.alertas, alerta ? [alertaEsperado(codigo, brutoId, pedidoId)] : []);
+    assert.deepEqual(lidas(), leituras);
+    await verificarSemEfeito(pedido);
+  }
+
+  for (const evento of ['PAYMENT_RECEIVED', 'PAYMENT_OVERDUE', 'PAYMENT_REFUNDED']) {
+    test(`CIT-488: ${evento} com referência alheia fica cobranca_alheia, sem alerta nem leitura`, async () => {
+      const brutoId = await semearBruto(banco.admin, { evento, assinaturaId: ALHEIA, referenciaExterna: 'outra-empresa-1' });
+      await processar(brutoId);
+      await conferir(brutoId, 'cobranca_alheia', { alerta: false, leituras: [] });
+    });
+
+    test(`CIT-488: ${evento} sem referência e sem assinatura fica cobranca_alheia, sem alerta nem leitura`, async () => {
+      const brutoId = await semearBruto(banco.admin, { evento, assinaturaId: null });
+      await processar(brutoId);
+      await conferir(brutoId, 'cobranca_alheia', { alerta: false, leituras: [] });
+    });
+
+    for (const [descricao, externalReference] of [['com referência alheia', 'outra-empresa-1'], ['sem referência', undefined]]) {
+      test(`CIT-488: ${evento} sem referência, com a assinatura viva ${descricao} no Asaas, fica cobranca_alheia com uma leitura`, async () => {
+        stub.semearAssinatura({ id: ALHEIA, externalReference });
+        const brutoId = await semearBruto(banco.admin, { evento, assinaturaId: ALHEIA });
+        await processar(brutoId);
+        await conferir(brutoId, 'cobranca_alheia', { alerta: false, leituras: UMA_LEITURA });
+      });
+    }
+  }
+
+  test('CIT-488: referência pedido: fora do formato alerta, sem leitura', async () => {
+    const brutoId = await semearBruto(banco.admin, { assinaturaId: ALHEIA, referenciaExterna: 'pedido:x' });
+    await processar(brutoId);
+    await conferir(brutoId, 'assinatura_desconhecida', { alerta: true, leituras: [] });
+  });
+
+  test('CIT-488: assinatura lida com referência de pedido em criando lança e deixa o bruto pendente', async () => {
+    const criando = await semearPedido(banco.admin, { estado: 'criando', assinaturas: {} });
+    stub.semearAssinatura({ id: ALHEIA, externalReference: `pedido:${criando.pedidoId}:contas` });
+    const brutoId = await semearBruto(banco.admin, { assinaturaId: ALHEIA });
+    const erro = await processar(brutoId).then(() => null, (e) => e);
+    assert.ok(erro instanceof Error && !(erro instanceof UnrecoverableError));
+    assert.equal((await leituraDoBruto(banco.admin, brutoId)).situacao, 'pendente');
+    assert.deepEqual(filas.estado.alertas, []);
+    assert.deepEqual(lidas(), UMA_LEITURA);
+    await verificarSemEfeito(criando, 'criando');
+  });
+
+  test('CIT-488: assinatura lida com referência de pedido inexistente alerta assinatura_desconhecida', async () => {
+    stub.semearAssinatura({ id: ALHEIA, externalReference: `pedido:${randomUUID()}:contas` });
+    const brutoId = await semearBruto(banco.admin, { assinaturaId: ALHEIA });
+    await processar(brutoId);
+    await conferir(brutoId, 'assinatura_desconhecida', { alerta: true, leituras: UMA_LEITURA });
+  });
+
+  test('CIT-488: assinatura lida com referência de pedido já criado, sem par no banco, alerta assinatura_divergente', async () => {
+    stub.semearAssinatura({ id: ALHEIA, externalReference: `pedido:${pedido.pedidoId}:contas` });
+    const brutoId = await semearBruto(banco.admin, { assinaturaId: ALHEIA });
+    await processar(brutoId);
+    await conferir(brutoId, 'assinatura_divergente', {
+      situacao: 'divergente', alerta: true, leituras: UMA_LEITURA, pedidoId: pedido.pedidoId
+    });
+  });
+
+  test('CIT-488: assinatura 404 no Asaas alerta assinatura_desconhecida', async () => {
+    const brutoId = await semearBruto(banco.admin, { assinaturaId: ALHEIA });
+    await processar(brutoId);
+    await conferir(brutoId, 'assinatura_desconhecida', { alerta: true, leituras: UMA_LEITURA });
+  });
+
+  for (const [descricao, externalReference, codigo, alerta] of [
+    ['sem referência alerta assinatura_desconhecida', undefined, 'assinatura_desconhecida', true],
+    ['com referência alheia fica cobranca_alheia', 'outra-empresa-1', 'cobranca_alheia', false]
+  ]) {
+    test(`CIT-488: assinatura removida no Asaas ${descricao}`, async () => {
+      stub.semearAssinatura({ id: ALHEIA, externalReference, deleted: true });
+      const brutoId = await semearBruto(banco.admin, { assinaturaId: ALHEIA });
+      await processar(brutoId);
+      await conferir(brutoId, codigo, { alerta, leituras: UMA_LEITURA });
+    });
+  }
+
+  test('CIT-488: Asaas com 500 na leitura da assinatura lança, e o bruto segue pendente', async () => {
+    stub.definir('GET /subscriptions/{id}', { status: 500 });
+    const brutoId = await semearBruto(banco.admin, { assinaturaId: ALHEIA });
+    const erro = await processar(brutoId).then(() => null, (e) => e);
+    assert.ok(erro instanceof Error && !(erro instanceof UnrecoverableError));
+    assert.equal((await leituraDoBruto(banco.admin, brutoId)).situacao, 'pendente');
+    assert.deepEqual(filas.estado.alertas, []);
+    assert.deepEqual(lidas(), UMA_LEITURA);
+  });
+
+  test('CIT-488: sem o Asaas configurado, só o ramo que precisa da leitura lança', async () => {
+    const semAsaas = criarHandlerWebhook({ pool: banco.app, asaas: null, filas, log });
+    const pendente = await semearBruto(banco.admin, { assinaturaId: ALHEIA });
+    await assert.rejects(semAsaas({ log }, { brutoId: pendente }), /asaas não configurado/);
+    assert.equal((await leituraDoBruto(banco.admin, pendente)).situacao, 'pendente');
+    const alheio = await semearBruto(banco.admin, { assinaturaId: ALHEIA, referenciaExterna: 'outra-empresa-1' });
+    await semAsaas({ log }, { brutoId: alheio });
+    assert.equal((await leituraDoBruto(banco.admin, alheio)).codigo, 'cobranca_alheia');
   });
 });

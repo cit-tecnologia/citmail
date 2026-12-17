@@ -401,23 +401,27 @@ export function criarClienteAsaas({ baseUrl, apiKey, timeoutMs, fetch = globalTh
       if (typeof corpo !== 'object' || corpo === null || corpo.id !== id) throw new ErroAsaas('resposta_invalida')
     },
 
-    // GET /subscriptions/{id} (CIT-290) → `{ removida, status, dataFim }`. 404 → `{ removida: true, status: null,
-    // dataFim: null }`; `deleted: true` → `removida: true`. `endDate` ausente → `dataFim: null`; `id` diferente,
-    // `status` fora de texto ou `endDate` fora de `AAAA-MM-DD` → `resposta_invalida`.
+    // GET /subscriptions/{id} (CIT-290) → `{ removida, status, dataFim, referencia }`. 404 → `removida: true` e o resto
+    // null; `deleted: true` → `removida: true`. `endDate` ausente → `dataFim: null`; `externalReference` ausente →
+    // `referencia: null` (CIT-488); `id` diferente, `status` ou `externalReference` fora de texto ou `endDate` fora de
+    // `AAAA-MM-DD` → `resposta_invalida`.
     async lerAssinatura(assinaturaId, { signal } = {}) {
       const id = idValido(assinaturaId)
       let corpo
       try {
         corpo = await chamar('GET', `/subscriptions/${id}`, { signal })
       } catch (err) {
-        if (err instanceof ErroAsaas && err.status === 404) return { removida: true, status: null, dataFim: null }
+        if (err instanceof ErroAsaas && err.status === 404) return { removida: true, status: null, dataFim: null, referencia: null }
         throw err
       }
       if (typeof corpo !== 'object' || corpo === null || corpo.id !== id) throw new ErroAsaas('resposta_invalida')
-      const { status, endDate } = corpo
+      const { status, endDate, externalReference } = corpo
       if (status != null && (typeof status !== 'string' || !STATUS_PAGAMENTO.test(status))) throw new ErroAsaas('resposta_invalida')
       if (endDate != null && (typeof endDate !== 'string' || !DATA.test(endDate))) throw new ErroAsaas('resposta_invalida')
-      return { removida: corpo.deleted === true, status: status ?? null, dataFim: endDate ?? null }
+      if (externalReference != null && typeof externalReference !== 'string') throw new ErroAsaas('resposta_invalida')
+      return {
+        removida: corpo.deleted === true, status: status ?? null, dataFim: endDate ?? null, referencia: externalReference ?? null
+      }
     }
   }
 }
