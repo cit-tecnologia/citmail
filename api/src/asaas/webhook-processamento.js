@@ -174,11 +174,13 @@ export function criarHandlerWebhook({ pool, asaas, filas, log: logRaiz }) {
       // lida no Asaas. Viva sem referência é alheia, porque o CITMail sempre a grava; removida sem referência segue e alerta.
       let referenciaExterna = (bruto.referencia_externa ?? '').trim()
       let removida = false
+      let lidaNoAsaas = false
       if (!referenciaExterna && bruto.assinatura_id) {
         if (!asaas) throw new Error('asaas não configurado')
         const lida = await asaas.lerAssinatura(bruto.assinatura_id)
         referenciaExterna = (lida.referencia ?? '').trim()
         removida = lida.removida
+        lidaNoAsaas = true
       }
       if (!referenciaExterna.startsWith(PREFIXO_REFERENCIA) && (referenciaExterna || !removida)) {
         return terminar('ignorado', 'cobranca_alheia')
@@ -191,6 +193,10 @@ export function criarHandlerWebhook({ pool, asaas, filas, log: logRaiz }) {
       if (estado === 'criando') throw new Error('pedido em criação')
       if (estado === 'falhou_na_criacao') {
         return terminar('ignorado', 'pedido_falhou_na_criacao', { alerta: true, pedidoId })
+      }
+      // A criação do pedido pode ter gravado a assinatura durante a leitura no Asaas: nova tentativa pela fila.
+      if (lidaNoAsaas && await buscarAssinaturaPorAsaasId(pool, bruto.assinatura_id)) {
+        throw new Error('assinatura criada durante a leitura no Asaas')
       }
       return terminar('divergente', 'assinatura_divergente', { alerta: true, pedidoId })
     }

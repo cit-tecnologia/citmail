@@ -71,7 +71,9 @@ function lerBooleano(env, nome, padrao) {
 // homologação e o teste fechado em staging (a partida loga `warn`, app.js). Com o site público em
 // `CORS_ORIGENS`, a liberação impede a partida sempre, mesmo sem uso (CIT-488).
 // `TERMOS_MINUTA_ACEITA` é validada sempre, mesmo sem uso.
-const ORIGENS_PUBLICAS = ['https://citmail.com.br', 'https://www.citmail.com.br']
+const HOSTS_PUBLICOS = ['citmail.com.br', 'www.citmail.com.br']
+// Só o host, sem o ponto final: esquema, porta ou `citmail.com.br.` não contornam a trava.
+const ehSitePublico = (origem) => HOSTS_PUBLICOS.includes(new URL(origem).hostname.replace(/\.$/, ''))
 const HOSTS_ASAAS = ['api.asaas.com', 'api-sandbox.asaas.com']
 
 // Chave, URL e timeout do Asaas, com a mesma validação na API (pedidos) e no worker
@@ -112,9 +114,9 @@ function lerAsaas(env, nodeEnv, corsOrigens, termosMinuta, privacidadeProvisoria
   const producao = nodeEnv === 'production'
   const pedidosHabilitado = lerBooleano(env, 'PEDIDOS_HABILITADO', !producao)
   const termosMinutaAceita = lerBooleano(env, 'TERMOS_MINUTA_ACEITA', false)
-  if (termosMinutaAceita && corsOrigens.some((origem) => ORIGENS_PUBLICAS.includes(origem))) {
+  if (termosMinutaAceita && corsOrigens.some(ehSitePublico)) {
     throw new Error(
-      `TERMOS_MINUTA_ACEITA=true recusada com ${ORIGENS_PUBLICAS.join(' ou ')} em CORS_ORIGENS: ` +
+      `TERMOS_MINUTA_ACEITA=true recusada com ${HOSTS_PUBLICOS.join(' ou ')} em CORS_ORIGENS: ` +
       'a liberação só vale em homologação e no teste fechado (CIT-488)'
     )
   }

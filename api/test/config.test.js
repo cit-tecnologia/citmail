@@ -479,7 +479,11 @@ test('CIT-488: com a minuta liberada, staging sobe com a venda ligada', { tag: '
   assert.equal(config.aceiteLiberado, true);
 });
 
-for (const origem of ['https://citmail.com.br', 'https://www.citmail.com.br']) {
+for (const origem of [
+  'https://citmail.com.br', 'https://www.citmail.com.br',
+  // variantes do mesmo host: esquema, porta e ponto final
+  'http://citmail.com.br', 'https://citmail.com.br:8443', 'https://citmail.com.br.', 'http://www.citmail.com.br.:8080',
+]) {
   for (const corsOrigens of [origem, `${STAGING},${origem}`]) {
     for (const [descricao, ambiente, aceite] of [
       ['venda ligada e minuta', { ...AMBIENTE_PRODUCAO, ...AMBIENTE_ASAAS }, { termosMinuta: true, privacidadeProvisoria: true }],

@@ -1484,6 +1484,42 @@ describe('CIT-488: cobrança de outra empresa na mesma conta do Asaas', { tag: '
     });
   });
 
+  test('CIT-488: assinatura gravada durante a leitura no Asaas lança, sem alerta, e a nova execução aplica o efeito', async () => {
+    const novo = await semearPedido(banco.admin, { estado: 'criando', assinaturas: {} });
+    const referencia = `pedido:${novo.pedidoId}:contas`;
+    semearPagamentoNoStub(stub, { subscription: ALHEIA, externalReference: referencia });
+    const brutoId = await semearBruto(banco.admin, { assinaturaId: ALHEIA });
+    const asaas = criarClienteAsaas({ baseUrl: stub.baseUrl, apiKey: 'CHAVE-FICTICIA', timeoutMs: 1000 });
+    handler = criarHandlerWebhook({
+      pool: banco.app,
+      filas,
+      log,
+      asaas: {
+        ...asaas,
+        // a criação do pedido conclui enquanto o worker espera a resposta
+        async lerAssinatura() {
+          await banco.admin.query(
+            `INSERT INTO assinatura (pedido_id, cliente_id, tipo, ciclo, valor_centavos, asaas_assinatura_id)
+             VALUES ($1, $2, 'contas', 'mensal', 4990, $3)`, [novo.pedidoId, novo.clienteId, ALHEIA]
+          );
+          await banco.admin.query("UPDATE pedido SET estado = 'aguardando_pagamento', criando_desde = NULL WHERE id = $1", [novo.pedidoId]);
+          return { referencia, removida: false };
+        }
+      }
+    });
+
+    const erro = await processar(brutoId).then(() => null, (e) => e);
+    assert.ok(erro instanceof Error);
+    assert.ok(!(erro instanceof UnrecoverableError));
+    assert.equal((await leituraDoBruto(banco.admin, brutoId)).situacao, 'pendente');
+    assert.deepEqual(filas.estado.alertas, []);
+
+    await processar(brutoId);
+    assert.equal((await estadoDoPedido(banco.admin, novo.pedidoId)).estado, 'pago');
+    assert.equal((await leituraDoBruto(banco.admin, brutoId)).situacao, 'processado');
+    assert.deepEqual(filas.estado.alertas, []);
+  });
+
   test('CIT-488: assinatura 404 no Asaas alerta assinatura_desconhecida', async () => {
     const brutoId = await semearBruto(banco.admin, { assinaturaId: ALHEIA });
     await processar(brutoId);
