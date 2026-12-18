@@ -135,6 +135,24 @@ test('CIT-95 CA2, CIT-411: backup.sh compara dispositivos e só aceita o mesmo d
   assert.doesNotMatch(texto, /CITMAIL_BACKUP_(PULAR|SKIP|IGNORAR|SEM)[A-Z_]*/);
 });
 
+test('CIT-411: noclobber (set -C) só em volta do redirecionamento do pg_dump para o .parcial', async () => {
+  const linhas = comandos(await lerComum('backup.sh'));
+  const dump = linhas.findIndex((l) => /pg_dump/.test(l) && /-Fc/.test(l));
+  assert.equal(linhas[dump - 1], 'set -C');
+  assert.equal(linhas[dump + 1], 'set +C');
+  assert.equal(linhas.filter((l) => /^set [-+]C$/.test(l)).length, 2);
+});
+
+test('CIT-411: backup.sh confere o espaço livre antes do pg_dump e documenta o código 7', async () => {
+  const texto = await lerComum('backup.sh');
+  const linhas = comandos(texto);
+  const espaco = linhas.findIndex((l) => /df --output=avail -B1/.test(l));
+  const dump = linhas.findIndex((l) => /pg_dump/.test(l) && /-Fc/.test(l));
+  assert.ok(espaco >= 0 && espaco < dump, 'df antes do pg_dump');
+  assert.match(texto, /exit 7/);
+  assert.match(texto, /7 espaço livre insuficiente/);
+});
+
 test('CIT-411: backup.sh só abre o dump ao grupo (chmod 640) depois da leitura inteira e logo antes do mv', async () => {
   const linhas = comandos(await lerComum('backup.sh'));
   const leitura = linhas.findIndex((l) => /pg_restore"? -f \/dev\/null/.test(l));
@@ -221,10 +239,14 @@ test('CIT-95 CA5: o placeholder do diretório de backup coincide nas três unida
   assert.deepEqual([...cantos(servico)].filter((p) => p !== '<banco>').sort(), [DIR]);
 });
 
-test('CIT-411: a unidade de backup da homologação continua sem as configurações novas (diário, 700, 7 mínimos)', async () => {
+test('CIT-411: a unidade de backup da homologação continua sem as configurações novas (diário, 700, 7 mínimos, sem piso de espaço)', async () => {
   const servico = await lerDeploy(SERVICO);
-  assert.doesNotMatch(servico, /CITMAIL_BACKUP_(MESMO_DISCO|GRUPO|MINIMO)/);
-  assert.doesNotMatch(await lerDeploy(ALERTA), /CITMAIL_BACKUP_UNIDADE/);
+  assert.doesNotMatch(servico, /CITMAIL_BACKUP_(MESMO_DISCO|GRUPO|MINIMO|LIVRE_MB)/);
+});
+
+test('CIT-411: o alerta da homologação fixa a própria unidade (com NODE_ENV=production, sem ela sairia unidade=-)', async () => {
+  const s = secoes(await lerDeploy(ALERTA));
+  assert.ok(s.Service.includes('Environment=CITMAIL_BACKUP_UNIDADE=citmail-homolog-backup.service'));
 });
 
 test('CIT-411: os scripts de backup ficam só em deploy/comum (não há cópia em deploy/homologacao nem em deploy/producao)', async () => {
@@ -247,6 +269,16 @@ test('CIT-411: serviço de backup da produção com o endurecimento da homologa�
     'Environment=CITMAIL_BACKUP_MESMO_DISCO=permitido',
     'Environment=CITMAIL_BACKUP_GRUPO=citmail-backup',
     'Environment=CITMAIL_BACKUP_MINIMO=28',
+    'Environment=CITMAIL_BACKUP_LIVRE_MB=5120',
+    'ProtectKernelTunables=true',
+    'ProtectKernelModules=true',
+    'ProtectControlGroups=true',
+    'ProtectProc=invisible',
+    'RestrictNamespaces=true',
+    'RestrictSUIDSGID=true',
+    'LockPersonality=true',
+    'MemoryDenyWriteExecute=true',
+    'SystemCallArchitectures=native',
     'NoNewPrivileges=true',
     'ProtectSystem=strict',
     'ProtectHome=true',

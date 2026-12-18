@@ -13,11 +13,13 @@
 #   dono igual ao usuário do backup e esse grupo; o dump pronto fica 640 com esse grupo. Ausente, exige 700
 #   e o dump fica 600.
 # - CITMAIL_BACKUP_MINIMO (1 a 1000, padrão 7): quantos dumps mais recentes a retenção nunca apaga.
+# - CITMAIL_BACKUP_LIVRE_MB (0 a 1000000, padrão 0): espaço livre mínimo em MiB no diretório antes do dump.
+#   Sempre se exige também o dobro do tamanho do dump mais recente deste banco; sem espaço, sai com 7.
 # O dump, a conferência e a restauração passam sempre por stdin/stdout: nenhum binário do PostgreSQL
 # recebe o arquivo como argumento. Overrides CITMAIL_BACKUP_PG_BIN, CITMAIL_BACKUP_URL e
 # CITMAIL_BACKUP_DATA_DIR só para os testes, ignorados quando SUDO_USER está definido.
 # Códigos: 2 configuração, 3 mesmo disco do banco, 4 diretório com modo, dono ou grupo errados, ou link
-# simbólico (ou dump sem o grupo configurado), 6 dump sem a tabela pgmigrations.
+# simbólico (ou dump sem o grupo configurado), 6 dump sem a tabela pgmigrations, 7 espaço livre insuficiente.
 # Retenção: dumps do banco com data no nome anterior a 30 dias, mas os CITMAIL_BACKUP_MINIMO mais recentes
 # ficam sempre (relógio adiantado ou dump antigo demais não esvazia o diretório).
 set -euo pipefail
@@ -70,6 +72,26 @@ if [[ ! "$minimo" =~ ^[1-9][0-9]{0,3}$ ]] || [ "$minimo" -gt 1000 ]; then
   exit 2
 fi
 
+livre_mb="${CITMAIL_BACKUP_LIVRE_MB:-0}"
+if [[ ! "$livre_mb" =~ ^(0|[1-9][0-9]{0,6})$ ]] || [ "$livre_mb" -gt 1000000 ]; then
+  echo 'CITMAIL_BACKUP_LIVRE_MB inválido: inteiro de 0 a 1000000' >&2
+  exit 2
+fi
+
+# Dumps deste banco no padrão exato do nome, do mais novo para o mais velho. O nome tem largura fixa:
+# a ordem alfabética é a cronológica.
+listar_dumps() {
+  local arquivo antigo resto
+  for arquivo in "$dir"/citmail-"$banco"-*.dump; do
+    [ -f "$arquivo" ] && [ ! -L "$arquivo" ] || continue
+    antigo="${arquivo##*/}"
+    resto="${antigo#citmail-"$banco"-}"
+    if [[ "$resto" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{6}Z\.dump$ ]]; then
+      printf '%s\n' "$antigo"
+    fi
+  done | sort -r
+}
+
 if [ -n "$grupo" ]; then
   if [ -L "$dir" ] || [ ! -d "$dir" ] || [ "$(stat -c %a "$dir")" != 2750 ] || [ "$(stat -c %u "$dir")" != "$(id -u)" ] \
     || [ "$(stat -c %g "$dir")" != "$gid_grupo" ]; then
@@ -96,13 +118,32 @@ fi
 # Restos de execuções interrompidas (kill, queda de energia: o trap não roda) deste banco. Nunca apaga .dump.
 rm -f -- "$dir"/citmail-"$banco"-*.dump.parcial
 
+# Espaço livre antes do dump: o maior entre o dobro do dump mais recente e CITMAIL_BACKUP_LIVRE_MB.
+mapfile -t existentes < <(listar_dumps)
+exigido=$((livre_mb * 1048576))
+if [ "${#existentes[@]}" -gt 0 ]; then
+  dobro=$((2 * $(stat -c %s "$dir/${existentes[0]}")))
+  if [ "$dobro" -gt "$exigido" ]; then
+    exigido=$dobro
+  fi
+fi
+livre="$(df --output=avail -B1 "$dir" | tail -n 1 | tr -d ' ')"
+if [[ ! "$livre" =~ ^[0-9]+$ ]] || [ "$livre" -lt "$exigido" ]; then
+  echo "espaço livre insuficiente no diretório de backup: livre=${livre} exigido=${exigido} bytes" >&2
+  exit 7
+fi
+
 inicio=$SECONDS
 nome="citmail-$banco-$(date -u +%Y-%m-%dT%H%M%SZ).dump"
 final="$dir/$nome"
 parcial="$final.parcial"
 trap 'rm -f "$parcial"' EXIT
 
+# noclobber só no redirecionamento: o .parcial foi apagado acima; se algo o recriar (inclusive um link
+# simbólico plantado), o shell recusa em vez de seguir.
+set -C
 "$pg_bin/pg_dump" -Fc --dbname="$dbname" > "$parcial"
+set +C
 # Lista o índice e exige a tabela de migrações (banco vazio ou errado não vira backup); depois lê o dump
 # inteiro, descomprimindo tudo, com a saída em /dev/null (dump cortado ao meio passa no --list, mas não aqui;
 # o dump continua entrando só por stdin).
@@ -126,18 +167,9 @@ mv "$parcial" "$final"
 echo "backup: arquivo=$nome tamanho=$(stat -c %s "$final") segundos=$((SECONDS - inicio))"
 
 # Retenção pela data do nome (UTC): só os deste banco, no padrão exato, anteriores a hoje - 30 dias,
-# e nunca os $minimo mais recentes. O nome tem largura fixa: a ordem alfabética é a cronológica.
+# e nunca os $minimo mais recentes.
 corte="$(date -u -d '30 days ago' +%F)"
-mapfile -t validos < <(
-  for arquivo in "$dir"/citmail-"$banco"-*.dump; do
-    [ -f "$arquivo" ] && [ ! -L "$arquivo" ] || continue
-    antigo="${arquivo##*/}"
-    resto="${antigo#citmail-"$banco"-}"
-    if [[ "$resto" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{6}Z\.dump$ ]]; then
-      printf '%s\n' "$antigo"
-    fi
-  done | sort -r
-)
+mapfile -t validos < <(listar_dumps)
 for i in "${!validos[@]}"; do
   if [ "$i" -lt "$minimo" ]; then
     continue

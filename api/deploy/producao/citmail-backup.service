@@ -5,7 +5,10 @@
 # administrador do servidor). Os dumps ficam 640, legíveis só pelo grupo citmail-backup (diretório 2750
 # postgres:citmail-backup). Trocar <banco> e <diretorio-de-backup> (o mesmo valor em Environment= e
 # ReadWritePaths=, e no InaccessiblePaths= da unidade de alerta). Requer systemd >= 245 (LogNamespace).
-# Sem rede: o pg_dump fala com o PostgreSQL pelo socket Unix (peer).
+# Sem rede: o pg_dump fala com o PostgreSQL pelo socket Unix (peer). Exige 5 GiB livres (e o dobro do último
+# dump) antes de cada execução: sem espaço, sai com 7 e alerta, sem encher o disco do banco.
+# ProtectProc= requer systemd >= 247. RestrictSUIDSGID= só impede criar arquivo com bit setuid/setgid; o dump
+# herda o grupo do diretório setgid (semântica do sistema de arquivos) e recebe só chmod 640.
 [Unit]
 Description=CITMail backup do banco (produção)
 After=postgresql.service
@@ -20,6 +23,7 @@ Environment=CITMAIL_BACKUP_DIR=<diretorio-de-backup>
 Environment=CITMAIL_BACKUP_MESMO_DISCO=permitido
 Environment=CITMAIL_BACKUP_GRUPO=citmail-backup
 Environment=CITMAIL_BACKUP_MINIMO=28
+Environment=CITMAIL_BACKUP_LIVRE_MB=5120
 ExecStart=/usr/local/lib/citmail/backup
 TimeoutStartSec=30min
 UMask=0077
@@ -31,5 +35,14 @@ PrivateDevices=true
 PrivateNetwork=true
 RestrictAddressFamilies=AF_UNIX
 CapabilityBoundingSet=
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+ProtectProc=invisible
+RestrictNamespaces=true
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+SystemCallArchitectures=native
 ReadWritePaths=<diretorio-de-backup>
 LogNamespace=citmail
