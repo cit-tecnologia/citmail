@@ -1,21 +1,29 @@
-// CIT-95: artefatos estáticos do backup (scripts, unidades systemd, timer) e documentação. Leitura textual,
-// como em `homologacao-arquivos.test.js`; a validação real (`systemd-analyze verify`) fica no roteiro da VPS.
+// CIT-95, CIT-411: artefatos estáticos do backup (scripts compartilhados em `deploy/comum/`, unidades systemd
+// e timers da homologação e da produção) e documentação. Leitura textual, como em `homologacao-arquivos.test.js`;
+// a validação real (`systemd-analyze verify`) fica no roteiro da VPS.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { readFile, readdir } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 
 const dirDeploy = fileURLToPath(new URL('../deploy/homologacao/', import.meta.url));
+const dirComum = fileURLToPath(new URL('../deploy/comum/', import.meta.url));
+const dirProducao = fileURLToPath(new URL('../deploy/producao/', import.meta.url));
 const raizRepo = fileURLToPath(new URL('../../', import.meta.url));
 
 const ler = (caminho) => readFile(caminho, 'utf8');
 const lerDeploy = (nome) => ler(`${dirDeploy}${nome}`);
+const lerComum = (nome) => ler(`${dirComum}${nome}`);
+const lerProducao = (nome) => ler(`${dirProducao}${nome}`);
 
 const DIR = '<diretorio-de-backup>';
 const SERVICO = 'citmail-homolog-backup.service';
 const TIMER = 'citmail-homolog-backup.timer';
 const ALERTA = 'citmail-homolog-backup-alerta.service';
 const SCRIPTS = ['backup.sh', 'restaurar.sh'];
+const SERVICO_PROD = 'citmail-backup.service';
+const TIMER_PROD = 'citmail-backup.timer';
+const ALERTA_PROD = 'citmail-backup-alerta.service';
 
 const semComentarios = (texto) =>
   texto
@@ -48,7 +56,7 @@ const CHAMA_PG = /\b(pg_dump|pg_restore)\b/;
 
 test('CIT-95 CA1: pg_dump e pg_restore só por redirecionamento (stdin/stdout), sem -f nem arquivo posicional', async () => {
   for (const nome of SCRIPTS) {
-    const texto = await lerDeploy(nome);
+    const texto = await lerComum(nome);
     const chamadas = comandos(texto).filter(
       (linha) => CHAMA_PG.test(linha) && !/^[A-Za-z_][A-Za-z0-9_]*=/.test(linha) && !/^(echo|printf|command|\[|if \[)/.test(linha),
     );
@@ -65,7 +73,7 @@ test('CIT-95 CA1: pg_dump e pg_restore só por redirecionamento (stdin/stdout), 
 });
 
 test('CIT-95 CA1: backup.sh roda pg_dump e confere com pg_restore --list antes do mv', async () => {
-  const linhas = comandos(await lerDeploy('backup.sh'));
+  const linhas = comandos(await lerComum('backup.sh'));
   const dump = linhas.findIndex((l) => /pg_dump/.test(l) && /-Fc/.test(l));
   const lista = linhas.findIndex((l) => /pg_restore/.test(l) && /--list/.test(l));
   const mover = linhas.findIndex((l) => /^mv\b/.test(l) || /\bmv\s/.test(l));
@@ -78,7 +86,7 @@ test('CIT-95 CA1: backup.sh roda pg_dump e confere com pg_restore --list antes d
 
 test('CIT-95 CA4/CA5: scripts com set -euo pipefail, umask 077, sem set -x nem source', async () => {
   for (const nome of SCRIPTS) {
-    const texto = await lerDeploy(nome);
+    const texto = await lerComum(nome);
     const linhas = comandos(texto);
     assert.ok(linhas.includes('set -euo pipefail'), `${nome}: sem set -euo pipefail`);
     assert.ok(linhas.includes('umask 077'), `${nome}: sem umask 077`);
@@ -89,7 +97,7 @@ test('CIT-95 CA4/CA5: scripts com set -euo pipefail, umask 077, sem set -x nem s
 });
 
 test('CIT-95 CA1: backup.sh lê o dump inteiro e exige pgmigrations na lista antes do mv', async () => {
-  const linhas = comandos(await lerDeploy('backup.sh'));
+  const linhas = comandos(await lerComum('backup.sh'));
   const lista = linhas.findIndex((l) => /pg_restore/.test(l) && /--list/.test(l));
   const exige = linhas.findIndex((l) => /grep -q .*TABLE DATA public pgmigrations/.test(l));
   const leitura = linhas.findIndex((l, i) => i > lista && /pg_restore/.test(l) && !/--list/.test(l));
@@ -99,15 +107,16 @@ test('CIT-95 CA1: backup.sh lê o dump inteiro e exige pgmigrations na lista ant
   assert.ok(mover > leitura, 'mv deve vir depois da leitura inteira');
 });
 
-test('CIT-95 CA3: retenção mantém os 7 mais recentes e backup.sh recusa diretório que seja link simbólico', async () => {
-  const texto = await lerDeploy('backup.sh');
-  assert.match(texto, /\[ "\$i" -lt 7 \]/);
+test('CIT-95 CA3: retenção mantém os mais recentes (CITMAIL_BACKUP_MINIMO, padrão 7) e backup.sh recusa diretório que seja link simbólico', async () => {
+  const texto = await lerComum('backup.sh');
+  assert.match(texto, /\[ "\$i" -lt "\$minimo" \]/);
+  assert.match(texto, /minimo="\$\{CITMAIL_BACKUP_MINIMO:-7\}"/);
   assert.match(texto, /\[ -L "\$dir" \]/);
   assert.match(texto, /rm -f -- "\$dir"\/citmail-"\$banco"-\*\.dump\.parcial/);
 });
 
 test('CIT-95 CA6: restaurar.sh roda como o login de migração, sem superusuário, sem senha na linha de comando e com grants', async () => {
-  const texto = await lerDeploy('restaurar.sh');
+  const texto = await lerComum('restaurar.sh');
   const restore = comandos(texto).find((l) => /pg_restore/.test(l) && /--dbname/.test(l));
   assert.match(restore, /-U "\$usuario"/);
   assert.match(restore, /--no-owner/);
@@ -117,12 +126,23 @@ test('CIT-95 CA6: restaurar.sh roda como o login de migração, sem superusuári
   assert.match(texto, /exit 6/);
 });
 
-test('CIT-95 CA2: backup.sh compara dispositivos e não oferece como pular a checagem', async () => {
-  const texto = await lerDeploy('backup.sh');
+test('CIT-95 CA2, CIT-411: backup.sh compara dispositivos e só aceita o mesmo disco com CITMAIL_BACKUP_MESMO_DISCO=permitido', async () => {
+  const texto = await lerComum('backup.sh');
   assert.match(texto, /stat -c %d/);
   assert.match(texto, /SHOW data_directory/);
   assert.match(texto, /backup no mesmo disco do banco/);
+  assert.match(texto, /\[ "\$mesmo_disco" != permitido \]/);
   assert.doesNotMatch(texto, /CITMAIL_BACKUP_(PULAR|SKIP|IGNORAR|SEM)[A-Z_]*/);
+});
+
+test('CIT-411: backup.sh só abre o dump ao grupo (chmod 640) depois da leitura inteira e logo antes do mv', async () => {
+  const linhas = comandos(await lerComum('backup.sh'));
+  const leitura = linhas.findIndex((l) => /pg_restore"? -f \/dev\/null/.test(l));
+  const chmod = linhas.findIndex((l) => /^chmod 640 "\$parcial"$/.test(l));
+  const mover = linhas.findIndex((l) => /^mv\b/.test(l));
+  assert.ok(leitura >= 0 && chmod > leitura, 'chmod 640 deve vir depois da leitura inteira');
+  assert.ok(mover > chmod, 'mv deve vir depois do chmod 640');
+  assert.equal(linhas.filter((l) => /\bchmod\b/.test(l)).length, 1, 'um único chmod no script');
 });
 
 test('CIT-95 CA4/CA5: serviço de backup com as diretivas e os placeholders do plano', async () => {
@@ -201,6 +221,112 @@ test('CIT-95 CA5: o placeholder do diretório de backup coincide nas três unida
   assert.deepEqual([...cantos(servico)].filter((p) => p !== '<banco>').sort(), [DIR]);
 });
 
+test('CIT-411: a unidade de backup da homologação continua sem as configurações novas (diário, 700, 7 mínimos)', async () => {
+  const servico = await lerDeploy(SERVICO);
+  assert.doesNotMatch(servico, /CITMAIL_BACKUP_(MESMO_DISCO|GRUPO|MINIMO)/);
+  assert.doesNotMatch(await lerDeploy(ALERTA), /CITMAIL_BACKUP_UNIDADE/);
+});
+
+test('CIT-411: os scripts de backup ficam só em deploy/comum (não há cópia em deploy/homologacao nem em deploy/producao)', async () => {
+  for (const dir of [dirDeploy, dirProducao]) {
+    const nomes = await readdir(dir);
+    for (const nome of SCRIPTS) assert.ok(!nomes.includes(nome), `${dir}${nome} deveria estar em deploy/comum`);
+  }
+});
+
+test('CIT-411: serviço de backup da produção com o endurecimento da homologação e as configurações do disco único', async () => {
+  const s = secoes(await lerProducao(SERVICO_PROD));
+  for (const esperada of [
+    'Type=oneshot',
+    'User=postgres',
+    'Group=postgres',
+    'UMask=0077',
+    'ExecStart=/usr/local/lib/citmail/backup',
+    'Environment=CITMAIL_BACKUP_BANCO=<banco>',
+    `Environment=CITMAIL_BACKUP_DIR=${DIR}`,
+    'Environment=CITMAIL_BACKUP_MESMO_DISCO=permitido',
+    'Environment=CITMAIL_BACKUP_GRUPO=citmail-backup',
+    'Environment=CITMAIL_BACKUP_MINIMO=28',
+    'NoNewPrivileges=true',
+    'ProtectSystem=strict',
+    'ProtectHome=true',
+    'PrivateTmp=true',
+    'PrivateDevices=true',
+    'PrivateNetwork=true',
+    'RestrictAddressFamilies=AF_UNIX',
+    'CapabilityBoundingSet=',
+    `ReadWritePaths=${DIR}`,
+    'TimeoutStartSec=30min',
+    'LogNamespace=citmail',
+  ]) {
+    assert.ok(s.Service?.includes(esperada), `[Service] da produção sem ${esperada}`);
+  }
+  assert.ok(s.Unit?.includes(`OnFailure=${ALERTA_PROD}`), '[Unit] sem OnFailure= da produção');
+  assert.ok(s.Unit?.includes('After=postgresql.service'));
+  // o mesmo endurecimento da homologação, linha a linha, fora o que muda por ambiente
+  const daHomolog = secoes(await lerDeploy(SERVICO)).Service
+    .filter((l) => !/^(ExecStart|LogNamespace)=/.test(l));
+  for (const linha of daHomolog) assert.ok(s.Service.includes(linha), `produção sem ${linha}`);
+  const exec = s.Service.find((l) => l.startsWith('ExecStart='));
+  assert.doesNotMatch(exec, /npm|\bsh\b|bash/);
+});
+
+test('CIT-411: timer da produção a cada 6 h de São Paulo, persistente e com até 10 min de atraso', async () => {
+  const s = secoes(await lerProducao(TIMER_PROD));
+  for (const esperada of ['OnCalendar=*-*-* 00/6:00:00 America/Sao_Paulo', 'Persistent=true', 'RandomizedDelaySec=10min']) {
+    assert.ok(s.Timer?.includes(esperada), `timer sem ${esperada}`);
+  }
+  assert.equal(s.Timer.filter((l) => l.startsWith('OnCalendar=')).length, 1);
+  assert.ok(s.Install?.includes('WantedBy=timers.target'));
+});
+
+test('CIT-411: alerta da produção roda a CLI como citmail, com a unidade de produção, sem ler backups nem migracao.env', async () => {
+  const s = secoes(await lerProducao(ALERTA_PROD));
+  for (const esperada of [
+    'Type=oneshot',
+    'User=citmail',
+    'Group=citmail',
+    'WorkingDirectory=/srv/citmail/current',
+    'EnvironmentFile=/etc/citmail/app.env',
+    'Environment=CITMAIL_BACKUP_UNIDADE=citmail-backup.service',
+    'ExecStart=/usr/bin/node /srv/citmail/current/src/cli/alerta-backup.js',
+    'Restart=on-failure',
+    'RestartSec=30',
+    'TimeoutStartSec=2min',
+    'NoNewPrivileges=true',
+    'ProtectSystem=strict',
+    'ProtectHome=true',
+    'PrivateTmp=true',
+    'LogNamespace=citmail',
+  ]) {
+    assert.ok(s.Service?.includes(esperada), `alerta da produção sem ${esperada}`);
+  }
+  for (const esperada of ['After=network-online.target', 'Wants=network-online.target', 'StartLimitIntervalSec=10min', 'StartLimitBurst=5']) {
+    assert.ok(s.Unit?.includes(esperada), `[Unit] do alerta da produção sem ${esperada}`);
+  }
+  const valor = s.Service.filter((l) => l.startsWith('InaccessiblePaths='))
+    .map((l) => l.slice('InaccessiblePaths='.length)).join(' ').split(/\s+/);
+  assert.ok(valor.includes(`-${DIR}`), `InaccessiblePaths sem -${DIR}`);
+  assert.ok(valor.includes('-/etc/citmail/migracao.env'), 'InaccessiblePaths sem migracao.env');
+});
+
+test('CIT-411: o placeholder do diretório coincide em Environment=, ReadWritePaths= e InaccessiblePaths= da produção', async () => {
+  const servico = secoes(await lerProducao(SERVICO_PROD)).Service;
+  const alerta = secoes(await lerProducao(ALERTA_PROD)).Service;
+  const valorDe = (linhas, prefixo) => linhas.filter((l) => l.startsWith(prefixo)).map((l) => l.slice(prefixo.length));
+  const dirs = new Set([
+    ...valorDe(servico, 'Environment=CITMAIL_BACKUP_DIR='),
+    ...valorDe(servico, 'ReadWritePaths='),
+    ...valorDe(alerta, 'InaccessiblePaths=').flatMap((v) => v.split(/\s+/)).filter((v) => !v.includes('/etc/'))
+      .map((v) => v.replace(/^-/, '')),
+  ]);
+  assert.deepEqual([...dirs], [DIR]);
+  const cantos = (texto) => new Set(semComentarios(texto).join('\n').match(/<[a-z-]+>/g) ?? []);
+  assert.deepEqual([...cantos(await lerProducao(SERVICO_PROD))].sort(), ['<banco>', DIR].sort());
+  assert.deepEqual([...cantos(await lerProducao(ALERTA_PROD))], [DIR]);
+  assert.deepEqual([...cantos(await lerProducao(TIMER_PROD))], []);
+});
+
 const DOC = `${raizRepo}docs/homologacao-api.md`;
 
 test('CIT-95 CA8: roteiro tem a seção "Backup e restauração" com os passos exigidos', async () => {
@@ -239,7 +365,7 @@ test('CIT-95 CA8: roteiro tem a seção "Backup e restauração" com os passos e
 });
 
 test('CIT-95 CA8: a assinatura de restaurar.sh no roteiro é a do script (arquivo, banco, código 5)', async () => {
-  const script = await lerDeploy('restaurar.sh');
+  const script = await lerComum('restaurar.sh');
   assert.match(script, /\$\{?1\b/);
   assert.match(script, /\$\{?2\b/);
   assert.match(script, /\^\[a-z0-9_\]\{1,53\}\$/);
@@ -286,7 +412,12 @@ test('CIT-95 CA8: ADRs 0006 e 0011, README dos ADRs e CHANGELOG têm a revisão 
 
 test('CIT-95 CA8: docs e arquivos de backup sem IP real', async () => {
   const ipReal = /\b(?!127\.0\.0\.1|0\.0\.0\.0|203\.0\.113\.)\d{1,3}(\.\d{1,3}){3}\b/;
-  const alvos = [DOC, ...[...SCRIPTS, SERVICO, TIMER, ALERTA].map((n) => `${dirDeploy}${n}`)];
+  const alvos = [
+    DOC, `${raizRepo}docs/producao-api.md`,
+    ...SCRIPTS.map((n) => `${dirComum}${n}`),
+    ...[SERVICO, TIMER, ALERTA].map((n) => `${dirDeploy}${n}`),
+    ...[SERVICO_PROD, TIMER_PROD, ALERTA_PROD].map((n) => `${dirProducao}${n}`),
+  ];
   for (const alvo of alvos) {
     assert.doesNotMatch(await ler(alvo), ipReal, alvo);
   }

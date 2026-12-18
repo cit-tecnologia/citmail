@@ -1,0 +1,35 @@
+# Backup do banco da produção a cada 6 h (CIT-411; ADR 0006). Instalado como
+# /etc/systemd/system/citmail-backup.service; roteiro em docs/producao-api.md, "Backup do banco".
+# O servidor tem um disco só: CITMAIL_BACKUP_MESMO_DISCO=permitido aceita o diretório no disco do banco
+# (o backup local cobre erro lógico e banco corrompido; a perda do disco é coberta pela cópia externa do
+# administrador do servidor). Os dumps ficam 640, legíveis só pelo grupo citmail-backup (diretório 2750
+# postgres:citmail-backup). Trocar <banco> e <diretorio-de-backup> (o mesmo valor em Environment= e
+# ReadWritePaths=, e no InaccessiblePaths= da unidade de alerta). Requer systemd >= 245 (LogNamespace).
+# Sem rede: o pg_dump fala com o PostgreSQL pelo socket Unix (peer).
+[Unit]
+Description=CITMail backup do banco (produção)
+After=postgresql.service
+OnFailure=citmail-backup-alerta.service
+
+[Service]
+Type=oneshot
+User=postgres
+Group=postgres
+Environment=CITMAIL_BACKUP_BANCO=<banco>
+Environment=CITMAIL_BACKUP_DIR=<diretorio-de-backup>
+Environment=CITMAIL_BACKUP_MESMO_DISCO=permitido
+Environment=CITMAIL_BACKUP_GRUPO=citmail-backup
+Environment=CITMAIL_BACKUP_MINIMO=28
+ExecStart=/usr/local/lib/citmail/backup
+TimeoutStartSec=30min
+UMask=0077
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+PrivateNetwork=true
+RestrictAddressFamilies=AF_UNIX
+CapabilityBoundingSet=
+ReadWritePaths=<diretorio-de-backup>
+LogNamespace=citmail
