@@ -703,6 +703,36 @@ test('CIT-95 CA6: montarTextoAlerta do tipo backup ignora campos extras (caminho
   assert.equal(texto, 'Backup do banco falhou: unidade=citmail-homolog-backup.service');
 });
 
+test('CIT-411: montarTextoAlerta do tipo backup leva a unidade de produção quando ela vem da lista', { tag: '@CIT-411' }, () => {
+  assert.equal(
+    montarTextoAlerta({ tipo: 'backup', unidade: 'citmail-backup.service' }),
+    'Backup do banco falhou: unidade=citmail-backup.service',
+  );
+  assert.equal(
+    montarTextoAlerta({ tipo: 'backup', unidade: 'citmail-homolog-backup.service' }),
+    'Backup do banco falhou: unidade=citmail-homolog-backup.service',
+  );
+});
+
+for (const unidade of ['outra.service', 'citmail-backup.service; rm -rf /', '/var/backups/citmail', '', null, 42]) {
+  test(`CIT-411: montarTextoAlerta do tipo backup troca a unidade ${JSON.stringify(unidade)} fora da lista por "-"`, { tag: '@CIT-411' }, () => {
+    assert.equal(montarTextoAlerta({ tipo: 'backup', unidade }), 'Backup do banco falhou: unidade=-');
+  });
+}
+
+test('CIT-411: sem Telegram, o log do alerta de backup leva só tipo e unidade validada', { tag: '@CIT-411' }, async () => {
+  const captura = criarCapturaDeLog();
+  const log = criarLogger({ level: 'info', stream: captura.stream });
+  const enviar = criarEnvioTelegram({ log });
+  await enviar({ tipo: 'backup', unidade: 'citmail-backup.service', caminho: '/var/backups/ficticio' });
+  await enviar({ tipo: 'backup', unidade: 'texto livre' });
+  const linhas = captura.linhas().filter((l) => l.msg === 'alerta sem telegram');
+  assert.equal(linhas.length, 2);
+  assert.equal(linhas[0].unidade, 'citmail-backup.service');
+  assert.equal(linhas[1].unidade, '-');
+  assert.ok(!JSON.stringify(linhas).includes('/var/backups'), JSON.stringify(linhas));
+});
+
 // CIT-96: alerta de disponibilidade (`tipo: 'disponibilidade'`), direto pelo monitor, sem dado pessoal.
 test('CIT-96: montarTextoAlerta de disponibilidade leva alvo, ambiente, estado, código e minutos', { tag: '@CIT-96' }, () => {
   assert.equal(

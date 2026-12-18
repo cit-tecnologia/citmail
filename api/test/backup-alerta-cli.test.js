@@ -1,4 +1,4 @@
-// CIT-95 CA6: CLI `src/cli/alerta-backup.js` (unidade `OnFailure=` do backup). Roda o processo real com um
+// CIT-95 CA6, CIT-411: CLI `src/cli/alerta-backup.js` (unidade `OnFailure=` do backup). Roda o processo real com um
 // pré-carregamento (`--import`) que troca `globalThis.fetch` por um stub que grava a chamada num arquivo e
 // responde com o status pedido (`STUB_FETCH_STATUS`) ou falha de rede (`STUB_FETCH_REDE`). Sem rede,
 // sem banco, sem Redis. Só token e chat id fictícios.
@@ -113,3 +113,34 @@ test('CIT-95 CA6: ignora argumentos (a unidade é constante)', () => {
   assert.equal(r.status, 0, `${r.stdout}${r.stderr}`);
   assert.deepEqual(JSON.parse(JSON.parse(readFileSync(log, 'utf8').trim()).corpo), { chat_id: CHAT, text: TEXTO });
 });
+
+// CIT-411: a unidade de alerta da produção define CITMAIL_BACKUP_UNIDADE; a CLI aceita só a lista fechada.
+test('CIT-411: com CITMAIL_BACKUP_UNIDADE=citmail-backup.service, o texto leva a unidade de produção', () => {
+  const r = rodar({ ...COM_CANAL, NODE_ENV: 'production', CITMAIL_BACKUP_UNIDADE: 'citmail-backup.service' });
+  assert.equal(r.codigo, 0, r.saida);
+  assert.equal(r.chamadas.length, 1);
+  assert.deepEqual(JSON.parse(r.chamadas[0].corpo), {
+    chat_id: CHAT, text: 'Backup do banco falhou: unidade=citmail-backup.service',
+  });
+});
+
+for (const [nome, valor] of [['ausente', undefined], ['vazia', ''], ['só espaços', '   '], ['da homologação', 'citmail-homolog-backup.service']]) {
+  test(`CIT-411: com CITMAIL_BACKUP_UNIDADE ${nome}, o texto é o da homologação (igual a antes)`, () => {
+    const r = rodar({ ...COM_CANAL, CITMAIL_BACKUP_UNIDADE: valor });
+    assert.equal(r.codigo, 0, r.saida);
+    assert.deepEqual(JSON.parse(r.chamadas[0].corpo), { chat_id: CHAT, text: TEXTO });
+  });
+}
+
+for (const valor of ['outra.service', 'citmail-backup', 'citmail-backup.service extra', 'CITMAIL-BACKUP.SERVICE']) {
+  test(`CIT-411: CITMAIL_BACKUP_UNIDADE ${JSON.stringify(valor)} fora da lista sai com 2, não envia e não ecoa o valor`, () => {
+    const r = rodar({ ...COM_CANAL, NODE_ENV: 'production', CITMAIL_BACKUP_UNIDADE: valor });
+    assert.equal(r.codigo, 2, r.saida);
+    assert.equal(r.chamadas.length, 0);
+    assert.ok(r.saida.includes('CITMAIL_BACKUP_UNIDADE fora da lista'), r.saida);
+    // a mensagem cita a lista aceita; fora dela, o valor recebido não aparece
+    const semLista = r.saida.replaceAll('citmail-homolog-backup.service', '').replaceAll('citmail-backup.service', '');
+    assert.ok(!semLista.includes(valor), r.saida);
+    assert.ok(!r.saida.includes(TOKEN), r.saida);
+  });
+}
