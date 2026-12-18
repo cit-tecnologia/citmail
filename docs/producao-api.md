@@ -136,7 +136,7 @@ A VPS real pode divergir deste roteiro (servidor web, caminho do `node`, nome da
 
 ## Backup do banco (CIT-411) [roteiro]
 
-Passos `BK1` a `BK8` (`B1` a `B11` são os de [go-live.md](go-live.md)). Backup local do banco de produção a cada 6 h (00h, 06h, 12h e 18h de São Paulo, com até 10 min de atraso aleatório), no disco do próprio servidor, que só tem um disco ([ADR 0006](adr/0006-execucao-na-vps-proxy-e-backup.md), revisão de 2026-12-18). O mesmo `backup.sh` da homologação roda como `postgres`, com três configurações da unidade: `CITMAIL_BACKUP_MESMO_DISCO=permitido` (aceita o disco do banco e registra isso no log), `CITMAIL_BACKUP_GRUPO=citmail-backup` (dumps `640`, legíveis só por esse grupo) e `CITMAIL_BACKUP_MINIMO=28` (os 28 mais recentes, 7 dias, nunca são apagados; os demais saem depois de 30 dias). **Sem cifra, por decisão do responsável.**
+Passos `BK1` a `BK8` (`B1` a `B11` são os de [go-live.md](go-live.md)). Backup local do banco de produção a cada 6 h (00h, 06h, 12h e 18h de São Paulo, com até 10 min de atraso aleatório), no disco do próprio servidor, que só tem um disco ([ADR 0006](adr/0006-execucao-na-vps-proxy-e-backup.md), revisão de 2026-12-18). O mesmo `backup.sh` da homologação roda como `postgres`, com três configurações da unidade: `CITMAIL_BACKUP_MESMO_DISCO=permitido` (aceita o disco do banco e registra isso no log), `CITMAIL_BACKUP_GRUPO=citmail-backup` (dumps `640`, legíveis só por esse grupo) `CITMAIL_BACKUP_MINIMO=28` (os 28 mais recentes, cerca de 7 dias com o timer sozinho, nunca são apagados; backups forçados também contam; os demais saem depois de 30 dias) e `CITMAIL_BACKUP_LIVRE_MB=5120` (antes de cada dump, exige 5 GiB livres e o dobro do último dump; sem isso, sai com o código 7 e alerta, sem encher o disco do banco). **Sem cifra, por decisão do responsável.**
 
 O backup local protege de erro lógico (exclusão indevida, migração com defeito, banco corrompido), não da perda do disco nem do servidor. Para isso, o **administrador do servidor** leva a cópia para fora, numa rotina dele, fora do repositório: o grupo `citmail-backup` só lê os dumps. Os dumps têm dados pessoais, sem cifra: o destino da cópia precisa de acesso restrito, disco cifrado e prazo de guarda definido.
 
@@ -204,10 +204,11 @@ rm ./citmail-backup.service ./citmail-backup-alerta.service ./citmail-backup.tim
 sudo systemctl start citmail-backup.service
 systemctl show -p Result --value citmail-backup.service
 sudo journalctl --namespace=citmail -u citmail-backup -n 20 --no-pager
-sudo find /var/backups/citmail -maxdepth 1 -printf '%m %u %g %f\n'
+sudo find /var/backups/citmail -maxdepth 1 -printf '%m %u %g %s %f\n'
+df -h /var/backups/citmail
 ```
 
-**O que deve aparecer.** `success`; no journal, `backup no mesmo disco do banco: permitido por CITMAIL_BACKUP_MESMO_DISCO` e `backup: arquivo=citmail-<banco>-AAAA-MM-DDTHHMMSSZ.dump tamanho=... segundos=...`; no `find`, `2750 postgres citmail-backup` da pasta e `640 postgres citmail-backup citmail-<banco>-...dump`, sem nenhum `.parcial`.
+**O que deve aparecer.** `success`; no journal, `backup no mesmo disco do banco: permitido por CITMAIL_BACKUP_MESMO_DISCO` e `backup: arquivo=citmail-<banco>-AAAA-MM-DDTHHMMSSZ.dump tamanho=... segundos=...`; no `find`, `2750 postgres citmail-backup` da pasta e `640 postgres citmail-backup citmail-<banco>-...dump`, sem nenhum `.parcial`. Espaço: o tamanho do dump (penúltima coluna do `find`, em bytes) **vezes 120** (os 28 mantidos, 30 dias de dumps a cada 6 h, com folga) cabe no `Avail` do `df -h`, com os 5 GiB do piso de sobra. Se não couber, registrar no comentário da issue e decidir com o responsável (diminuir `CITMAIL_BACKUP_MINIMO` ou liberar disco) antes do BK6.
 
 **Se não aparecer.** `systemctl status citmail-backup.service` mostra o código de saída do script:
 
@@ -216,6 +217,7 @@ sudo find /var/backups/citmail -maxdepth 1 -printf '%m %u %g %f\n'
 | 2 | Placeholder não trocado, banco fora de `^[a-z0-9_]{1,53}$`, grupo `citmail-backup` inexistente ou configuração com valor inválido | Refazer o BK1 ou o BK3 |
 | 4 | Pasta sem `2750 postgres citmail-backup`, link simbólico, ou dump sem o grupo | Refazer o BK1 |
 | 6 | Dump sem `pgmigrations`: banco vazio ou errado | Conferir `<banco>` na unidade |
+| 7 | Espaço livre menor que 5 GiB ou que o dobro do último dump (o journal mostra `livre=` e `exigido=`, em bytes) | Liberar disco; não apagar dumps à mão sem decisão do responsável |
 
 Falha de conexão no journal: o PostgreSQL não aceita `postgres` por `peer` no socket local; não trocar por senha, conferir o `pg_hba.conf`.
 
@@ -232,7 +234,7 @@ sudo journalctl --namespace=citmail -u citmail-backup-alerta -n 10 --no-pager
 
 **O que deve aparecer.** No chat de produção do Telegram, `Backup do banco falhou: unidade=citmail-backup.service`, sem host, caminho nem banco.
 
-**Se não aparecer.** Texto com `unidade=citmail-homolog-backup.service`: o release em `/srv/citmail/current` é anterior à CIT-411; implantar a tag que a contém. `TELEGRAM_BOT_TOKEN e TELEGRAM_CHAT_ID obrigatórias em produção` no journal: item 11. `CITMAIL_BACKUP_UNIDADE fora da lista`: a unidade instalada foi editada; repetir o BK3.
+**Se não aparecer.** Texto com `unidade=citmail-homolog-backup.service`: o release em `/srv/citmail/current` é anterior à CIT-411; implantar a tag que a contém. `TELEGRAM_BOT_TOKEN e TELEGRAM_CHAT_ID obrigatórias em produção` no journal: item 11. Texto com `unidade=-` (e, no journal, `CITMAIL_BACKUP_UNIDADE fora da lista` ou nenhum aviso): a linha `Environment=CITMAIL_BACKUP_UNIDADE=` da unidade instalada foi editada ou apagada; repetir o BK3. O alerta sai mesmo assim, só sem o nome da unidade.
 
 **Volta atrás.** Nada a desfazer.
 
@@ -264,7 +266,9 @@ Na rotina de cópia, copiar **só** os arquivos `citmail-<banco>-*.dump`, nunca 
 
 **O que deve aparecer.** A lista dos dumps e `touch: cannot touch ...: Permission denied`: o grupo lê e não grava.
 
-**Se não aparecer.** `ls` negado: conferir `id <usuario-do-administrador>` (precisa listar `citmail-backup`) e o modo da pasta (BK1). `touch` aceito: a pasta não está `2750`; refazer o BK1.
+O `sudo -u` já enxerga o grupo novo, porque monta os grupos na hora; um shell que o administrador já tinha aberto, não: só depois de sair e entrar de novo.
+
+**Se não aparecer.** `ls` negado: conferir `id <usuario-do-administrador>` (precisa listar `citmail-backup`) e o modo da pasta (BK1). `touch` aceito: apagar o arquivo (`sudo rm /var/backups/citmail/teste-escrita`); a pasta não está `2750`: refazer o BK1 e repetir.
 
 **Volta atrás.** `sudo gpasswd -d <usuario-do-administrador> citmail-backup`.
 
@@ -306,18 +310,26 @@ sudo -u postgres dropdb ensaio_restauracao
 sudo rm "$ensaio/pgpass"
 ```
 
-**Restauração de verdade.** Parar `citmail-backup.timer`, `citmail-api.service` e `citmail-worker.service`, **não apagar o banco com defeito** e chamar o desenvolvimento. O procedimento de referência é o da homologação ([homologacao-api.md](homologacao-api.md), "Backup e restauração", inclusive as exclusões de dados feitas depois do dump), com os nomes de produção: `/usr/local/lib/citmail/restaurar`, `/var/backups/citmail`, health em `http://127.0.0.1:3200/api/health`; as migrações que o dump ainda não tinha entram com `cd /srv/citmail/current && sudo runuser -u citmail -- /usr/bin/node --env-file=/etc/citmail/migracao.env node_modules/node-pg-migrate/bin/node-pg-migrate.js up -m migrations`.
+**Restauração de verdade.** Antes de tudo, parar o backup e copiar o dump escolhido para fora de `/var/backups/citmail`, para a retenção não apagá-lo no meio do trabalho:
+
+```sh
+sudo systemctl stop citmail-backup.timer citmail-backup.service
+sudo install -d -o postgres -g postgres -m 700 /var/lib/citmail/ensaio
+sudo install -o postgres -g postgres -m 600 /var/backups/citmail/<arquivo>.dump /var/lib/citmail/ensaio/
+```
+
+Depois, parar `citmail-api.service` e `citmail-worker.service`, **não apagar o banco com defeito** e chamar o desenvolvimento. O procedimento de referência é o da homologação ([homologacao-api.md](homologacao-api.md), "Backup e restauração", inclusive as exclusões de dados feitas depois do dump), com os nomes de produção: `/usr/local/lib/citmail/restaurar` sobre a cópia em `/var/lib/citmail/ensaio/`, health em `http://127.0.0.1:3200/api/health`; as migrações que o dump ainda não tinha entram com `cd /srv/citmail/current && sudo runuser -u citmail -- /usr/bin/node --env-file=/etc/citmail/migracao.env node_modules/node-pg-migrate/bin/node-pg-migrate.js up -m migrations`. No fim, religar o timer e apagar a cópia de `/var/lib/citmail/ensaio/` (tem dados pessoais).
 
 ### Acompanhamento
 
-Falha de execução (inclusive timeout de 30 min) aciona `citmail-backup-alerta.service`, que manda o alerta do BK5 (até 5 tentativas em 10 min). **Timer desligado ou que nunca disparou não gera alerta.** Toda semana: `systemctl list-timers citmail-backup.timer` com próxima execução, e o dump mais recente (comando `ultimo=` do BK8) com menos de 6 h. Log: `sudo journalctl --namespace=citmail -u citmail-backup -u citmail-backup-alerta`.
+Falha de execução (inclusive timeout de 30 min) aciona `citmail-backup-alerta.service`, que manda o alerta do BK5 (até 5 tentativas em 10 min). **Timer desligado ou que nunca disparou não gera alerta.** Toda semana: `systemctl list-timers citmail-backup.timer` com próxima execução, o dump mais recente (comando `ultimo=` do BK8) com menos de 6 h 30 min, e `df -h /var/backups/citmail` com folga para mais uma semana de dumps (código 7 abaixo de 5 GiB ou do dobro do último dump). Log: `sudo journalctl --namespace=citmail -u citmail-backup -u citmail-backup-alerta`.
 
 ### Checklist do backup
 
 - [ ] BK1: `/var/backups/citmail` com `2750 postgres citmail-backup`.
 - [ ] BK2: `/usr/local/lib/citmail/backup` e `restaurar` com `755 root`.
 - [ ] BK3: as 3 unidades instaladas sem placeholder; `systemd-analyze verify` sem erro.
-- [ ] BK4: 1ª execução manual `success`, dump `640 postgres citmail-backup`, linha de mesmo disco permitido no journal.
+- [ ] BK4: 1ª execução manual `success`, dump `640 postgres citmail-backup`, linha de mesmo disco permitido no journal; tamanho do dump × 120 cabe no `df -h`.
 - [ ] BK5: alerta de teste com `unidade=citmail-backup.service` no Telegram de produção.
 - [ ] BK6: `systemctl list-timers citmail-backup.timer` com próxima execução.
 - [ ] BK7: o administrador do servidor lê e não grava; rotina de cópia só com `citmail-<banco>-*.dump`.
