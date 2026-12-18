@@ -14,8 +14,8 @@ import { calcularDisponibilidade, executarMonitor } from '../monitor/disponibili
 
 // URLs fixas no código: nunca URL livre vinda do ambiente.
 const ORIGENS = {
-  'api-homologacao': 'https://apihomol.citmail.com.br',
-  'landing-homologacao': 'https://novo.citmail.com.br',
+  'api-homologacao': 'https://api-homolog.citmail.com.br',
+  'landing-homologacao': 'https://homolog.citmail.com.br',
   'api-producao': 'https://api.citmail.com.br',
   'landing-producao': 'https://citmail.com.br'
 }

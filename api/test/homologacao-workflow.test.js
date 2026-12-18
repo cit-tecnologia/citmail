@@ -99,7 +99,7 @@ test('CIT-57 CA1: todos os demais steps só rodam com a variable ligada', () => 
 });
 
 test('CIT-57 CA1: smoke público por HTTPS conferindo status e banco', () => {
-  const bloco = runsApi.find((run) => run.includes('https://apihomol.citmail.com.br/api/health'));
+  const bloco = runsApi.find((run) => run.includes('https://api-homolog.citmail.com.br/api/health'));
   assert.ok(bloco, 'era esperado um run: com a URL pública do health');
   assert.ok(bloco.includes('curl -fsS'));
   assert.ok(bloco.includes('"status":"ok"'));
@@ -304,7 +304,7 @@ test('CIT-455: Playwright do smoke recebe o token por env e roda sem trace (o ar
   assert.match(passo, /run: npx playwright test tests\/paginas\.spec\.js .*--trace=off/);
 });
 
-test('CIT-455: smoke da API (apihomol) não depende do Access: sem credencial do token', () => {
+test('CIT-455: smoke da API (api-homolog) não depende do Access: sem credencial do token', () => {
   assert.ok(!textoRunsApi.includes('CF_ACCESS'));
   assert.ok(!jobApi.join('\n').includes('CF_ACCESS'));
 });

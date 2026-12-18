@@ -6,18 +6,21 @@
 # CSP por cabeçalho (CIT-94): os snippets ficam em api/deploy/comum/cabecalhos.caddy, copiado para /etc/caddy/
 # e importado uma única vez, no topo do Caddyfile global (não por ambiente; a linha abaixo é referência).
 # import cabecalhos.caddy
+# CIT-488: api-homolog é o nome em uso; apihomol continua no mesmo bloco só durante a transição
+# (roteiro em docs/producao-teste-fechado.md, Etapa A) e sai depois de 7 dias verdes nos nomes novos.
 
-apihomol.citmail.com.br {
+api-homolog.citmail.com.br, apihomol.citmail.com.br {
 	import csp_api
 	reverse_proxy 127.0.0.1:3100 {
 		header_up X-Forwarded-For {remote_host}
 	}
 }
 
-# Referência (comentada): o bloco de novo.citmail.com.br já existe na VPS e não está neste repositório.
-# Roteiro, item 0: `grep -n novo /etc/caddy/Caddyfile`; incluir no bloco real a linha de import abaixo e,
+# Referência (comentada): o bloco do site já existe na VPS e não está neste repositório. Na transição
+# (CIT-488) ele atende homolog.citmail.com.br e o nome antigo novo.citmail.com.br, servindo a mesma pasta.
+# Roteiro, item 0: `grep -nE 'homolog|novo' /etc/caddy/Caddyfile`; incluir no bloco real a linha de import abaixo e,
 # num PR seguinte, versionar o bloco real (descomentado) aqui.
-# novo.citmail.com.br {
-# 	import csp_site https://apihomol.citmail.com.br
+# homolog.citmail.com.br, novo.citmail.com.br {
+# 	import csp_site https://api-homolog.citmail.com.br
 # 	# ... demais diretivas do bloco real (root, file_server, .well-known/ etc.)
 # }

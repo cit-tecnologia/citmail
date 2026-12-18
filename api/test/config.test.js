@@ -951,7 +951,7 @@ test('CIT-71: carregarConfigWorker lê PAINEL_HABILITADO: ligada fora de produç
 const AMBIENTE_WORKER_PAINEL = {
   ...AMBIENTE_WORKER_PRODUCAO,
   PAINEL_HABILITADO: 'true',
-  PAINEL_URL_BASE: 'https://novo.citmail.com.br/',
+  PAINEL_URL_BASE: 'https://homolog.citmail.com.br/',
   EMAIL_TRANSPORTE: 'smtp',
   SMTP_HOST: 'smtp.exemplo.test',
   SMTP_USUARIO: 'usuario-ficticio',
@@ -962,7 +962,7 @@ const AMBIENTE_WORKER_PAINEL = {
 test('CIT-405 CA2: worker em produção com o painel ligado: tabela das combinações, mesma mensagem da API', { tag: '@CIT-405' }, () => {
   const completo = carregarConfigWorker(AMBIENTE_WORKER_PAINEL);
   assert.equal(completo.painelHabilitado, true);
-  assert.equal(completo.painelUrlBase, 'https://novo.citmail.com.br/');
+  assert.equal(completo.painelUrlBase, 'https://homolog.citmail.com.br/');
   const { EMAIL_TRANSPORTE: _e, ...semEmail } = AMBIENTE_WORKER_PAINEL;
   const { PAINEL_PRODUCAO_LIBERADO: _l, ...semLiberacao } = AMBIENTE_WORKER_PAINEL;
   const { PAINEL_PRODUCAO_LIBERADO: _l2, EMAIL_TRANSPORTE: _e2, ...semAmbos } = AMBIENTE_WORKER_PAINEL;
@@ -984,7 +984,7 @@ test('CIT-405 CA2: worker em produção com o painel ligado: tabela das combina�
     { message: 'SMTP_HOST inválida: em produção, use um host fora do loopback' },
   );
   assert.throws(
-    () => carregarConfigWorker({ ...AMBIENTE_WORKER_PAINEL, PAINEL_URL_BASE: 'http://novo.citmail.com.br/' }),
+    () => carregarConfigWorker({ ...AMBIENTE_WORKER_PAINEL, PAINEL_URL_BASE: 'http://homolog.citmail.com.br/' }),
     /PAINEL_URL_BASE inválida/,
   );
 });
@@ -996,19 +996,19 @@ test('CIT-72 CA5: lerPainelUrlBase usa o padrão do Vite em development e test e
     assert.equal(lerPainelUrlBase({ PAINEL_URL_BASE: 'http://localhost:4200/citmail/' }, nodeEnv), 'http://localhost:4200/citmail/');
   }
   assert.throws(() => lerPainelUrlBase({}, 'production'), { message: 'PAINEL_URL_BASE não definida' });
-  assert.equal(lerPainelUrlBase({ PAINEL_URL_BASE: 'https://novo.citmail.com.br/' }, 'production'), 'https://novo.citmail.com.br/');
+  assert.equal(lerPainelUrlBase({ PAINEL_URL_BASE: 'https://homolog.citmail.com.br/' }, 'production'), 'https://homolog.citmail.com.br/');
 });
 
 test('CIT-72 CA5: lerPainelUrlBase recusa http fora de dev/test, caminho sem / final, query, fragmento e credenciais', { tag: '@CIT-72' }, () => {
   const invalidas = [
-    ['production', 'http://novo.citmail.com.br/'],
-    ['production', 'https://novo.citmail.com.br/citmail'],
-    ['production', 'https://novo.citmail.com.br/?a=1'],
-    ['production', 'https://novo.citmail.com.br/?'],
-    ['production', 'https://novo.citmail.com.br/#x'],
-    ['production', 'https://user:pw@novo.citmail.com.br/'],
-    ['production', 'novo.citmail.com.br/'],
-    ['production', 'ftp://novo.citmail.com.br/'],
+    ['production', 'http://homolog.citmail.com.br/'],
+    ['production', 'https://homolog.citmail.com.br/citmail'],
+    ['production', 'https://homolog.citmail.com.br/?a=1'],
+    ['production', 'https://homolog.citmail.com.br/?'],
+    ['production', 'https://homolog.citmail.com.br/#x'],
+    ['production', 'https://user:pw@homolog.citmail.com.br/'],
+    ['production', 'homolog.citmail.com.br/'],
+    ['production', 'ftp://homolog.citmail.com.br/'],
     ['test', 'http://127.0.0.1:4200/citmail'],
     ['test', 'javascript:alert(1)/'],
   ];
@@ -1100,7 +1100,7 @@ test('CIT-78 CA9 (CIT-405): produção com a flag e sem as exigências → a men
     { message: trava('EMAIL_TRANSPORTE=smtp', 'PAINEL_PRODUCAO_LIBERADO=true') },
   );
   assert.throws(
-    () => carregarConfigWorker({ ...AMBIENTE_WORKER_PRODUCAO, PAINEL_HABILITADO: 'true', PAINEL_URL_BASE: 'https://novo.citmail.com.br/' }),
+    () => carregarConfigWorker({ ...AMBIENTE_WORKER_PRODUCAO, PAINEL_HABILITADO: 'true', PAINEL_URL_BASE: 'https://homolog.citmail.com.br/' }),
     { message: trava('EMAIL_TRANSPORTE=smtp', 'PAINEL_PRODUCAO_LIBERADO=true') },
   );
 });

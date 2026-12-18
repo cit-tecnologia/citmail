@@ -82,9 +82,9 @@ test.describe('CSP por cabeçalho — config', { tag: '@CIT-94' }, () => {
   test('CA3 Caddyfile de homologação: o import do arquivo compartilhado está comentado, no topo, antes do primeiro bloco', () => {
     const linhas = lerArquivo(CADDYFILE_HOMOLOG).split('\n');
     const indiceImport = linhas.findIndex(l => /^#\s*import cabecalhos\.caddy\s*$/.test(l));
-    const indiceBloco = linhas.findIndex(l => /^apihomol\.citmail\.com\.br\s*\{/.test(l));
+    const indiceBloco = linhas.findIndex(l => /^api-homolog\.citmail\.com\.br\b.*\{/.test(l));
     expect(indiceImport, 'linha "# import cabecalhos.caddy"').toBeGreaterThanOrEqual(0);
-    expect(indiceBloco, 'bloco apihomol.citmail.com.br').toBeGreaterThan(indiceImport);
+    expect(indiceBloco, 'bloco api-homolog.citmail.com.br').toBeGreaterThan(indiceImport);
     expect(linhas.some(l => /^\s*import cabecalhos\.caddy/.test(l)), 'import descomentado').toBe(false);
   });
 
@@ -96,19 +96,19 @@ test.describe('CSP por cabeçalho — config', { tag: '@CIT-94' }, () => {
 
   test('CA3 Caddyfile de homologação: o bloco da API faz import csp_api', () => {
     const fonte = lerArquivo(CADDYFILE_HOMOLOG);
-    const bloco = fonte.match(/^apihomol\.citmail\.com\.br\s*\{([\s\S]*?)^\}/m);
-    expect(bloco, 'bloco apihomol.citmail.com.br').not.toBeNull();
+    const bloco = fonte.match(/^api-homolog\.citmail\.com\.br\b[^{\n]*\{([\s\S]*?)^\}/m);
+    expect(bloco, 'bloco api-homolog.citmail.com.br').not.toBeNull();
     expect(bloco?.[1]).toMatch(/^\s*import csp_api\s*$/m);
   });
 
   test('CA3 Caddyfile de homologação: traz o trecho comentado do bloco do site com import csp_site e a referência ao item 0', () => {
     const linhas = lerArquivo(CADDYFILE_HOMOLOG).split('\n');
-    const importSite = linhas.filter(l => l.includes('import csp_site https://apihomol.citmail.com.br'));
+    const importSite = linhas.filter(l => l.includes('import csp_site https://api-homolog.citmail.com.br'));
     expect(importSite, 'linhas com o import do site').not.toHaveLength(0);
     for (const l of importSite) expect(l, 'import do site deve estar comentado').toMatch(/^\s*#/);
-    expect(linhas.some(l => /^\s*#.*novo\.citmail\.com\.br/.test(l)), 'bloco comentado de novo.citmail.com.br').toBe(true);
+    expect(linhas.some(l => /^\s*#\s*homolog\.citmail\.com\.br\b.*\{/.test(l)), 'bloco comentado de homolog.citmail.com.br').toBe(true);
     const comentarios = linhas.filter(l => l.startsWith('#')).join('\n');
-    expect(comentarios).toContain('grep -n novo /etc/caddy/Caddyfile');
+    expect(comentarios).toContain("grep -nE 'homolog|novo' /etc/caddy/Caddyfile");
     expect(comentarios).toMatch(/item 0/);
   });
 
@@ -156,7 +156,7 @@ async function semHmrDoVite(page) {
 
 // Limite do smoke: a origem da API injetada é a própria origem do Vite (localhost:4200), não a real. O smoke prova que a
 // política carrega sem violação com o `connect-src` de uma origem de API, mas não que a origem real
-// (https://apihomol.citmail.com.br) cabe nele; isso fica para a #57 (origem publicada da API).
+// (https://api-homolog.citmail.com.br) cabe nele; isso fica para a #57 (origem publicada da API).
 
 /** Mocka o ViaCEP com um endereço fictício (sem rede externa). */
 async function mockarViaCep(page) {

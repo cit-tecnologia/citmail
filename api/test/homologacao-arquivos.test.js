@@ -92,7 +92,7 @@ test('CIT-57 CA6: ExecStart sem npm nem shell', async () => {
 
 test('CIT-57 CA7: Caddyfile do proxy de homologação', async () => {
   const linhas = semComentarios(await lerDeploy('Caddyfile'));
-  assert.ok(linhas.includes('apihomol.citmail.com.br {'));
+  assert.ok(linhas.includes('api-homolog.citmail.com.br, apihomol.citmail.com.br {'));
   assert.ok(linhas.some((l) => /^reverse_proxy 127\.0\.0\.1:3100( \{)?$/.test(l)));
   assert.ok(linhas.includes('header_up X-Forwarded-For {remote_host}'));
   assert.ok(!linhas.some((linha) => /^log\b/.test(linha)), 'o proxy não deve ter diretiva log');
@@ -113,8 +113,8 @@ test('CIT-57 CA10: flags e origens exatas no modelo da API', async () => {
     NODE_ENV: 'production',
     HOST: '127.0.0.1',
     PORT: '3100',
-    CORS_ORIGENS: 'https://novo.citmail.com.br',
-    PAINEL_ORIGENS: 'https://novo.citmail.com.br',
+    CORS_ORIGENS: 'https://homolog.citmail.com.br,https://novo.citmail.com.br',
+    PAINEL_ORIGENS: 'https://homolog.citmail.com.br,https://novo.citmail.com.br',
     PEDIDOS_HABILITADO: 'false',
     PAINEL_HABILITADO: 'false',
     WEBHOOK_ASAAS_HABILITADO: 'false',
@@ -209,7 +209,7 @@ const TERMOS_ROTEIRO = [
   'journald@citmail-homolog.conf',
   'visudo -cf',
   'chmod 600',
-  'apihomol.citmail.com.br',
+  'api-homolog.citmail.com.br',
   'API_HOMOLOG_HABILITADA',
   'sudo -l -U',
   'Telegram',
