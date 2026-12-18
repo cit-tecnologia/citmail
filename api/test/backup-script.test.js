@@ -1,4 +1,4 @@
-// CIT-95: executa o bash real de `deploy/homologacao/backup.sh` com stubs de `pg_dump`, `pg_restore` e
+// CIT-95, CIT-411: executa o bash real de `deploy/comum/backup.sh` com stubs de `pg_dump`, `pg_restore` e
 // `psql` num diretório temporário (CITMAIL_BACKUP_PG_BIN e no PATH). Os stubs registram o argv em
 // `chamadas.log`. Sem rede e sem banco: o dump falso é o texto "DUMP-FICTICIO". A URL de conexão carrega
 // um marcador (`SEGREDO-FICTICIO`) que nunca pode aparecer na saída. Roda sempre com
@@ -13,7 +13,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const SCRIPT = fileURLToPath(new URL('../deploy/homologacao/backup.sh', import.meta.url));
+const SCRIPT = fileURLToPath(new URL('../deploy/comum/backup.sh', import.meta.url));
 const BANCO = 'banco_teste';
 const MARCADOR_URL = 'SEGREDO-FICTICIO';
 const URL_FICTICIA = `postgres://usuario-ficticio:${MARCADOR_URL}@127.0.0.1:1/${BANCO}`;
@@ -26,12 +26,17 @@ after(() => {
 });
 
 const DATE_REAL = existsSync('/usr/bin/date') ? '/usr/bin/date' : '/bin/date';
+const DF_REAL = existsSync('/usr/bin/df') ? '/usr/bin/df' : '/bin/df';
 
 const STUBS = {
   // Dump falso: índice com a tabela de migrações, dados e marca de fim. STUB_DUMP_CORTADO corta antes da marca
   // (passa no --list, mas não na leitura inteira); STUB_DUMP_SEM_MIGRACOES simula banco vazio.
+  // Os stubs registram também o modo e o gid do .parcial (stdout do pg_dump, stdin do pg_restore): CIT-411.
   pg_dump: `#!/bin/bash
 echo "pg_dump $*" >> "$STUB_CHAMADAS"
+echo "modo-parcial pg_dump $(stat -L -c '%a %g' /proc/$$/fd/1)" >> "$STUB_CHAMADAS"
+# STUB_DUMP_CHGRP: troca o grupo do .parcial (simula diretório sem setgid efetivo).
+if [ -n "\${STUB_DUMP_CHGRP:-}" ]; then chgrp "$STUB_DUMP_CHGRP" /proc/$$/fd/1; fi
 echo "PGDMP"
 if [ -z "\${STUB_DUMP_SEM_MIGRACOES:-}" ]; then echo "TABLE DATA public pgmigrations"; fi
 echo "TABLE DATA public cliente"
@@ -41,6 +46,7 @@ exit 0
 `,
   pg_restore: `#!/bin/bash
 echo "pg_restore $*" >> "$STUB_CHAMADAS"
+echo "modo-parcial pg_restore $(stat -L -c '%a %g' /proc/$$/fd/0)" >> "$STUB_CHAMADAS"
 conteudo="$(cat)"
 if [ "$1" = "--list" ]; then
   if [ -n "\${STUB_LIST_FALHA:-}" ]; then echo "erro-ficticio" >&2; exit 1; fi
@@ -53,6 +59,13 @@ exit 0
   psql: `#!/bin/bash
 echo "psql $*" >> "$STUB_CHAMADAS"
 echo "\${STUB_DATA_DIR:-/proc}"
+exit 0
+`,
+  // Espaço livre falso (bytes, ou texto qualquer) em STUB_DF_LIVRE; sem ele, o df real (CIT-411).
+  df: `#!/bin/bash
+if [ -z "\${STUB_DF_LIVRE+x}" ]; then exec ${DF_REAL} "$@"; fi
+echo "     Avail"
+echo "$STUB_DF_LIVRE"
 exit 0
 `,
   // Relógio adiantado em STUB_DATE_MAIS_DIAS dias (nome do arquivo e corte da retenção).
@@ -370,5 +383,293 @@ test('CIT-95 CA2: sem o override, o data_directory do psql no mesmo dispositivo 
   const c = criarCenario();
   const r = rodar(c, { CITMAIL_BACKUP_DATA_DIR: undefined, STUB_DATA_DIR: c.dir });
   assert.equal(r.codigo, 3, r.saida);
+  assert.deepEqual(listar(c.dir), []);
+});
+
+// ---------------------------------------------------------------------------
+// CIT-411: mesmo disco permitido, grupo só de leitura e mínimo da retenção (Environment= da unidade)
+// ---------------------------------------------------------------------------
+
+// Grupo real sem sudo: o primário de quem roda os testes; o diretório 2750 é criado com ele.
+const GRUPO = spawnSync('id', ['-gn'], { encoding: 'utf8' }).stdout.trim();
+const GID = process.getgid();
+const COM_GRUPO = { CITMAIL_BACKUP_GRUPO: GRUPO };
+const PRODUCAO = { CITMAIL_BACKUP_MESMO_DISCO: 'permitido', CITMAIL_BACKUP_GRUPO: GRUPO, CITMAIL_BACKUP_MINIMO: '28' };
+
+function cenarioComGrupo() {
+  const c = criarCenario();
+  chmodSync(c.dir, 0o2750);
+  assert.equal(statSync(c.dir).mode & 0o7777, 0o2750, 'o sistema de arquivos não guardou o setgid do diretório');
+  return c;
+}
+
+const modosParcial = (c) => readFileSync(c.chamadas, 'utf8').split('\n').filter((l) => l.startsWith('modo-parcial '));
+const chamouPgDump = (c) => existsSync(c.chamadas) && readFileSync(c.chamadas, 'utf8').includes('pg_dump');
+
+test('CIT-411: o grupo de quem roda os testes serve como CITMAIL_BACKUP_GRUPO', () => {
+  assert.match(GRUPO, /^[a-z_][a-z0-9_-]{0,31}$/, `grupo primário "${GRUPO}" fora do formato aceito pelo script`);
+  assert.notEqual(GID, 0, 'os testes não rodam como root');
+});
+
+test('CIT-411: no mesmo disco, com CITMAIL_BACKUP_MESMO_DISCO=permitido, grava o dump e registra a permissão no log', () => {
+  const c = criarCenario();
+  const r = rodar(c, { CITMAIL_BACKUP_DATA_DIR: c.dir, CITMAIL_BACKUP_MESMO_DISCO: 'permitido' });
+  assert.equal(r.codigo, 0, r.saida);
+  assert.ok(r.stdout.includes('backup no mesmo disco do banco: permitido por CITMAIL_BACKUP_MESMO_DISCO'), r.saida);
+  assert.equal(dumps(c.dir).length, 1);
+});
+
+test('CIT-411: no mesmo disco, sem CITMAIL_BACKUP_MESMO_DISCO, continua saindo com 3', () => {
+  const c = criarCenario();
+  const r = rodar(c, { CITMAIL_BACKUP_DATA_DIR: c.dir, CITMAIL_BACKUP_MESMO_DISCO: undefined });
+  assert.equal(r.codigo, 3, r.saida);
+  assert.deepEqual(listar(c.dir), []);
+});
+
+test('CIT-411: em outro disco, CITMAIL_BACKUP_MESMO_DISCO=permitido não escreve a linha de permissão', () => {
+  const c = criarCenario();
+  const r = rodar(c, { CITMAIL_BACKUP_MESMO_DISCO: 'permitido' });
+  assert.equal(r.codigo, 0, r.saida);
+  assert.ok(!r.saida.includes('permitido por'), r.saida);
+});
+
+for (const [nome, extras] of [
+  ['CITMAIL_BACKUP_MESMO_DISCO=sim', { CITMAIL_BACKUP_MESMO_DISCO: 'sim' }],
+  ['CITMAIL_BACKUP_MESMO_DISCO=PERMITIDO', { CITMAIL_BACKUP_MESMO_DISCO: 'PERMITIDO' }],
+  ['CITMAIL_BACKUP_MESMO_DISCO=1', { CITMAIL_BACKUP_MESMO_DISCO: '1' }],
+  ['CITMAIL_BACKUP_GRUPO com maiúscula', { CITMAIL_BACKUP_GRUPO: 'Citmail-backup' }],
+  ['CITMAIL_BACKUP_GRUPO com placeholder', { CITMAIL_BACKUP_GRUPO: '<grupo>' }],
+  ['CITMAIL_BACKUP_GRUPO com espaço', { CITMAIL_BACKUP_GRUPO: 'citmail backup' }],
+  ['CITMAIL_BACKUP_GRUPO começando com dígito', { CITMAIL_BACKUP_GRUPO: '1citmail' }],
+  ['CITMAIL_BACKUP_GRUPO com 33 caracteres', { CITMAIL_BACKUP_GRUPO: 'g'.repeat(33) }],
+  ['CITMAIL_BACKUP_GRUPO inexistente', { CITMAIL_BACKUP_GRUPO: 'grupo-inexistente-cit411' }],
+  ['CITMAIL_BACKUP_MINIMO=0', { CITMAIL_BACKUP_MINIMO: '0' }],
+  ['CITMAIL_BACKUP_MINIMO=1001', { CITMAIL_BACKUP_MINIMO: '1001' }],
+  ['CITMAIL_BACKUP_MINIMO=-1', { CITMAIL_BACKUP_MINIMO: '-1' }],
+  ['CITMAIL_BACKUP_MINIMO=07', { CITMAIL_BACKUP_MINIMO: '07' }],
+  ['CITMAIL_BACKUP_MINIMO=abc', { CITMAIL_BACKUP_MINIMO: 'abc' }],
+  ['CITMAIL_BACKUP_MINIMO com espaço', { CITMAIL_BACKUP_MINIMO: '7 ' }],
+  ['CITMAIL_BACKUP_LIVRE_MB=-1', { CITMAIL_BACKUP_LIVRE_MB: '-1' }],
+  ['CITMAIL_BACKUP_LIVRE_MB=1000001', { CITMAIL_BACKUP_LIVRE_MB: '1000001' }],
+  ['CITMAIL_BACKUP_LIVRE_MB=01', { CITMAIL_BACKUP_LIVRE_MB: '01' }],
+  ['CITMAIL_BACKUP_LIVRE_MB=abc', { CITMAIL_BACKUP_LIVRE_MB: 'abc' }],
+  ['CITMAIL_BACKUP_LIVRE_MB=5G', { CITMAIL_BACKUP_LIVRE_MB: '5G' }],
+]) {
+  test(`CIT-411: ${nome} sai com 2 e não chama o pg_dump`, () => {
+    const c = cenarioComGrupo();
+    const r = rodar(c, extras);
+    assert.equal(r.codigo, 2, r.saida);
+    assert.deepEqual(listar(c.dir), []);
+    assert.ok(!chamouPgDump(c));
+  });
+}
+
+test('CIT-411: com CITMAIL_BACKUP_GRUPO, o dump final fica 640 com o grupo e o .parcial nunca é legível pelo grupo', () => {
+  const c = cenarioComGrupo();
+  const r = rodar(c, COM_GRUPO);
+  assert.equal(r.codigo, 0, r.saida);
+  const [nome] = dumps(c.dir);
+  assert.ok(nome, listar(c.dir).join(','));
+  const st = statSync(join(c.dir, nome));
+  assert.equal(st.mode & 0o777, 0o640);
+  assert.equal(st.gid, GID);
+  assert.deepEqual(listar(c.dir), [nome], 'sobrou .parcial');
+  // dump, --list e leitura inteira: o .parcial sempre 600, com o grupo do setgid
+  const modos = modosParcial(c);
+  assert.equal(modos.length, 3, modos.join('\n'));
+  for (const linha of modos) assert.match(linha, new RegExp(` 600 ${GID}$`), linha);
+});
+
+test('CIT-411: com CITMAIL_BACKUP_GRUPO e o dump falhando, nada fica no diretório', () => {
+  const c = cenarioComGrupo();
+  const r = rodar(c, { ...COM_GRUPO, STUB_DUMP_FALHA: '1' });
+  assert.notEqual(r.codigo, 0);
+  assert.deepEqual(listar(c.dir), []);
+});
+
+for (const [nome, modo] of [['700', 0o700], ['750 sem setgid', 0o750], ['2770', 0o2770], ['2755', 0o2755]]) {
+  test(`CIT-411: com CITMAIL_BACKUP_GRUPO, diretório com modo ${nome} sai com 4 e não cria nada`, () => {
+    const c = criarCenario();
+    chmodSync(c.dir, modo);
+    const r = rodar(c, COM_GRUPO);
+    assert.equal(r.codigo, 4, r.saida);
+    assert.deepEqual(listar(c.dir), []);
+    assert.ok(!chamouPgDump(c));
+  });
+}
+
+test('CIT-411: com CITMAIL_BACKUP_GRUPO de outro grupo que o do diretório 2750, sai com 4', () => {
+  const c = cenarioComGrupo();
+  const r = rodar(c, { CITMAIL_BACKUP_GRUPO: 'root' });
+  assert.equal(r.codigo, 4, r.saida);
+  assert.deepEqual(listar(c.dir), []);
+});
+
+test('CIT-411: sem CITMAIL_BACKUP_GRUPO (homologação), diretório 2750 continua saindo com 4', () => {
+  const c = cenarioComGrupo();
+  const r = rodar(c);
+  assert.equal(r.codigo, 4, r.saida);
+  assert.deepEqual(listar(c.dir), []);
+});
+
+test('CIT-411: sem as variáveis novas (homologação), dump 600, sem linha de mesmo disco, e os 7 mais recentes ficam', () => {
+  const c = criarCenario();
+  const antigos = [40, 50, 60, 70, 80, 90, 100, 110].map((d) => nomeAntigo(d));
+  for (const nome of antigos) semear(c.dir, nome);
+  const r = rodar(c, { CITMAIL_BACKUP_MESMO_DISCO: undefined, CITMAIL_BACKUP_GRUPO: undefined, CITMAIL_BACKUP_MINIMO: undefined });
+  assert.equal(r.codigo, 0, r.saida);
+  assert.ok(!r.saida.includes('permitido'), r.saida);
+  const depois = dumps(c.dir);
+  assert.equal(depois.length, 7, depois.join(','));
+  for (const nome of antigos.slice(0, 6)) assert.ok(depois.includes(nome), `deveria manter ${nome}`);
+  const novo = depois.find((n) => !antigos.includes(n));
+  assert.equal(statSync(join(c.dir, novo)).mode & 0o777, 0o600);
+});
+
+test('CIT-411: CITMAIL_BACKUP_MINIMO=3 protege só os 3 mais recentes da retenção de 30 dias', () => {
+  const c = criarCenario();
+  const antigos = [40, 50, 60, 70, 80].map((d) => nomeAntigo(d));
+  for (const nome of antigos) semear(c.dir, nome);
+  const r = rodar(c, { CITMAIL_BACKUP_MINIMO: '3' });
+  assert.equal(r.codigo, 0, r.saida);
+  const depois = dumps(c.dir);
+  assert.equal(depois.length, 3, depois.join(','));
+  for (const nome of antigos.slice(0, 2)) assert.ok(depois.includes(nome), `deveria manter ${nome}`);
+  for (const nome of antigos.slice(2)) assert.ok(!depois.includes(nome), `deveria apagar ${nome}`);
+});
+
+test('CIT-411: CITMAIL_BACKUP_MINIMO=28 mantém 28 dumps mesmo antigos e não toca nos de menos de 30 dias', () => {
+  const c = criarCenario();
+  const recentes = [1, 2, 3].map((d) => nomeAntigo(d));
+  const antigos = Array.from({ length: 30 }, (_, i) => nomeAntigo(31 + i));
+  for (const nome of [...recentes, ...antigos]) semear(c.dir, nome);
+  const r = rodar(c, { CITMAIL_BACKUP_MINIMO: '28' });
+  assert.equal(r.codigo, 0, r.saida);
+  const depois = dumps(c.dir);
+  assert.equal(depois.length, 28, depois.length);
+  for (const nome of recentes) assert.ok(depois.includes(nome), `deveria manter ${nome}`);
+  for (const nome of antigos.slice(0, 24)) assert.ok(depois.includes(nome), `deveria manter ${nome}`);
+  for (const nome of antigos.slice(24)) assert.ok(!depois.includes(nome), `deveria apagar ${nome}`);
+});
+
+test('CIT-411: com a configuração da produção (mesmo disco, grupo, mínimo 28), grava o dump 640 no disco do banco', () => {
+  const c = cenarioComGrupo();
+  const r = rodar(c, { ...PRODUCAO, CITMAIL_BACKUP_DATA_DIR: c.dir });
+  assert.equal(r.codigo, 0, r.saida);
+  assert.ok(r.stdout.includes('permitido por CITMAIL_BACKUP_MESMO_DISCO'), r.saida);
+  const [nome] = dumps(c.dir);
+  assert.equal(statSync(join(c.dir, nome)).mode & 0o777, 0o640);
+  assert.ok(!r.saida.includes(MARCADOR_URL));
+});
+
+// ---------------------------------------------------------------------------
+// CIT-411: espaço livre antes do dump (código 7)
+// ---------------------------------------------------------------------------
+
+function semearTamanho(dir, nome, bytes) {
+  writeFileSync(join(dir, nome), 'x'.repeat(bytes));
+  chmodSync(join(dir, nome), 0o600);
+}
+
+test('CIT-411: sem CITMAIL_BACKUP_LIVRE_MB e sem dump anterior, não exige espaço (homologação igual)', () => {
+  const c = criarCenario();
+  const r = rodar(c, { STUB_DF_LIVRE: '0' });
+  assert.equal(r.codigo, 0, r.saida);
+  assert.equal(dumps(c.dir).length, 1);
+});
+
+test('CIT-411: CITMAIL_BACKUP_LIVRE_MB=1 com 1 byte a menos que 1 MiB sai com 7, sem chamar o pg_dump nem apagar nada', () => {
+  const c = criarCenario();
+  const velho = nomeAntigo(40);
+  semear(c.dir, velho);
+  const r = rodar(c, { CITMAIL_BACKUP_LIVRE_MB: '1', STUB_DF_LIVRE: String(1048576 - 1) });
+  assert.equal(r.codigo, 7, r.saida);
+  assert.match(r.saida, /espaço livre insuficiente/);
+  assert.deepEqual(listar(c.dir), [velho]);
+  assert.ok(!chamouPgDump(c));
+});
+
+test('CIT-411: CITMAIL_BACKUP_LIVRE_MB=1 com exatamente 1 MiB livre grava o dump', () => {
+  const c = criarCenario();
+  const r = rodar(c, { CITMAIL_BACKUP_LIVRE_MB: '1', STUB_DF_LIVRE: '1048576' });
+  assert.equal(r.codigo, 0, r.saida);
+  assert.equal(dumps(c.dir).length, 1);
+});
+
+test('CIT-411: exige o dobro do dump mais recente deste banco, mesmo com CITMAIL_BACKUP_LIVRE_MB=0', () => {
+  const c = criarCenario();
+  semearTamanho(c.dir, nomeAntigo(1), 1000);
+  semearTamanho(c.dir, nomeAntigo(2), 5000); // mais velho e maior: não conta
+  semearTamanho(c.dir, `citmail-outrobanco-${dataNome(0)}T000000Z.dump`, 9000); // outro banco: não conta
+  const falta = rodar(c, { STUB_DF_LIVRE: '1999' });
+  assert.equal(falta.codigo, 7, falta.saida);
+  assert.match(falta.saida, /livre=1999 exigido=2000 bytes/);
+  const basta = rodar(c, { STUB_DF_LIVRE: '2000' });
+  assert.equal(basta.codigo, 0, basta.saida);
+});
+
+test('CIT-411: vale o maior entre o dobro do dump mais recente e CITMAIL_BACKUP_LIVRE_MB', () => {
+  const c = criarCenario();
+  semearTamanho(c.dir, nomeAntigo(1), 1000);
+  const r = rodar(c, { CITMAIL_BACKUP_LIVRE_MB: '1', STUB_DF_LIVRE: '2000' });
+  assert.equal(r.codigo, 7, r.saida);
+  assert.match(r.saida, /exigido=1048576 bytes/);
+});
+
+test('CIT-411: saída do df que não é número sai com 7', () => {
+  const c = criarCenario();
+  const r = rodar(c, { STUB_DF_LIVRE: 'indisponivel' });
+  assert.equal(r.codigo, 7, r.saida);
+  assert.deepEqual(listar(c.dir), []);
+});
+
+// ---------------------------------------------------------------------------
+// CIT-411: herança do grupo pelo setgid, com um grupo suplementar de quem roda os testes
+// ---------------------------------------------------------------------------
+
+// Grupo suplementar (diferente do primário) com nome no formato aceito: o arquivo só nasce com ele se o
+// setgid do diretório funcionar, porque o processo cria arquivos com o grupo primário.
+const SUPLEMENTAR = (() => {
+  for (const gid of process.getgroups()) {
+    if (gid === GID) continue;
+    const r = spawnSync('getent', ['group', String(gid)], { encoding: 'utf8' });
+    const nome = r.status === 0 ? r.stdout.split(':')[0] : '';
+    if (/^[a-z_][a-z0-9_-]{0,31}$/.test(nome)) return { gid, nome };
+  }
+  return null;
+})();
+const MOTIVO_SEM_SUPLEMENTAR = 'quem roda os testes não tem grupo suplementar com nome válido: a herança pelo setgid só se prova com um grupo diferente do primário (sem sudo)';
+
+function cenarioSuplementar() {
+  const c = criarCenario();
+  spawnSync('chgrp', [String(SUPLEMENTAR.gid), c.dir]);
+  chmodSync(c.dir, 0o2750);
+  const st = statSync(c.dir);
+  assert.equal(st.gid, SUPLEMENTAR.gid, 'chgrp do diretório para o grupo suplementar falhou');
+  assert.equal(st.mode & 0o7777, 0o2750);
+  return c;
+}
+
+test('CIT-411: com grupo suplementar, o dump herda o grupo do diretório pelo setgid (640) e o .parcial fica 600 com esse grupo', (t) => {
+  if (!SUPLEMENTAR) return t.skip(MOTIVO_SEM_SUPLEMENTAR);
+  const c = cenarioSuplementar();
+  const r = rodar(c, { CITMAIL_BACKUP_GRUPO: SUPLEMENTAR.nome });
+  assert.equal(r.codigo, 0, r.saida);
+  const [nome] = dumps(c.dir);
+  const st = statSync(join(c.dir, nome));
+  assert.equal(st.gid, SUPLEMENTAR.gid, 'o dump não herdou o grupo do diretório');
+  assert.notEqual(st.gid, GID);
+  assert.equal(st.mode & 0o777, 0o640);
+  const modos = modosParcial(c);
+  assert.equal(modos.length, 3, modos.join('\n'));
+  for (const linha of modos) assert.match(linha, new RegExp(` 600 ${SUPLEMENTAR.gid}$`), linha);
+});
+
+test('CIT-411: dump que nasce sem o grupo configurado sai com 4 e não deixa arquivo', (t) => {
+  if (!SUPLEMENTAR) return t.skip(MOTIVO_SEM_SUPLEMENTAR);
+  const c = cenarioSuplementar();
+  const r = rodar(c, { CITMAIL_BACKUP_GRUPO: SUPLEMENTAR.nome, STUB_DUMP_CHGRP: String(GID) });
+  assert.equal(r.codigo, 4, r.saida);
+  assert.match(r.saida, /dump sem o grupo de CITMAIL_BACKUP_GRUPO/);
   assert.deepEqual(listar(c.dir), []);
 });

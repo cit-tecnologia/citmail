@@ -22,7 +22,7 @@ Nada desta seção foi aceito ainda. Ao decidir, registrar no Taiga, com a data,
 |---|---|---|---|---|
 | 1 | Ensaio do painel na homologação não feito antes | O painel é ensaiado em `staging`, fechado, antes da venda | painel (2.3) e 1ª compra | **PENDENTE** |
 | 2 | Premissas S1 a S7 do cancelamento não provadas | O encerramento é feito direto no Asaas, sem depender do painel | painel (2.3) e 1ª compra | **PENDENTE** |
-| 3 | Sem backup automático (issue #411) | Cópia manual do banco após cada compra | 1ª compra | **PENDENTE** |
+| 3 | Backup só no disco do servidor, sem cifra; a cópia externa é rotina do administrador do servidor (CIT-411) | Backup automático instalado e restauração ensaiada antes da 1ª compra ([producao-api.md](producao-api.md), "Backup do banco"); depois de cada compra, forçar um backup com `sudo systemctl start citmail-backup.service` e conferir o arquivo novo (3.4) | 1ª compra | **PENDENTE** |
 | 4 | Expiração desligada com a venda ligada | Só com as condições da seção 3 | 1ª compra | **PENDENTE** |
 
 **Outras decisões:** e-mails da equipe que entram no teste (bloqueia o passo T2); regras das compras, seção 3, e limite de gasto (bloqueiam a 1ª compra).
@@ -34,7 +34,7 @@ Nada desta seção foi aceito ainda. Ao decidir, registrar no Taiga, com a data,
 1. Seção 1: provar a publicação com a `v1.1.0`, com venda, painel e webhook desligados.
 2. Etapa B do Cloudflare: abrir `staging` só para a equipe.
 3. Seção 2: publicar a `v1.2.0` e ligar uma parte por vez.
-4. Seção 3: compras. Depois de cada uma, a cópia do banco.
+4. Seção 3: compras. Depois de cada uma, forçar o backup do banco (3.4).
 5. Seção 5: encerrar as compras. Obrigatória antes de abrir ao público.
 
 Os passos têm letra própria: `H` na etapa A, `T` na etapa B. `B1` a `B11` são sempre os de [go-live.md](go-live.md).
@@ -510,15 +510,15 @@ Na Skymail, anotar quantas licenças livres há de cada cota.
 
 **Volta atrás.** As duas flags em `false`, reiniciar e conferir.
 
-### 2.7. Cópia do banco e ensaio da volta atrás
+### 2.7. Backup do banco e ensaio da volta atrás
 
 **O que fazer.**
 
-1. Fazer a "Cópia do banco", abaixo, e conferir que ela restaura.
+1. Conferir o "Backup do banco", abaixo: instalado, com o timer ligado, e restaurado no ensaio.
 2. Ensaiar a seção 4 inteira, ainda sem nenhuma compra.
 3. Religar, na ordem contrária: túnel, `app.env` guardado, reiniciar e conferir, POST do webhook em `401`, webhook ativo no Asaas, `SITE_PRODUCAO_HABILITADA=true`.
 
-**O que deve aparecer.** A cópia restaurada; cada conferência da seção 4 com o valor escrito; e tudo de volta como antes do ensaio, inclusive o T7 (com o webhook em `401`).
+**O que deve aparecer.** O backup restaurado no ensaio; cada conferência da seção 4 com o valor escrito; e tudo de volta como antes do ensaio, inclusive o T7 (com o webhook em `401`).
 
 **Se não aparecer.** Não abrir a venda.
 
@@ -574,7 +574,7 @@ sudo journalctl --namespace=citmail -u citmail-api -n 30 --no-pager | grep -c 'a
 
 - Só Pix, para nada renovar sozinho no cartão.
 - Menor plano mensal. Domínio novo só na 2ª compra: registro não tem devolução.
-- Uma compra por vez. A próxima só depois da cópia do banco.
+- Uma compra por vez. A próxima só depois do backup forçado (3.4).
 - Limite de gasto: **a definir**.
 
 **Condições da expiração desligada (exceção 4, PENDENTE):** cupom desligado; nenhum pedido de exclusão de dados aprovado; e cada pedido pago ou encerrado à mão até **3 dias após o vencimento**.
@@ -617,107 +617,29 @@ cd / && sudo -u postgres psql -d <banco> -c "SELECT p.id AS pedido, p.estado, a.
 
 **Volta atrás.** Nada a desfazer: só leitura.
 
-### 3.4. Copiar o banco
+### 3.4. Forçar o backup
 
-Fazer a "Cópia do banco". Sem ela, não fazer a próxima compra.
-
-## Cópia do banco
-
-Substitui o backup automático, que a produção ainda não tem (exceção 3, **PENDENTE**). O arquivo tem dados pessoais: nunca mandar por chat ou e-mail, nem deixar aberto fora da VPS. Os comandos entram como `postgres`, pela própria máquina: não há senha de banco para digitar nem para vazar.
-
-### 1. Gerar
-
-Na mesma janela para os passos 1 e 2, como `<admin>`:
+**O que fazer.** Depois de cada compra, sem esperar o timer:
 
 ```sh
-cd /
-copias=/var/lib/citmail/copias
-arq="citmail-<banco>-$(date -u +%Y-%m-%dT%H%M%SZ).dump"
-sudo install -d -o postgres -g postgres -m 700 "$copias"
-sudo -u postgres sh -c 'umask 077; exec pg_dump -Fc --file="$1" <banco>' sh "$copias/$arq"
-sudo stat -c '%a %U %s' "$copias/$arq"
-sudo -u postgres pg_restore --list "$copias/$arq" | grep -cE 'TABLE DATA public (pgmigrations|pedido|assinatura) '
+sudo systemctl start citmail-backup.service
+systemctl show -p Result --value citmail-backup.service
+sudo find /var/backups/citmail -maxdepth 1 -name 'citmail-<banco>-*.dump' -printf '%m %g %f\n' | sort -k3 | tail -n 1
 ```
 
-**O que deve aparecer.** `600 postgres` com tamanho maior que zero, e `3`.
+**O que deve aparecer.** `success` e um dump `640 citmail-backup` com data e hora no nome (UTC: 3 h à frente de São Paulo) posteriores à compra.
 
-**Se não aparecer.** Erro de versão: `pg_dump --version` precisa ser 17. Contagem menor: banco errado ou cópia incompleta; apagar o arquivo e repetir.
+**Se não aparecer.** Os códigos de saída estão em [producao-api.md](producao-api.md), "Backup do banco", BK4. Sem um dump novo, não fazer a próxima compra.
 
-**Volta atrás.** `sudo rm "$copias/$arq"`. A cópia não muda o banco.
+**Volta atrás.** Nada a desfazer: o backup só lê o banco.
 
-### 2. Cifrar
+## Backup do banco
 
-Com uma frase longa, guardada no gerenciador de senhas **antes** de usar. O `gpg` a pede na tela; ela nunca vai na linha de comando.
+Substitui a cópia manual: o banco tem backup automático a cada 6 h em `/var/backups/citmail`, no disco do próprio servidor, **sem cifra** (decisão do responsável; exceção 3, **PENDENTE**). Instalação, conferência, leitura pelo administrador do servidor e ensaio de restauração: [producao-api.md](producao-api.md), "Backup do banco (CIT-411) [roteiro]", passos BK1 a BK8. A cópia para fora do servidor é rotina do administrador do servidor, fora do repositório, só com os arquivos `citmail-<banco>-*.dump`. Os dumps têm dados pessoais: nunca mandar por chat ou e-mail.
 
-```sh
-export GPG_TTY=$(tty)
-sudo cat "$copias/$arq" | gpg --symmetric --cipher-algo AES256 --no-symkey-cache -o "$HOME/$arq.gpg"
-sudo sha256sum "$copias/$arq"
-gpg --no-symkey-cache --decrypt "$HOME/$arq.gpg" 2>/dev/null | sha256sum
-sha256sum "$HOME/$arq.gpg"
-```
+**Antes da 1ª compra:** BK1 a BK8 concluídos, inclusive o ensaio de restauração (BK8) com os mesmos números nos dois bancos. Repetir o BK8 antes da seção 5. Sem restauração, o backup **não vale**: não fazer compras.
 
-**O que deve aparecer.** Os dois primeiros códigos **iguais**: a frase abre a cópia. Anotar o terceiro, para o passo 3.
-
-**Se não aparecer.** Códigos diferentes: apagar o `.gpg` e cifrar de novo. Sem a tela da frase: `sudo apt install pinentry-curses`.
-
-**Volta atrás.** `rm "$HOME/$arq.gpg"`.
-
-### 3. Levar para fora do servidor
-
-No **seu computador**:
-
-```sh
-scp -P <porta-ssh> '<admin>@<host-da-vps>:citmail-*.dump.gpg' .
-sha256sum citmail-*.dump.gpg
-```
-
-No PowerShell, o segundo comando é `Get-FileHash citmail-*.dump.gpg`.
-
-**O que deve aparecer.** O mesmo código do terceiro `sha256sum` do passo 2 (maiúsculas não importam).
-
-**Se não aparecer.** Copiar de novo.
-
-**Depois.** Guardar o `.gpg` em armazenamento restrito da empresa e, só então, apagar o da sua pasta na VPS: `rm "$HOME"/citmail-*.dump.gpg`.
-
-### Conferir que o arquivo restaura
-
-Antes da 1ª compra e de novo antes da seção 5. Restaura num banco descartável; o de produção não é tocado.
-
-**Uma vez só**, na pasta `citmail-deploy`, instalar o programa que recusa banco com tabelas e superusuário:
-
-```sh
-sudo install -o root -g root -m 755 api/deploy/homologacao/restaurar.sh /usr/local/lib/citmail/restaurar
-```
-
-**O que fazer.** Criar o arquivo de senha, pelo editor, com a linha `127.0.0.1:5432:*:<login-migracao>:<senha-migracao>`:
-
-```sh
-cd /
-copias=/var/lib/citmail/copias
-sudo install -o postgres -g postgres -m 600 /dev/null "$copias/pgpass-ensaio"
-sudo -e "$copias/pgpass-ensaio"
-sudo -u postgres createdb -O <login-migracao> ensaio_restauracao
-sudo -u postgres env PGUSER=<login-migracao> PGHOST=127.0.0.1 PGPASSFILE="$copias/pgpass-ensaio" /usr/local/lib/citmail/restaurar "$copias/<arquivo>.dump" ensaio_restauracao
-for b in <banco> ensaio_restauracao; do
-  sudo -u postgres psql -d "$b" -At -c "SELECT current_database(), (SELECT count(*) FROM pgmigrations), (SELECT count(*) FROM pedido), (SELECT count(*) FROM assinatura), (SELECT count(*) FROM auditoria)"
-done
-```
-
-Para provar também a cópia de fora, trazer o `.gpg` de volta, abrir com `gpg --decrypt` e comparar o `sha256sum` com o do `.dump`.
-
-**O que deve aparecer.** `restaurado: banco=ensaio_restauracao` e duas linhas com os **mesmos números**. Se algo mudou na produção depois da cópia, só ela pode ter números maiores.
-
-**Se não aparecer.** Senha recusada: conferir a linha do arquivo e a porta (`sudo -u postgres psql -Atc 'SHOW port'`). Código 5: o banco de ensaio já tinha tabelas; apagar e criar de novo. Sem restauração, a cópia **não vale**: não fazer compras.
-
-**Limpeza, sempre.** O banco de ensaio também tem dados pessoais:
-
-```sh
-sudo -u postgres dropdb ensaio_restauracao
-sudo rm "$copias/pgpass-ensaio"
-```
-
-**Se um dia for preciso restaurar de verdade:** parar API e worker, não apagar o banco com defeito e chamar o desenvolvimento. O procedimento de referência é o de [homologacao-api.md](homologacao-api.md), "Backup e restauração".
+**Se um dia for preciso restaurar de verdade:** parar API, worker e `citmail-backup.timer`, não apagar o banco com defeito e chamar o desenvolvimento. O procedimento de referência está em [producao-api.md](producao-api.md), BK8, "Restauração de verdade".
 
 ## 4. Voltar atrás
 
@@ -738,7 +660,7 @@ Para voltar de **versão**, e não só desligar: volta atrás do 2.2.
 
 ## 5. Encerrar as compras sem tocar em nada alheio
 
-**Antes.** Fechar a venda (seção 4, passo 1), fazer uma cópia do banco e avisar o financeiro do grupo: o estorno sai do saldo comum da conta.
+**Antes.** Fechar a venda (seção 4, passo 1), forçar um backup do banco (3.4) e avisar o financeiro do grupo: o estorno sai do saldo comum da conta.
 
 ### 5.1. Separar o que é do CITMail
 

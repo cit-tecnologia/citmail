@@ -151,7 +151,7 @@ Só por decisão do responsável, depois de (a), (b) e (c) concluídos.
 4. **Front de produção aponta para a API:** o site publicado em `https://citmail.com.br` mapeia a própria origem para `https://api.citmail.com.br` no `ORIGENS_API` dos scripts (`grep -n "ORIGENS_API" assets/*.js` no commit implantado: cada arquivo lista `https://citmail.com.br`). Hoje só `http://localhost:4200` e `https://staging.citmail.com.br` estão mapeados; sem o mapeamento o painel segue em modo local mesmo com a API liberada.
 5. **(b) `OK` e (c) enviado, na produção.**
 6. **Redis próprio da produção** (item 7 de `producao-api.md`): loopback, com senha, `appendonly yes`.
-7. **Backup do banco de produção** ativo, com restauração ensaiada e cópia fora da VPS (issue #411).
+7. **Backup do banco de produção** ativo (`citmail-backup.timer` a cada 6 h, dumps `640` do grupo `citmail-backup`), com restauração ensaiada e a rotina de cópia externa do administrador do servidor em dia; sem cifra, por decisão do responsável ([producao-api.md](producao-api.md), "Backup do banco"; CIT-411).
 
 **Variáveis**, em `/etc/citmail/app.env` (`sudo -e`; cópia antes: `sudo cp -p /etc/citmail/app.env /etc/citmail/app.env.antes-405`). Conferir todas, valores incluídos, **antes** de reiniciar:
 

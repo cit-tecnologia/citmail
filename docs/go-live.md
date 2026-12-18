@@ -579,7 +579,7 @@ Flag que não aparece no `app.env` vale `false` em produção: para manter desli
 | Criar caixa pelo painel (`CITMAIL_CAIXA_CRIAR_HABILITADO`) | CIT-84 publicada, painel, Skymail e Asaas ligados e P13 conferida |
 | Excluir caixa pelo painel (`CITMAIL_CAIXA_EXCLUIR_HABILITADO`) | CIT-85 publicada e o mesmo que criar caixa |
 | Inadimplência (`CITMAIL_INADIMPLENCIA_HABILITADO`), DNS automático (`CITMAIL_DNS_HABILITADO`, `CITMAIL_DNS_VERIFICACAO_HABILITADO`) | Roteiro próprio de cada um |
-| Qualquer dado real de cliente | Backup de produção em outro disco e cópia fora da VPS (issue #411) |
+| Qualquer dado real de cliente | Backup de produção instalado (a cada 6 h, dumps legíveis só pelo grupo `citmail-backup`), restauração ensaiada e rotina de cópia externa do administrador do servidor ativa, sem cifra por decisão do responsável ([producao-api.md](producao-api.md), "Backup do banco"; CIT-411) |
 
 ## Ordem para abrir a venda
 

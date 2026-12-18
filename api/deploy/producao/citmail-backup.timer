@@ -1,0 +1,12 @@
+# Agenda do backup do banco da produção (CIT-411): a cada 6 h (00h, 06h, 12h e 18h de São Paulo).
+# Instalado como /etc/systemd/system/citmail-backup.timer; só ligar depois da 1ª execução manual conferida.
+[Unit]
+Description=CITMail backup do banco a cada 6 h (produção)
+
+[Timer]
+OnCalendar=*-*-* 00/6:00:00 America/Sao_Paulo
+Persistent=true
+RandomizedDelaySec=10min
+
+[Install]
+WantedBy=timers.target
