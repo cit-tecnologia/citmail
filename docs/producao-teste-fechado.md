@@ -166,7 +166,7 @@ caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile && sudo systemc
 
 ### H5. API de homologação
 
-**O que fazer.** Em `sudo -e /etc/citmail-homolog/app.env`, somar `https://homolog.citmail.com.br` a `CORS_ORIGENS` (separado por vírgula, mantendo `novo`). Se `PAINEL_ORIGENS` e `PAINEL_URL_BASE` estiverem em uso: somar na primeira e trocar a segunda por `https://homolog.citmail.com.br/`.
+**O que fazer.** Em `sudo -e /etc/citmail-homolog/app.env`, somar `https://homolog.citmail.com.br` a `CORS_ORIGENS` (separado por vírgula, mantendo `novo`). Se `PAINEL_ORIGENS` estiver em uso, somar também nela. `PAINEL_URL_BASE` fica em `novo` por enquanto: `homolog` ainda não existe no DNS, e um e-mail de senha enviado agora levaria um link que não abre. A troca vem no fim do H6.
 
 ```sh
 sudo systemctl restart citmail-homolog-worker.service citmail-homolog-api.service
@@ -197,6 +197,8 @@ Abrir também `https://homolog.citmail.com.br/` no navegador, com o login da equ
 **Se não aparecer.** `200` em `homolog` sem login: está **aberto**. Apagar o registro `homolog` agora e rever o H2. Erro 52x: rever o H4.
 
 **Volta atrás.** Apagar `homolog` do DNS, devolver `api-homolog` ao valor anotado no H3 e fazer a volta atrás do H5, do H4 e do H2. Se o PR dos endereços já entrou, revertê-lo.
+
+**Por fim, se `PAINEL_URL_BASE` estiver em uso:** trocar para `https://homolog.citmail.com.br/` em `sudo -e /etc/citmail-homolog/app.env` e reiniciar como no H5 (`sudo systemctl restart citmail-homolog-worker.service citmail-homolog-api.service`).
 
 **Depois.** Fazer o merge do PR dos endereços e, no **sandbox** do Asaas, trocar o webhook para `api-homolog`. No GitHub nada muda: o environment `homologacao` mantém os mesmos secrets.
 

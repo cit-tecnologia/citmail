@@ -27,7 +27,7 @@ PAINEL_HABILITADO=true
 PAINEL_PRODUCAO_LIBERADO=true
 PAINEL_URL_BASE=https://homolog.citmail.com.br/
 CORS_ORIGENS=<as atuais>,https://homolog.citmail.com.br
-PAINEL_ORIGENS=https://homolog.citmail.com.br
+PAINEL_ORIGENS=https://homolog.citmail.com.br,https://novo.citmail.com.br
 PAINEL_LIMITE_SEGREDO=<saída de: openssl rand -base64 32 | tr '+/' '-_' | tr -d '='>
 REDIS_URL=redis://:<senha-redis-homolog>@127.0.0.1:<porta>
 EMAIL_TRANSPORTE=smtp
