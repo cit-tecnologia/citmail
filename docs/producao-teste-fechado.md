@@ -2,7 +2,7 @@
 
 História CIT-488. Roteiro para o responsável executar sozinho, na ordem. Nenhum agente acessa servidor, Cloudflare, Asaas, Skymail ou environments do GitHub.
 
-O teste usa a **produção de verdade**: cobrança real no Asaas, conta real na Skymail, banco de produção. Só a equipe entra, pelo Cloudflare Access (login exigido pela Cloudflare antes do site). Enquanto isso, `citmail.com.br` continua no site antigo e **não é tocado**. Os endereços de cada ambiente estão no [ADR 0007](adr/0007-dominios-cors-e-cookies-por-ambiente.md), revisão de 2026-12-17.
+O teste usa a **produção de verdade**: cobrança real no Asaas, conta real na Skymail, banco de produção. Só a equipe entra, pelo Cloudflare Access (login exigido pela Cloudflare antes do site). Enquanto isso, `citmail.com.br` continua no site antigo e **não é tocado**. Os endereços de cada ambiente estão no [ADR 0007](adr/0007-dominios-cors-e-cookies-por-ambiente.md), revisões de 2026-12-17 e 2026-12-18.
 
 A abertura ao público, em `citmail.com.br`, não está aqui: ver [go-live.md](go-live.md).
 
@@ -14,7 +14,7 @@ A abertura ao público, em `citmail.com.br`, não está aqui: ver [go-live.md](g
 
 ## O que falta o responsável decidir
 
-Nada desta seção foi aceito ainda. Ao decidir, registrar no Taiga, com a data, e atualizar aqui.
+Nada desta seção foi aceito ainda, exceto o indicado em "Outras decisões". Ao decidir, registrar no Taiga, com a data, e atualizar aqui.
 
 **Exceções às regras da produção:**
 
@@ -25,7 +25,7 @@ Nada desta seção foi aceito ainda. Ao decidir, registrar no Taiga, com a data,
 | 3 | Backup só no disco do servidor, sem cifra; a cópia externa é rotina do administrador do servidor (CIT-411) | Backup automático instalado e restauração ensaiada antes da 1ª compra ([producao-api.md](producao-api.md), "Backup do banco"); depois de cada compra, forçar um backup com `sudo systemctl start citmail-backup.service` e conferir o arquivo novo (3.4) | 1ª compra | **PENDENTE** |
 | 4 | Expiração desligada com a venda ligada | Só com as condições da seção 3 | 1ª compra | **PENDENTE** |
 
-**Outras decisões:** e-mails da equipe que entram no teste (bloqueia o passo T2); regras das compras, seção 3, e limite de gasto (bloqueiam a 1ª compra).
+**Outras decisões:** e-mails da equipe que entram no teste (bloqueia o passo T2). As regras das compras e o limite de gasto foram confirmados em 18/12/2026 (seção 3) e não bloqueiam mais.
 
 **De terceiros, antes da seção 2:** permissão do grupo para criar chave e webhook próprios na conta do Asaas, que é compartilhada; quem autoriza estorno; credenciais da Skymail e do SMTP.
 
@@ -79,6 +79,7 @@ done
 Vale para as etapas A e B. Os nomes dos menus podem variar.
 
 - **Procurar o nome em DNS → Records antes de criar ou trocar.** Se já existir, **parar**: anotar tipo, destino e nuvem, abrir o endereço e descobrir o que depende dele. Só trocar com a decisão do responsável.
+- **Exceção: `api-homolog`.** O registro já existe e aponta para o servidor do site antigo, com uma página de teste. Decisão do responsável de 18/12/2026: **trocá-lo** para o servidor da homologação (H3). Encontrá-lo não é motivo para parar.
 - **Exceção: `api`.** O registro já existe e está certo (tipo A, nuvem cinza, servidor novo). Não trocar nem ligar a nuvem.
 - **Nuvem laranja (Proxied):** o tráfego passa pela Cloudflare e o Access funciona. **Nuvem cinza (DNS only):** vai direto ao servidor e o Access **não** protege.
 
@@ -114,7 +115,9 @@ sudo cp -p /etc/citmail-homolog/app.env /etc/citmail-homolog/app.env.antes-488
 
 ### H3. DNS de `api-homolog`
 
-**O que fazer.** Criar `api-homolog` igual a `apihomol` (mesmo tipo, destino e nuvem) e conferir:
+**Decisão do responsável (18/12/2026).** O registro `api-homolog` já existe e aponta para o servidor do site antigo, que serve nele só uma página de teste. Ele é **trocado** para o servidor da homologação; a página de teste do servidor antigo pode ser desativada depois.
+
+**O que fazer.** Anotar tipo, destino e nuvem atuais de `api-homolog` (para a volta atrás). Editar o registro para ficar igual a `apihomol` (mesmo tipo, destino e nuvem) e conferir:
 
 ```sh
 dig +short apihomol.citmail.com.br
@@ -125,13 +128,13 @@ dig +short api-homolog.citmail.com.br
 
 **Se não aparecer.** Esperar 5 min e repetir. Diferente: corrigir o registro.
 
-**Volta atrás.** Apagar o registro `api-homolog`.
+**Volta atrás.** Devolver o registro `api-homolog` ao tipo, destino e nuvem anotados.
 
 ### H4. Caddy e certificado
 
 **O que fazer.** `sudoedit /etc/caddy/Caddyfile`:
 
-- no bloco de `apihomol`, pôr os dois nomes: `apihomol.citmail.com.br, api-homolog.citmail.com.br {`;
+- no bloco de `apihomol`, pôr os dois nomes, como em `api/deploy/homologacao/Caddyfile`: `api-homolog.citmail.com.br, apihomol.citmail.com.br {`;
 - no bloco do site, conforme o caso:
 
 | Como `novo` é servido | O que fazer com `homolog` |
@@ -193,7 +196,7 @@ Abrir também `https://homolog.citmail.com.br/` no navegador, com o login da equ
 
 **Se não aparecer.** `200` em `homolog` sem login: está **aberto**. Apagar o registro `homolog` agora e rever o H2. Erro 52x: rever o H4.
 
-**Volta atrás.** Apagar `homolog` e `api-homolog` do DNS e fazer a volta atrás do H5, do H4 e do H2. Se o PR dos endereços já entrou, revertê-lo.
+**Volta atrás.** Apagar `homolog` do DNS, devolver `api-homolog` ao valor anotado no H3 e fazer a volta atrás do H5, do H4 e do H2. Se o PR dos endereços já entrou, revertê-lo.
 
 **Depois.** Fazer o merge do PR dos endereços e, no **sandbox** do Asaas, trocar o webhook para `api-homolog`. No GitHub nada muda: o environment `homologacao` mantém os mesmos secrets.
 
@@ -570,12 +573,18 @@ sudo journalctl --namespace=citmail -u citmail-api -n 30 --no-pager | grep -c 'a
 
 ## 3. Em cada compra
 
-**Regras: proposta, a confirmar pelo responsável.**
+**Regras confirmadas pelo responsável em 18/12/2026.** Valores da tabela de preços versão `2026-12-15.1` (`assets/precos.js`):
+
+| Compra | O que comprar | Valor |
+|---|---|---|
+| 1ª | 1 conta de 25 GB, mensal (a de 5 GB exige 2 contas: R$ 20,00) | R$ 16,00 |
+| 2ª | 1 conta de 25 GB, mensal, com domínio `.com.br` novo | R$ 16,00 + R$ 79,00 = R$ 95,00 |
 
 - Só Pix, para nada renovar sozinho no cartão.
-- Menor plano mensal. Domínio novo só na 2ª compra: registro não tem devolução.
+- Domínio novo só na 2ª compra.
 - Uma compra por vez. A próxima só depois do backup forçado (3.4).
-- Limite de gasto: **a definir**.
+- **Limite de gasto: R$ 111,00** (as duas compras). Compra que passaria dele não é feita.
+- No encerramento (seção 5), as mensalidades são estornadas; o registro do domínio (R$ 79,00) **não tem devolução**.
 
 **Condições da expiração desligada (exceção 4, PENDENTE):** cupom desligado; nenhum pedido de exclusão de dados aprovado; e cada pedido pago ou encerrado à mão até **3 dias após o vencimento**.
 

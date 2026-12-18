@@ -10,12 +10,12 @@ O site é estático e a API é outro processo, em outro host. O navegador só en
 Decidido pelo responsável em 2026-09-25:
 
 - A API de produção fica em `api.citmail.com.br`.
-- A homologação da API fica num subdomínio equivalente: `apihomol.citmail.com.br` (revisão de 2026-12-08).
-- A landing está hoje em `https://novo.citmail.com.br` (homologação); a produção será só `https://citmail.com.br` (revisão de 2026-12-08).
+- A homologação da API fica num subdomínio equivalente: `api-homolog.citmail.com.br` (era `apihomol`; revisões de 2026-12-08 e 2026-12-18).
+- A landing está hoje em `https://homolog.citmail.com.br` (homologação; era `novo`); a produção será só `https://citmail.com.br` (revisões de 2026-12-08 e 2026-12-18).
 
 O resto deste ADR é proposta.
 
-Ponto técnico que orienta a proposta: `novo.citmail.com.br`, `citmail.com.br` e `api.citmail.com.br` são o mesmo site, então o cookie da API é de primeira parte. Uma página fora de `citmail.com.br` enviaria cookie de terceiros, que os navegadores atuais bloqueiam ou vão bloquear.
+Ponto técnico que orienta a proposta: `homolog.citmail.com.br`, `citmail.com.br` e `api.citmail.com.br` são o mesmo site, então o cookie da API é de primeira parte. Uma página fora de `citmail.com.br` enviaria cookie de terceiros, que os navegadores atuais bloqueiam ou vão bloquear.
 
 ## Opções consideradas
 
@@ -37,7 +37,7 @@ O painel guarda um token e o envia no cabeçalho. Funciona entre sites, mas o to
 | Ambiente | API | Origens permitidas | `credentials` |
 |---|---|---|---|
 | Produção | `https://api.citmail.com.br` | `https://citmail.com.br` | sim, só para a origem do painel |
-| Homologação | `https://apihomol.citmail.com.br` | `https://novo.citmail.com.br` | sim, só para a origem do painel |
+| Homologação | `https://api-homolog.citmail.com.br` | `https://homolog.citmail.com.br` | sim, só para a origem do painel |
 | Desenvolvimento | API local (`<porta-da-api>`) | `http://127.0.0.1:4200` (Vite) | sim |
 
 Regras:
@@ -58,7 +58,7 @@ Regras:
 
 ## Consequências
 
-- **Produção depende de uma publicação sem história.** Até o site ser publicado em `citmail.com.br`, o painel com sessão real só funciona na homologação (`novo.citmail.com.br`) e em desenvolvimento. Nenhuma história cobre essa publicação (a E2-H6 a deixa fora do escopo). Caminhos: criar a história de publicação ou publicar o painel antes em `painel.citmail.com.br`. Registrado em "Decisões em aberto" do README.
+- **Produção depende de uma publicação sem história.** Até o site ser publicado em `citmail.com.br`, o painel com sessão real só funciona na homologação (`homolog.citmail.com.br`) e em desenvolvimento. Nenhuma história cobre essa publicação (a E2-H6 a deixa fora do escopo). Caminhos: criar a história de publicação ou publicar o painel antes em `painel.citmail.com.br`. Registrado em "Decisões em aberto" do README.
 - **Divergência com a E2-H5.** A API de homologação em subdomínio próprio contradiz a E2-H5: o critério 1 espera `https://novo.citmail.com.br/api/health`, e o critério 3 supõe a API no mesmo host do rsync do site. Ajuste proposto na seção "Ajustes de critérios em outras histórias" do README.
 - Na publicação de produção: incluir `https://citmail.com.br` na allow-list e marcar essa origem com `credentials`. O cookie não muda, porque é preso ao host da API.
 - Homologação e produção compartilham o site `citmail.com.br`: `SameSite` não os separa. A separação vem do cookie sem `Domain` e da checagem de `Origin` (ADR 0008).
@@ -93,3 +93,4 @@ Regras:
   - **O cookie de sessão** fica preso a `staging` no teste e a `api` depois da virada: as sessões do teste não valem em produção aberta.
   - **`staging` nunca vira homologação**: os links e as sessões dele são de produção.
   - A homologação responde pelos nomes antigos até a troca, feita em PR próprio. Roteiro: [producao-teste-fechado.md](../producao-teste-fechado.md).
+- 2026-12-18: a homologação passa aos endereços novos no repositório (CIT-488, PR da troca): smoke, ZAP, monitor, CSP do site (`csp_site https://api-homolog.citmail.com.br`), modelo do `app.env` e documentos usam `https://homolog.citmail.com.br` e `https://api-homolog.citmail.com.br`, no mesmo servidor e na mesma pasta do site (`/var/www/novo.citmail.com.br`, nome interno que fica). Na transição, o Caddy atende os dois nomes em cada bloco e `CORS_ORIGENS` e `PAINEL_ORIGENS` levam as duas origens do site; os nomes antigos saem do DNS, do Caddy, do Access e das origens depois de 7 dias de homologação verde nos novos. A tabela da Decisão e o Contexto foram atualizados; as revisões anteriores ficam como estavam. O registro `api-homolog`, que apontava para o servidor do site antigo, é trocado para o da homologação (decisão do responsável de 2026-12-18; roteiro em [producao-teste-fechado.md](../producao-teste-fechado.md), H3).
