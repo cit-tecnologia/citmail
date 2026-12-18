@@ -8,6 +8,7 @@ Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). 
 - Teste fechado da produção em `https://staging.citmail.com.br`, só para a equipe, pelo Cloudflare Access: o front chama a API na mesma origem, o Caddy ganha o bloco do túnel e `api.citmail.com.br` atende só o health e o webhook do Asaas até a abertura ao público. Roteiro em `docs/producao-teste-fechado.md`, com a cópia manual do banco (CIT-488).
 
 ### Alterado
+- O job `playwright` do CI passa de 30 para 45 minutos de limite: a suíte já leva mais de 22 minutos e foi cortada uma vez com todos os testes concluídos (CIT-488).
 - A publicação da produção exige a variable `SITE_PRODUCAO_URL` (`https://staging.citmail.com.br/` ou `https://citmail.com.br/`), e o `smoke-site` usa o environment novo `producao-smoke` (CIT-488).
 - `TERMOS_MINUTA_ACEITA=true` é recusada na partida da API com `https://citmail.com.br` ou `https://www.citmail.com.br` em `CORS_ORIGENS` (CIT-488).
 - Evento de cobrança de outra empresa na conta compartilhada do Asaas termina em `cobranca_alheia`, sem alerta no Telegram (CIT-488).
