@@ -22,7 +22,7 @@ test('CA5: conferirOrcamento aceita os padrões e recusa o que estoura LIMITES',
 
 test('CA5: validarDestino recusa --base-url e DATABASE_URL fora do loopback', () => {
   assert.doesNotThrow(() => validarDestino({ baseUrl: 'http://127.0.0.1:3200', databaseUrl: 'postgres://postgres@127.0.0.1:55433/citmail_carga' }));
-  assert.throws(() => validarDestino({ baseUrl: 'https://novo.citmail.com.br' }), /base-url/);
+  assert.throws(() => validarDestino({ baseUrl: 'https://homolog.citmail.com.br' }), /base-url/);
   assert.throws(() => validarDestino({ databaseUrl: 'postgres://u@db.exemplo.com:5432/x' }), /DATABASE_URL/);
   assert.throws(() => validarDestino({ baseUrl: 'isto-nao-e-url' }), /base-url/);
 });

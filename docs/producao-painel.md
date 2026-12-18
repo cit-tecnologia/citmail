@@ -18,16 +18,16 @@ Faltando algo, a mensagem é `PAINEL_HABILITADO recusada em produção: falta RE
 
 ## (a) Ensaio na homologação, só por `curl` na API
 
-Não depende do site `novo.citmail.com.br`: ele está atrás do Cloudflare Access, a tela de login lá está em modo local (sem formulário) e o mapeamento `novo` → `apihomol` é feito **depois** deste ensaio (ele o pressupõe, não o contrário). O ensaio chama `https://apihomol.citmail.com.br` com o cabeçalho `Origin: https://novo.citmail.com.br`, que precisa constar em `PAINEL_ORIGENS` e em `CORS_ORIGENS`.
+Não depende do site `homolog.citmail.com.br`: ele está atrás do Cloudflare Access, a tela de login lá está em modo local (sem formulário) e o mapeamento `homolog` → `api-homolog` é feito **depois** deste ensaio (ele o pressupõe, não o contrário). O ensaio chama `https://api-homolog.citmail.com.br` com o cabeçalho `Origin: https://homolog.citmail.com.br`, que precisa constar em `PAINEL_ORIGENS` e em `CORS_ORIGENS`.
 
 **1. Variáveis.** Em `/etc/citmail-homolog/app.env` (`sudo -e`, sem aspas nem comentário na mesma linha). Guardar antes uma cópia: `sudo cp -p /etc/citmail-homolog/app.env /etc/citmail-homolog/app.env.antes-405` (apagar no fim do ensaio):
 
 ```
 PAINEL_HABILITADO=true
 PAINEL_PRODUCAO_LIBERADO=true
-PAINEL_URL_BASE=https://novo.citmail.com.br/
-CORS_ORIGENS=<as atuais>,https://novo.citmail.com.br
-PAINEL_ORIGENS=https://novo.citmail.com.br
+PAINEL_URL_BASE=https://homolog.citmail.com.br/
+CORS_ORIGENS=<as atuais>,https://homolog.citmail.com.br
+PAINEL_ORIGENS=https://homolog.citmail.com.br,https://novo.citmail.com.br
 PAINEL_LIMITE_SEGREDO=<saída de: openssl rand -base64 32 | tr '+/' '-_' | tr -d '='>
 REDIS_URL=redis://:<senha-redis-homolog>@127.0.0.1:<porta>
 EMAIL_TRANSPORTE=smtp
@@ -54,12 +54,12 @@ journalctl --namespace=citmail-homolog -u citmail-homolog-api -n 30 --no-pager |
 
 Se uma unidade não ficar `active`, `journalctl --namespace=citmail-homolog -u <unidade> -n 20 --no-pager` mostra a mensagem `PAINEL_HABILITADO recusada em produção: falta ...` ou `PAINEL_ORIGENS inválida ...`; corrigir o `app.env` e reiniciar.
 
-**4. Conta de teste.** A conta nasce da compra: fazer uma compra de teste na homologação, com o sandbox do Asaas e o pedido criado direto na API (`POST /api/pedidos`), porque o checkout de `novo` ainda está em modo local; usar o e-mail de uma caixa que a equipe controla (`<email-teste>`). A conta fica `sem_senha`; o "esqueci a senha" abaixo manda o link de primeiro acesso. Sem pedido pago não há conta (a API não tem rota nem CLI para criá-la).
+**4. Conta de teste.** A conta nasce da compra: fazer uma compra de teste na homologação, com o sandbox do Asaas e o pedido criado direto na API (`POST /api/pedidos`), porque o checkout de `homolog` ainda está em modo local; usar o e-mail de uma caixa que a equipe controla (`<email-teste>`). A conta fica `sem_senha`; o "esqueci a senha" abaixo manda o link de primeiro acesso. Sem pedido pago não há conta (a API não tem rota nem CLI para criá-la).
 
 **5. Chamadas.** A senha e o token entram sem aparecer na linha de comando, no histórico nem no log:
 
 ```sh
-api=https://apihomol.citmail.com.br; origem=https://novo.citmail.com.br
+api=https://api-homolog.citmail.com.br; origem=https://homolog.citmail.com.br
 chamar() { curl -s -o /dev/null -w '%{http_code}\n' -H "Origin: $origem" -H 'Content-Type: application/json' "$@"; }
 read -r -p 'e-mail de teste: ' email
 read -r -s -p 'senha nova (12 a 128 caracteres): ' senha; echo
@@ -88,7 +88,7 @@ rm -f "$jar"; unset senha token email
 
 Respostas fora do esperado: `404` em (a) = painel desligado (flag não aplicada ou API não reiniciada); `503` = Redis fora; `403` nos passos com `POST` de (c) em diante = `PAINEL_ORIGENS` sem a origem. O "esqueci" também passa pelo SMTP: sem e-mail na caixa, `journalctl --namespace=citmail-homolog -u citmail-homolog-worker -n 50 --no-pager`.
 
-**6. Volta atrás.** `sudo cp -p /etc/citmail-homolog/app.env.antes-405 /etc/citmail-homolog/app.env`, reiniciar worker e API (nessa ordem) e conferir `is-active`. Apagar a cópia quando o ensaio fechar. Com o ensaio aprovado, o mapeamento `novo` → `apihomol` pode seguir.
+**6. Volta atrás.** `sudo cp -p /etc/citmail-homolog/app.env.antes-405 /etc/citmail-homolog/app.env`, reiniciar worker e API (nessa ordem) e conferir `is-active`. Apagar a cópia quando o ensaio fechar. Com o ensaio aprovado, o mapeamento `homolog` → `api-homolog` pode seguir.
 
 ## (b) Conferência do papel de banco (em cada ambiente)
 

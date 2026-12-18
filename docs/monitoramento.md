@@ -12,7 +12,7 @@ O alerta do monitor segue o ADR 0011: direto ao Telegram, fora da fila, sem dado
 
 ## Como o monitor decide
 
-- Alvos (URLs fixas no código, `api/src/cli/monitor.js`): `api-homologacao` (`https://apihomol.citmail.com.br/api/health`, exige 200 e `status` e `banco` iguais a `ok`), `landing-homologacao` (`https://novo.citmail.com.br/`, exige 200 e HTML), `api-producao` e `landing-producao` (`https://api.citmail.com.br/api/health` e `https://citmail.com.br/`).
+- Alvos (URLs fixas no código, `api/src/cli/monitor.js`): `api-homologacao` (`https://api-homolog.citmail.com.br/api/health`, exige 200 e `status` e `banco` iguais a `ok`), `landing-homologacao` (`https://homolog.citmail.com.br/`, exige 200 e HTML), `api-producao` e `landing-producao` (`https://api.citmail.com.br/api/health` e `https://citmail.com.br/`).
 - Alvo **fora** = 2 checagens seguidas com falha na mesma execução, com 30 s entre elas e timeout de 10 s cada. Códigos: `http_<status>`, `timeout`, `rede`, `corpo_invalido`.
 - Fora → fora não alerta de novo. Uma checagem boa fecha o incidente e alerta `estado=normalizado` com os minutos de duração.
 - A execução sai vermelha (e o GitHub manda e-mail) enquanto algum alvo está fora.
@@ -28,7 +28,7 @@ Nenhum item abaixo é feito por agente (exige conta, secret ou produção). Evid
 - [ ] Criar o 2º bot no Telegram (BotFather) e adicioná-lo ao mesmo grupo de alertas. Ele só envia alerta de disponibilidade (exceção restrita do ADR 0011 à regra de token só no worker).
 - [ ] No GitHub, criar o environment `monitoramento`, com deployment branches só `develop`. Valor esperado: Settings > Environments mostra a regra "Selected branches: develop".
 - [ ] Secrets do environment: `TELEGRAM_BOT_TOKEN` (token do 2º bot) e `TELEGRAM_CHAT_ID` (id do grupo). Não repetir no repositório nem no worker.
-- [ ] Variables do environment: `MONITOR_HOMOLOGACAO_HABILITADO` fica **desligada** enquanto `novo.citmail.com.br` estiver atrás do Cloudflare Access: o monitor não se identifica, recebe 403 e abriria um incidente falso (ela liga `landing-homologacao`); `MONITOR_API_HOMOLOGACAO_HABILITADO=true` só depois de `API_HOMOLOG_HABILITADA=true` (docs/homologacao-api.md), senão o health da API ainda não responde e o monitor abriria um incidente falso; `MONITOR_PRODUCAO_HABILITADO=true` só no go-live (#99).
+- [ ] Variables do environment: `MONITOR_HOMOLOGACAO_HABILITADO` fica **desligada** enquanto `homolog.citmail.com.br` estiver atrás do Cloudflare Access: o monitor não se identifica, recebe 403 e abriria um incidente falso (ela liga `landing-homologacao`); `MONITOR_API_HOMOLOGACAO_HABILITADO=true` só depois de `API_HOMOLOG_HABILITADA=true` (docs/homologacao-api.md), senão o health da API ainda não responde e o monitor abriria um incidente falso; `MONITOR_PRODUCAO_HABILITADO=true` só no go-live (#99).
 - [ ] Conferir os rulesets da organização: o push do `GITHUB_TOKEN` no branch `monitoramento` precisa passar (o ruleset do repositório só exige checks em `main` e `develop`). Se a 1ª execução criar o branch sem erro, está certo; se o push for recusado, a execução fica vermelha e o alerta se repete a cada 5 min até a correção.
 - [ ] Volume de deployments: o job usa `deployment: false` no `environment:` (documentação do GitHub, "Using environments without deployments"), então não há cerca de 288 deployments por dia. Conferir em Environments > monitoramento que o histórico de deployments não cresce. Se a chave não for aceita no plano da organização, o workflow deve ser ajustado e o volume aceito.
 - [ ] "Run workflow" numa branch que não seja `develop` deve falhar antes do step Monitorar (confirma que `deployment: false` mantém a regra de branches do environment); se rodar, remover `deployment: false`.
@@ -43,7 +43,7 @@ Só com o alvo habilitado: com `MONITOR_HOMOLOGACAO_HABILITADO` desligada, `land
 
 ### CA8: painel externo (UptimeRobot)
 
-- [ ] Homologação, depois de publicada a API e resolvido o acesso do monitor a `novo` (Cloudflare Access): monitores para `https://novo.citmail.com.br/` e `https://apihomol.citmail.com.br/api/health` (palavra-chave `"banco":"ok"`), alerta pelo Telegram e percentual do mês visível no painel.
+- [ ] Homologação, depois de publicada a API e resolvido o acesso do monitor a `homolog` (Cloudflare Access): monitores para `https://homolog.citmail.com.br/` e `https://api-homolog.citmail.com.br/api/health` (palavra-chave `"banco":"ok"`), alerta pelo Telegram e percentual do mês visível no painel.
 - [ ] Go-live (#99): os mesmos monitores para `https://citmail.com.br/` e `https://api.citmail.com.br/api/health`, e `MONITOR_PRODUCAO_HABILITADO=true`.
 
 ## Runbook

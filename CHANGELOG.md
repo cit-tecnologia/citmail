@@ -14,6 +14,7 @@ Teste fechado da produção em `https://staging.citmail.com.br`, backup automát
 
 ### Alterado
 - O job `playwright` do CI passa de 30 para 45 minutos de limite: a suíte já leva mais de 22 minutos e foi cortada uma vez com todos os testes concluídos (CIT-488).
+- Homologação nos endereços novos: site em `https://homolog.citmail.com.br` e API em `https://api-homolog.citmail.com.br`, no mesmo servidor. Smoke, ZAP, monitor, CSP do site, modelo do `app.env` e documentos passam a usá-los; na transição, o Caddy e as origens da API aceitam também os nomes antigos. Exige a etapa A de `docs/producao-teste-fechado.md` antes do merge. O roteiro do teste fechado registra as regras das compras e o limite de gasto confirmados (CIT-488).
 - A publicação da produção exige a variable `SITE_PRODUCAO_URL` (`https://staging.citmail.com.br/` ou `https://citmail.com.br/`), e o `smoke-site` usa o environment novo `producao-smoke` (CIT-488).
 - `TERMOS_MINUTA_ACEITA=true` é recusada na partida da API com `https://citmail.com.br` ou `https://www.citmail.com.br` em `CORS_ORIGENS` (CIT-488).
 - Evento de cobrança de outra empresa na conta compartilhada do Asaas termina em `cobranca_alheia`, sem alerta no Telegram (CIT-488).

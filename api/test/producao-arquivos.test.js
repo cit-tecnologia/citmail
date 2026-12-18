@@ -13,7 +13,7 @@ const dirDeploy = fileURLToPath(new URL('../deploy/producao/', import.meta.url))
 const dirHomolog = fileURLToPath(new URL('../deploy/homologacao/', import.meta.url));
 const raizRepo = fileURLToPath(new URL('../../', import.meta.url));
 const ORIGEM_PRODUCAO = 'https://citmail.com.br';
-const ORIGEM_HOMOLOG = 'https://novo.citmail.com.br';
+const ORIGEM_HOMOLOG = 'https://homolog.citmail.com.br';
 
 const ler = (caminho) => readFile(caminho, 'utf8');
 const lerDeploy = (nome) => ler(`${dirDeploy}${nome}`);
@@ -213,7 +213,7 @@ test('CIT-93 CA4: os workflows não citam o ambiente do outro', async () => {
   const producao = await ler(`${raizRepo}.github/workflows/publicar-producao.yml`);
   assert.ok(!homolog.includes('producao'));
   assert.ok(!producao.includes('homologacao'));
-  assert.ok(!producao.includes('apihomol'));
+  assert.doesNotMatch(producao, /api-?homol/);
 });
 
 const SEGREDOS = [

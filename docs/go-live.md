@@ -22,9 +22,9 @@ A produção ganhou um servidor novo, só dela, separado da VPS da homologação
 
 | Passo | O que muda |
 |---|---|
-| B0.1 | O Caddy do servidor novo é dedicado à produção e não há outro site na 443. Não usar o `curl` de `novo`. O A do apex continua apontando para o servidor do site atual |
-| B0.6 | Base instalada em Ubuntu 24.04, com os repositórios oficiais do Caddy, do Node.js 22 e do PostgreSQL 17: as versões do Ubuntu são antigas. Não há `novo` para conferir depois de atualizar |
-| B2 | Vale só o arquivo `cabecalhos.caddy` e o `import` único. O bloco de `novo` e o `curl` dele **não se aplicam** |
+| B0.1 | O Caddy do servidor novo é dedicado à produção e não há outro site na 443. Não usar o `curl` de `homolog`. O A do apex continua apontando para o servidor do site atual |
+| B0.6 | Base instalada em Ubuntu 24.04, com os repositórios oficiais do Caddy, do Node.js 22 e do PostgreSQL 17: as versões do Ubuntu são antigas. Não há `homolog` para conferir depois de atualizar |
+| B2 | Vale só o arquivo `cabecalhos.caddy` e o `import` único. O bloco de `homolog` e o `curl` dele **não se aplicam** |
 | B4 | Entra só o bloco `api`, sem apex nem `www` |
 | B6 | Repetir os três POST por dentro da VPS: [producao-teste-fechado.md](producao-teste-fechado.md), 1.1. O teste do usuário `citmail-homolog` não se aplica |
 | B7 a B9 | **Suspensos** até a abertura ao público. `citmail.com.br` fica no site antigo e `SITE_PRODUCAO_HABILITADA`, desligada |
@@ -78,12 +78,12 @@ systemctl is-active caddy apache2 httpd cloudflared
 dig +short citmail.com.br A
 ```
 
-No painel da Cloudflare, ver se `novo.citmail.com.br` chega à VPS por proxy ou por Tunnel (túnel de saída, que dispensa a 443 aberta).
+No painel da Cloudflare, ver se `homolog.citmail.com.br` chega à VPS por proxy ou por Tunnel (túnel de saída, que dispensa a 443 aberta).
 
 De um computador fora da VPS, conferir se a 443 dela aceita conexão externa:
 
 ```sh
-curl -sk -o /dev/null -w '%{http_code}\n' --connect-timeout 10 --resolve novo.citmail.com.br:443:<ip-da-vps> https://novo.citmail.com.br/
+curl -sk -o /dev/null -w '%{http_code}\n' --connect-timeout 10 --resolve homolog.citmail.com.br:443:<ip-da-vps> https://homolog.citmail.com.br/
 ```
 
 **O que deve aparecer.** `caddy` na primeira saída, o A do apex **diferente** do IP da VPS e, no `curl`, um código HTTP diferente de `000`. É o **caso 1**.
@@ -164,7 +164,7 @@ dig +short api.citmail.com.br
 
 **Se não aparecer.** Atualizar antes do dia 18, não no dia.
 
-**Volta atrás.** A do pacote atualizado. O Caddy atende também `novo.citmail.com.br`: conferir esse site depois de atualizar.
+**Volta atrás.** A do pacote atualizado. O Caddy atende também `homolog.citmail.com.br`: conferir esse site depois de atualizar.
 
 ### B0.7. Em 17/12: release 1.1.0 na `main`
 
@@ -227,7 +227,7 @@ grep -nE 'vars\.SSH_' .github/workflows/publicar-producao.yml
 
 ### B2. Cabeçalhos comuns no Caddy
 
-**O que fazer.** Aplicar **só a parte comum** do roteiro da homologação, "Roteiro da VPS", item 16: o arquivo, o `import` e a linha do bloco de `novo`. **Não** acrescentar hoje o bloco de `apihomol`, que depende de outro DNS.
+**O que fazer.** Aplicar **só a parte comum** do roteiro da homologação, "Roteiro da VPS", item 16: o arquivo, o `import` e a linha do bloco de `homolog`. **Não** acrescentar hoje o bloco de `api-homolog`, que depende de outro DNS.
 
 ```sh
 sudo cp -p /etc/caddy/Caddyfile /etc/caddy/Caddyfile.antes-b2
@@ -235,17 +235,17 @@ sudo install -o root -g root -m 644 api/deploy/comum/cabecalhos.caddy /etc/caddy
 sudoedit /etc/caddy/Caddyfile
 ```
 
-No editor: `import cabecalhos.caddy` uma única vez, no topo; e `import csp_site https://apihomol.citmail.com.br` dentro do bloco de `novo.citmail.com.br`. O endereço `apihomol` pode ainda não existir no DNS: aqui ele só entra na política de segurança, e nada quebra. Depois:
+No editor: `import cabecalhos.caddy` uma única vez, no topo; e `import csp_site https://api-homolog.citmail.com.br` dentro do bloco de `homolog.citmail.com.br`. O endereço `api-homolog` pode ainda não existir no DNS: aqui ele só entra na política de segurança, e nada quebra. Depois:
 
 ```sh
 grep -cE '^import .*cabecalhos' /etc/caddy/Caddyfile
 caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile && sudo systemctl reload caddy
-curl -skI --resolve novo.citmail.com.br:443:127.0.0.1 https://novo.citmail.com.br/
+curl -skI --resolve homolog.citmail.com.br:443:127.0.0.1 https://homolog.citmail.com.br/
 ```
 
 **O que deve aparecer.** `1`; `Valid configuration`; e, no `curl`, `content-security-policy`, `strict-transport-security`, `x-content-type-options` e `referrer-policy`. O teste é de dentro da VPS porque, de fora, quem responde é o Cloudflare Access.
 
-**Se não aparecer.** Contagem maior que 1: o arquivo já era importado; deixar uma linha só. Erro sobre o bloco de opções globais (`{ ... }` no início do arquivo): pôr o `import` logo depois dele. `novo` servido por Tunnel em outra porta: repetir o `curl` nela.
+**Se não aparecer.** Contagem maior que 1: o arquivo já era importado; deixar uma linha só. Erro sobre o bloco de opções globais (`{ ... }` no início do arquivo): pôr o `import` logo depois dele. `homolog` servido por Tunnel em outra porta: repetir o `curl` nela.
 
 **Volta atrás.**
 
@@ -487,7 +487,7 @@ Os arquivos do B7 já estão no ar. Este passo prova que a publicação automát
 1. Roteiro do monitor, "Configuração": environment `monitoramento` só com a branch `develop`, e os dois secrets do 2º bot.
 2. UptimeRobot: monitores de `https://api.citmail.com.br/api/health` (palavra-chave `"banco":"ok"`) e de `https://citmail.com.br/`, com alerta no Telegram. Sem B8 e B9, criar só o da API.
 3. **Só com B6 e B9 verdes**, criar `MONITOR_PRODUCAO_HABILITADO=true` no environment `monitoramento`: essa variable liga API e site juntos.
-4. **Não ligar** `MONITOR_HOMOLOGACAO_HABILITADO`: `novo` está atrás do Cloudflare Access e o monitor abriria uma queda falsa.
+4. **Não ligar** `MONITOR_HOMOLOGACAO_HABILITADO`: `homolog` está atrás do Cloudflare Access e o monitor abriria uma queda falsa.
 5. Testar: Actions → monitor de disponibilidade → "Run workflow" na `develop`, com `simular_alvo` = `landing-producao`.
 
 **O que deve aparecer.** No Telegram: `Disponibilidade: alvo=landing ambiente=producao estado=fora codigo=http_404 minutos=0 (simulado)`. O run fica vermelho, e isso é o esperado. Na execução agendada seguinte, `estado=normalizado`.
@@ -587,8 +587,8 @@ Venda ao **público**, em `citmail.com.br`. A venda do teste fechado segue [prod
 
 Da `v1.2.0` em diante, antes do item 9: a variable `SITE_PRODUCAO_URL` passa a `https://citmail.com.br/`; `CORS_ORIGENS`, `PAINEL_ORIGENS` e `PAINEL_URL_BASE` voltam ao apex; `TERMOS_MINUTA_ACEITA` sai do `app.env`; e o bloco `api` do Caddy, hoje restrito ao health e ao webhook, volta a atender todas as rotas. O roteiro detalhado dessa virada ainda será escrito.
 
-1. Homologação completa: service token do Access (roteiro da homologação, "Acesso do smoke ao site"), API de homologação publicada, `smoke` e `zap` verdes. `apihomol` fica fora do Access, para receber o webhook.
-2. Ensaio do painel na homologação: roteiro do painel, item (a). Ele pede uma conta nascida de compra, mas o checkout de `novo` ainda não fala com a API: criar o pedido direto na API, com ajuda do desenvolvimento.
+1. Homologação completa: service token do Access (roteiro da homologação, "Acesso do smoke ao site"), API de homologação publicada, `smoke` e `zap` verdes. `api-homolog` fica fora do Access, para receber o webhook.
+2. Ensaio do painel na homologação: roteiro do painel, item (a). Ele pede uma conta nascida de compra, mas o checkout de `homolog` ainda não fala com a API: criar o pedido direto na API, com ajuda do desenvolvimento.
 3. Ligar o site de homologação à API e fazer uma compra de ponta a ponta, do pagamento à conta ativa em até 5 min.
 4. Premissas do Asaas (S1 a S7 do cancelamento e E1 a E4 da expiração) e contrato da Skymail conferidos.
 5. **Correção da #472 na tag da venda.** Na 1.1.0, pedido com domínio novo fica pago e a conta não é criada; a correção está na versão seguinte (`CHANGELOG.md`). Ensaiar na homologação, com a Skymail ligada, um pedido com domínio novo até a conta ativa, inclusive quem aponta o DNS do domínio registrado pela equipe. Sem a correção na tag, a venda de domínio novo não pode abrir, e não há flag só para isso. Pedido que já tenha parado em `pago`: `api/README.md`, "Provisionamento".

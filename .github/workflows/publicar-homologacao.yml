@@ -1,10 +1,10 @@
 name: Publicar homologação
 
-# Publica a develop em https://novo.citmail.com.br (VPS) depois dos testes. Produção (main) será https://citmail.com.br, com publicação ainda a definir.
+# Publica a develop em https://homolog.citmail.com.br (VPS) depois dos testes. Produção (main) será https://citmail.com.br, com publicação ainda a definir.
 # Environment "homologacao" (deployment branches: só develop): secrets SSH_HOST, USER_PASSWORD, SSH_KNOWN_HOSTS, CF_ACCESS_CLIENT_ID, CF_ACCESS_CLIENT_SECRET; variables SSH_PORT, SSH_USER.
-# CIT-455: novo.citmail.com.br fica atrás do Cloudflare Access; o smoke entra com um service token (docs/homologacao-api.md).
+# CIT-455: homolog.citmail.com.br fica atrás do Cloudflare Access; o smoke entra com um service token (docs/homologacao-api.md).
 # Para republicar, use "Run workflow" na develop: re-run de execução antiga publicaria um commit antigo.
-# API (CIT-57): o job publicar-api implanta api/ em https://apihomol.citmail.com.br só com a variable
+# API (CIT-57): o job publicar-api implanta api/ em https://api-homolog.citmail.com.br só com a variable
 # API_HOMOLOG_HABILITADA=true no environment (ligada no fim do roteiro, docs/homologacao-api.md); sem ela, o job entra no environment (registra um deployment), pula os steps e termina verde com aviso no resumo.
 
 on:
@@ -26,7 +26,7 @@ defaults:
     shell: bash
 
 env:
-  HOMOLOGACAO_URL: https://novo.citmail.com.br/
+  HOMOLOGACAO_URL: https://homolog.citmail.com.br/
 
 jobs:
   testes:
@@ -95,7 +95,8 @@ jobs:
           chmod 600 "$known_hosts"
 
           # destino fixo; --delete-delay + --delay-updates trocam os arquivos no fim; .well-known/ (certificado) e api-homolog/
-          # (de outro dono na VPS: apagá-lo dava Permission denied e derrubava a publicação, CIT-315) são preservados
+          # (de outro dono na VPS: apagá-lo dava Permission denied e derrubava a publicação, CIT-315) são preservados;
+          # a pasta guarda o nome antigo do host (CIT-488: o site responde em homolog.citmail.com.br, servido dela)
           rsync -rt -O --delete-delay --delay-updates --itemize-changes \
             --filter 'P /.well-known/' \
             --filter 'P /api-homolog/' \
@@ -112,7 +113,7 @@ jobs:
     timeout-minutes: 10
     environment:
       name: homologacao
-      url: https://apihomol.citmail.com.br/api/health
+      url: https://api-homolog.citmail.com.br/api/health
     steps:
       - name: Publicação da API desligada
         if: vars.API_HOMOLOG_HABILITADA != 'true'
@@ -181,7 +182,7 @@ jobs:
       - name: Smoke público da API
         if: vars.API_HOMOLOG_HABILITADA == 'true'
         run: |
-          corpo=$(curl -fsS --retry 30 --retry-delay 2 --retry-all-errors https://apihomol.citmail.com.br/api/health)
+          corpo=$(curl -fsS --retry 30 --retry-delay 2 --retry-all-errors https://api-homolog.citmail.com.br/api/health)
           echo "$corpo"
           if [[ "$corpo" != *'"status":"ok"'* || "$corpo" != *'"banco":"ok"'* ]]; then
             echo "::error::health da API de homologação sem status e banco ok"

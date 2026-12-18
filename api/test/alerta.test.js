@@ -776,7 +776,7 @@ for (const [campo, valor] of [
 test('CIT-96: campos extras (URL, corpo da resposta, token) nunca entram no texto de disponibilidade', { tag: '@CIT-96' }, () => {
   const texto = montarTextoAlerta({
     tipo: 'disponibilidade', alvo: 'api', ambiente: 'homologacao', estado: 'fora', codigo: 'corpo_invalido', minutos: 3,
-    url: 'https://apihomol.citmail.com.br/api/health', corpo: 'CORPO-DA-RESPOSTA', token: 'TOKEN-FICTICIO',
+    url: 'https://api-homolog.citmail.com.br/api/health', corpo: 'CORPO-DA-RESPOSTA', token: 'TOKEN-FICTICIO',
   });
   assert.equal(texto, 'Disponibilidade: alvo=api ambiente=homologacao estado=fora codigo=corpo_invalido minutos=3');
 });
