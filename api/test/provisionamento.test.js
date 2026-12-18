@@ -37,18 +37,22 @@ import assert from 'node:assert/strict';
 import { UnrecoverableError } from 'bullmq';
 import { Pool } from 'pg';
 import { montarTextoAlerta } from '../src/alertas/telegram.js';
+import { reterPedido, travarPedido } from '../src/asaas/webhook-repositorio.js';
 import { carregarConfigWorker } from '../src/config.js';
 import { consumidoresDoAmbiente, processarEvento } from '../src/eventos/consumidores.js';
+import { marcarRegistrado } from '../src/dominios/servico.js';
 import { registrarEvento } from '../src/eventos/servico.js';
 import { criarLogger } from '../src/log.js';
 import { criarTrava } from '../src/painel/trava.js';
+import { liberarPedido } from '../src/pedidos/retencao.js';
 import { criarConsumidoresProvisionamento } from '../src/provisionamento/consumidor.js';
 import { criarHandlerProvisionamento, JOB_PROVISIONAMENTO } from '../src/provisionamento/job.js';
+import { ativarPedido, lerPedidoParaProvisionar, motivoInelegivel } from '../src/provisionamento/repositorio.js';
 import { criarAdaptadorSkymail } from '../src/skymail/index.js';
 import { criarCapturaDeLog, criarFilasTeste, criarSessoesTeste } from './auxiliares.js';
 import { AMBIENTE_BASE_WORKER, ambienteSkymail, criarRelogioFalso } from './skymail-fixtures.js';
 import { criarStubSkymail, MARCADOR_CORPO } from './stub-skymail.js';
-import { criarBancoWebhook, semearPedido } from './webhook-fixtures.js';
+import { criarBancoWebhook, semearBruto, semearPedido } from './webhook-fixtures.js';
 
 const DOMINIO = 'exemplo-cliente.com.br';
 const CAIXA = `contato@${DOMINIO}`;
@@ -129,7 +133,7 @@ function criarFilasFalsas() {
     if (opts?.jobId !== undefined && lista.some((item) => item.opts?.jobId === opts.jobId)) return;
     lista.push({ name, data, opts });
   };
-  return { estado, jobs: { add: aceitar(estado.jobs) }, alertas: { add: aceitar(estado.alertas) } };
+  return { estado, jobs: { add: aceitar(estado.jobs), getJob: async () => undefined }, alertas: { add: aceitar(estado.alertas) } };
 }
 
 function configDeTeste(extras = {}) {
@@ -184,11 +188,11 @@ async function esperarRepetivel(pedidoId, opcoes) {
 /** Pedido pago com o domínio `existente` principal, os itens do plano e a conta do titular. */
 async function semearElegivel({
   estado = 'pago', dominio = DOMINIO, tipoDominio = 'existente', papel = 'principal', faturaRetida = false,
-  titular = true, itens = ITENS,
+  titular = true, itens = ITENS, dominios = [{ nome: dominio, tipo: tipoDominio, papel }],
 } = {}) {
   sequencia += 1;
   const pedido = await semearPedido(banco.admin, {
-    estado, faturaRetida, dominios: [{ nome: dominio, tipo: tipoDominio, papel }], assinaturas: { contas: `sub_ficticio_prov_${sequencia}` },
+    estado, faturaRetida, dominios, assinaturas: { contas: `sub_ficticio_prov_${sequencia}` },
   });
   await banco.admin.query('UPDATE pedido SET itens = $2::jsonb WHERE id = $1', [pedido.pedidoId, JSON.stringify(itens)]);
   let contaId = null;
@@ -456,7 +460,7 @@ for (const [rotulo, opcoes, estadoEsperado, temDominioNovo] of [
   ['temDominioNovo=true no payload', {}, 'pago', true],
   ['pedido já ativo', { estado: 'ativo' }, 'ativo', false],
   ['pedido cancelado', { estado: 'cancelado' }, 'cancelado', false],
-  ['domínio principal novo', { tipoDominio: 'novo' }, 'pago', false],
+  ['domínio principal novo sem registro', { tipoDominio: 'novo' }, 'pago', false],
 ]) {
   test(`CIT-68 CA2: ${rotulo} não chama a Skymail e não muda o pedido`, { tag: '@CIT-68' }, async () => {
     const pedido = await semearElegivel(opcoes);
@@ -1204,6 +1208,431 @@ test('CIT-68 pedido_pago e conta_titular_criada do mesmo pedido enfileiram um ú
   assert.equal(posts('/domain'), 1);
   assert.equal(posts('/mailbox'), 1);
   assert.equal((await pedidoDoBanco(pedido.pedidoId)).estado, 'ativo');
+});
+
+// ---------------------------------------------------------------------------
+// CIT-472: domínio novo registrado pela equipe
+// ---------------------------------------------------------------------------
+
+const TAG_472 = { tag: '@CIT-472' };
+const NOVO = { nome: 'novo-ficticio.com.br', tipo: 'novo', papel: 'principal' };
+const NOVO_EXTRA = { nome: 'novo-extra-ficticio.com.br', tipo: 'novo', papel: 'extra' };
+const EXISTENTE = { nome: DOMINIO, tipo: 'existente', papel: 'principal' };
+
+/** Pedido com as tarefas `registro` abertas, uma por domínio novo, na ordem de `dominios`. */
+async function semearComNovos(dominios, opcoes = {}) {
+  const pedido = await semearElegivel({ estado: 'aguardando_registro_de_dominio', dominios, ...opcoes });
+  const tarefas = [];
+  for (const { nome } of dominios.filter((d) => d.tipo === 'novo')) {
+    tarefas.push((await banco.admin.query(
+      `INSERT INTO tarefa_dominio (pedido_dominio_id, tipo)
+       SELECT id, 'registro' FROM pedido_dominio WHERE pedido_id = $1 AND nome = $2 RETURNING id`, [pedido.pedidoId, nome],
+    )).rows[0].id);
+  }
+  return { ...pedido, tarefas };
+}
+
+const darBaixa = (tarefaId) => marcarRegistrado({
+  pool: banco.app, tarefaId, expiraEm: '2028-01-10', operador: 'equipe_teste', usuarioSistema: 'operador_teste',
+});
+
+/** Roda os consumidores do `dominio_registrado` gravado pelo emissor real. Devolve quantos eventos havia. */
+async function consumirDominioRegistrado(pedidoId, filasUsadas = filas) {
+  const { rows } = await banco.admin.query("SELECT id FROM evento WHERE nome = 'dominio_registrado' AND agregado_id = $1", [pedidoId]);
+  for (const { id } of rows) await rodarConsumidores('dominio_registrado', id, filasUsadas);
+  return rows.length;
+}
+
+const motivosDoLog = () => captura.linhas().map((linha) => linha.motivo).filter(Boolean);
+
+for (const [rotulo, dominios, principal] of [
+  ['um domínio novo', [NOVO], NOVO.nome],
+  ['dois domínios novos', [NOVO, NOVO_EXTRA], NOVO.nome],
+  ['principal existente e extra novo', [EXISTENTE, NOVO_EXTRA], EXISTENTE.nome],
+]) {
+  test(`CIT-472: ${rotulo}: só provisiona com todos registrados, e só o domínio principal`, TAG_472, async () => {
+    const pedido = await semearComNovos(dominios);
+
+    for (const [indice, tarefaId] of pedido.tarefas.entries()) {
+      assert.equal(await consumirDominioRegistrado(pedido.pedidoId), 0, 'sem evento com domínio pendente');
+      // Outro gatilho com domínio pendente: nada é enfileirado.
+      await publicarContaTitularCriada(pedido, pedido.contaId);
+      await drenarJobs();
+      assert.equal(stub.chamadas.length, 0);
+      assert.equal(motivosDoLog().at(-1), 'dominio_novo_sem_registro');
+      assert.equal((await darBaixa(tarefaId)).pendentes, pedido.tarefas.length - indice - 1);
+    }
+    assert.equal(await consumirDominioRegistrado(pedido.pedidoId), 1);
+    await drenarJobs();
+
+    assert.equal((await pedidoDoBanco(pedido.pedidoId)).estado, 'ativo');
+    assert.deepEqual(chamadasDe('POST', '/domain').map((c) => c.corpo.domain), [principal]);
+    assert.deepEqual(chamadasDe('POST', '/mailbox').map((c) => c.corpo.mail), [`contato@${principal}`]);
+    assert.equal((await eventoContaAtivada(pedido.pedidoId))[0].payload.dominio, principal);
+  });
+}
+
+test('CIT-472: pedido em pago com um dos domínios novos ainda sem registro não é provisionado nem pelo job', TAG_472, async () => {
+  const pedido = await semearComNovos([NOVO, NOVO_EXTRA], { estado: 'pago' });
+  await banco.admin.query("UPDATE pedido_dominio SET registrado_em = now() WHERE pedido_id = $1 AND papel = 'principal'", [pedido.pedidoId]);
+
+  await executar(pedido.pedidoId);
+
+  assert.equal(stub.chamadas.length, 0);
+  assert.equal((await pedidoDoBanco(pedido.pedidoId)).estado, 'pago');
+  assert.deepEqual(motivosDoLog(), ['dominio_novo_sem_registro']);
+});
+
+test('CIT-472: motivoInelegivel aceita domínio novo só com o registro e distingue a falta de domínio principal', TAG_472, async () => {
+  const pedido = await semearElegivel({ dominios: [NOVO] });
+  const motivo = async () => motivoInelegivel(await lerPedidoParaProvisionar(banco.app, pedido.pedidoId), ['pago']);
+
+  assert.equal(await motivo(), 'dominio_novo_sem_registro');
+  await banco.admin.query('UPDATE pedido_dominio SET registrado_em = now() WHERE pedido_id = $1', [pedido.pedidoId]);
+  assert.equal(await motivo(), null);
+  await banco.admin.query('DELETE FROM pedido_dominio WHERE pedido_id = $1', [pedido.pedidoId]);
+  assert.equal(await motivo(), 'sem_dominio_principal');
+});
+
+test('CIT-472: pedido_pago, dominio_registrado e conta_titular_criada juntos ou repetidos enfileiram um só job e criam a conta uma vez', { ...TAG_472, timeout: 60_000 }, async (t) => {
+  const pedido = await semearComNovos([NOVO]);
+  await darBaixa(pedido.tarefas[0]);
+  const aux = criarFilasTeste();
+  t.after(() => aux.fechar());
+
+  await publicarPedidoPago(pedido, { temDominioNovo: true, filasUsadas: aux.filas });
+  await consumirDominioRegistrado(pedido.pedidoId, aux.filas);
+  await consumirDominioRegistrado(pedido.pedidoId, aux.filas);
+  await publicarContaTitularCriada(pedido, pedido.contaId, aux.filas);
+  const enfileirados = await aux.filas.jobs.getJobs(['waiting', 'delayed', 'prioritized', 'paused']);
+  assert.deepEqual(enfileirados.map((job) => job.id), [`provisionar-${pedido.pedidoId}`]);
+  await executar(pedido.pedidoId);
+  await executar(pedido.pedidoId);
+
+  assert.equal((await pedidoDoBanco(pedido.pedidoId)).estado, 'ativo');
+  assert.equal(posts('/domain'), 1);
+  assert.equal(posts('/mailbox'), 1);
+  assert.equal((await eventoContaAtivada(pedido.pedidoId)).length, 1);
+});
+
+test('CIT-472: dominio_registrado com pedidoId diferente do agregado é recusado sem enfileirar', TAG_472, async () => {
+  const pedido = await semearElegivel();
+  const eventoId = await emitirEvento(
+    'dominio_registrado', { tipo: 'pedido', id: pedido.pedidoId }, { pedidoId: pedido.clienteId }, `dominio_registrado-${pedido.pedidoId}`,
+  );
+
+  await assert.rejects(rodarConsumidores('dominio_registrado', eventoId, filas), UnrecoverableError);
+  assert.equal(filas.estado.jobs.length, 0);
+});
+
+/** Assinatura `contas` em `cancelamento_solicitado` com `encerra_em` a `dias` de hoje em Brasília (null: sem data). */
+async function pedirCancelamento(pedido, dias) {
+  const solicitacao = (await banco.admin.query(
+    `INSERT INTO solicitacao_cancelamento (conta_titular_id, cliente_id, protocolo, motivo, encerra_em)
+     VALUES ($1, $2, 'CAN-20270101-0A1B2C3D', 'preco', (now() AT TIME ZONE 'America/Sao_Paulo')::date + $3::int) RETURNING id, encerra_em::text`,
+    [pedido.contaId, pedido.clienteId, dias],
+  )).rows[0];
+  await banco.admin.query(
+    `UPDATE assinatura SET estado = 'cancelamento_solicitado', solicitacao_cancelamento_id = $2, encerra_em = $3::date
+      WHERE pedido_id = $1 AND tipo = 'contas'`, [pedido.pedidoId, solicitacao.id, solicitacao.encerra_em],
+  );
+}
+
+for (const [rotulo, preparar, vigente] of [
+  ['ativa', async () => {}, true],
+  ['com cancelamento solicitado ainda sem data', (pedido) => pedirCancelamento(pedido, null), true],
+  ['com encerramento futuro', (pedido) => pedirCancelamento(pedido, 1), true],
+  ['com encerramento hoje', (pedido) => pedirCancelamento(pedido, 0), true],
+  ['com encerramento passado', (pedido) => pedirCancelamento(pedido, -1), false],
+  ['cancelada', (pedido) => banco.admin.query("UPDATE assinatura SET estado = 'cancelada' WHERE pedido_id = $1 AND tipo = 'contas'", [pedido.pedidoId]), false],
+]) {
+  test(`CIT-472: assinatura de contas ${rotulo}: domínio novo e existente ${vigente ? 'são provisionados' : 'não são provisionados'}`, TAG_472, async () => {
+    for (const dominio of [NOVO, EXISTENTE]) {
+      const pedido = await semearElegivel({ dominios: [dominio] });
+      await banco.admin.query("UPDATE pedido_dominio SET registrado_em = now() WHERE pedido_id = $1 AND tipo = 'novo'", [pedido.pedidoId]);
+      // A assinatura de domínios segue ativa: não vale pela de contas.
+      await banco.admin.query(
+        `INSERT INTO assinatura (pedido_id, cliente_id, tipo, ciclo, valor_centavos, asaas_assinatura_id)
+         VALUES ($1, $2, 'dominios', 'anual', 4000, $3)`, [pedido.pedidoId, pedido.clienteId, `sub_ficticio_dom_${sequencia}`],
+      );
+      await preparar(pedido);
+      const antes = stub.chamadas.length;
+      stub.semearLicenca({ productId: PRODUTO_50GB, amount: 3, count: 0 });
+
+      await publicarContaTitularCriada(pedido, pedido.contaId);
+      assert.equal(filas.estado.jobs.some((job) => job.data.pedidoId === pedido.pedidoId), vigente, 'consumidor');
+      await executar(pedido.pedidoId);
+
+      assert.equal((await pedidoDoBanco(pedido.pedidoId)).estado, vigente ? 'ativo' : 'pago', dominio.tipo);
+      if (!vigente) {
+        assert.equal(stub.chamadas.length, antes);
+        assert.deepEqual(motivosDoLog().slice(-2), ['assinatura_encerrada', 'assinatura_encerrada']);
+      }
+      await banco.admin.query('TRUNCATE solicitacao_cancelamento CASCADE');
+    }
+  });
+}
+
+test('CIT-472: job falho com o pedido ainda em pago é reenfileirado pelo gatilho seguinte, com as tentativas zeradas', { ...TAG_472, timeout: 60_000 }, async (t) => {
+  const pedido = await semearComNovos([NOVO]);
+  const aux = criarFilasTeste({ tentativas: 1, backoffMs: 50 });
+  t.after(() => aux.fechar());
+  // Worker sem o handler (flag desligada): o job vai a `failed` sem tocar no pedido.
+  const semHandler = aux.criarWorkers({ handlers: {} });
+  const jobId = `provisionar-${pedido.pedidoId}`;
+  await aux.filas.jobs.add(JOB_PROVISIONAMENTO, { pedidoId: pedido.pedidoId }, { jobId, removeOnComplete: true });
+  await esperarAte(async () => (await (await aux.filas.jobs.getJob(jobId)).getState()) === 'failed', 'job falho');
+  await semHandler.close();
+  await darBaixa(pedido.tarefas[0]);
+
+  await consumirDominioRegistrado(pedido.pedidoId, aux.filas);
+
+  const job = await aux.filas.jobs.getJob(jobId);
+  assert.equal(await job.getState(), 'waiting');
+  assert.equal(job.attemptsMade, 0);
+  aux.criarWorkers({ handlers: { [JOB_PROVISIONAMENTO]: montarHandler({ filasUsadas: aux.filas }) } });
+  await esperarAte(async () => (await pedidoDoBanco(pedido.pedidoId)).estado === 'ativo', 'pedido ativo depois do retry');
+  assert.equal(posts('/domain'), 1);
+  assert.equal(posts('/mailbox'), 1);
+});
+
+test('CIT-472: com a flag desligada nenhum consumidor assina dominio_registrado; com ela ligada, um', TAG_472, () => {
+  const assinantes = (servicoEmailHabilitado) => Object.entries(consumidoresDoAmbiente({ painelHabilitado: true, filas, servicoEmailHabilitado }))
+    .filter(([, c]) => c.eventos.includes('dominio_registrado')).map(([nome]) => nome);
+
+  assert.deepEqual(assinantes(false), []);
+  assert.deepEqual(assinantes(true), ['provisionamento_dominio']);
+});
+
+// ---------------------------------------------------------------------------
+// CIT-481: pedido retido por estorno ou contestação
+// ---------------------------------------------------------------------------
+
+const TAG_481 = { tag: '@CIT-481' };
+const reter = (pedidoId) => banco.admin.query(
+  "UPDATE pedido SET retido_em = now(), retido_motivo = 'contestacao', retencao_id = gen_random_uuid() WHERE id = $1", [pedidoId],
+);
+const liberar = async (pedidoId) => {
+  const { rows: [{ retencao_id: retencaoId }] } = await banco.admin.query('SELECT retencao_id FROM pedido WHERE id = $1', [pedidoId]);
+  return liberarPedido({ pool: banco.app, pedidoId, retencaoId, operador: 'equipe_teste', usuarioSistema: 'teste' });
+};
+const eventoDe = async (nome, pedidoId) => (await banco.admin.query(
+  'SELECT id FROM evento WHERE nome = $1 AND agregado_id = $2', [nome, pedidoId],
+)).rows.map((linha) => linha.id);
+
+for (const estado of ['pago', 'falha_no_provisionamento']) {
+  test(`CIT-481: pedido retido em ${estado} não chama a Skymail, não vira falha nem alerta de novo`, TAG_481, async () => {
+    const pedido = await semearElegivel({ estado });
+    await reter(pedido.pedidoId);
+    await executar(pedido.pedidoId, { tentativa: { feita: 2, maxima: 3 } });
+    assert.equal(stub.chamadas.length, 0);
+    assert.equal((await pedidoDoBanco(pedido.pedidoId)).estado, estado);
+    assert.deepEqual(filas.estado.alertas, []);
+  });
+}
+
+test('CIT-481: com o pedido retido, nenhum gatilho enfileira o provisionamento', TAG_481, async () => {
+  const pedido = await semearElegivel();
+  await reter(pedido.pedidoId);
+  await publicarPedidoPago(pedido);
+  await publicarContaTitularCriada(pedido, pedido.contaId);
+  const registrado = await emitirEvento(
+    'dominio_registrado', { tipo: 'pedido', id: pedido.pedidoId }, { pedidoId: pedido.pedidoId, clienteId: pedido.clienteId },
+    `dominio_registrado-${pedido.pedidoId}`,
+  );
+  await rodarConsumidores('dominio_registrado', registrado, filas);
+  assert.deepEqual(filas.estado.jobs, []);
+});
+
+// Duas transações ao mesmo tempo, cada uma na sua conexão: a 2ª só começa a esperar depois que a 1ª tem a trava do pedido.
+async function disputar(primeira, segunda) {
+  const [c1, c2] = [await banco.app.connect(), await banco.app.connect()];
+  try {
+    const pid = async (c) => (await c.query('SELECT pg_backend_pid() AS pid')).rows[0].pid;
+    const [pid1, pid2] = [await pid(c1), await pid(c2)];
+    await c1.query('BEGIN');
+    await c2.query('BEGIN');
+    const resultado1 = await primeira(c1);
+    const espera = segunda(c2);
+    espera.catch(() => {});
+    await esperarAte(async () => (await banco.admin.query(
+      'SELECT $1::int = ANY(pg_blocking_pids($2::int)) AS presa', [pid1, pid2],
+    )).rows[0].presa, 'a 2ª transação esperar a 1ª');
+    await c1.query('COMMIT');
+    const resultado2 = await espera;
+    await c2.query('COMMIT');
+    return [resultado1, resultado2];
+  } finally {
+    // Conexões descartadas: uma falha no meio não devolve transação aberta ao pool.
+    c1.release(true);
+    c2.release(true);
+  }
+}
+
+// Como no webhook: trava, relê o estado e só retém sem conta ativa.
+async function reterComoWebhook(cliente, pedidoId) {
+  const pedido = await travarPedido(cliente, pedidoId);
+  if (pedido.estado !== 'ativo') await reterPedido(cliente, pedidoId, 'estorno');
+  return pedido.estado;
+}
+
+const estadoERetencao = async (pedidoId) => (await banco.admin.query(
+  'SELECT estado, retido_motivo FROM pedido WHERE id = $1', [pedidoId],
+)).rows[0];
+
+test('CIT-481: ativação que espera a retenção em curso não ativa o pedido', TAG_481, async () => {
+  const { pedidoId } = await semearElegivel();
+  const resultado = await disputar((c) => reterComoWebhook(c, pedidoId), (c) => ativarPedido(c, pedidoId));
+  assert.deepEqual(resultado, ['pago', false]);
+  assert.deepEqual(await estadoERetencao(pedidoId), { estado: 'pago', retido_motivo: 'estorno' });
+});
+
+test('CIT-481: retenção que espera a ativação em curso encontra a conta ativa e não retém', TAG_481, async () => {
+  const { pedidoId } = await semearElegivel();
+  const resultado = await disputar((c) => ativarPedido(c, pedidoId), (c) => reterComoWebhook(c, pedidoId));
+  assert.deepEqual(resultado, [true, 'ativo']);
+  assert.deepEqual(await estadoERetencao(pedidoId), { estado: 'ativo', retido_motivo: null });
+});
+
+for (const [momento, rotulo, dominios, caixas] of [
+  ['antes de criar o domínio', 'GET /domain/{d}', 0, 0],
+  ['antes de criar a caixa', ROTULO_LICENCA, 1, 0],
+  ['durante a criação da caixa', 'POST /mailbox', 1, 1],
+]) {
+  test(`CIT-481: retenção que chega ${momento} não deixa o pedido ativo; liberado, ele conclui sem duplicar`, TAG_481, async () => {
+    const pedido = await semearElegivel();
+    // O stub espera a retenção gravada antes de responder: a ordem é determinística.
+    stub.definir(rotulo, async () => {
+      await reter(pedido.pedidoId);
+      return {};
+    });
+    await executar(pedido.pedidoId, { tentativa: { feita: 2, maxima: 3 } });
+    assert.equal((await pedidoDoBanco(pedido.pedidoId)).estado, 'pago');
+    assert.equal(posts('/domain'), dominios);
+    assert.equal(posts('/mailbox'), caixas);
+    assert.deepEqual(await eventoDe('conta_ativada', pedido.pedidoId), []);
+    assert.deepEqual(filas.estado.alertas, []);
+
+    stub.definir(rotulo, {});
+    await liberar(pedido.pedidoId);
+    const [eventoId] = await eventoDe('pedido_liberado', pedido.pedidoId);
+    await rodarConsumidores('pedido_liberado', eventoId, filas);
+    await drenarJobs();
+    assert.equal((await pedidoDoBanco(pedido.pedidoId)).estado, 'ativo');
+    assert.equal(posts('/domain'), 1);
+    assert.equal(posts('/mailbox'), 1);
+    assert.equal((await eventoDe('conta_ativada', pedido.pedidoId)).length, 1);
+  });
+}
+
+test('CIT-481: a liberação de pedido em falha_no_provisionamento também retoma a criação', TAG_481, async () => {
+  const pedido = await semearElegivel({ estado: 'falha_no_provisionamento' });
+  await reter(pedido.pedidoId);
+  await liberar(pedido.pedidoId);
+  const [eventoId] = await eventoDe('pedido_liberado', pedido.pedidoId);
+  await rodarConsumidores('pedido_liberado', eventoId, filas);
+  await drenarJobs();
+  assert.equal((await pedidoDoBanco(pedido.pedidoId)).estado, 'ativo');
+});
+
+// Bruto de estorno ou contestação gravado e ainda `pendente`: o worker de jobs processa um por vez, então o job do webhook
+// espera o provisionamento em curso.
+const asaasIdDe = async (pedidoId) => (await banco.admin.query(
+  "SELECT asaas_assinatura_id FROM assinatura WHERE pedido_id = $1 AND tipo = 'contas'", [pedidoId],
+)).rows[0].asaas_assinatura_id;
+const brutoPendente = async (pedidoId, extras = {}) => semearBruto(banco.admin, {
+  evento: 'PAYMENT_CHARGEBACK_REQUESTED', status: 'CHARGEBACK_REQUESTED', assinaturaId: await asaasIdDe(pedidoId), ...extras,
+});
+const resolverBruto = (brutoId) => banco.admin.query(
+  "UPDATE asaas_webhook_evento SET situacao = 'ignorado', codigo = 'estorno_nao_confirmado', processado_em = now() WHERE id = $1",
+  [brutoId],
+);
+
+for (const [rotulo, extras] of [
+  ['contestação pela assinatura', () => ({})],
+  ['estorno pela assinatura', () => ({ evento: 'PAYMENT_REFUNDED', status: 'REFUNDED' })],
+  ['estorno só com a referência externa', (id) => ({ evento: 'PAYMENT_REFUNDED', assinaturaId: null, referenciaExterna: `pedido:${id}:dominios` })],
+]) {
+  test(`CIT-481: ${rotulo}, ainda pendente, adia a criação sem chamar a Skymail; resolvida, a conta sai`, TAG_481, async () => {
+    const pedido = await semearElegivel();
+    const brutoId = await brutoPendente(pedido.pedidoId, extras(pedido.pedidoId));
+    await publicarPedidoPago(pedido);
+    assert.equal(filas.estado.jobs.length, 1, 'o consumidor continua enfileirando');
+
+    const erro = await esperarRepetivel(pedido.pedidoId);
+    assert.deepEqual([erro.name, erro.code], ['ProvisionamentoAdiado', 'estorno_pendente']);
+    assert.equal(stub.chamadas.length, 0);
+    assert.equal((await pedidoDoBanco(pedido.pedidoId)).estado, 'pago');
+    assert.deepEqual(filas.estado.alertas, []);
+
+    await resolverBruto(brutoId);
+    await drenarJobs();
+    assert.equal((await pedidoDoBanco(pedido.pedidoId)).estado, 'ativo');
+  });
+}
+
+test('CIT-481: estorno que segue pendente até a última tentativa para o pedido e alerta a equipe', TAG_481, async () => {
+  const pedido = await semearElegivel();
+  await brutoPendente(pedido.pedidoId);
+  await esperarRepetivel(pedido.pedidoId, { tentativa: { feita: 2, maxima: 3 } });
+  const { estado, falha_motivo: motivo } = await pedidoDoBanco(pedido.pedidoId);
+  assert.deepEqual([estado, motivo], ['falha_no_provisionamento', 'esgotado']);
+  assert.equal(alertasDe('provisionamento', pedido.pedidoId).length, 1);
+  assert.equal(stub.chamadas.length, 0);
+});
+
+test('CIT-481: não segura o pedido o estorno de outro pedido, o já processado nem outro evento pendente', TAG_481, async () => {
+  const pedido = await semearElegivel();
+  await semearBruto(banco.admin, { evento: 'PAYMENT_REFUNDED', assinaturaId: 'sub_de_outro_pedido' });
+  await resolverBruto(await brutoPendente(pedido.pedidoId));
+  await brutoPendente(pedido.pedidoId, { evento: 'PAYMENT_RECEIVED', status: 'RECEIVED' });
+  await executar(pedido.pedidoId);
+  assert.equal((await pedidoDoBanco(pedido.pedidoId)).estado, 'ativo');
+});
+
+for (const [momento, rotulo, dominios, caixas] of [
+  ['antes de criar o domínio', 'GET /domain/{d}', 0, 0],
+  ['antes de criar a caixa', ROTULO_LICENCA, 1, 0],
+  ['durante a criação da caixa', 'POST /mailbox', 1, 1],
+]) {
+  test(`CIT-481: estorno pendente que chega ${momento} adia o job; resolvido, conclui sem duplicar`, TAG_481, async () => {
+    const pedido = await semearElegivel();
+    let brutoId;
+    stub.definir(rotulo, async () => {
+      brutoId ??= await brutoPendente(pedido.pedidoId);
+      return {};
+    });
+    const erro = await esperarRepetivel(pedido.pedidoId);
+    assert.equal(erro.code, 'estorno_pendente');
+    assert.equal((await pedidoDoBanco(pedido.pedidoId)).estado, 'pago');
+    assert.deepEqual([posts('/domain'), posts('/mailbox')], [dominios, caixas]);
+    assert.deepEqual(await eventoDe('conta_ativada', pedido.pedidoId), []);
+
+    stub.definir(rotulo, {});
+    await resolverBruto(brutoId);
+    await executar(pedido.pedidoId);
+    assert.equal((await pedidoDoBanco(pedido.pedidoId)).estado, 'ativo');
+    assert.deepEqual([posts('/domain'), posts('/mailbox')], [1, 1]);
+  });
+}
+
+test('CIT-481: na nova tentativa, com o POST da caixa já marcado, a retenção que chega no meio impede outro POST', TAG_481, async () => {
+  const pedido = await semearElegivel();
+  stub.definir('POST /mailbox', { status: 500 });
+  await esperarRepetivel(pedido.pedidoId);
+  const antes = posts('/mailbox');
+  stub.definir('POST /mailbox', {});
+  await banco.admin.query(
+    'UPDATE pedido SET provisionamento_incerto_em = NULL, provisionamento_incerto_recurso = NULL WHERE id = $1', [pedido.pedidoId],
+  );
+  stub.definir('GET /domain/{d}', async () => {
+    await reter(pedido.pedidoId);
+    return {};
+  });
+  await executar(pedido.pedidoId);
+  assert.equal(posts('/mailbox'), antes);
+  assert.equal((await pedidoDoBanco(pedido.pedidoId)).estado, 'pago');
+  stub.definir('GET /domain/{d}', {});
 });
 
 // ---------------------------------------------------------------------------

@@ -10,11 +10,11 @@ export const ESTADOS_DNS = Object.freeze(['sem_dominio', 'em_configuracao', 'agu
 export const LIMITE_VERIFICACAO_S = 60
 const JANELA_AVISO_MS = 48 * 3600000
 
-// Domínio principal existente do pedido `ativo` mais recente do cliente.
+// Domínio principal do pedido `ativo` mais recente do cliente.
 const SELECT_DOMINIO = `SELECT d.id, d.nome, d.dns_estado, d.dkim_estado, d.dns_instrucoes, d.dns_verificado_em,
          d.dns_verificacao_iniciada_em, d.dns_verificacao_ultima_em, d.dns_verificacao_registros,
          d.dns_verificacao_solicitada_em
-    FROM pedido p JOIN pedido_dominio d ON d.pedido_id = p.id AND d.papel = 'principal' AND d.tipo = 'existente'
+    FROM pedido p JOIN pedido_dominio d ON d.pedido_id = p.id AND d.papel = 'principal'
    WHERE p.cliente_id = $1 AND p.estado = 'ativo'
    ORDER BY p.criado_em DESC, p.id DESC
    LIMIT 1`

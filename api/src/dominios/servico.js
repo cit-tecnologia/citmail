@@ -59,7 +59,7 @@ async function concluirTarefaDominio({
       detalhes: { pedidoId: pedido.id, expiraEm, operacao, usuarioSistema }
     })
 
-    const resultado = { saida: 0, pedidoPago: false, pendentes: 0, aguardandoContas: false }
+    const resultado = { saida: 0, pedidoPago: false, pendentes: 0, aguardandoContas: false, retido: pedido.retido_em !== null }
     if (operacao === 'registro') {
       resultado.pendentes = await contarNovosNaoRegistrados(cliente, pedido.id)
       if (resultado.pendentes === 0) {
@@ -101,7 +101,7 @@ async function concluirTarefaDominio({
  * vencimento `expiraEm` (`AAAA-MM-DD`, já validado); com o último domínio novo do pedido
  * registrado, grava `dominio_registrado_em` e, com o pedido em
  * `aguardando_registro_de_dominio`, vai a `pago` e emite `dominio_registrado`. Devolve
- * `{ saida: 0, pedidoPago, pendentes, aguardandoContas }` ou `{ saida: 1|2, motivo }`;
+ * `{ saida: 0, pedidoPago, pendentes, aguardandoContas, retido }` (`retido`: por estorno ou contestação, CIT-481) ou `{ saida: 1|2, motivo }`;
  * erro de banco ou de auditoria lança (depois do ROLLBACK).
  * Dados: `{ pool, tarefaId, expiraEm, operador, usuarioSistema, auditoria? }`.
  */

@@ -16,6 +16,22 @@ Os comandos que já têm roteiro próprio ficam lá; aqui estão a ordem, as con
 
 **Marcadores.** Trocar só na hora de executar, nunca no repositório, em PR ou no Taiga: `<host-da-vps>`, `<ip-da-vps>`, `<ip-antigo>` (o registro A do site atual), `<porta-ssh>`, `<usuario-de-deploy-producao>`, `<usuario-de-deploy-homologacao>`, `<sha-da-tag>`. "Apex" é `citmail.com.br`, sem `www`.
 
+## Servidor próprio da produção (revisão de 2026-12-17)
+
+A produção ganhou um servidor novo, só dela, separado da VPS da homologação (CIT-488). Este roteiro foi escrito para uma VPS compartilhada. **Onde houver diferença, vale esta seção.** "VPS", abaixo, é o servidor novo.
+
+| Passo | O que muda |
+|---|---|
+| B0.1 | O Caddy do servidor novo é dedicado à produção e não há outro site na 443. Não usar o `curl` de `novo`. O A do apex continua apontando para o servidor do site atual |
+| B0.6 | Base instalada em Ubuntu 24.04, com os repositórios oficiais do Caddy, do Node.js 22 e do PostgreSQL 17: as versões do Ubuntu são antigas. Não há `novo` para conferir depois de atualizar |
+| B2 | Vale só o arquivo `cabecalhos.caddy` e o `import` único. O bloco de `novo` e o `curl` dele **não se aplicam** |
+| B4 | Entra só o bloco `api`, sem apex nem `www` |
+| B6 | Repetir os três POST por dentro da VPS: [producao-teste-fechado.md](producao-teste-fechado.md), 1.1. O teste do usuário `citmail-homolog` não se aplica |
+| B7 a B9 | **Suspensos** até a abertura ao público. `citmail.com.br` fica no site antigo e `SITE_PRODUCAO_HABILITADA`, desligada |
+| B10 | Só o monitor da API, pelo UptimeRobot. `MONITOR_PRODUCAO_HABILITADO` fica desligada: ela vigia também o apex |
+
+**Depois do B6** vem o teste fechado da produção, com a `v1.2.0`, em `staging.citmail.com.br`: [producao-teste-fechado.md](producao-teste-fechado.md). Ele pede exceções a este roteiro (ensaio do painel na homologação, premissas S1 a S7, backup automático e expiração), todas **PENDENTES de aceite do responsável**. Sem o aceite, valem as regras daqui.
+
 ## O que bloqueia o quê
 
 | Se faltar | Para o deploy inteiro | Para só o site (B7 a B9) | Para só a venda |
@@ -30,7 +46,7 @@ Os comandos que já têm roteiro próprio ficam lá; aqui estão a ordem, as con
 | Confirmação escrita da substituição do site atual | | sim | |
 | Cópia testada do site atual | | sim | |
 | HTTPS válido no servidor antigo | | sim | |
-| Termos finais, Asaas, Skymail, SMTP, ensaio do painel, issue #472, backup de produção, ZAP, treinamento | | | sim |
+| Termos finais, Asaas, Skymail, SMTP, ensaio do painel, correção da #472 na tag e ensaiada, backup de produção, ZAP, treinamento | | | sim |
 
 ## Pontos de decisão em 18/12
 
@@ -502,7 +518,7 @@ Estado em 2026-12-15. Nenhum item "antes da venda" em aberto permite ligar `PEDI
 | [ ] | Chaves de terceiros em produção (Asaas, Skymail, SMTP) | antes da venda | responsável | Nomes das variáveis preenchidas, sem valores |
 | [ ] | ZAP sem alerta High | antes da venda | responsável e agente | Run verde do job `zap` e "1º resultado real" de `docs/seguranca/zap-CIT-98.md` |
 | [ ] | Backup de produção, com restauração ensaiada | antes da venda | responsável e agente | Data do ensaio e contagens comparadas |
-| [ ] | Pedido com domínio novo chega a conta ativa (issue #472) | antes da venda | agente | Issue fechada e pedido de teste na homologação com a conta ativada |
+| [ ] | Pedido com domínio novo chega a conta ativa (issue #472, corrigida na versão seguinte à 1.1.0) | antes da venda | agente | Correção na tag e pedido de teste na homologação com a conta ativada |
 | [x] | Add-ons não suportados fora do checkout | feito (CIT-60, PR 80) | agente | `tests/checkout-addons.spec.js` verde |
 | [ ] | Equipe treinada | antes da venda | responsável | Comentário na #99 com data e participantes (`docs/operacao.md`, "Treinamento") |
 
@@ -551,7 +567,7 @@ Flag que não aparece no `app.env` vale `false` em produção: para manter desli
 
 | Não ligar | Espera por |
 |---|---|
-| Venda (`PEDIDOS_HABILITADO`) | Termos e Política finais (CIT-62), que mudam código e pedem nova tag. `TERMOS_MINUTA_ACEITA` nunca entra em produção |
+| Venda (`PEDIDOS_HABILITADO`) | Termos e Política finais (CIT-62), que mudam código e pedem nova tag. `TERMOS_MINUTA_ACEITA` só entra no teste fechado: com o apex ou o `www` em `CORS_ORIGENS`, a API recusa subir |
 | Webhook e chave de produção do Asaas | Venda e premissas do ADR 0014 conferidas no sandbox |
 | Provisionamento na Skymail | Contrato validado com conta de teste, ids dos produtos e endereço do webmail |
 | Painel | Roteiro do painel, itens (a), (b) e (c), premissas S1 a S7 do Asaas e backup de produção |
@@ -563,15 +579,19 @@ Flag que não aparece no `app.env` vale `false` em produção: para manter desli
 | Criar caixa pelo painel (`CITMAIL_CAIXA_CRIAR_HABILITADO`) | CIT-84 publicada, painel, Skymail e Asaas ligados e P13 conferida |
 | Excluir caixa pelo painel (`CITMAIL_CAIXA_EXCLUIR_HABILITADO`) | CIT-85 publicada e o mesmo que criar caixa |
 | Inadimplência (`CITMAIL_INADIMPLENCIA_HABILITADO`), DNS automático (`CITMAIL_DNS_HABILITADO`, `CITMAIL_DNS_VERIFICACAO_HABILITADO`) | Roteiro próprio de cada um |
-| Qualquer dado real de cliente | Backup de produção em outro disco e cópia fora da VPS (issue #411) |
+| Qualquer dado real de cliente | Backup de produção instalado (a cada 6 h, dumps legíveis só pelo grupo `citmail-backup`), restauração ensaiada e rotina de cópia externa do administrador do servidor ativa, sem cifra por decisão do responsável ([producao-api.md](producao-api.md), "Backup do banco"; CIT-411) |
 
 ## Ordem para abrir a venda
+
+Venda ao **público**, em `citmail.com.br`. A venda do teste fechado segue [producao-teste-fechado.md](producao-teste-fechado.md), e precisa estar encerrada (seção 5 de lá) antes do item 9.
+
+Da `v1.2.0` em diante, antes do item 9: a variable `SITE_PRODUCAO_URL` passa a `https://citmail.com.br/`; `CORS_ORIGENS`, `PAINEL_ORIGENS` e `PAINEL_URL_BASE` voltam ao apex; `TERMOS_MINUTA_ACEITA` sai do `app.env`; e o bloco `api` do Caddy, hoje restrito ao health e ao webhook, volta a atender todas as rotas. O roteiro detalhado dessa virada ainda será escrito.
 
 1. Homologação completa: service token do Access (roteiro da homologação, "Acesso do smoke ao site"), API de homologação publicada, `smoke` e `zap` verdes. `apihomol` fica fora do Access, para receber o webhook.
 2. Ensaio do painel na homologação: roteiro do painel, item (a). Ele pede uma conta nascida de compra, mas o checkout de `novo` ainda não fala com a API: criar o pedido direto na API, com ajuda do desenvolvimento.
 3. Ligar o site de homologação à API e fazer uma compra de ponta a ponta, do pagamento à conta ativa em até 5 min.
 4. Premissas do Asaas (S1 a S7 do cancelamento e E1 a E4 da expiração) e contrato da Skymail conferidos.
-5. **Issue #472 fechada, ou domínio novo fora da venda.** Hoje, pedido com domínio novo fica pago e a conta não é criada. Enquanto ela estiver aberta, a venda de domínio novo não pode abrir, e não há flag só para isso: ou a correção entra na tag, ou a tag tira a opção do checkout e a recusa na API.
+5. **Correção da #472 na tag da venda.** Na 1.1.0, pedido com domínio novo fica pago e a conta não é criada; a correção está na versão seguinte (`CHANGELOG.md`). Ensaiar na homologação, com a Skymail ligada, um pedido com domínio novo até a conta ativa, inclusive quem aponta o DNS do domínio registrado pela equipe. Sem a correção na tag, a venda de domínio novo não pode abrir, e não há flag só para isso. Pedido que já tenha parado em `pago`: `api/README.md`, "Provisionamento".
 6. Backup de produção ativo, com restauração ensaiada, e equipe treinada.
 7. Papel do banco e SMTP de produção: roteiro do painel, itens (b) e (c). Para o teste, `EMAIL_TRANSPORTE=smtp` e os `SMTP_*` entram já agora no `app.env`, sem reiniciar os serviços; o teste não liga o painel.
 8. Nova tag pronta na `main`, com os termos finais e o site ligado à API (roteiro do site, "Ligar o front à API de produção").
@@ -592,7 +612,7 @@ Flag que não aparece no `app.env` vale `false` em produção: para manter desli
       ```
 
       Esperado: `0` e `pedidos registrados: 0; com falha: 0` (na abertura ainda não há pedido). O `sync` pode ser repetido; rodar de novo sempre que os add-ons forem ligados depois de um tempo desligados. Com outro resultado, não aprovar o `publicar-site`: fazer a volta atrás;
-   4. cadastrar e testar o webhook no Asaas;
+   4. cadastrar e testar o webhook no Asaas, inscrito em todos os eventos de cobrança (`PAYMENT_*`), inclusive os de estorno e contestação: sem eles, o sistema não retém o pedido estornado (CIT-481);
    5. aprovar o `publicar-site` e conferir os pré-requisitos 2 e 4.
 10. Acompanhar a primeira compra real.
 

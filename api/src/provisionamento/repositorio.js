@@ -1,5 +1,6 @@
 // Acesso ao banco do provisionamento (CIT-68). `executor` é o pool (fora de transação) ou o client da
 // transação do chamador. Nenhuma função grava domínio ou endereço em claro: a reserva usa o HMAC.
+import { ESTORNO_PENDENTE } from '../asaas/webhook-repositorio.js'
 import { hmacCaixa } from '../skymail/registro.js'
 
 // Nome normalizado do recurso (minúsculas, sem ponto final) → HMAC-SHA256 hex com o segredo do log.
@@ -11,12 +12,23 @@ export function hmacRecurso(nome, segredo) {
  * Pedido com o que a elegibilidade e o job usam, ou null. `quantidades`: `{ tipo: quantidade }` de
  * `assinatura_quantidade` da assinatura `contas` (precedência) ou null; `itens`: o retrato do pedido.
  * `titular`: existe `conta_titular` do cliente do pedido (mesmo critério do webhook).
+ * `contas_vigente`: a assinatura `contas` está `ativa` ou com o cancelamento pedido e ainda sem data ou até o
+ * dia do encerramento (America/Sao_Paulo, inclusive, como na efetivação).
+ * `dominio_sem_registro`: há domínio novo do pedido (principal ou extra) sem a baixa da equipe.
  */
 export async function lerPedidoParaProvisionar(executor, pedidoId) {
   const { rows } = await executor.query(
-    `SELECT p.id, p.estado, p.cliente_id, p.fatura_retida, p.itens,
+    `SELECT p.id, p.estado, p.cliente_id, p.fatura_retida, p.retido_em, p.itens,
             p.provisionamento_incerto_em, p.provisionamento_incerto_recurso,
-            d.nome AS dominio_nome, d.tipo AS dominio_tipo,
+            d.nome AS dominio_nome,
+            EXISTS (SELECT 1 FROM pedido_dominio n
+                     WHERE n.pedido_id = p.id AND n.tipo = 'novo' AND n.registrado_em IS NULL) AS dominio_sem_registro,
+            EXISTS (SELECT 1 FROM assinatura v
+                     WHERE v.pedido_id = p.id AND v.tipo = 'contas'
+                       AND (v.estado = 'ativa'
+                            OR (v.estado = 'cancelamento_solicitado'
+                                AND (v.encerra_em IS NULL OR v.encerra_em >= (now() AT TIME ZONE 'America/Sao_Paulo')::date)))
+                   ) AS contas_vigente,
             EXISTS (SELECT 1 FROM conta_titular c WHERE c.cliente_id = p.cliente_id) AS titular,
             (SELECT json_object_agg(q.tipo, q.quantidade)
                FROM assinatura_quantidade q
@@ -33,12 +45,16 @@ export async function lerPedidoParaProvisionar(executor, pedidoId) {
 /**
  * Motivo de inelegibilidade (texto de log) ou null se o pedido pode ser provisionado. `estados`: os
  * aceitos (o consumidor só `pago`; o job também `falha_no_provisionamento`, para o `job.retry()`).
+ * O registro vem antes do estado para o log dizer o que falta, e não só `estado`.
  */
 export function motivoInelegivel(pedido, estados) {
   if (!pedido) return 'pedido_inexistente'
+  if (pedido.dominio_sem_registro) return 'dominio_novo_sem_registro'
   if (!estados.includes(pedido.estado)) return 'estado'
+  if (pedido.retido_em) return 'pedido_retido'
   if (pedido.fatura_retida) return 'fatura_retida'
-  if (pedido.dominio_tipo !== 'existente') return 'dominio_nao_existente'
+  if (!pedido.contas_vigente) return 'assinatura_encerrada'
+  if (!pedido.dominio_nome) return 'sem_dominio_principal'
   if (!pedido.titular) return 'sem_titular'
   return null
 }
@@ -83,12 +99,26 @@ export async function gravarIncerto(executor, pedidoId, recurso, instante) {
   )
 }
 
-/** CAS para `ativo` (de `pago` ou `falha_no_provisionamento`), limpando o motivo e o incerto. */
+/**
+ * Retenção por estorno ou contestação (CIT-481), relida antes de cada criação na Skymail: `{ estado, retido,
+ * estorno_pendente }`. `estorno_pendente`: o webhook já chegou e ainda não foi processado. Um comando só: o webhook
+ * grava a retenção e o resultado do bruto na mesma transação, e não há instante sem nenhum dos dois.
+ */
+export async function lerRetencao(executor, pedidoId) {
+  const { rows } = await executor.query(
+    `SELECT p.estado, p.retido_em IS NOT NULL AS retido, ${ESTORNO_PENDENTE} AS estorno_pendente FROM pedido p WHERE p.id = $1`,
+    [pedidoId]
+  )
+  return rows[0]
+}
+
+/** CAS para `ativo` (de `pago` ou `falha_no_provisionamento`, sem retenção nem estorno pendente), limpando o motivo e o incerto. */
 export async function ativarPedido(cliente, pedidoId) {
   const { rowCount } = await cliente.query(
-    `UPDATE pedido SET estado = 'ativo', falha_motivo = NULL,
+    `UPDATE pedido p SET estado = 'ativo', falha_motivo = NULL,
                        provisionamento_incerto_em = NULL, provisionamento_incerto_recurso = NULL
-      WHERE id = $1 AND estado IN ('pago', 'falha_no_provisionamento')`,
+      WHERE id = $1 AND estado IN ('pago', 'falha_no_provisionamento') AND retido_em IS NULL
+        AND NOT ${ESTORNO_PENDENTE}`,
     [pedidoId]
   )
   return rowCount === 1

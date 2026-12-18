@@ -11,11 +11,14 @@ name: Publicar produção
 # o job entra no environment (registra um deployment), pula os steps e termina verde com aviso no resumo.
 # Para reimplantar uma tag, use "Run workflow" na main com o input tag.
 #
-# Depois da API, o job publicar-site publica o site em https://citmail.com.br (CIT-404; roteiro em
-# docs/producao-site.md): só quando a API foi publicada (output publicado do publicar-api) e com a variable
-# SITE_PRODUCAO_HABILITADA=true no environment (mesma lógica de steps da API). Os arquivos são os mesmos da
-# homologação, no modo local: a ligação do front à API de produção é da CIT-99 (docs/producao-site.md).
-# O smoke-site compara o sha256 publicado com o do commit da tag e roda tests/paginas.spec.js no domínio.
+# Depois da API, o job publicar-site publica o site (CIT-404; roteiro em docs/producao-site.md): só quando a API foi publicada (output publicado do publicar-api) e com a variable
+# SITE_PRODUCAO_HABILITADA=true no environment (mesma lógica de steps da API). Os arquivos são os mesmos da homologação.
+# O endereço do site vem da variable SITE_PRODUCAO_URL do environment producao (CIT-488): https://staging.citmail.com.br/
+# no teste fechado ou https://citmail.com.br/ depois da virada. Vazia ou com outro valor, a publicação falha antes do
+# SSH. O publicar-api a valida e a repassa por output (site_url): o smoke-site não a enxerga.
+# O smoke-site compara o sha256 publicado com o do commit da tag e roda tests/paginas.spec.js no endereço. Usa o
+# environment producao-smoke (sem aprovador; mesmas branches e tags), com os secrets CF_ACCESS_CLIENT_ID e
+# CF_ACCESS_CLIENT_SECRET (service token do Cloudflare Access), obrigatórios só para staging.
 
 on:
   push:
@@ -58,11 +61,25 @@ jobs:
     outputs:
       publicado: ${{ steps.fim.outputs.publicado }}
       sha: ${{ steps.implantar.outputs.sha }}
+      site_url: ${{ steps.site.outputs.site_url }}
     steps:
       - name: Publicação da API desligada
         if: vars.API_PRODUCAO_HABILITADA != 'true'
         run: |
           echo "Publicação da API desligada: a variable API_PRODUCAO_HABILITADA do environment producao não é true (roteiro em docs/producao-api.md)." >> "$GITHUB_STEP_SUMMARY"
+
+      # antes do SSH e sem valor padrão: endereço errado aqui faria o CORS e o smoke conferirem outro site
+      - name: Valida o endereço do site
+        id: site
+        if: vars.API_PRODUCAO_HABILITADA == 'true'
+        env:
+          SITE_PRODUCAO_URL: ${{ vars.SITE_PRODUCAO_URL }}
+        run: |
+          case "$SITE_PRODUCAO_URL" in
+            https://citmail.com.br/|https://staging.citmail.com.br/) ;;
+            *) echo "::error::variable SITE_PRODUCAO_URL do environment producao vazia ou inválida (esperado https://staging.citmail.com.br/ ou https://citmail.com.br/)"; exit 1 ;;
+          esac
+          echo "site_url=$SITE_PRODUCAO_URL" >> "$GITHUB_OUTPUT"
 
       # actions fixadas por SHA no job com secrets; histórico completo para conferir a tag com a main
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -143,6 +160,8 @@ jobs:
 
       - name: Smoke público da API (health e CORS)
         if: vars.API_PRODUCAO_HABILITADA == 'true'
+        env:
+          SITE_URL: ${{ steps.site.outputs.site_url }}
         run: |
           url=https://api.citmail.com.br/api/health
           corpo=$(curl -fsS --retry 30 --retry-delay 2 --retry-all-errors "$url")
@@ -152,17 +171,18 @@ jobs:
             exit 1
           fi
 
-          # origem de produção: allow-origin exato
-          cabecalhos=$(curl -fsS -o /dev/null -D - -H 'Origin: https://citmail.com.br' "$url" | tr -d '\r')
-          if ! grep -qix 'access-control-allow-origin: https://citmail.com.br' <<< "$cabecalhos"; then
-            echo "::error::CORS: a origem https://citmail.com.br não recebeu access-control-allow-origin exato"
+          # origem do site em uso: allow-origin exato
+          origem="${SITE_URL%/}"
+          cabecalhos=$(curl -fsS -o /dev/null -D - -H "Origin: $origem" "$url" | tr -d '\r')
+          if ! grep -qixF "access-control-allow-origin: $origem" <<< "$cabecalhos"; then
+            echo "::error::CORS: a origem $origem não recebeu access-control-allow-origin exato"
             exit 1
           fi
 
           # outra origem (site de outro ambiente): sem allow-origin
-          cabecalhos=$(curl -fsS -o /dev/null -D - -H 'Origin: https://novo.citmail.com.br' "$url" | tr -d '\r')
+          cabecalhos=$(curl -fsS -o /dev/null -D - -H 'Origin: https://homolog.citmail.com.br' "$url" | tr -d '\r')
           if grep -qi '^access-control-allow-origin:' <<< "$cabecalhos"; then
-            echo "::error::CORS: a origem https://novo.citmail.com.br recebeu access-control-allow-origin"
+            echo "::error::CORS: a origem https://homolog.citmail.com.br recebeu access-control-allow-origin"
             exit 1
           fi
 
@@ -180,10 +200,11 @@ jobs:
     timeout-minutes: 15
     environment:
       name: producao
-      url: https://citmail.com.br/
+      url: ${{ needs.publicar-api.outputs.site_url }}
     outputs:
       publicado: ${{ steps.fim.outputs.publicado }}
       sha: ${{ steps.tag.outputs.sha }}
+      site_url: ${{ needs.publicar-api.outputs.site_url }}
     steps:
       - name: Publicação do site desligada
         if: vars.SITE_PRODUCAO_HABILITADA != 'true'
@@ -307,21 +328,58 @@ jobs:
     if: needs.publicar-site.outputs.publicado == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # environment próprio, sem aprovador: só o service token do Cloudflare Access, nenhum secret de publicação
+    environment:
+      name: producao-smoke
     env:
-      CITMAIL_BASE_URL: https://citmail.com.br/
+      CITMAIL_BASE_URL: ${{ needs.publicar-site.outputs.site_url }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ needs.publicar-site.outputs.sha }}
           persist-credentials: false
 
-      - name: Conteúdo publicado igual ao commit
+      # CIT-488: staging aberto ao público é falha de publicação; aqui nenhuma credencial é enviada
+      - name: Staging fechado para quem não tem credencial
         run: |
+          if [ "$CITMAIL_BASE_URL" = https://staging.citmail.com.br/ ]; then
+            for caminho in '' api/health; do
+              codigo=$(curl -sS -o /dev/null -w '%{http_code}' --retry 3 --retry-all-errors -H 'Cache-Control: no-cache' "${CITMAIL_BASE_URL}${caminho}")
+              case "$codigo" in
+                302|401|403) echo "/$caminho sem credencial: HTTP $codigo" ;;
+                *) echo "::error::/$caminho de staging respondeu HTTP $codigo sem credencial (esperado 302, 401 ou 403): confira a aplicação do Cloudflare Access"; exit 1 ;;
+              esac
+            done
+          fi
+
+      - name: Conteúdo publicado igual ao commit
+        # secrets só via env; o curl lê os cabeçalhos de --config na entrada padrão (printf é builtin: o segredo não vai a argv nem ao log)
+        env:
+          CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+        run: |
+          case "$CITMAIL_BASE_URL" in
+            https://staging.citmail.com.br/)
+              if [ -z "$CF_ACCESS_CLIENT_ID" ] || [ -z "$CF_ACCESS_CLIENT_SECRET" ]; then
+                echo "::error::Environment producao-smoke incompleto: staging exige os secrets CF_ACCESS_CLIENT_ID e CF_ACCESS_CLIENT_SECRET"
+                exit 1
+              fi
+              curl_site() {
+                printf 'header = "CF-Access-Client-Id: %s"\nheader = "CF-Access-Client-Secret: %s"\n' "$CF_ACCESS_CLIENT_ID" "$CF_ACCESS_CLIENT_SECRET" | curl --config - "$@"
+              }
+              ;;
+            # sem Access no apex: a credencial não é enviada
+            https://citmail.com.br/) curl_site() { curl "$@"; } ;;
+            *) echo "::error::endereço do site ausente ou inesperado no output do publicar-site"; exit 1 ;;
+          esac
+          # token recusado ou sem política Service Auth: o Access responde 302/401/403 antes de chegar ao site
+          codigo=$(curl_site -sS -o /dev/null -w '%{http_code}' --retry 3 --retry-all-errors -H 'Cache-Control: no-cache' "$CITMAIL_BASE_URL")
+          [ "$codigo" = 200 ] || { echo "::error::$CITMAIL_BASE_URL respondeu HTTP $codigo (em staging, 302, 401 ou 403 indica service token recusado pelo Cloudflare Access)"; exit 1; }
           total=0
           while read -r arquivo; do
             total=$((total + 1))
             esperado=$(sha256sum "$arquivo" | cut -d' ' -f1)
-            publicado=$(curl -fsS --retry 3 --retry-all-errors -H 'Cache-Control: no-cache' "${CITMAIL_BASE_URL}${arquivo}" | sha256sum | cut -d' ' -f1)
+            publicado=$(curl_site -fsS --retry 3 --retry-all-errors -H 'Cache-Control: no-cache' "${CITMAIL_BASE_URL}${arquivo}" | sha256sum | cut -d' ' -f1)
             echo "$arquivo: commit $esperado, publicado $publicado"
             [ "$esperado" = "$publicado" ] || { echo "::error::$arquivo publicado difere do commit"; exit 1; }
           done < <(git ls-files '*.html' assets)
@@ -331,15 +389,17 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - run: npm ci
+      # sem scripts de pacote no job que recebe a credencial do Access; o navegador vem do step seguinte
+      - run: npm ci --ignore-scripts
       - run: npx playwright install --with-deps chromium
 
       - name: Páginas no domínio
-        run: npx playwright test tests/paginas.spec.js --retries=0
-
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        if: failure()
-        with:
-          name: smoke-site-producao
-          path: test-results/
-          retention-days: 1
+        # CF_ACCESS_*: a fixture de tests/fixtures.js os manda só à origem do site; --trace=off porque o trace guardaria os cabeçalhos.
+        # Sem upload de test-results: o repositório é público, e o artefato também (o motivo da falha está no log)
+        env:
+          CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+        run: |
+          # sem Access no apex: a credencial não é enviada
+          if [ "$CITMAIL_BASE_URL" != https://staging.citmail.com.br/ ]; then unset CF_ACCESS_CLIENT_ID CF_ACCESS_CLIENT_SECRET; fi
+          npx playwright test tests/paginas.spec.js --retries=0 --trace=off

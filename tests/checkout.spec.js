@@ -2116,10 +2116,10 @@ test.describe('checkout — CIT-51: aceite', { tag: '@CIT-51' }, () => {
     expect(externas).toEqual([]);
   });
 
-  test('CA3 checkout referencia checkout.css?v=10 e checkout.js?v=16', async ({ erros }) => {
+  test('CA3 checkout referencia checkout.css?v=10 e checkout.js?v=17', async ({ erros }) => {
     const html = readFileSync(new URL('../checkout.html', import.meta.url), 'utf8');
     expect(html).toContain('assets/checkout.css?v=10');
-    expect(html).toContain('assets/checkout.js?v=16');
+    expect(html).toContain('assets/checkout.js?v=17');
   });
 });
 

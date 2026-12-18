@@ -1,5 +1,5 @@
 // Job `configurar_dns` (CIT-333; ADR 0017, requisitos da #68): depois do `ativo`, configura uma vez o DNS
-// e o DKIM do domínio principal existente na Skymail e grava em `pedido_dominio` os registros lidos e o
+// e o DKIM do domínio principal na Skymail e grava em `pedido_dominio` os registros lidos e o
 // estado. Sob a trava `dns` do pedido, sem transação aberta durante o HTTP:
 //   1. relê o pedido (só `ativo`; outro estado sai sem escrita) e exige a reserva do domínio deste pedido
 //      com `post_enviado_em` (sem ela, `inelegivel`); desfecho já gravado com o DKIM configurado sai sem HTTP;
@@ -106,8 +106,8 @@ export function criarHandlerDns({ pool, adaptador, trava, filas, log: logRaiz, c
 
   async function configurar({ pedidoId, contexto, estado, chamar, log, tentativa }) {
     const pedido = await lerPedidoParaDns(pool, pedidoId)
-    if (!pedido || pedido.estado !== 'ativo' || pedido.dominio_tipo !== 'existente') {
-      log.info({ pedidoId, motivo: !pedido ? 'pedido_inexistente' : pedido.estado !== 'ativo' ? 'estado' : 'dominio_nao_existente' },
+    if (!pedido || pedido.estado !== 'ativo' || !pedido.dominio_id) {
+      log.info({ pedidoId, motivo: !pedido ? 'pedido_inexistente' : pedido.estado !== 'ativo' ? 'estado' : 'sem_dominio_principal' },
         'dns não configurado')
       return
     }

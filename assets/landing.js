@@ -217,8 +217,12 @@ if (cupomRepasse) {
 
 // ---- DOMAIN SEARCH ----
 // Origem da página → origem da API. Fora do mapa (homologação, 127.0.0.1) a busca fica no modo local, sem consulta.
-// As origens publicadas entram com a #57, junto do connect-src da CSP.
-const ORIGENS_API = Object.freeze({ 'http://localhost:4200': 'http://localhost:4200' });
+// Origem publicada em outro host entra junto do connect-src da CSP.
+// staging (teste fechado da produção, CIT-488): a API responde em /api da mesma origem, atrás do Cloudflare Access.
+const ORIGENS_API = Object.freeze({
+  'http://localhost:4200': 'http://localhost:4200',
+  'https://staging.citmail.com.br': 'https://staging.citmail.com.br',
+});
 const DOMINIO_TIMEOUT_MS = 8000;
 function origemApi() {
   return Object.prototype.hasOwnProperty.call(ORIGENS_API, location.origin) ? ORIGENS_API[location.origin] : null;

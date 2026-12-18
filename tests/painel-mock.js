@@ -314,6 +314,16 @@ export function descartarPainel(erros) {
   }
 }
 
+/**
+ * CIT-488: retira de `erros` um único 401 de GET /api/painel/sessao da origem do site, a resposta esperada sem sessão.
+ * Outro status ou outra rota continua reprovando.
+ * @param {string[]} erros @param {string | undefined} baseURL
+ */
+export function descartarSemSessao(erros, baseURL) {
+  const i = erros.indexOf(`401 ${new URL('/api/painel/sessao', baseURL).href}`);
+  if (i !== -1) erros.splice(i, 1);
+}
+
 /** No perfil mobile o menu lateral fica fora da tela: abre-o antes de usar um item dele. @param {import('@playwright/test').Page} page */
 export async function abrirMenuSeMobile(page) {
   if ((page.viewportSize()?.width ?? 1280) < 768) await page.locator('#sidebarToggle').click();

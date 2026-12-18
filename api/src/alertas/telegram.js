@@ -132,6 +132,12 @@ const ambienteDisponibilidadeSeguro = daLista(AMBIENTES_DISPONIBILIDADE)
 const estadoDisponibilidadeSeguro = daLista(ESTADOS_DISPONIBILIDADE)
 const codigoDisponibilidadeSeguro = (codigo) => typeof codigo === 'string' && CODIGO_DISPONIBILIDADE.test(codigo) ? codigo : '-'
 
+// Alerta de backup (CIT-95, CIT-411): unidade de uma lista fechada; ausente = homologação; outro valor vira `-`.
+export const UNIDADE_BACKUP_HOMOLOG = 'citmail-homolog-backup.service'
+export const UNIDADES_BACKUP = Object.freeze([UNIDADE_BACKUP_HOMOLOG, 'citmail-backup.service'])
+const unidadeBackupSegura = (unidade) =>
+  unidade === undefined ? UNIDADE_BACKUP_HOMOLOG : UNIDADES_BACKUP.includes(unidade) ? unidade : '-'
+
 // Sete formatos: `{ jobId, job, pedidoId }` (job esgotado),
 // `{ tipo: 'webhook', codigo, brutoId, pedidoId }` (webhook do Asaas),
 // `{ tipo: 'email_parado', envioId }` (e-mail pendente há mais de `EMAIL_PARADO_HORAS`),
@@ -140,8 +146,8 @@ const codigoDisponibilidadeSeguro = (codigo) => typeof codigo === 'string' && CO
 // solicitado pelo titular; `encerraEm` `pendente` quando registrado sem data, CIT-289) e `{ tipo: 'assinatura', codigo, alteracaoId, assinaturaId }` (alteração
 // da quantidade de contas pendente ou falha, CIT-83), com os ids validados.
 export function montarTextoAlerta(dados = {}) {
-  // `{ tipo: 'backup' }` (CIT-95): falha da unidade de backup do banco, sem campos.
-  if (dados.tipo === 'backup') return 'Backup do banco falhou: unidade=citmail-homolog-backup.service'
+  // `{ tipo: 'backup', unidade }` (CIT-95, CIT-411): falha da unidade de backup do banco; só a unidade, da lista.
+  if (dados.tipo === 'backup') return `Backup do banco falhou: unidade=${unidadeBackupSegura(dados.unidade)}`
   // `{ tipo: 'disponibilidade', alvo, ambiente, estado, codigo, minutos, simulado }` (CIT-96): queda ou normalização.
   if (dados.tipo === 'disponibilidade') {
     return `Disponibilidade: alvo=${alvoDisponibilidadeSeguro(dados.alvo)} ` +
@@ -251,7 +257,7 @@ export function montarTextoAlerta(dados = {}) {
 
 // Campos do log sem Telegram, com os mesmos ids validados do texto.
 function camposDoLog(dados) {
-  if (dados.tipo === 'backup') return { tipo: 'backup' }
+  if (dados.tipo === 'backup') return { tipo: 'backup', unidade: unidadeBackupSegura(dados.unidade) }
   if (dados.tipo === 'disponibilidade') {
     return {
       tipo: 'disponibilidade',

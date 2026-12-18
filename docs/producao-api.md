@@ -1,10 +1,10 @@
 # API em produção: release, roteiro da VPS e runbook
 
-História CIT-93 (épico #40). A API de produção roda na VPS da CIT, atrás do Caddy, em `https://api.citmail.com.br` ([ADR 0006](adr/0006-execucao-na-vps-proxy-e-backup.md), [ADR 0007](adr/0007-dominios-cors-e-cookies-por-ambiente.md)). Uma tag `vX.Y.Z` da `main` (a partir de `v1.1.0`) dispara `.github/workflows/publicar-producao.yml`, que, com os testes verdes, a aprovação do environment `producao` e a variable `API_PRODUCAO_HABILITADA=true`, chama por ssh o instalador `/usr/local/lib/citmail/implantar` na VPS.
+História CIT-93 (épico #40). A API de produção roda numa VPS da CIT só dela, separada da homologação (CIT-488), atrás do Caddy, em `https://api.citmail.com.br` ([ADR 0006](adr/0006-execucao-na-vps-proxy-e-backup.md), [ADR 0007](adr/0007-dominios-cors-e-cookies-por-ambiente.md)). Uma tag `vX.Y.Z` da `main` (a partir de `v1.1.0`) dispara `.github/workflows/publicar-producao.yml`, que, com os testes verdes, a aprovação do environment `producao` e a variable `API_PRODUCAO_HABILITADA=true`, chama por ssh o instalador `/usr/local/lib/citmail/implantar` na VPS.
 
-Este documento tem quatro partes: a **release para a `main`**, que vem antes de tudo; o **roteiro** de preparação da VPS, executado uma vez pelo responsável (início previsto: 2026-12-18); os **checklists**; e o **runbook**, para quando uma implantação falha. O site em `https://citmail.com.br` tem roteiro próprio em [producao-site.md](producao-site.md) (CIT-404). O agente não executa nada na VPS nem no environment `producao`: todo item aqui é manual.
+Este documento tem quatro partes: a **release para a `main`**, que vem antes de tudo; o **roteiro** de preparação da VPS, executado uma vez pelo responsável (início previsto: 2026-12-18); os **checklists**; e o **runbook**, para quando uma implantação falha. O site em `https://citmail.com.br` tem roteiro próprio em [producao-site.md](producao-site.md) (CIT-404), e o teste fechado em `staging.citmail.com.br`, em [producao-teste-fechado.md](producao-teste-fechado.md) (CIT-488). O agente não executa nada na VPS nem no environment `producao`: todo item aqui é manual.
 
-**Placeholders obrigatórios:** este documento nunca cita host, IP, porta SSH ou usuário de deploy reais. Usar `<host-da-vps>`, `<porta-ssh>`, `<usuario-de-deploy-producao>`, `<banco>`, `<login-app>`, `<login-migracao>`. São fixos e não secretos: os usuários `citmail` e `citmail-build`, a porta local `3200`, a raiz `/srv/citmail`, o repositório `/var/lib/citmail/git` e as unidades `citmail-api.service` e `citmail-worker.service`.
+**Placeholders obrigatórios:** este documento nunca cita host, IP, porta SSH ou usuário de deploy reais. Usar `<host-da-vps>`, `<porta-ssh>`, `<usuario-de-deploy-producao>`, `<banco>`, `<login-app>`, `<login-migracao>` e `<usuario-do-administrador>` (o usuário do administrador do servidor, que leva a cópia do backup para fora). São fixos e não secretos: os usuários `citmail` e `citmail-build`, o grupo `citmail-backup`, a porta local `3200`, a raiz `/srv/citmail`, o repositório `/var/lib/citmail/git`, a pasta de backup `/var/backups/citmail` e as unidades `citmail-api.service`, `citmail-worker.service`, `citmail-backup.service`, `citmail-backup.timer` e `citmail-backup-alerta.service`.
 
 ## Desenho
 
@@ -21,9 +21,10 @@ Este documento tem quatro partes: a **release para a `main`**, que vem antes de 
 | Login de migração | `/etc/citmail/migracao.env` (`600`, dono `citmail`); modelo em `api/deploy/producao/migracao.env.modelo` |
 | Instalador | `/usr/local/lib/citmail/implantar` (dono root, `755`), cópia de `api/deploy/producao/implantar.sh` da tag |
 | Unidades | `api/deploy/producao/citmail-api.service` e `citmail-worker.service` |
-| Proxy | `api/deploy/producao/Caddyfile` (`api.citmail.com.br` → `127.0.0.1:3200`, com `import csp_api` da #94) |
+| Proxy | `api/deploy/producao/Caddyfile` (`api.citmail.com.br` → `127.0.0.1:3200`, com `import csp_api` da #94). Desde a `v1.2.0`, o bloco atende só `/api/health` e `/api/asaas/webhook`, durante o teste fechado |
 | sudoers | `api/deploy/producao/sudoers.modelo` (1 linha: o instalador como root) |
 | Logs da API | journald, namespace `citmail` (retenção de até 30 dias, CIT-55) |
+| Backup do banco | `/var/backups/citmail` (`2750 postgres:citmail-backup`), a cada 6 h, dumps `640` legíveis pelo grupo `citmail-backup`; script `api/deploy/comum/backup.sh`, unidades `api/deploy/producao/citmail-backup.*` (CIT-411; seção [Backup do banco](#backup-do-banco-cit-411-roteiro)) |
 
 **Fronteira de privilégio (desenho A).** Na homologação, quem tem o secret SSH grava o código que roda com os segredos (ADR 0006, revisão de 2026-12-11). Na produção, o código não sai do runner:
 
@@ -37,7 +38,7 @@ O que sobra para quem tem o secret SSH: um shell sem privilégio, a reimplantaç
 
 **Ponto de decisão (desenho B).** Se os testes do instalador (CA2) não estiverem verdes até o fim de 2026-12-16, vale o desenho B: o molde da homologação (rsync mais `implantar.sh` do usuário de deploy dedicado), com o Asaas e a Skymail de produção desligados e sem nenhum segredo de pagamento ou de provisionamento na VPS antes de o A entrar. O dia 18 não muda: o modelo de ambiente já sobe sem esses segredos. A decisão vai para o comentário da história e para o ADR 0006.
 
-**Valores do dia 18.** `PEDIDOS_HABILITADO`, `WEBHOOK_ASAAS_HABILITADO`, `PAINEL_HABILITADO` e `CITMAIL_SERVICO_EMAIL_HABILITADO` em `false`; CORS só para `https://citmail.com.br`; consulta de domínio ligada (`DOMINIOS_HABILITADO=true`). Ligar o resto é da #99 (go-live). O banco de produção ainda não tem backup: isso (issue #411) bloqueia a venda e o painel, não o dia 18.
+**Valores do dia 18.** `PEDIDOS_HABILITADO`, `WEBHOOK_ASAAS_HABILITADO`, `PAINEL_HABILITADO` e `CITMAIL_SERVICO_EMAIL_HABILITADO` em `false`; CORS só para `https://citmail.com.br`; consulta de domínio ligada (`DOMINIOS_HABILITADO=true`). Ligar o resto é da #99 (go-live). O backup do banco de produção (CIT-411) bloqueia a venda e o painel, não o dia 18: instalado e com a restauração ensaiada pela seção [Backup do banco](#backup-do-banco-cit-411-roteiro) antes da 1ª compra.
 
 ## Release para a main
 
@@ -56,7 +57,7 @@ A VPS real pode divergir deste roteiro (servidor web, caminho do `node`, nome da
 
 **Pré-mortem, conferido antes de prosseguir (itens 1 a 4):**
 
-1. **Versões e saída para o GitHub.** `caddy version` ≥ 2.7 (exigido pelo `{args[0]}` da #94); Node.js ≥ 20.19 em `/usr/bin/node`; PostgreSQL 17; Redis ≥ 6.2; systemd ≥ 245 (`LogNamespace`); `npm --version` ≥ 7 no PATH do root (`sudo npm --version`); **`git` instalado e saída da VPS para `github.com:443` liberada**: `git ls-remote https://github.com/cit-tecnologia/citmail.git` responde. Conferir também `sysctl fs.protected_hardlinks` = 1 (o instalador faz `chown -R` e `chmod -R` na pasta que o usuário de build preencheu). Registrar as versões no comentário da história.
+1. **Versões e saída para o GitHub.** Base: Ubuntu 24.04, com os repositórios oficiais do Caddy, do Node.js 22 e do PostgreSQL 17, porque as versões do Ubuntu são antigas. `caddy version` ≥ 2.7 (exigido pelo `{args[0]}` da #94); Node.js ≥ 20.19 em `/usr/bin/node`; PostgreSQL 17; Redis ≥ 6.2; systemd ≥ 245 (`LogNamespace`); `npm --version` ≥ 7 no PATH do root (`sudo npm --version`); **`git` instalado e saída da VPS para `github.com:443` liberada**: `git ls-remote https://github.com/cit-tecnologia/citmail.git` responde. Conferir também `sysctl fs.protected_hardlinks` = 1 (o instalador faz `chown -R` e `chmod -R` na pasta que o usuário de build preencheu). Registrar as versões no comentário da história.
 2. **Porta 3200 livre.** `ss -ltnp 'sport = :3200'` sem saída.
 3. **Usuários.** `citmail` e `citmail-build` de sistema, sem login, e o usuário de deploy da produção, dedicado, **diferente do da homologação** e fora de `sudo`, `adm` e `wheel`:
    ```sh
@@ -111,8 +112,8 @@ A VPS real pode divergir deste roteiro (servidor web, caminho do `node`, nome da
     ```
     O arquivo preenchido nunca volta ao repositório.
 14. **Unidades systemd.** Copiar as duas unidades para `/etc/systemd/system/`, `sudo systemd-analyze verify /etc/systemd/system/citmail-api.service /etc/systemd/system/citmail-worker.service` (sem erro), `sudo systemctl daemon-reload` e `sudo systemctl enable citmail-api.service citmail-worker.service`. Não iniciar ainda: o `current` só existe depois da 1ª implantação.
-15. **Caddy.** Conferir que o `cabecalhos.caddy` da #94 é importado uma única vez no topo do Caddyfile global: `grep -c 'import .*cabecalhos' /etc/caddy/Caddyfile` = 1. Se não for 1, instalar antes o arquivo `api/deploy/comum/cabecalhos.caddy` da mesma tag (#94 e #98), como manda o roteiro de `docs/homologacao-api.md`; sem ele, `import csp_api` não passa na validação. Copiar só o bloco `api.citmail.com.br` de `api/deploy/producao/Caddyfile` para `/etc/caddy/Caddyfile` e rodar **`caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile` = 0 antes de `sudo systemctl reload caddy`**. Nunca recarregar sem validar: o Caddy é compartilhado com a homologação e o site. Sem `tls internal`: o certificado é do Let's Encrypt.
-16. **Environment `producao`** (Settings → Environments). **Criar o environment, com o aprovador e a restrição de tag, antes de cadastrar qualquer secret.** Deployment branches e tags só `main` e `v*.*.*`; **um único aprovador** (o responsável), sem "prevent self-review"; secrets `SSH_HOST`, `SSH_PORT`, `SSH_USER` (= `<usuario-de-deploy-producao>`), `USER_PASSWORD` e `SSH_KNOWN_HOSTS` (`ssh-keyscan -p <porta-ssh> <mesmo valor de SSH_HOST>`, impressão digital conferida na VPS); nenhum desses valores vai em variable, porque o log do Actions (público) mostra o valor das variables. Senha mais `sshpass` no dia 18; chave com `command=` forçado como follow-up.
+15. **Caddy.** Conferir que o `cabecalhos.caddy` da #94 é importado uma única vez no topo do Caddyfile global: `grep -c 'import .*cabecalhos' /etc/caddy/Caddyfile` = 1. Se não for 1, instalar antes o arquivo `api/deploy/comum/cabecalhos.caddy` da mesma tag (#94 e #98), como manda o roteiro de `docs/homologacao-api.md`; sem ele, `import csp_api` não passa na validação. Copiar só o bloco `api.citmail.com.br` de `api/deploy/producao/Caddyfile` para `/etc/caddy/Caddyfile` e rodar **`caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile` = 0 antes de `sudo systemctl reload caddy`**. Nunca recarregar sem validar: o mesmo Caddy atende o site da produção. Sem `tls internal`: o certificado é do Let's Encrypt.
+16. **Environment `producao`** (Settings → Environments). **Criar o environment, com o aprovador e a restrição de tag, antes de cadastrar qualquer secret.** Deployment branches e tags só `main` e `v*.*.*`; **um único aprovador** (o responsável), sem "prevent self-review"; secrets `SSH_HOST`, `SSH_PORT`, `SSH_USER` (= `<usuario-de-deploy-producao>`), `USER_PASSWORD` e `SSH_KNOWN_HOSTS` (`ssh-keyscan -p <porta-ssh> <mesmo valor de SSH_HOST>`, impressão digital conferida na VPS); nenhum desses valores vai em variable, porque o log do Actions (público) mostra o valor das variables. Desde a `v1.2.0`, o workflow exige também a variable `SITE_PRODUCAO_URL` neste environment (`https://staging.citmail.com.br/` ou `https://citmail.com.br/`; vazia ou com outro valor, falha antes do ssh) e o environment `producao-smoke`, sem aprovador, com o service token do Access ([producao-teste-fechado.md](producao-teste-fechado.md), T6). Senha mais `sshpass` no dia 18; chave com `command=` forçado como follow-up.
 17. **Ruleset de tag (obrigatório antes da primeira publicação, isto é, antes do item 18).** Ruleset do repositório para tags `v*`: criação, atualização e exclusão só por administradores. Sem ele, quem escreve no repositório cria a tag que dispara o workflow.
 18. **Ligar a implantação (por último).** Criar a variable `API_PRODUCAO_HABILITADA=true` no environment `producao`, criar a tag `v1.1.0` na `main` (item 6 da release; `git rev-parse v1.1.0^{commit}` = `SHA_TAG` do item 8) e acompanhar a 1ª implantação: aprovar o deployment, conferir as linhas `etapa:` e o `resultado: 0`, e o smoke de health e CORS. O mesmo run também chega ao `publicar-site` (#404) e pede uma 2ª aprovação, mesmo com o site desligado: aprovar, que ele termina verde sem publicar; pendente, bloqueia as próximas execuções. Antes deste item, o job entra no environment, pula os steps e termina verde com aviso no resumo. Se a execução falhar, pôr a variable em `false` até corrigir.
 
@@ -124,14 +125,221 @@ A VPS real pode divergir deste roteiro (servidor web, caminho do `node`, nome da
 - [ ] CA7: ruleset de tag `v*` só para administradores, ativo antes da primeira publicação; um `workflow_dispatch` em outra branch fica barrado.
 - [ ] CA8: `curl -fsS https://api.citmail.com.br/api/health` traz `"status":"ok"` e `"banco":"ok"`.
 - [ ] CA8: `curl -vI https://api.citmail.com.br/api/health` com certificado Let's Encrypt válido para o host.
-- [ ] CA8: o smoke de CORS do workflow passou (`https://citmail.com.br` com `access-control-allow-origin` exato; `https://novo.citmail.com.br` sem).
-- [ ] CA9: `sudo -u citmail-homolog cat /etc/citmail/app.env` falha.
+- [ ] CA8: o smoke de CORS do workflow passou (`https://citmail.com.br` com `access-control-allow-origin` exato; `https://novo.citmail.com.br` sem). Desde a `v1.2.0`, a origem aceita é a de `SITE_PRODUCAO_URL`, e a recusada, `https://homolog.citmail.com.br`.
+- [ ] CA9 (só se a homologação estiver no mesmo servidor; no servidor próprio, não se aplica): `sudo -u citmail-homolog cat /etc/citmail/app.env` falha.
 - [ ] CA9: o usuário de deploy da homologação não tem nenhuma linha de `citmail` em `sudo -l`; `sudo -l -U <usuario-de-deploy-producao>` só com a linha do instalador.
 - [ ] CA9: `sudo -u <usuario-de-deploy-producao> touch /srv/citmail/releases/x` falha.
 - [ ] `stat -c '%a %U'` de `/etc/citmail/app.env` = `600 root` e de `/etc/citmail/migracao.env` = `600 citmail`; `visudo -cf` = 0; `systemd-analyze verify` sem erro; `caddy validate` = 0.
 - [ ] Depois da 1ª implantação: `systemctl is-active citmail-api.service citmail-worker.service` = `active` duas vezes; `stat -c '%U %a' /srv/citmail/current/` = `root 755`; `sudo -u citmail test -r /srv/citmail/current/node_modules/node-pg-migrate/package.json` = 0.
-- [ ] Proxy sobrescreve o IP: `curl -s -o /dev/null -w '%{http_code}' -H 'X-Forwarded-For: 203.0.113.9' https://api.citmail.com.br/api/x-forwarded-for-teste` = `404`, e a linha `request completed` em `journalctl --namespace=citmail` tem o IP real de quem chamou.
+- [ ] Proxy sobrescreve o IP: `curl -s -o /dev/null -w '%{http_code}' -H 'X-Forwarded-For: 203.0.113.9' https://api.citmail.com.br/api/x-forwarded-for-teste` = `404`, e a linha `request completed` em `journalctl --namespace=citmail` tem o IP real de quem chamou. Com o bloco `api` restrito, essa chamada recebe o 404 do Caddy e não chega à API: usar o teste em `staging` ([producao-teste-fechado.md](producao-teste-fechado.md), T8).
 - [ ] Retenção de logs (comentário de 2026-09-27), 5 itens: `/etc/systemd/journald@citmail.conf` instalado; `journalctl --namespace=citmail -u citmail-api -n 5` mostra o log da API; o do worker também; `Storage=persistent` com `MaxRetentionSec=29day`; sem encaminhamento ao syslog (`ForwardToSyslog=no`).
+
+## Backup do banco (CIT-411) [roteiro]
+
+Passos `BK1` a `BK8` (`B1` a `B11` são os de [go-live.md](go-live.md)). Backup local do banco de produção a cada 6 h (00h, 06h, 12h e 18h de São Paulo, com até 10 min de atraso aleatório), no disco do próprio servidor, que só tem um disco ([ADR 0006](adr/0006-execucao-na-vps-proxy-e-backup.md), revisão de 2026-12-18). O mesmo `backup.sh` da homologação roda como `postgres`, com três configurações da unidade: `CITMAIL_BACKUP_MESMO_DISCO=permitido` (aceita o disco do banco e registra isso no log), `CITMAIL_BACKUP_GRUPO=citmail-backup` (dumps `640`, legíveis só por esse grupo) `CITMAIL_BACKUP_MINIMO=28` (os 28 mais recentes, cerca de 7 dias com o timer sozinho, nunca são apagados; backups forçados também contam; os demais saem depois de 30 dias) e `CITMAIL_BACKUP_LIVRE_MB=5120` (antes de cada dump, exige 5 GiB livres e o dobro do último dump; sem isso, sai com o código 7 e alerta, sem encher o disco do banco). **Sem cifra, por decisão do responsável.**
+
+O backup local protege de erro lógico (exclusão indevida, migração com defeito, banco corrompido), não da perda do disco nem do servidor. Para isso, o **administrador do servidor** leva a cópia para fora, numa rotina dele, fora do repositório: o grupo `citmail-backup` só lê os dumps. Os dumps têm dados pessoais, sem cifra: o destino da cópia precisa de acesso restrito, disco cifrado e prazo de guarda definido.
+
+Comandos rodados pelo responsável, com `sudo`, na pasta `~/citmail-deploy` do item 8, num commit da `main` que já tenha a CIT-411 (`ls api/deploy/comum/backup.sh api/deploy/producao/citmail-backup.service` lista os dois). Itens 5 (pasta `/usr/local/lib/citmail`), 6 (banco) e 9 (namespace do journald) já feitos.
+
+### BK1. Grupo e pasta
+
+**O que fazer.**
+
+```sh
+sudo groupadd --system citmail-backup
+sudo install -d -m 2750 -o postgres -g citmail-backup /var/backups/citmail
+stat -c '%a %U %G' /var/backups/citmail
+```
+
+**O que deve aparecer.** `2750 postgres citmail-backup`.
+
+**Se não aparecer.** `groupadd` dizendo que o grupo já existe: seguir. Modo ou dono diferente: repetir o `install -d` (ele corrige pasta existente).
+
+**Volta atrás.** `sudo rmdir /var/backups/citmail` (só vazia) e `sudo groupdel citmail-backup`.
+
+### BK2. Scripts
+
+**O que fazer.**
+
+```sh
+sudo install -o root -g root -m 755 api/deploy/comum/backup.sh /usr/local/lib/citmail/backup
+sudo install -o root -g root -m 755 api/deploy/comum/restaurar.sh /usr/local/lib/citmail/restaurar
+stat -c '%a %U %n' /usr/local/lib/citmail/backup /usr/local/lib/citmail/restaurar
+```
+
+**O que deve aparecer.** `755 root` nos dois.
+
+**Se não aparecer.** `install` sem a pasta: refazer o item 5.
+
+**Volta atrás.** `sudo rm /usr/local/lib/citmail/backup /usr/local/lib/citmail/restaurar`.
+
+### BK3. Unidades
+
+**O que fazer.** Trocar os placeholders numa cópia local (os arquivos preenchidos nunca voltam ao repositório) e instalar:
+
+```sh
+BANCO=<banco>
+for u in citmail-backup.service citmail-backup-alerta.service citmail-backup.timer; do
+  sed -e "s#<banco>#$BANCO#g" -e "s#<diretorio-de-backup>#/var/backups/citmail#g" "api/deploy/producao/$u" > "./$u"
+done
+grep -l '<[a-z-]*>' ./citmail-backup.service ./citmail-backup-alerta.service ./citmail-backup.timer
+sudo install -o root -g root -m 644 ./citmail-backup.service ./citmail-backup-alerta.service ./citmail-backup.timer /etc/systemd/system/
+sudo systemd-analyze verify /etc/systemd/system/citmail-backup.service /etc/systemd/system/citmail-backup-alerta.service /etc/systemd/system/citmail-backup.timer
+sudo systemctl daemon-reload
+rm ./citmail-backup.service ./citmail-backup-alerta.service ./citmail-backup.timer
+```
+
+**O que deve aparecer.** O `grep -l` sem saída (nenhum placeholder sobrou) e o `systemd-analyze verify` sem erro.
+
+**Se não aparecer.** `grep -l` listando arquivo: o `BANCO` ficou vazio; repetir. `verify` reclamando de `LogNamespace`: systemd abaixo de 245 (item 1).
+
+**Volta atrás.** `sudo rm /etc/systemd/system/citmail-backup.service /etc/systemd/system/citmail-backup-alerta.service /etc/systemd/system/citmail-backup.timer` e `sudo systemctl daemon-reload`.
+
+### BK4. Primeira execução, à mão
+
+**O que fazer.**
+
+```sh
+sudo systemctl start citmail-backup.service
+systemctl show -p Result --value citmail-backup.service
+sudo journalctl --namespace=citmail -u citmail-backup -n 20 --no-pager
+sudo find /var/backups/citmail -maxdepth 1 -printf '%m %u %g %s %f\n'
+df -h /var/backups/citmail
+```
+
+**O que deve aparecer.** `success`; no journal, `backup no mesmo disco do banco: permitido por CITMAIL_BACKUP_MESMO_DISCO` e `backup: arquivo=citmail-<banco>-AAAA-MM-DDTHHMMSSZ.dump tamanho=... segundos=...`; no `find`, `2750 postgres citmail-backup` da pasta e `640 postgres citmail-backup citmail-<banco>-...dump`, sem nenhum `.parcial`. Espaço: o tamanho do dump (penúltima coluna do `find`, em bytes) **vezes 120** (os 28 mantidos, 30 dias de dumps a cada 6 h, com folga) cabe no `Avail` do `df -h`, com os 5 GiB do piso de sobra. Se não couber, registrar no comentário da issue e decidir com o responsável (diminuir `CITMAIL_BACKUP_MINIMO` ou liberar disco) antes do BK6.
+
+**Se não aparecer.** `systemctl status citmail-backup.service` mostra o código de saída do script:
+
+| Código | Causa | O que fazer |
+|---|---|---|
+| 2 | Placeholder não trocado, banco fora de `^[a-z0-9_]{1,53}$`, grupo `citmail-backup` inexistente ou configuração com valor inválido | Refazer o BK1 ou o BK3 |
+| 4 | Pasta sem `2750 postgres citmail-backup`, link simbólico, ou dump sem o grupo | Refazer o BK1 |
+| 6 | Dump sem `pgmigrations`: banco vazio ou errado | Conferir `<banco>` na unidade |
+| 7 | Espaço livre menor que 5 GiB ou que o dobro do último dump (o journal mostra `livre=` e `exigido=`, em bytes) | Liberar disco; não apagar dumps à mão sem decisão do responsável |
+
+Falha de conexão no journal: o PostgreSQL não aceita `postgres` por `peer` no socket local; não trocar por senha, conferir o `pg_hba.conf`.
+
+**Volta atrás.** Nada a desfazer: o backup só lê o banco. Dump com defeito: `sudo rm /var/backups/citmail/<arquivo>.dump`.
+
+### BK5. Alerta de falha
+
+**O que fazer.** Avisar a equipe de que é um teste e rodar a unidade de alerta direto:
+
+```sh
+sudo systemctl start citmail-backup-alerta.service
+sudo journalctl --namespace=citmail -u citmail-backup-alerta -n 10 --no-pager
+```
+
+**O que deve aparecer.** No chat de produção do Telegram, `Backup do banco falhou: unidade=citmail-backup.service`, sem host, caminho nem banco.
+
+**Se não aparecer.** Texto com `unidade=citmail-homolog-backup.service`: o release em `/srv/citmail/current` é anterior à CIT-411; implantar a tag que a contém. `TELEGRAM_BOT_TOKEN e TELEGRAM_CHAT_ID obrigatórias em produção` no journal: item 11. Texto com `unidade=-` (e, no journal, `CITMAIL_BACKUP_UNIDADE fora da lista` ou nenhum aviso): a linha `Environment=CITMAIL_BACKUP_UNIDADE=` da unidade instalada foi editada ou apagada; repetir o BK3. O alerta sai mesmo assim, só sem o nome da unidade.
+
+**Volta atrás.** Nada a desfazer.
+
+### BK6. Ligar o timer
+
+**O que fazer.**
+
+```sh
+sudo systemctl enable --now citmail-backup.timer
+systemctl list-timers citmail-backup.timer
+```
+
+**O que deve aparecer.** Uma linha com a próxima execução (`NEXT`) em até 6 h.
+
+**Se não aparecer.** `systemctl status citmail-backup.timer`; conferir o `OnCalendar=` instalado.
+
+**Volta atrás.** `sudo systemctl disable --now citmail-backup.timer`. Os dumps já gravados ficam; apagar a pasta só por decisão do responsável, porque ela é a única cópia local.
+
+### BK7. Leitura pelo administrador do servidor
+
+**O que fazer.** Pôr o usuário do administrador do servidor no grupo; ele entra de novo (o grupo só vale em sessão nova):
+
+```sh
+sudo usermod -aG citmail-backup <usuario-do-administrador>
+sudo -u <usuario-do-administrador> sh -c 'ls /var/backups/citmail; touch /var/backups/citmail/teste-escrita'
+```
+
+Na rotina de cópia, copiar **só** os arquivos `citmail-<banco>-*.dump`, nunca `*.parcial` (dump em andamento). Exemplo de filtro: `rsync -a --include='citmail-<banco>-*.dump' --exclude='*' /var/backups/citmail/ <destino>/`.
+
+**O que deve aparecer.** A lista dos dumps e `touch: cannot touch ...: Permission denied`: o grupo lê e não grava.
+
+O `sudo -u` já enxerga o grupo novo, porque monta os grupos na hora; um shell que o administrador já tinha aberto, não: só depois de sair e entrar de novo.
+
+**Se não aparecer.** `ls` negado: conferir `id <usuario-do-administrador>` (precisa listar `citmail-backup`) e o modo da pasta (BK1). `touch` aceito: apagar o arquivo (`sudo rm /var/backups/citmail/teste-escrita`); a pasta não está `2750`: refazer o BK1 e repetir.
+
+**Volta atrás.** `sudo gpasswd -d <usuario-do-administrador> citmail-backup`.
+
+### BK8. Ensaio de restauração em banco descartável
+
+Antes da 1ª compra e depois mensalmente. O banco de produção não é tocado. A restauração conecta como `<login-migracao>`, **nunca** como superusuário, com a senha num arquivo `PGPASSFILE` (`600`, criado com o editor e apagado no fim): **a senha nunca vai na linha de comando**.
+
+**O que fazer.** Criar o arquivo de senha, pelo editor, com a linha `127.0.0.1:5432:*:<login-migracao>:<senha-migracao>` (porta: `sudo -u postgres psql -Atc 'SHOW port'`):
+
+```sh
+cd /
+ensaio=/var/lib/citmail/ensaio
+sudo install -d -o postgres -g postgres -m 700 "$ensaio"
+sudo install -o postgres -g postgres -m 600 /dev/null "$ensaio/pgpass"
+sudo -e "$ensaio/pgpass"
+ultimo=$(sudo find /var/backups/citmail -maxdepth 1 -name 'citmail-<banco>-*.dump' -printf '%f\n' | sort | tail -n 1)
+echo "$ultimo"
+sudo -u postgres createdb -O <login-migracao> ensaio_restauracao
+sudo -u postgres env PGUSER=<login-migracao> PGHOST=127.0.0.1 PGPASSFILE="$ensaio/pgpass" /usr/local/lib/citmail/restaurar "/var/backups/citmail/$ultimo" ensaio_restauracao
+```
+
+Depois, a consulta de conferência em cada banco (`sudo -u postgres psql -d <banco>` e `sudo -u postgres psql -d ensaio_restauracao`):
+
+```sql
+SELECT table_name, (xpath('/row/c/text()', query_to_xml(format('SELECT count(*) AS c FROM %I', table_name), false, true, '')))[1]::text AS linhas
+FROM information_schema.tables
+WHERE table_type = 'BASE TABLE' AND table_schema NOT IN ('pg_catalog', 'information_schema')
+ORDER BY table_name;
+```
+
+**O que deve aparecer.** `restaurado: banco=ensaio_restauracao` e as mesmas tabelas nos dois bancos, com os mesmos números; se algo entrou na produção depois do dump, só ela pode ter números maiores.
+
+**Se não aparecer.** Senha recusada: conferir a linha e a porta do arquivo. Código 5: o banco de ensaio já tinha tabelas; apagar e criar de novo. Código 6: `PGUSER` é superusuário; usar o `<login-migracao>`. Sem restauração, o backup **não vale**: não abrir a venda e chamar o desenvolvimento.
+
+**Volta atrás (limpeza, sempre).** O banco de ensaio também tem dados pessoais:
+
+```sh
+sudo -u postgres dropdb ensaio_restauracao
+sudo rm "$ensaio/pgpass"
+```
+
+**Restauração de verdade.** Antes de tudo, parar o backup e copiar o dump escolhido para fora de `/var/backups/citmail`, para a retenção não apagá-lo no meio do trabalho:
+
+```sh
+sudo systemctl stop citmail-backup.timer citmail-backup.service
+sudo install -d -o postgres -g postgres -m 700 /var/lib/citmail/ensaio
+sudo install -o postgres -g postgres -m 600 /var/backups/citmail/<arquivo>.dump /var/lib/citmail/ensaio/
+```
+
+Depois, parar `citmail-api.service` e `citmail-worker.service`, **não apagar o banco com defeito** e chamar o desenvolvimento. O procedimento de referência é o da homologação ([homologacao-api.md](homologacao-api.md), "Backup e restauração", inclusive as exclusões de dados feitas depois do dump), com os nomes de produção: `/usr/local/lib/citmail/restaurar` sobre a cópia em `/var/lib/citmail/ensaio/`, health em `http://127.0.0.1:3200/api/health`; as migrações que o dump ainda não tinha entram com `cd /srv/citmail/current && sudo runuser -u citmail -- /usr/bin/node --env-file=/etc/citmail/migracao.env node_modules/node-pg-migrate/bin/node-pg-migrate.js up -m migrations`. No fim, religar o timer e apagar a cópia de `/var/lib/citmail/ensaio/` (tem dados pessoais).
+
+### Acompanhamento
+
+Falha de execução (inclusive timeout de 30 min) aciona `citmail-backup-alerta.service`, que manda o alerta do BK5 (até 5 tentativas em 10 min). **Timer desligado ou que nunca disparou não gera alerta.** Toda semana: `systemctl list-timers citmail-backup.timer` com próxima execução, o dump mais recente (comando `ultimo=` do BK8) com menos de 6 h 30 min, e `df -h /var/backups/citmail` com folga para mais uma semana de dumps (código 7 abaixo de 5 GiB ou do dobro do último dump). Log: `sudo journalctl --namespace=citmail -u citmail-backup -u citmail-backup-alerta`.
+
+### Checklist do backup
+
+- [ ] BK1: `/var/backups/citmail` com `2750 postgres citmail-backup`.
+- [ ] BK2: `/usr/local/lib/citmail/backup` e `restaurar` com `755 root`.
+- [ ] BK3: as 3 unidades instaladas sem placeholder; `systemd-analyze verify` sem erro.
+- [ ] BK4: 1ª execução manual `success`, dump `640 postgres citmail-backup`, linha de mesmo disco permitido no journal; tamanho do dump × 120 cabe no `df -h`.
+- [ ] BK5: alerta de teste com `unidade=citmail-backup.service` no Telegram de produção.
+- [ ] BK6: `systemctl list-timers citmail-backup.timer` com próxima execução.
+- [ ] BK7: o administrador do servidor lê e não grava; rotina de cópia só com `citmail-<banco>-*.dump`.
+- [ ] BK8: ensaio de restauração com os mesmos números, limpeza feita.
+
+## Antes de ligar o webhook do Asaas
+
+Antes de pôr `WEBHOOK_ASAAS_HABILITADO=true`, conferir na conta de produção do Asaas que o webhook está inscrito em todos os eventos de cobrança (`PAYMENT_*`), inclusive os de estorno e contestação (lista em `docs/homologacao-api.md`, "Webhook do Asaas: eventos inscritos"). Sem eles, o pedido estornado não é retido e a conta é criada, sem aviso (CIT-481).
+
+A conta do Asaas é compartilhada com outras empresas do grupo: usar chave e webhook só do CITMail e ligar a API **antes** de criar o webhook ([producao-teste-fechado.md](producao-teste-fechado.md), 2.5). Evento de cobrança alheia termina em `cobranca_alheia`, sem alerta ([ADR 0015](adr/0015-webhook-do-asaas.md)).
 
 ## Checklist de segredos
 
@@ -194,4 +402,5 @@ systemctl is-active citmail-worker.service
 - **A migração não volta sozinha.** As migrações seguem expandir e contrair (*expand/contract*): o código anterior precisa funcionar com o schema novo. Migração destrutiva quebra o rollback e precisa ser dividida em duas entregas.
 - `node-pg-migrate down` só manual e só com decisão explícita: `cd /srv/citmail/current && sudo runuser -u citmail -- /usr/bin/node --env-file=/etc/citmail/migracao.env node_modules/node-pg-migrate/bin/node-pg-migrate.js down -m migrations`.
 - Depois do rollback, a correção sai numa nova tag da `main`.
+- **De uma versão com a CIT-481 para a `1.1.0`:** a 1.1.0 não conhece a retenção e **cria a conta de pedido estornado ou contestado**. Antes de trocar o `current`, pôr `CITMAIL_SERVICO_EMAIL_HABILITADO=false` no `app.env` e só religar depois de voltar à versão nova. `src/cli/retidos.js` também não existe nela: rodar `listar` antes da volta e guardar os números dos pedidos. A 1.1.0 ainda descarta os eventos de estorno e contestação que chegarem (`evento_fora_da_lista`, sem alerta): conferir esses pagamentos no Asaas e, de volta à versão nova, reter à mão com `retidos.js reter`. A migração fica; o `down` dela é recusado com pedido retido, ou retenção ou liberação auditada.
 - **1º deploy:** não há `current` nem release anterior, logo não há rollback; por isso ele é acompanhado (item 18). Se falhar, os serviços ficam parados até a correção; a produção ainda não tem cliente.

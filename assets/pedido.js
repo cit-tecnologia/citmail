@@ -3,7 +3,11 @@
 
 // Origem da página → origem da API. Cópia de assets/checkout.js (teste de paridade em tests/paginas.spec.js): as duas
 // mudam juntas, e com o connect-src da CSP de pedido.html (#57).
-const ORIGENS_API = Object.freeze({ 'http://localhost:4200': 'http://localhost:4200' });
+// staging (teste fechado da produção, CIT-488): a API responde em /api da mesma origem, atrás do Cloudflare Access.
+const ORIGENS_API = Object.freeze({
+  'http://localhost:4200': 'http://localhost:4200',
+  'https://staging.citmail.com.br': 'https://staging.citmail.com.br',
+});
 const HOSTS_FATURA = Object.freeze(['www.asaas.com', 'sandbox.asaas.com']);
 const PADRAO_TOKEN = /^#t=([A-Za-z0-9_-]{43})$/;
 const CONTATO_COMERCIAL = 'comercial@citmail.com.br';
@@ -184,7 +188,8 @@ async function consultar() {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ token }),
-      credentials: 'omit',
+      // same-origin (CIT-488): leva o cookie do Cloudflare Access em staging; em outra origem segue sem cookie.
+      credentials: 'same-origin',
       cache: 'no-store',
       referrerPolicy: 'no-referrer',
       signal: controlador.signal,

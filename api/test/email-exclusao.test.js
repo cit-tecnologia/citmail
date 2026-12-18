@@ -281,7 +281,7 @@ test('CIT-101 CA12: consumidoresDoAmbiente registra email_exclusao_solicitada s√
     assert.deepStrictEqual(registro[CONSUMIDOR].eventos, ['exclusao_dados_solicitada']);
   }
   const desligada = consumidoresDoAmbiente({ painelHabilitado: false, filas });
-  assert.deepStrictEqual(Object.keys(desligada), [...Object.keys(consumidoresPadrao), 'alerta_exclusao_aprovada']);
+  assert.deepStrictEqual(Object.keys(desligada), [...Object.keys(consumidoresPadrao), 'alerta_exclusao_aprovada', 'alerta_estorno']);
   assert.ok(!Object.hasOwn(desligada, CONSUMIDOR));
   assert.ok(!Object.hasOwn(consumidoresDoAmbiente({ painelHabilitado: false }), CONSUMIDOR));
   assert.ok(Object.hasOwn(modelosPadrao, MODELO));

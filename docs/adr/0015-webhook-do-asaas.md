@@ -41,7 +41,9 @@ Opção 3. Proposto (CIT-64), a validar no sandbox (#57):
    |---|---|---|
    | `PAYMENT_CONFIRMED`, `PAYMENT_RECEIVED` | `CONFIRMED`, `RECEIVED`, `RECEIVED_IN_CASH` | efeito de pago |
    | `PAYMENT_CONFIRMED`, `PAYMENT_RECEIVED` | `PENDING`, `AWAITING_RISK_ANALYSIS` | `ignorado` `pagamento_nao_confirmado` + alerta |
-   | qualquer um dos três | estorno ou chargeback | `ignorado` `estornado` + alerta |
+   | qualquer um dos três | estorno ou chargeback | retém o pedido: `ignorado` `pedido_retido_<motivo>` + alerta (CIT-481) |
+   | estorno ou contestação (CIT-481) | pago, salvo `PAYMENT_PARTIALLY_REFUNDED` | `ignorado` `estorno_nao_confirmado` + alerta |
+   | estorno ou contestação (CIT-481) | qualquer outro | retém o pedido: `processado` `pedido_retido_<motivo>` + alerta; conta ativa: só `<motivo>_conta_ativa` + alerta |
    | `PAYMENT_CONFIRMED`, `PAYMENT_RECEIVED` | `OVERDUE` | `ignorado` `status_divergente` + alerta |
    | `PAYMENT_OVERDUE` | `OVERDUE` | `cobranca_vencida` |
    | `PAYMENT_OVERDUE` | pago | `ignorado` `ja_pago` |
@@ -49,6 +51,17 @@ Opção 3. Proposto (CIT-64), a validar no sandbox (#57):
    | qualquer um dos três | outro | `ignorado` `status_desconhecido` + alerta |
 
    Divergência na conferência (`pagamento_inexistente`, `assinatura_divergente`, `referencia_divergente`, `valor_divergente`): bruto `divergente`, alerta e nenhum efeito. O efeito vai numa transação com `FOR UPDATE` do bruto (relendo a `situacao`) e do pedido; os alertas são enfileirados depois do `COMMIT`.
+
+   **Cobrança alheia (CIT-488):** a conta do Asaas é dividida com outras empresas do grupo, e o webhook recebe os eventos delas. Só sem assinatura local com o id do evento, nesta ordem:
+
+   | Evento | Resultado |
+   |---|---|
+   | Referência começa por `pedido:` | fluxo acima, sem leitura: `criando` lança, pedido inexistente fica `assinatura_desconhecida` + alerta |
+   | Referência com outro valor | `ignorado` `cobranca_alheia`, só log |
+   | Sem referência e sem assinatura | `ignorado` `cobranca_alheia`, só log |
+   | Sem referência e com assinatura | uma leitura da assinatura no Asaas (`lerAssinatura`), abaixo |
+
+   Na leitura: referência `pedido:` segue o fluxo acima; outro valor, ou assinatura viva sem referência, `cobranca_alheia`; 404, ou removida sem referência, `assinatura_desconhecida` + alerta; rede, 5xx, timeout ou Asaas não configurado lança, e o bruto segue `pendente`. Calar a assinatura viva sem referência é seguro porque o CITMail sempre grava a referência ao criar a assinatura; resta o caso de alguém apagá-la à mão numa assinatura que também não está no banco.
 
    **Pedido `expirado` (CIT-291, ADR 0014):** tem ramo próprio, fora do conjunto de estados sem efeito, nas duas checagens (antes da conferência no Asaas, pelo estado da assinatura, e depois da trava da linha do pedido). `PAYMENT_CONFIRMED` e `PAYMENT_RECEIVED` → `ignorado` `pedido_expirado` **com** alerta (`{ tipo: 'webhook', codigo: 'pedido_expirado' }`, `jobId` `alerta-wh-<brutoId>`), sem `pedido_pago` nem `dominio_pago` e sem tocar `dominio_pago_em`; `PAYMENT_OVERDUE` → `ignorado` `pedido_expirado` **sem** alerta e sem `cobranca_vencida`. Como o pedido só chega a `expirado` com tudo removido no Asaas, pagamento ali é anomalia (cobrança restaurada fora do sistema, estorno): só alerta, a equipe decide. Eventos fora da lista (`evento_fora_da_lista`) com `payment.subscription` de assinatura de pedido `expirado` também ficam `ignorado` `pedido_expirado`, e todo evento do pedido expirado alerta **exceto** a lista explícita `EVENTOS_EXPIRADO_SEM_ALERTA`: `PAYMENT_OVERDUE`, `PAYMENT_DELETED` (gerado pela própria remoção), `PAYMENT_BANK_SLIP_VIEWED` e `PAYMENT_CHECKOUT_VIEWED` (sem dinheiro). Falha fechado: `PAYMENT_CREATED`, `PAYMENT_DUNNING_*`, `PAYMENT_CHARGEBACK_*`, `PAYMENT_REFUND*`, `PAYMENT_RECEIVED_IN_CASH_UNDONE` e evento novo alertam. **Sem mudança** no pedido ainda `aguardando_pagamento` durante as retentativas da expiração: `PAYMENT_OVERDUE` de cobrança já removida continua `divergente` `pagamento_inexistente` **com** alerta (ruído preferível a silêncio; rever depois da 1ª ativação se o volume incomodar).
 8. **Idempotência por fato:** o 2º evento do mesmo pagamento encontra o pedido fora de `aguardando_pagamento` (ou `dominio_pago_em` preenchido) e vira `ignorado` `pagamento_repetido`; um pagamento seguinte ao 1º emite `cobranca_paga` e fica `processado` `cobranca_paga` (CIT-79; antes, `ignorado` `pagamento_seguinte`). Pedido relido como `cancelado` ou `falhou_na_criacao` depois da trava não recebe efeito (`pedido_<estado>`, com alerta); a chave do evento de domínio é a do fato (anexo de eventos).
@@ -69,7 +82,7 @@ Opção 3. Proposto (CIT-64), a validar no sandbox (#57):
 - Os brutos `ignorado` `pagamento_seguinte` anteriores à CIT-79 não são reprocessados (fora do escopo da 79a); os novos emitem `cobranca_paga`.
 - Um bruto parado há mais de 1 hora gera o alerta `webhook_parado`; o reenvio manual é zerar `enfileirado_em` do bruto (api/README.md).
 - **Pendência: limpeza do bruto após 90 dias.** O índice por `recebido_em` está pronto; a limpeza é história própria, com papel próprio (o papel da aplicação não tem `DELETE`).
-- Uma chamada ao Asaas por webhook (limite de requisições do Asaas, ADR 0005).
+- Uma chamada ao Asaas por webhook (limite de requisições do Asaas, ADR 0005). Evento alheio só a faz quando vem sem referência e com assinatura (CIT-488).
 - **Risco aceito:** o alerta do resultado é enfileirado depois do `COMMIT` e se perde se o Redis falhar nesse instante; o bruto fica com situação e código consultáveis (mesmo risco aceito no ADR 0005).
 - **A conta `sem_senha` não é prova de posse** do e-mail nem do documento: a E5 deve exigir verificação (link de primeiro acesso ao e-mail) antes de dar acesso aos dados do `cliente_id`. E-mail já ocupado por conta de terceiro precisa de liberação pela equipe (alerta `conta_email_em_uso`).
 - O papel `<banco>_aplicacao` é compartilhado entre a API e o worker: a API tem, por exemplo, `INSERT` em `conta_titular`, que só o worker usa. Separar os papéis por processo fica para uma história de infraestrutura.
@@ -86,3 +99,5 @@ Opção 3. Proposto (CIT-64), a validar no sandbox (#57):
 - 2026-12-05: o schema do webhook segue aberto a campos novos (sem `additionalProperties: false`, a exceção à DoD da API), mas `event` ganha o `pattern` `^\P{C}*$` (sem caractere de controle) e `externalReference` com caractere de controle é descartado (vira nulo no bruto, como o que passa do limite de 100 caracteres), em vez de gravado (CIT-92).
 
 - 2026-12-08: item 7 (CIT-291): ramo `expirado` do handler (ignorado `pedido_expirado`, com alerta salvo `EVENTOS_EXPIRADO_SEM_ALERTA`, inclusive para evento fora da lista); `pagamento_inexistente` mantido com alerta durante as retentativas da expiração.- 2026-12-15: item 7 (CIT-382): cliente anonimizado, conferido depois da trava do pedido: pagamento ignorado com o código `pagamento_apos_anonimizacao` e alerta à equipe para estornar; vencimento ignorado como `cliente_anonimizado`, sem alerta. Nenhum evento é emitido.
+- 2026-12-16: item 7 (CIT-481): estorno e contestação deixam de ser `evento_fora_da_lista`; retêm o pedido sem conta (`pedido.retido_em`, `retido_motivo`; `<motivo>` é `estorno` ou `contestacao`) e alertam. Nada solta o pedido sozinho, nem a reversão: pagamento de pedido retido alerta (`pagamento_de_pedido_retido`) e a equipe decide por `npm run retidos`. O bruto de estorno ainda `pendente` já segura a criação da conta (adia o job do provisionamento), porque a fila roda um job por vez e o do webhook espera o que está em curso. Os alertas saem pelo outbox (`estorno_sinalizado`), e não depois do COMMIT. Suspender conta ativa por estorno fica fora, como decisão de produto.
+- 2026-12-17: item 7 (CIT-488): cobrança de outra empresa na mesma conta do Asaas fica `ignorado` `cobranca_alheia`, sem alerta; sem referência no evento, decide a referência da assinatura lida no Asaas.

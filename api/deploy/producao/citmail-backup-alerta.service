@@ -1,0 +1,30 @@
+# Alerta de falha do backup da produção (CIT-411; ADR 0011), acionado por OnFailure= de citmail-backup.service.
+# Roda como citmail, o único com o token do Telegram (app.env); o usuário do dump não o lê, e este não lê os
+# backups. Trocar <diretorio-de-backup> pelo mesmo valor da unidade de backup. O hífen em InaccessiblePaths= é
+# obrigatório: sem ele, diretório ausente faz o alerta morrer com 226/NAMESPACE justamente quando mais precisa
+# sair. CITMAIL_BACKUP_UNIDADE põe no texto a unidade de produção (lista fechada na CLI). Espera a rede e tenta
+# de novo (até 5 vezes em 10 min, a cada 30 s) se o Telegram ou a rede falhar.
+[Unit]
+Description=CITMail alerta de falha do backup (produção)
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=10min
+StartLimitBurst=5
+
+[Service]
+Type=oneshot
+Restart=on-failure
+RestartSec=30
+TimeoutStartSec=2min
+User=citmail
+Group=citmail
+WorkingDirectory=/srv/citmail/current
+EnvironmentFile=/etc/citmail/app.env
+Environment=CITMAIL_BACKUP_UNIDADE=citmail-backup.service
+ExecStart=/usr/bin/node /srv/citmail/current/src/cli/alerta-backup.js
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+InaccessiblePaths=-<diretorio-de-backup> -/etc/citmail/migracao.env
+LogNamespace=citmail

@@ -137,6 +137,8 @@ Esperado: `enviado: aceito por 1 destinatário(s)`, código `0`, e a mensagem "C
 
 Só por decisão do responsável, depois de (a), (b) e (c) concluídos.
 
+**Teste fechado em `staging` (CIT-488).** A ordem e os valores são os de [producao-teste-fechado.md](producao-teste-fechado.md), 2.1 e 2.3: `staging` no lugar de `citmail.com.br`, com site e API na mesma origem. Lá, as conferências públicas em `api.citmail.com.br` abaixo não servem: o Caddy responde 404 em toda rota do painel. Dispensar o ensaio (a), o pré-requisito 1 e o 7 só no teste é uma exceção **PENDENTE de aceite do responsável**; sem o aceite, o painel não é ligado.
+
 **Pré-requisitos (marcar cada um):**
 
 1. **Asaas:** premissas S1 a S7 conferidas no sandbox (P16, ADR 0014; wiki `pendencias-validacao`; `api/README.md`, "Antes de ligar `PAINEL_HABILITADO` em produção", na efetivação do cancelamento).
@@ -146,10 +148,10 @@ Só por decisão do responsável, depois de (a), (b) e (c) concluídos.
    curl -sI https://api.citmail.com.br/api/painel/sessao | grep -i '^content-security-policy'   # esperado: 1 linha
    ```
 3. **Proxy e IP real (roteiro da #93):** `curl -s -o /dev/null -w '%{http_code}' -H 'X-Forwarded-For: 203.0.113.9' https://api.citmail.com.br/api/x-forwarded-for-teste` = `404`, e a linha `request completed` dessa chamada em `journalctl --namespace=citmail -u citmail-api -n 20 --no-pager` mostra o IP real de quem chamou, não `203.0.113.9`. O limitador por IP depende disso (ADR 0013).
-4. **Front de produção aponta para a API:** o site publicado em `https://citmail.com.br` mapeia a própria origem para `https://api.citmail.com.br` no `ORIGENS_API` dos scripts (`grep -n "ORIGENS_API" assets/*.js` no commit implantado: cada arquivo lista `https://citmail.com.br`). Hoje só `http://localhost:4200` está mapeado; sem o mapeamento o painel segue em modo local mesmo com a API liberada.
+4. **Front de produção aponta para a API:** o site publicado em `https://citmail.com.br` mapeia a própria origem para `https://api.citmail.com.br` no `ORIGENS_API` dos scripts (`grep -n "ORIGENS_API" assets/*.js` no commit implantado: cada arquivo lista `https://citmail.com.br`). Hoje só `http://localhost:4200` e `https://staging.citmail.com.br` estão mapeados; sem o mapeamento o painel segue em modo local mesmo com a API liberada.
 5. **(b) `OK` e (c) enviado, na produção.**
 6. **Redis próprio da produção** (item 7 de `producao-api.md`): loopback, com senha, `appendonly yes`.
-7. **Backup do banco de produção** ativo, com restauração ensaiada e cópia fora da VPS (issue #411).
+7. **Backup do banco de produção** ativo (`citmail-backup.timer` a cada 6 h, dumps `640` do grupo `citmail-backup`), com restauração ensaiada e a rotina de cópia externa do administrador do servidor em dia; sem cifra, por decisão do responsável ([producao-api.md](producao-api.md), "Backup do banco"; CIT-411).
 
 **Variáveis**, em `/etc/citmail/app.env` (`sudo -e`; cópia antes: `sudo cp -p /etc/citmail/app.env /etc/citmail/app.env.antes-405`). Conferir todas, valores incluídos, **antes** de reiniciar:
 

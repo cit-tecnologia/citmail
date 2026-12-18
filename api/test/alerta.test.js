@@ -281,7 +281,7 @@ for (const codigo of ['Com Espaco', 'valor divergente\nTOKEN', '9comeca_com_nume
 
 for (const [campo, valor] of [['brutoId', 'nao-e-uuid'], ['brutoId', undefined], ['pedidoId', 'nao-e-uuid'], ['pedidoId', null]]) {
   test(`CA10: ${campo} ${JSON.stringify(valor)} vira "-" no texto do webhook`, () => {
-    const dados = { tipo: 'webhook', codigo: 'estornado', brutoId: UUID_FICTICIO, pedidoId: UUID_PEDIDO_WEBHOOK, [campo]: valor };
+    const dados = { tipo: 'webhook', codigo: 'pedido_retido_estorno', brutoId: UUID_FICTICIO, pedidoId: UUID_PEDIDO_WEBHOOK, [campo]: valor };
     const texto = montarTextoAlerta(dados);
     const rotulo = campo === 'brutoId' ? 'bruto' : 'pedido';
     assert.ok(texto.includes(`${rotulo}=-`), texto);
@@ -301,12 +301,12 @@ test('CA10: enviarAlerta com payload de webhook faz um POST ao Telegram só com 
   const fetchFalso = criarFetchFalso(async () => ({ ok: true, status: 200 }));
   const enviarAlerta = criarEnvioTelegram({ token: TOKEN_FICTICIO, chatId: CHAT_FICTICIO, fetch: fetchFalso, log });
 
-  await enviarAlerta({ tipo: 'webhook', codigo: 'estornado', brutoId: UUID_FICTICIO, pedidoId: UUID_PEDIDO_WEBHOOK });
+  await enviarAlerta({ tipo: 'webhook', codigo: 'pedido_retido_estorno', brutoId: UUID_FICTICIO, pedidoId: UUID_PEDIDO_WEBHOOK });
 
   assert.equal(fetchFalso.chamadas.length, 1);
   const corpo = JSON.parse(fetchFalso.chamadas[0].opcoes.body);
   assert.equal(corpo.chat_id, CHAT_FICTICIO);
-  assert.equal(corpo.text, `Webhook do Asaas: codigo=estornado bruto=${UUID_FICTICIO} pedido=${UUID_PEDIDO_WEBHOOK}`);
+  assert.equal(corpo.text, `Webhook do Asaas: codigo=pedido_retido_estorno bruto=${UUID_FICTICIO} pedido=${UUID_PEDIDO_WEBHOOK}`);
   assert.ok(!captura.texto().includes(TOKEN_FICTICIO));
 });
 
@@ -333,9 +333,9 @@ test('CA10: o alerta de webhook enfileirado na fila alertas chega ao Telegram co
   const fetchFalso = criarFetchFalso(async () => ({ ok: true, status: 200 }));
   criarWorkers({ enviarAlerta: criarEnvioTelegram({ token: TOKEN_FICTICIO, chatId: CHAT_FICTICIO, fetch: fetchFalso, log }) });
 
-  await filas.alertas.add('webhook', { tipo: 'webhook', codigo: 'estornado', brutoId: UUID_FICTICIO, pedidoId: null }, { jobId: 'alerta-wh-teste' });
+  await filas.alertas.add('webhook', { tipo: 'webhook', codigo: 'pedido_retido_estorno', brutoId: UUID_FICTICIO, pedidoId: null }, { jobId: 'alerta-wh-teste' });
   await aguardarCondicao(() => fetchFalso.chamadas.length === 1);
-  assert.match(JSON.parse(fetchFalso.chamadas[0].opcoes.body).text, /^Webhook do Asaas: codigo=estornado /);
+  assert.match(JSON.parse(fetchFalso.chamadas[0].opcoes.body).text, /^Webhook do Asaas: codigo=pedido_retido_estorno /);
 });
 
 test('CA10: alerta de webhook que esgota loga "alerta falhou" com o brutoId (UUID) e sem jobId', async (t) => {
@@ -343,7 +343,7 @@ test('CA10: alerta de webhook que esgota loga "alerta falhou" com o brutoId (UUI
   t.after(fechar);
   criarWorkers({ enviarAlerta: async () => { throw new Error('telegram fora do ar'); } });
 
-  await filas.alertas.add('webhook', { tipo: 'webhook', codigo: 'estornado', brutoId: UUID_FICTICIO, pedidoId: null }, { jobId: 'alerta-wh-falha' });
+  await filas.alertas.add('webhook', { tipo: 'webhook', codigo: 'pedido_retido_estorno', brutoId: UUID_FICTICIO, pedidoId: null }, { jobId: 'alerta-wh-falha' });
   await aguardarCondicao(() => captura.linhas().some((l) => l.msg === 'alerta falhou'));
 
   const linha = captura.linhas().find((l) => l.msg === 'alerta falhou');
@@ -356,7 +356,7 @@ test('CA10: o brutoId que não é UUID vira "-" no log de "alerta falhou"', asyn
   t.after(fechar);
   criarWorkers({ enviarAlerta: async () => { throw new Error('telegram fora do ar'); } });
 
-  await filas.alertas.add('webhook', { tipo: 'webhook', codigo: 'estornado', brutoId: 'texto-livre', pedidoId: null }, { jobId: 'alerta-wh-falha2' });
+  await filas.alertas.add('webhook', { tipo: 'webhook', codigo: 'pedido_retido_estorno', brutoId: 'texto-livre', pedidoId: null }, { jobId: 'alerta-wh-falha2' });
   await aguardarCondicao(() => captura.linhas().some((l) => l.msg === 'alerta falhou'));
   assert.equal(captura.linhas().find((l) => l.msg === 'alerta falhou').brutoId, '-');
 });
@@ -701,6 +701,36 @@ test('CIT-95 CA6: montarTextoAlerta do tipo backup ignora campos extras (caminho
     tipo: 'backup', banco: 'banco_ficticio', caminho: '/var/backups/ficticio', host: 'host-ficticio.exemplo.com.br',
   });
   assert.equal(texto, 'Backup do banco falhou: unidade=citmail-homolog-backup.service');
+});
+
+test('CIT-411: montarTextoAlerta do tipo backup leva a unidade de produção quando ela vem da lista', { tag: '@CIT-411' }, () => {
+  assert.equal(
+    montarTextoAlerta({ tipo: 'backup', unidade: 'citmail-backup.service' }),
+    'Backup do banco falhou: unidade=citmail-backup.service',
+  );
+  assert.equal(
+    montarTextoAlerta({ tipo: 'backup', unidade: 'citmail-homolog-backup.service' }),
+    'Backup do banco falhou: unidade=citmail-homolog-backup.service',
+  );
+});
+
+for (const unidade of ['outra.service', 'citmail-backup.service; rm -rf /', '/var/backups/citmail', '', null, 42]) {
+  test(`CIT-411: montarTextoAlerta do tipo backup troca a unidade ${JSON.stringify(unidade)} fora da lista por "-"`, { tag: '@CIT-411' }, () => {
+    assert.equal(montarTextoAlerta({ tipo: 'backup', unidade }), 'Backup do banco falhou: unidade=-');
+  });
+}
+
+test('CIT-411: sem Telegram, o log do alerta de backup leva só tipo e unidade validada', { tag: '@CIT-411' }, async () => {
+  const captura = criarCapturaDeLog();
+  const log = criarLogger({ level: 'info', stream: captura.stream });
+  const enviar = criarEnvioTelegram({ log });
+  await enviar({ tipo: 'backup', unidade: 'citmail-backup.service', caminho: '/var/backups/ficticio' });
+  await enviar({ tipo: 'backup', unidade: 'texto livre' });
+  const linhas = captura.linhas().filter((l) => l.msg === 'alerta sem telegram');
+  assert.equal(linhas.length, 2);
+  assert.equal(linhas[0].unidade, 'citmail-backup.service');
+  assert.equal(linhas[1].unidade, '-');
+  assert.ok(!JSON.stringify(linhas).includes('/var/backups'), JSON.stringify(linhas));
 });
 
 // CIT-96: alerta de disponibilidade (`tipo: 'disponibilidade'`), direto pelo monitor, sem dado pessoal.

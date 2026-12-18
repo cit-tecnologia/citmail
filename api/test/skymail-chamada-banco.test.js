@@ -258,7 +258,7 @@ test('CA7: o down recusa quando a tabela tem linhas e a tabela segue intacta', T
   t.after(() => banco.fechar());
   await banco.aplicacao.query(INSERT_VALIDO, LINHA_VALIDA);
   // `down 3`: as migrações `dns-dominio` (CIT-333) e `provisionamento` (CIT-68), sem dado delas, saem antes da testada.
-  await assert.rejects(aplicarMigracoes(banco.url, 'down', 11), /skymail_chamada/);
+  await assert.rejects(aplicarMigracoes(banco.url, 'down', 12), /skymail_chamada/);
   const { rows } = await banco.dono.query('SELECT count(*)::int AS total FROM skymail_chamada');
   assert.equal(rows[0].total, 1);
 });
@@ -266,7 +266,7 @@ test('CA7: o down recusa quando a tabela tem linhas e a tabela segue intacta', T
 test('CA7: o down com a tabela vazia remove a tabela', TAG, async (t) => {
   const banco = await criarBancoMigrado();
   t.after(() => banco.fechar());
-  await aplicarMigracoes(banco.url, 'down', 11);
+  await aplicarMigracoes(banco.url, 'down', 12);
   const { rows } = await banco.dono.query("SELECT to_regclass('public.skymail_chamada') IS NULL AS sem_tabela");
   assert.equal(rows[0].sem_tabela, true);
 });

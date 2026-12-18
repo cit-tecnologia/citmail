@@ -22,14 +22,23 @@ export class FalhaProvisionamento extends Error {
 /**
  * Adiamento sem efeito (repetível): `trava_ocupada` (outro job do pedido em curso),
  * `trava_licenca_ocupada` (outra consulta de licença do mesmo `accounttype` em curso),
- * `aguardando_incerto` (menos de 30 s desde um efeito incerto) ou `prazo` (orçamento de tempo da
- * trava esgotado antes da chamada). Todos seguem a regra da última tentativa (`esgotado` com alerta).
+ * `aguardando_incerto` (menos de 30 s desde um efeito incerto), `prazo` (orçamento de tempo da
+ * trava esgotado antes da chamada) ou `estorno_pendente` (webhook de estorno ou contestação ainda não
+ * processado, CIT-481). Todos seguem a regra da última tentativa (`esgotado` com alerta).
  */
 export class ProvisionamentoAdiado extends Error {
   constructor(codigo) {
     super(`provisionamento adiado: ${codigo}`)
     this.name = 'ProvisionamentoAdiado'
     this.code = codigo
+  }
+}
+
+/** Pedido retido por estorno ou contestação no meio do job (CIT-481): o job termina sem falha nem nova tentativa. */
+export class ProvisionamentoRetido extends Error {
+  constructor() {
+    super('provisionamento: pedido retido')
+    this.name = 'ProvisionamentoRetido'
   }
 }
 

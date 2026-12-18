@@ -17,7 +17,11 @@ function togglePassword() {
 
 // Origem da página → origem da API. Cópia de assets/checkout.js (paridade por teste): as cópias mudam juntas, e com o
 // connect-src da CSP (#57). Fora do mapa (homologação, 127.0.0.1) o login fica no modo local, sem formulário.
-const ORIGENS_API = Object.freeze({ 'http://localhost:4200': 'http://localhost:4200' });
+// staging (teste fechado da produção, CIT-488): a API responde em /api da mesma origem, atrás do Cloudflare Access.
+const ORIGENS_API = Object.freeze({
+  'http://localhost:4200': 'http://localhost:4200',
+  'https://staging.citmail.com.br': 'https://staging.citmail.com.br',
+});
 const LOGIN_TIMEOUT_MS = 15000;
 const MSG_CREDENCIAIS = 'E-mail ou senha incorretos.';
 const MSG_INDISPONIVEL = 'Não foi possível entrar agora. Tente novamente em instantes.';
@@ -189,7 +193,8 @@ async function pedirLink(email) {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ email }),
-      credentials: 'omit',
+      // same-origin (CIT-488): leva o cookie do Cloudflare Access em staging; em outra origem segue sem cookie.
+      credentials: 'same-origin',
       cache: 'no-store',
       referrerPolicy: 'no-referrer',
       signal: controlador.signal,

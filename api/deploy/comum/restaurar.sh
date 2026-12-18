@@ -1,6 +1,7 @@
 #!/bin/bash
-# Restauração de um backup da homologação (CIT-95; roteiro em docs/homologacao-api.md).
-# Instalado em /usr/local/lib/citmail-homolog/restaurar (dono root, chmod 755) e rodado pelo
+# Restauração de um backup do banco (CIT-95, CIT-411), o mesmo script nos dois ambientes: homologação em
+# /usr/local/lib/citmail-homolog/restaurar (roteiro em docs/homologacao-api.md) e produção em
+# /usr/local/lib/citmail/restaurar (roteiro em docs/producao-api.md). Dono root, chmod 755, rodado pelo
 # responsável como o usuário do sistema dono dos dumps (postgres), mas CONECTANDO ao PostgreSQL como o
 # login de migração (<login-migracao>, dono do banco de destino, criado com createdb -O), nunca como
 # superusuário: um CHECK com função do dono do schema executa durante o COPY. O login vem de PGUSER; a
