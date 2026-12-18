@@ -23,6 +23,8 @@ export const LOTE_PADRAO = 50
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const REFERENCIA_PEDIDO = /^pedido:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}):(contas|dominios)$/
+// Toda assinatura do CITMail nasce com esta referência (`pedidos/servico.js`).
+const PREFIXO_REFERENCIA = 'pedido:'
 
 const EVENTOS_PAGO = new Set(['PAYMENT_CONFIRMED', 'PAYMENT_RECEIVED'])
 const EVENTO_VENCIDO = 'PAYMENT_OVERDUE'
@@ -121,7 +123,8 @@ function decidirPelaMatriz(evento, status) {
  * fora de `pendente` → sem efeito. `brutoId` inválido ou bruto inexistente →
  * `UnrecoverableError`. Rede, 5xx, timeout ou pedido ainda em `criando` → lança (nova
  * tentativa). Divergência, evento fora da lista e status sem efeito → resultado terminal
- * no bruto, com alerta quando a matriz pede, sem lançar.
+ * no bruto, com alerta quando a matriz pede, sem lançar. Cobrança de outra empresa na mesma
+ * conta do Asaas → `cobranca_alheia`, sem alerta (CIT-488).
  */
 export function criarHandlerWebhook({ pool, asaas, filas, log: logRaiz }) {
   return async function tratarWebhook({ log = logRaiz } = {}, { brutoId, requestId } = {}) {
@@ -167,7 +170,22 @@ export function criarHandlerWebhook({ pool, asaas, filas, log: logRaiz }) {
     // (b) Achar o pedido: pela assinatura local; sem ela, pela referência externa.
     const assinatura = bruto.assinatura_id ? await buscarAssinaturaPorAsaasId(pool, bruto.assinatura_id) : null
     if (!assinatura) {
-      const referencia = REFERENCIA_PEDIDO.exec(bruto.referencia_externa ?? '')
+      // Conta do Asaas dividida com outras empresas do grupo (CIT-488): sem referência no evento, decide a da assinatura,
+      // lida no Asaas. Viva sem referência é alheia, porque o CITMail sempre a grava; removida sem referência segue e alerta.
+      let referenciaExterna = (bruto.referencia_externa ?? '').trim()
+      let removida = false
+      let lidaNoAsaas = false
+      if (!referenciaExterna && bruto.assinatura_id) {
+        if (!asaas) throw new Error('asaas não configurado')
+        const lida = await asaas.lerAssinatura(bruto.assinatura_id)
+        referenciaExterna = (lida.referencia ?? '').trim()
+        removida = lida.removida
+        lidaNoAsaas = true
+      }
+      if (!referenciaExterna.startsWith(PREFIXO_REFERENCIA) && (referenciaExterna || !removida)) {
+        return terminar('ignorado', 'cobranca_alheia')
+      }
+      const referencia = REFERENCIA_PEDIDO.exec(referenciaExterna)
       const estado = referencia ? await buscarEstadoDoPedido(pool, referencia[1]) : null
       if (!estado) return terminar('ignorado', 'assinatura_desconhecida', { alerta: true })
       const pedidoId = referencia[1]
@@ -175,6 +193,10 @@ export function criarHandlerWebhook({ pool, asaas, filas, log: logRaiz }) {
       if (estado === 'criando') throw new Error('pedido em criação')
       if (estado === 'falhou_na_criacao') {
         return terminar('ignorado', 'pedido_falhou_na_criacao', { alerta: true, pedidoId })
+      }
+      // A criação do pedido pode ter gravado a assinatura durante a leitura no Asaas: nova tentativa pela fila.
+      if (lidaNoAsaas && await buscarAssinaturaPorAsaasId(pool, bruto.assinatura_id)) {
+        throw new Error('assinatura criada durante a leitura no Asaas')
       }
       return terminar('divergente', 'assinatura_divergente', { alerta: true, pedidoId })
     }

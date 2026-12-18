@@ -2,7 +2,9 @@
 
 História CIT-404 (épico #40). O site estático é publicado em `https://citmail.com.br` pelo mesmo workflow da API (`.github/workflows/publicar-producao.yml`), depois dela: o job `publicar-site` roda só se o `publicar-api` terminou publicado (output `publicado`, depois do smoke da API) e com a variable `SITE_PRODUCAO_HABILITADA=true` no environment `producao`. Desligada, o job entra no environment, pula os steps e termina verde com aviso no resumo; o `smoke-site` fica `skipped`. O `smoke-site` compara o sha256 de cada arquivo publicado com o do commit da tag e roda `tests/paginas.spec.js` (desktop e mobile) contra o domínio.
 
-O site vai no **modo local**, como na homologação: `ORIGENS_API` (seis cópias) e as metas CSP não mudam. O painel volta ao login, o login e o checkout mostram "em breve" e a landing não consulta domínio. O Caddy serve `/var/www/citmail.com.br` com o bloco `citmail.com.br` de `api/deploy/producao/Caddyfile` (`import csp_site https://api.citmail.com.br`: com a meta em `'self'`, a interseção continua `'self'`).
+**Endereço publicado (CIT-488).** Desde a `v1.2.0`, a variable `SITE_PRODUCAO_URL` do environment `producao` diz em que endereço o site é conferido: `https://staging.citmail.com.br/` no teste fechado ou `https://citmail.com.br/` depois da virada. Vazia ou com outro valor, a publicação falha antes de tocar na VPS. A pasta é a mesma nos dois casos. O `smoke-site` usa o environment `producao-smoke`. O teste fechado tem roteiro próprio em [producao-teste-fechado.md](producao-teste-fechado.md); **até o fim dele, o "Roteiro" abaixo não é executado**: os blocos `citmail.com.br` e `www` são proibidos no Caddy do servidor e o DNS do apex não muda.
+
+Em `citmail.com.br`, o site vai no **modo local**, como na homologação: no `ORIGENS_API` (seis cópias), só `staging` está ligado à API, na mesma origem, e as metas CSP não mudam. O painel volta ao login, o login e o checkout mostram "em breve" e a landing não consulta domínio. O Caddy serve `/var/www/citmail.com.br` com o bloco `citmail.com.br` de `api/deploy/producao/Caddyfile` (`import csp_site https://api.citmail.com.br`: com a meta em `'self'`, a interseção continua `'self'`).
 
 Execução manual pelo responsável. **Placeholders obrigatórios:** nunca citar host, IP, porta SSH ou usuário de deploy reais; usar `<host-da-vps>`, `<porta-ssh>`, `<usuario-de-deploy-producao>`, `<usuario-de-deploy-homologacao>`.
 
@@ -46,6 +48,7 @@ Reverter o DNS para o registro A antigo anotado no item 1 (o TTL baixo acelera).
 
 Passo do roteiro da #99, **no mesmo deploy que ligar `PAINEL_HABILITADO` e `PEDIDOS_HABILITADO`** na API de produção. Antes disso, ligar o front exporia rotas que respondem 404 (o modo API mostra o botão de pedido). Sem curinga.
 
+0. **Termos finais.** O CI reprova o apex ou o `www` no mapa enquanto os termos estiverem em minuta ou a política for provisória (CIT-488).
 1. **Mapa `ORIGENS_API`.** Em cada uma das seis cópias, acrescentar a entrada exata `'https://citmail.com.br': 'https://api.citmail.com.br'` ao objeto: `assets/checkout.js`, `assets/landing.js`, `assets/login.js`, `assets/definir-senha.js`, `assets/painel.js`, `assets/pedido.js`.
 2. **`connect-src` das metas CSP** (linha 5 de cada página): de `connect-src 'self'` para `connect-src 'self' https://api.citmail.com.br`; no `checkout.html`, de `connect-src 'self' https://viacep.com.br` para `connect-src 'self' https://api.citmail.com.br https://viacep.com.br`.
 3. **Specs que fixam a política e mudam junto:** `tests/csp.spec.js` (linhas 20-26, 834 e 849), `tests/checkout-pedido.spec.js` (949-951), `tests/pedido.spec.js` (464), `tests/checkout-orcamento.spec.js` (561) e o CA4 de `tests/csp-cabecalho.spec.js` (126-136).

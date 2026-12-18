@@ -4,6 +4,14 @@ Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). 
 
 ## [Não lançado]
 
+### Adicionado
+- Teste fechado da produção em `https://staging.citmail.com.br`, só para a equipe, pelo Cloudflare Access: o front chama a API na mesma origem, o Caddy ganha o bloco do túnel e `api.citmail.com.br` atende só o health e o webhook do Asaas até a abertura ao público. Roteiro em `docs/producao-teste-fechado.md`, com a cópia manual do banco (CIT-488).
+
+### Alterado
+- A publicação da produção exige a variable `SITE_PRODUCAO_URL` (`https://staging.citmail.com.br/` ou `https://citmail.com.br/`), e o `smoke-site` usa o environment novo `producao-smoke` (CIT-488).
+- `TERMOS_MINUTA_ACEITA=true` é recusada na partida da API com `https://citmail.com.br` ou `https://www.citmail.com.br` em `CORS_ORIGENS` (CIT-488).
+- Evento de cobrança de outra empresa na conta compartilhada do Asaas termina em `cobranca_alheia`, sem alerta no Telegram (CIT-488).
+
 ### Corrigido
 - Estorno ou contestação avisa a equipe no Telegram e segura a criação da conta, desde a chegada do aviso do Asaas, até alguém liberar por `npm run retidos`, que também retém à mão; com a conta já ativa, só avisa. O webhook do Asaas precisa estar inscrito nos eventos de estorno e contestação. Traz a migração `pedido-retido` (CIT-481).
 - Pedido com domínio novo chega a conta ativa depois da baixa do registro: o provisionamento consome `dominio_registrado` e aceita domínio novo com todos os registros feitos; DNS, aba DNS do painel e e-mails de DNS também passam a valer para ele. `npm run reprocessar -- provisionar-<pedidoId>` retoma o pedido que já estava parado em `pago` e recusa, com o motivo, o que não pode ser provisionado. Pedido com a assinatura de contas encerrada não é mais provisionado, e job de provisionamento falho não bloqueia o gatilho seguinte (CIT-472).
