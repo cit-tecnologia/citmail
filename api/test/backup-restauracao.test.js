@@ -17,7 +17,7 @@ import {
   semearPedidoPainel, semearSolicitacao, urlAdminTeste,
 } from './auxiliares.js';
 
-const dirDeploy = fileURLToPath(new URL('../deploy/homologacao/', import.meta.url));
+const dirDeploy = fileURLToPath(new URL('../deploy/comum/', import.meta.url));
 const BACKUP = `${dirDeploy}backup.sh`;
 const RESTAURAR = `${dirDeploy}restaurar.sh`;
 const IMAGEM = 'postgres:17-alpine';
