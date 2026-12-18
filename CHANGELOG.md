@@ -4,8 +4,12 @@ Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). 
 
 ## [Não lançado]
 
+## [1.2.0] - 2026-12-18
+
+Teste fechado da produção em `https://staging.citmail.com.br`, backup automático do banco da produção e correções de estorno e de domínio novo. Venda, painel e webhook continuam desligados até o teste fechado.
+
 ### Adicionado
-- Teste fechado da produção em `https://staging.citmail.com.br`, só para a equipe, pelo Cloudflare Access: o front chama a API na mesma origem, o Caddy ganha o bloco do túnel e `api.citmail.com.br` atende só o health e o webhook do Asaas até a abertura ao público. Roteiro em `docs/producao-teste-fechado.md`, com a cópia manual do banco (CIT-488).
+- Teste fechado da produção em `https://staging.citmail.com.br`, só para a equipe, pelo Cloudflare Access: o front chama a API na mesma origem, o Caddy ganha o bloco do túnel e `api.citmail.com.br` atende só o health e o webhook do Asaas até a abertura ao público. Roteiro em `docs/producao-teste-fechado.md` (CIT-488).
 - Backup automático do banco da produção a cada 6 h, no disco do servidor, com dumps legíveis só pelo grupo `citmail-backup` do administrador do servidor, que leva a cópia para fora; sem cifra, por decisão do responsável. Unidades `citmail-backup.service`, `.timer` e `citmail-backup-alerta.service`, roteiro em `docs/producao-api.md` ("Backup do banco") e revisão do ADR 0006. O `backup.sh` ganha `CITMAIL_BACKUP_MESMO_DISCO`, `CITMAIL_BACKUP_GRUPO`, `CITMAIL_BACKUP_MINIMO` e `CITMAIL_BACKUP_LIVRE_MB`, e recusa com o código 7 quando falta espaço (menos que o dobro do último dump, ou que o piso configurado); o alerta de backup ganha `CITMAIL_BACKUP_UNIDADE` e, com unidade fora da lista ou ausente em produção, envia com `unidade=-`. A unidade de alerta da homologação passa a fixar a própria unidade e precisa ser reinstalada (CIT-411).
 
 ### Alterado
