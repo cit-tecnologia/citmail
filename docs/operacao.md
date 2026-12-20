@@ -412,7 +412,7 @@ Se o passo 4 não puder ser concluído, **não religar**: decidir com o respons�
 |---|---|
 | Todo dia útil | Ler os alertas desde o último dia útil; `dominio.js listar` e `addons.js listar` **(venda)** |
 | Toda segunda-feira | `exclusao.js listar` **(venda)** |
-| Todo mês | Conferir o percentual de disponibilidade no UptimeRobot (meta: 99,5%); pedir ao desenvolvimento a data do último ensaio de restauração |
+| Todo mês | Conferir o percentual de disponibilidade no Uptime Kuma da empresa (meta: 99,5%); pedir ao desenvolvimento a data do último ensaio de restauração |
 
 ## Treinamento
 

@@ -4,6 +4,9 @@ Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). 
 
 ## [Não lançado]
 
+### Alterado
+- Documentação do monitor externo: o painel oficial do SLA passa do UptimeRobot para o Uptime Kuma da empresa (monitor "HTTP(s) - Palavra-chave" com `"banco":"ok"`, alerta no Telegram), em `docs/monitoramento.md`, `docs/go-live.md`, `docs/operacao.md` e no ADR 0011 (CIT-489).
+
 ## [1.2.0] - 2026-12-18
 
 Teste fechado da produção em `https://staging.citmail.com.br`, backup automático do banco da produção e correções de estorno e de domínio novo. Venda, painel e webhook continuam desligados até o teste fechado.
