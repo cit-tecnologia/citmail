@@ -2,10 +2,10 @@
 
 SLA de 99,5% de disponibilidade mensal (cerca de 3,6 h de queda tolerada por mês; ADR 0006). A VPS é ponto único de falha, mitigado por dois observadores independentes:
 
-| | Painel externo (UptimeRobot) | Monitor no GitHub Actions |
+| | Painel externo (Uptime Kuma da empresa) | Monitor no GitHub Actions |
 |---|---|---|
 | Papel | **Percentual oficial do SLA** e alerta pelo Telegram | Conferência interna e segundo alerta |
-| Onde roda | Fora do GitHub e da VPS | Workflow `.github/workflows/monitorar-disponibilidade.yml` |
+| Onde roda | Servidor da empresa, fora do GitHub e da VPS de produção | Workflow `.github/workflows/monitorar-disponibilidade.yml` |
 | Frequência | Definida no painel | A cada 5 min (`cron` do Actions, que atrasa e às vezes pula execuções) |
 
 O alerta do monitor segue o ADR 0011: direto ao Telegram, fora da fila, sem dado pessoal, URL nem corpo da resposta. Texto: `Disponibilidade: alvo=<api|landing> ambiente=<producao|homologacao> estado=<fora|normalizado> codigo=<codigo> minutos=<n>` (com ` (simulado)` no fim em queda simulada).
@@ -41,9 +41,9 @@ Só com o alvo habilitado: com `MONITOR_HOMOLOGACAO_HABILITADO` desligada, `land
 - [ ] "Run workflow" na `develop` com `simular_alvo` = `landing-homologacao` (ou `api-homologacao`, se `MONITOR_API_HOMOLOGACAO_HABILITADO=true`). Esperado: o grupo recebe `Disponibilidade: alvo=landing ambiente=homologacao estado=fora codigo=http_404 minutos=0 (simulado)`, a execução fica vermelha e o branch `monitoramento` ganha um commit com o incidente.
 - [ ] A execução agendada seguinte (sem simulação) envia `estado=normalizado` e fecha o incidente (novo commit no branch). Evidência: horário e texto dos dois alertas.
 
-### CA8: painel externo (UptimeRobot)
+### CA8: painel externo (Uptime Kuma da empresa)
 
-- [ ] Homologação, depois de publicada a API e resolvido o acesso do monitor a `novo` (Cloudflare Access): monitores para `https://novo.citmail.com.br/` e `https://apihomol.citmail.com.br/api/health` (palavra-chave `"banco":"ok"`), alerta pelo Telegram e percentual do mês visível no painel.
+- [ ] Homologação, depois de publicada a API e resolvido o acesso do monitor a `novo` (Cloudflare Access): monitores para `https://novo.citmail.com.br/` e `https://apihomol.citmail.com.br/api/health` (tipo "HTTP(s) - Palavra-chave", palavra-chave `"banco":"ok"`), alerta pelo Telegram e percentual do mês visível no painel.
 - [ ] Go-live (#99): os mesmos monitores para `https://citmail.com.br/` e `https://api.citmail.com.br/api/health`, e `MONITOR_PRODUCAO_HABILITADO=true`.
 
 ## Runbook
