@@ -6,7 +6,7 @@
 // Dados do titular só no stdout do `mostrar`, depois da auditoria; nunca em log nem no
 // stderr, que recebe só mensagens fixas e o `code` do erro (nunca `message`/`detail`).
 import os from 'node:os'
-import { pathToFileURL } from 'node:url'
+import { ehModuloPrincipal } from './principal.js'
 import { carregarConfigBanco } from '../config.js'
 import { criarPool } from '../banco.js'
 import { criarLogger } from '../log.js'
@@ -291,6 +291,6 @@ async function main() {
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (ehModuloPrincipal(import.meta.url)) {
   process.exitCode = await main()
 }

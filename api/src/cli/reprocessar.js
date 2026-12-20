@@ -3,7 +3,7 @@
 // nunca imprime `job.data`. O banco (`DATABASE_URL`) só é lido em `provisionar-<pedidoId>` (CIT-472): pedido
 // inexistente ou não elegível é recusado com o motivo, e o job que não está na fila é criado (pedido parado em
 // `pago` cujo evento já foi publicado, ou cujo job falho já expirou).
-import { pathToFileURL } from 'node:url'
+import { ehModuloPrincipal } from './principal.js'
 import { Job } from 'bullmq'
 import { criarPool } from '../banco.js'
 import { carregarConfigBanco, carregarConfigFila } from '../config.js'
@@ -108,6 +108,6 @@ async function main() {
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (ehModuloPrincipal(import.meta.url)) {
   process.exitCode = await main()
 }

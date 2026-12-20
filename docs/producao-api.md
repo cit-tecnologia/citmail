@@ -196,6 +196,8 @@ rm ./citmail-backup.service ./citmail-backup-alerta.service ./citmail-backup.tim
 
 **Volta atrás.** `sudo rm /etc/systemd/system/citmail-backup.service /etc/systemd/system/citmail-backup-alerta.service /etc/systemd/system/citmail-backup.timer` e `sudo systemctl daemon-reload`.
 
+**1.2.1 (CIT-491).** Na implantação da 1.2.1, reinstalar só `citmail-backup-alerta.service` pelo bloco acima (o laço e o `install` só com essa unidade), rodar `sudo systemctl daemon-reload` e testar com `sudo systemctl start citmail-backup-alerta.service`, conferindo a mensagem no chat de produção do Telegram (BK5). A unidade nova chama a CLI pelo caminho relativo ao `WorkingDirectory=`; a anterior, pelo caminho absoluto via `current`, com que a CLI saía sem enviar o alerta até a 1.2.0.
+
 ### BK4. Primeira execução, à mão
 
 **O que fazer.**
@@ -234,7 +236,7 @@ sudo journalctl --namespace=citmail -u citmail-backup-alerta -n 10 --no-pager
 
 **O que deve aparecer.** No chat de produção do Telegram, `Backup do banco falhou: unidade=citmail-backup.service`, sem host, caminho nem banco.
 
-**Se não aparecer.** Texto com `unidade=citmail-homolog-backup.service`: o release em `/srv/citmail/current` é anterior à CIT-411; implantar a tag que a contém. `TELEGRAM_BOT_TOKEN e TELEGRAM_CHAT_ID obrigatórias em produção` no journal: item 11. Texto com `unidade=-` (e, no journal, `CITMAIL_BACKUP_UNIDADE fora da lista` ou nenhum aviso): a linha `Environment=CITMAIL_BACKUP_UNIDADE=` da unidade instalada foi editada ou apagada; repetir o BK3. O alerta sai mesmo assim, só sem o nome da unidade.
+**Se não aparecer.** Texto com `unidade=citmail-homolog-backup.service`: o release em `/srv/citmail/current` é anterior à CIT-411; implantar a tag que a contém. `TELEGRAM_BOT_TOKEN e TELEGRAM_CHAT_ID obrigatórias em produção` no journal: item 11. Texto com `unidade=-` (e, no journal, `CITMAIL_BACKUP_UNIDADE fora da lista` ou nenhum aviso): a linha `Environment=CITMAIL_BACKUP_UNIDADE=` da unidade instalada foi editada ou apagada; repetir o BK3. O alerta sai mesmo assim, só sem o nome da unidade. Unidade termina com `success` e nenhuma mensagem chega: release anterior à 1.2.1 e unidade com `ExecStart=` absoluto via `current` (CIT-491); implantar a 1.2.1 ou reinstalar a unidade (BK3).
 
 **Volta atrás.** Nada a desfazer.
 
