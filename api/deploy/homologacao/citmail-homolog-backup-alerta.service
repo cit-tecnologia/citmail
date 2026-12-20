@@ -1,7 +1,9 @@
 # Alerta de falha do backup (CIT-95; ADR 0011), acionado por OnFailure= da unidade de backup.
-# Roda como citmail-homolog e lê só o alerta.env (root:citmail-homolog 640, CIT-490: TELEGRAM_BOT_TOKEN,
-# TELEGRAM_CHAT_ID e NODE_ENV); o app.env, o migracao.env e os backups ficam inacessíveis. O usuário do dump
-# não lê o token. Trocar <diretorio-de-backup> pelo mesmo valor da unidade de backup.
+# Roda como citmail-homolog e recebe só o alerta.env (CIT-490: TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID e
+# NODE_ENV; root:root 600: o systemd lê como root e o processo recebe só as três variáveis). Deixa de receber
+# os segredos da API no próprio ambiente e não lê o app.env, o migracao.env nem os backups; mas roda com o
+# mesmo usuário da API e do worker (isolamento por usuário próprio fica como acompanhamento). O usuário do
+# dump não lê o token. Trocar <diretorio-de-backup> pelo mesmo valor da unidade de backup.
 # O hífen em InaccessiblePaths= é obrigatório: sem ele, volume de backup não montado faz o alerta morrer
 # com 226/NAMESPACE justamente quando mais precisa sair. Espera a rede e tenta de novo (até 5 vezes em
 # 10 min, a cada 30 s) se o Telegram ou a rede falhar.

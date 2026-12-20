@@ -176,10 +176,10 @@ stat -c '%a %U %n' /usr/local/lib/citmail/backup /usr/local/lib/citmail/restaura
 
 ### BK3. Unidades
 
-**O que fazer.** Primeiro, o arquivo de ambiente do alerta (CIT-490): o alerta lê só ele, com o token e o chat id do Telegram copiados do `app.env`, e não enxerga o `app.env`. Dono root e grupo `citmail` (`640`), para o processo ler e não alterar. A cópia não mostra nenhum valor na tela; a conferência lista só os nomes:
+**O que fazer.** Primeiro, o arquivo de ambiente do alerta (CIT-490): o alerta lê só ele, com o token e o chat id do Telegram copiados do `app.env`, e não enxerga o `app.env`. Dono e grupo root, `600`, como o `app.env`: o systemd lê o arquivo como root, e o processo recebe só as três variáveis. O alerta deixa de receber os segredos da API no próprio ambiente, mas roda com o mesmo usuário `citmail` da API e do worker (isolamento por usuário próprio fica como acompanhamento). A cópia não mostra nenhum valor na tela; a conferência lista só os nomes:
 
 ```sh
-sudo install -m 640 -o root -g citmail /dev/null /etc/citmail/alerta.env
+sudo install -m 600 -o root -g root /dev/null /etc/citmail/alerta.env
 sudo grep -E '^(TELEGRAM_BOT_TOKEN|TELEGRAM_CHAT_ID|NODE_ENV)=' /etc/citmail/app.env | sudo tee /etc/citmail/alerta.env >/dev/null
 sudo grep -oE '^[A-Z_]+=' /etc/citmail/alerta.env
 sudo stat -c '%a %U %G' /etc/citmail/alerta.env
@@ -199,11 +199,11 @@ sudo systemctl daemon-reload
 rm ./citmail-backup.service ./citmail-backup-alerta.service ./citmail-backup.timer
 ```
 
-**O que deve aparecer.** No `alerta.env`, os três nomes `TELEGRAM_BOT_TOKEN=`, `TELEGRAM_CHAT_ID=` e `NODE_ENV=`, e `640 root citmail`; o `grep -l` sem saída (nenhum placeholder sobrou) e o `systemd-analyze verify` sem erro.
+**O que deve aparecer.** No `alerta.env`, os três nomes `TELEGRAM_BOT_TOKEN=`, `TELEGRAM_CHAT_ID=` e `NODE_ENV=`, e `600 root root`; o `grep -l` sem saída (nenhum placeholder sobrou) e o `systemd-analyze verify` sem erro.
 
 **Se não aparecer.** Algum nome faltando no `alerta.env`: ele falta no `app.env` (item 10 e 11); corrigir lá e repetir o `grep ... | tee` (ele sobrescreve o arquivo, mantendo dono e modo). Modo ou dono diferente: repetir o `install` e a cópia. `grep -l` listando arquivo: o `BANCO` ficou vazio; repetir. `verify` reclamando de `LogNamespace`: systemd abaixo de 245 (item 1).
 
-**Servidor com o backup já instalado (antes da CIT-490).** Criar o `alerta.env` como acima **antes** de reinstalar a unidade de alerta: sem ele, a unidade nova não sobe e a falha do backup fica sem aviso. Depois, só a unidade de alerta: o `sed` do laço para `citmail-backup-alerta.service`, o `install`, o `verify` e o `daemon-reload`, e o teste do BK5.
+**Servidor com o backup já instalado (antes da CIT-490).** Criar o `alerta.env` como acima **antes** de reinstalar a unidade de alerta: sem ele, a unidade nova não sobe e a falha do backup fica sem aviso. Depois, só a unidade de alerta: o `sed` do laço para `citmail-backup-alerta.service`, o `grep -l '<[a-z-]*>' ./citmail-backup-alerta.service` (esperado: sem saída), o `install`, o `verify`, o `daemon-reload`, o `rm` da cópia local e o teste do BK5.
 
 **Volta atrás.** `sudo rm /etc/systemd/system/citmail-backup.service /etc/systemd/system/citmail-backup-alerta.service /etc/systemd/system/citmail-backup.timer`, `sudo systemctl daemon-reload` e `sudo rm /etc/citmail/alerta.env`. Para voltar só a CIT-490, mantendo o backup: reinstalar a unidade de alerta da versão anterior (com `EnvironmentFile=/etc/citmail/app.env` e sem o `app.env` em `InaccessiblePaths=`), `daemon-reload`, e só então apagar o `alerta.env`.
 
@@ -245,7 +245,7 @@ sudo journalctl --namespace=citmail -u citmail-backup-alerta -n 10 --no-pager
 
 **O que deve aparecer.** No chat de produção do Telegram, `Backup do banco falhou: unidade=citmail-backup.service`, sem host, caminho nem banco.
 
-**Se não aparecer.** Texto com `unidade=citmail-homolog-backup.service`: o release em `/srv/citmail/current` é anterior à CIT-411; implantar a tag que a contém. `TELEGRAM_BOT_TOKEN e TELEGRAM_CHAT_ID obrigatórias em produção` no journal: falta a variável no `alerta.env`; refazer a cópia do BK3 (e, se faltar também no `app.env`, o item 11). `Failed to load environment files` no journal: o `alerta.env` não existe ou o `citmail` não o lê; refazer o BK3. Texto com `unidade=-` (e, no journal, `CITMAIL_BACKUP_UNIDADE fora da lista` ou nenhum aviso): a linha `Environment=CITMAIL_BACKUP_UNIDADE=` da unidade instalada foi editada ou apagada; repetir o BK3. O alerta sai mesmo assim, só sem o nome da unidade.
+**Se não aparecer.** Texto com `unidade=citmail-homolog-backup.service`: o release em `/srv/citmail/current` é anterior à CIT-411; implantar a tag que a contém. `TELEGRAM_BOT_TOKEN e TELEGRAM_CHAT_ID obrigatórias em produção` no journal: falta a variável no `alerta.env`; refazer a cópia do BK3 (e, se faltar também no `app.env`, o item 11). `Failed to load environment files` no journal: o `alerta.env` não existe; refazer o BK3. Texto com `unidade=-` (e, no journal, `CITMAIL_BACKUP_UNIDADE fora da lista` ou nenhum aviso): a linha `Environment=CITMAIL_BACKUP_UNIDADE=` da unidade instalada foi editada ou apagada; repetir o BK3. O alerta sai mesmo assim, só sem o nome da unidade.
 
 **Volta atrás.** Nada a desfazer.
 
@@ -339,7 +339,7 @@ Falha de execução (inclusive timeout de 30 min) aciona `citmail-backup-alerta.
 
 - [ ] BK1: `/var/backups/citmail` com `2750 postgres citmail-backup`.
 - [ ] BK2: `/usr/local/lib/citmail/backup` e `restaurar` com `755 root`.
-- [ ] BK3: `/etc/citmail/alerta.env` com `640 root citmail` e só `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` e `NODE_ENV`; as 3 unidades instaladas sem placeholder; `systemd-analyze verify` sem erro.
+- [ ] BK3: `/etc/citmail/alerta.env` com `600 root root` e só `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` e `NODE_ENV`; as 3 unidades instaladas sem placeholder; `systemd-analyze verify` sem erro.
 - [ ] BK4: 1ª execução manual `success`, dump `640 postgres citmail-backup`, linha de mesmo disco permitido no journal; tamanho do dump × 120 cabe no `df -h`.
 - [ ] BK5: alerta de teste com `unidade=citmail-backup.service` no Telegram de produção.
 - [ ] BK6: `systemctl list-timers citmail-backup.timer` com próxima execução.
@@ -373,7 +373,7 @@ Nenhum valor abaixo entra no repositório, em PR, no Taiga ou no log do Actions.
 | `TELEGRAM_CHAT_ID` | `/etc/citmail/app.env` e cópia em `/etc/citmail/alerta.env` (BK3) | worker e alerta de backup (`citmail`) | usar o chat da equipe ou da homologação | CIT-93, CIT-490 |
 | Secrets SSH do environment `producao` (`SSH_HOST`, `SSH_PORT`, `SSH_USER`, `USER_PASSWORD`, `SSH_KNOWN_HOSTS`) | environment `producao` do GitHub | os jobs `publicar-api` e `publicar-site` de `publicar-producao.yml` | criar no nível do repositório; reaproveitar o usuário de deploy da homologação | CIT-93 |
 
-**Rotação do token ou do chat do Telegram.** Desde a CIT-490 o valor fica em dois arquivos: trocar no `app.env` (`sudo -e /etc/citmail/app.env`, depois `sudo systemctl restart citmail-worker.service`) e refazer a cópia para o `alerta.env` com o `grep ... | tee` do BK3, que não mostra os valores; conferir com o teste do BK5. Trocar só o `app.env` deixa o alerta de backup com o token antigo, que para de funcionar quando for revogado no BotFather. Volta atrás: repor o valor anterior nos dois arquivos, enquanto o token antigo não foi revogado.
+**Rotação do token ou do chat do Telegram.** Desde a CIT-490 o valor fica em dois arquivos: trocar no `app.env` (`sudo -e /etc/citmail/app.env`, depois `sudo systemctl restart citmail-worker.service`) e refazer a cópia para o `alerta.env` (`600 root root`) com o `grep ... | tee` do BK3, que não mostra os valores e mantém dono e modo; conferir com o teste do BK5. Trocar só o `app.env` deixa o alerta de backup com o token antigo, que para de funcionar quando for revogado no BotFather. Volta atrás: repor o valor anterior nos dois arquivos, enquanto o token antigo não foi revogado.
 
 Agentes não leem nenhum desses arquivos (`.env*`, `/etc/citmail/*`). Achado de segredo no repositório não se corrige com allowlist: vira issue com rotação da credencial.
 
