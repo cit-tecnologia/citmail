@@ -4,6 +4,9 @@ Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). 
 
 ## [Não lançado]
 
+### Alterado
+- Documentação do monitor externo: o painel oficial do SLA passa do UptimeRobot para o Uptime Kuma da empresa (monitor "HTTP(s) - Palavra-chave" com `"banco":"ok"`, alerta no Telegram), em `docs/monitoramento.md`, `docs/go-live.md`, `docs/operacao.md` e no ADR 0011 (CIT-489).
+
 ### Segurança
 - As unidades de alerta de falha do backup (produção e homologação) passam a receber só um `alerta.env` próprio (`600 root:root`, como o `app.env`: o systemd lê como root e o processo recebe só as três variáveis), com `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` e `NODE_ENV`: o alerta deixa de receber os segredos da API no próprio ambiente e não lê o `app.env` (`InaccessiblePaths=`). Ele ainda roda com o mesmo usuário da API e do worker; isolamento por usuário próprio fica como acompanhamento. Nos servidores já instalados, criar o `alerta.env` antes de reinstalar a unidade de alerta; a rotação do token do Telegram passa a mudar os dois arquivos. Roteiros em `docs/producao-api.md` (BK3) e `docs/homologacao-api.md` ("Backup e restauração") (CIT-490).
 
