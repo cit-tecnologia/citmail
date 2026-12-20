@@ -212,7 +212,8 @@ test('CIT-95 CA6: unidade de alerta roda a CLI como citmail-homolog sem ler back
   const s = secoes(await lerDeploy(ALERTA));
   for (const esperada of [
     'User=citmail-homolog',
-    'ExecStart=/usr/bin/node /srv/citmail-homolog/current/src/cli/alerta-backup.js',
+    'WorkingDirectory=/srv/citmail-homolog/current',
+    'ExecStart=/usr/bin/node src/cli/alerta-backup.js',
     'EnvironmentFile=/etc/citmail-homolog/alerta.env',
     'Restart=on-failure',
     'RestartSec=30',
@@ -332,7 +333,7 @@ test('CIT-411: alerta da produção roda a CLI como citmail, com a unidade de pr
     'WorkingDirectory=/srv/citmail/current',
     'EnvironmentFile=/etc/citmail/alerta.env',
     'Environment=CITMAIL_BACKUP_UNIDADE=citmail-backup.service',
-    'ExecStart=/usr/bin/node /srv/citmail/current/src/cli/alerta-backup.js',
+    'ExecStart=/usr/bin/node src/cli/alerta-backup.js',
     'Restart=on-failure',
     'RestartSec=30',
     'TimeoutStartSec=2min',

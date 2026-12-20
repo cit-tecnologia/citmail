@@ -4,7 +4,7 @@
 // na linha de comando: vem do ambiente (`--env-file`). Saída 0 enviado, 1 uso, configuração
 // inválida, transporte desligado ou falha. Nunca imprime senha, host nem endereço; o erro sai
 // só pelo `code` ou pelo status SMTP.
-import { pathToFileURL } from 'node:url'
+import { ehModuloPrincipal } from './principal.js'
 import { carregarConfigWorker } from '../config.js'
 import { criarTransporte } from '../email/transporte.js'
 
@@ -55,6 +55,6 @@ async function main() {
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (ehModuloPrincipal(import.meta.url)) {
   process.exitCode = await main()
 }

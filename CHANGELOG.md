@@ -10,6 +10,13 @@ Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). 
 ### Segurança
 - As unidades de alerta de falha do backup (produção e homologação) passam a receber só um `alerta.env` próprio (`600 root:root`, como o `app.env`: o systemd lê como root e o processo recebe só as três variáveis), com `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` e `NODE_ENV`: o alerta deixa de receber os segredos da API no próprio ambiente e não lê o `app.env` (`InaccessiblePaths=`). Ele ainda roda com o mesmo usuário da API e do worker; isolamento por usuário próprio fica como acompanhamento. Nos servidores já instalados, criar o `alerta.env` antes de reinstalar a unidade de alerta; a rotação do token do Telegram passa a mudar os dois arquivos. Roteiros em `docs/producao-api.md` (BK3) e `docs/homologacao-api.md` ("Backup e restauração") (CIT-490).
 
+## [1.2.1] - 2026-12-20
+
+Correção do alerta de falha do backup do banco, que não era enviado.
+
+### Corrigido
+- O alerta de falha do backup do banco nunca era enviado, na produção nem na homologação: as CLIs de `api/src/cli` chamadas pelo caminho absoluto via o link `current` (como no `ExecStart=` das unidades de alerta) saíam com 0 sem executar. A guarda de módulo principal passa a comparar os caminhos reais (`api/src/cli/principal.js`), e as unidades `citmail-backup-alerta.service` e `citmail-homolog-backup-alerta.service` chamam a CLI pelo caminho relativo ao `WorkingDirectory=`. O código novo já corrige a unidade antiga; reinstalar as duas unidades evita depender da guarda. Obrigatório depois da implantação: testar o alerta com `systemctl start <unidade-de-alerta>` e conferir a mensagem no Telegram (CIT-491).
+
 ## [1.2.0] - 2026-12-18
 
 Teste fechado da produção em `https://staging.citmail.com.br`, backup automático do banco da produção e correções de estorno e de domínio novo. Venda, painel e webhook continuam desligados até o teste fechado.

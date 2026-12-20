@@ -10,6 +10,7 @@ import { dirname, join } from 'node:path'
 import { performance } from 'node:perf_hooks'
 import { fileURLToPath } from 'node:url'
 import { parse as lerUrlPg } from 'pg-connection-string'
+import { ehModuloPrincipal } from '../src/cli/principal.js'
 import { LIMITES } from '../src/limite/limitador.js'
 
 const PASTA = dirname(fileURLToPath(import.meta.url))
@@ -449,7 +450,7 @@ async function principal() {
   throw new Error(`subcomando desconhecido: ${subcomando}`)
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (ehModuloPrincipal(import.meta.url)) {
   principal().catch((erro) => {
     console.error(`erro: ${erro.message}`)
     process.exit(1)

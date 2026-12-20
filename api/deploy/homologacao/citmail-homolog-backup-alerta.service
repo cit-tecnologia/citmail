@@ -9,6 +9,9 @@
 # 10 min, a cada 30 s) se o Telegram ou a rede falhar.
 # CITMAIL_BACKUP_UNIDADE (CIT-411): o alerta.env tem NODE_ENV=production (copiado do app.env), e sem a
 # variável o texto sairia com unidade=-; com ela, continua unidade=citmail-homolog-backup.service.
+# ExecStart= relativo ao WorkingDirectory= (CIT-491): current é link simbólico para a release, e até a 1.2.1
+# a CLI chamada pelo caminho absoluto via current saía com 0 sem enviar o alerta (defesa em profundidade:
+# a guarda de src/cli/principal.js também cobre o caminho absoluto).
 [Unit]
 Description=CITMail alerta de falha do backup (homologação)
 After=network-online.target
@@ -26,7 +29,7 @@ Group=citmail-homolog
 WorkingDirectory=/srv/citmail-homolog/current
 EnvironmentFile=/etc/citmail-homolog/alerta.env
 Environment=CITMAIL_BACKUP_UNIDADE=citmail-homolog-backup.service
-ExecStart=/usr/bin/node /srv/citmail-homolog/current/src/cli/alerta-backup.js
+ExecStart=/usr/bin/node src/cli/alerta-backup.js
 NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true

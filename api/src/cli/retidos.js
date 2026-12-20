@@ -3,7 +3,7 @@
 // Redis nem Telegram. Saída 0 ok, 1 uso, entrada inválida, pedido inexistente ou falha; 2 pedido fora da situação que o
 // comando aceita (não retido, retenção mudou, já retido, conta ativa ou encerrado).
 // Nunca mostra dado do titular; o stderr recebe só mensagens fixas e o `code` do erro.
-import { pathToFileURL } from 'node:url'
+import { ehModuloPrincipal } from './principal.js'
 import { criarPool } from '../banco.js'
 import { carregarConfigBanco } from '../config.js'
 import { criarLogger } from '../log.js'
@@ -157,6 +157,6 @@ async function main() {
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (ehModuloPrincipal(import.meta.url)) {
   process.exitCode = await main()
 }

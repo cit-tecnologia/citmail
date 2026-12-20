@@ -639,11 +639,13 @@ test('CA5: o núcleo do monitor importa só módulos node:', TAG, async () => {
   assert.deepEqual(imports.filter((i) => !i.startsWith('node:')), []);
 });
 
-test('CA5: a CLI importa só node:, ../alertas/telegram.js e ../monitor/disponibilidade.js', TAG, async () => {
+test('CA5: a CLI importa só node:, ../alertas/telegram.js, ../monitor/disponibilidade.js e ./principal.js', TAG, async () => {
   const imports = await importsDe('../src/cli/monitor.js');
-  const permitidos = new Set(['../alertas/telegram.js', '../monitor/disponibilidade.js']);
+  const permitidos = new Set(['../alertas/telegram.js', '../monitor/disponibilidade.js', './principal.js']);
   assert.deepEqual(imports.filter((i) => !i.startsWith('node:') && !permitidos.has(i)), []);
   assert.ok(imports.includes('../alertas/telegram.js'), 'a CLI deve reaproveitar criarEnvioTelegram');
+  // CIT-491: a guarda de módulo principal também roda sem `npm ci`.
+  assert.deepEqual((await importsDe('../src/cli/principal.js')).filter((i) => !i.startsWith('node:')), []);
 });
 
 for (const proibido of ['log.js', 'config.js', 'pino']) {

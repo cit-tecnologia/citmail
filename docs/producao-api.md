@@ -207,6 +207,8 @@ rm ./citmail-backup.service ./citmail-backup-alerta.service ./citmail-backup.tim
 
 **Volta atrás.** `sudo rm /etc/systemd/system/citmail-backup.service /etc/systemd/system/citmail-backup-alerta.service /etc/systemd/system/citmail-backup.timer`, `sudo systemctl daemon-reload` e `sudo rm /etc/citmail/alerta.env`. Para voltar só a CIT-490, mantendo o backup: reinstalar a unidade de alerta da versão anterior (com `EnvironmentFile=/etc/citmail/app.env` e sem o `app.env` em `InaccessiblePaths=`), `daemon-reload`, e só então apagar o `alerta.env`.
 
+**1.2.1 (CIT-491).** Na implantação da 1.2.1, reinstalar só `citmail-backup-alerta.service` pelo bloco acima (o laço e o `install` só com essa unidade), rodar `sudo systemctl daemon-reload` e testar com `sudo systemctl start citmail-backup-alerta.service`, conferindo a mensagem no chat de produção do Telegram (BK5). A unidade nova chama a CLI pelo caminho relativo ao `WorkingDirectory=`; a anterior, pelo caminho absoluto via `current`, com que a CLI saía sem enviar o alerta até a 1.2.0. A unidade de alerta do repositório, desde a CIT-490, lê o `alerta.env`: num servidor sem ele, criá-lo antes de reinstalar (passo "Servidor com o backup já instalado" acima), e essa reinstalação já leva o `ExecStart=` relativo da 1.2.1; falta só o teste do BK5.
+
 ### BK4. Primeira execução, à mão
 
 **O que fazer.**
@@ -245,7 +247,7 @@ sudo journalctl --namespace=citmail -u citmail-backup-alerta -n 10 --no-pager
 
 **O que deve aparecer.** No chat de produção do Telegram, `Backup do banco falhou: unidade=citmail-backup.service`, sem host, caminho nem banco.
 
-**Se não aparecer.** Texto com `unidade=citmail-homolog-backup.service`: o release em `/srv/citmail/current` é anterior à CIT-411; implantar a tag que a contém. `TELEGRAM_BOT_TOKEN e TELEGRAM_CHAT_ID obrigatórias em produção` no journal: falta a variável no `alerta.env`; refazer a cópia do BK3 (e, se faltar também no `app.env`, o item 11). `Failed to load environment files` no journal: o `alerta.env` não existe; refazer o BK3. Texto com `unidade=-` (e, no journal, `CITMAIL_BACKUP_UNIDADE fora da lista` ou nenhum aviso): a linha `Environment=CITMAIL_BACKUP_UNIDADE=` da unidade instalada foi editada ou apagada; repetir o BK3. O alerta sai mesmo assim, só sem o nome da unidade.
+**Se não aparecer.** Texto com `unidade=citmail-homolog-backup.service`: o release em `/srv/citmail/current` é anterior à CIT-411; implantar a tag que a contém. `TELEGRAM_BOT_TOKEN e TELEGRAM_CHAT_ID obrigatórias em produção` no journal: falta a variável no `alerta.env`; refazer a cópia do BK3 (e, se faltar também no `app.env`, o item 11). `Failed to load environment files` no journal: o `alerta.env` não existe; refazer o BK3. Texto com `unidade=-` (e, no journal, `CITMAIL_BACKUP_UNIDADE fora da lista` ou nenhum aviso): a linha `Environment=CITMAIL_BACKUP_UNIDADE=` da unidade instalada foi editada ou apagada; repetir o BK3. O alerta sai mesmo assim, só sem o nome da unidade. Unidade termina com `success` e nenhuma mensagem chega: release anterior à 1.2.1 e unidade com `ExecStart=` absoluto via `current` (CIT-491); implantar a 1.2.1 ou reinstalar a unidade (BK3).
 
 **Volta atrás.** Nada a desfazer.
 
