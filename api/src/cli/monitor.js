@@ -8,7 +8,7 @@
 // Saída: 0 todos no ar, 1 algum fora do ar, 2 configuração inválida.
 import { appendFile, mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { ehModuloPrincipal } from './principal.js'
 import { criarEnvioTelegram } from '../alertas/telegram.js'
 import { calcularDisponibilidade, executarMonitor } from '../monitor/disponibilidade.js'
 
@@ -114,6 +114,6 @@ export async function principal({
   return resultado.resultados.some((r) => !r.ok) ? 1 : 0
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (ehModuloPrincipal(import.meta.url)) {
   process.exitCode = await principal()
 }

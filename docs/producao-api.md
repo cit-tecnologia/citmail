@@ -234,7 +234,7 @@ sudo journalctl --namespace=citmail -u citmail-backup-alerta -n 10 --no-pager
 
 **O que deve aparecer.** No chat de produção do Telegram, `Backup do banco falhou: unidade=citmail-backup.service`, sem host, caminho nem banco.
 
-**Se não aparecer.** Texto com `unidade=citmail-homolog-backup.service`: o release em `/srv/citmail/current` é anterior à CIT-411; implantar a tag que a contém. `TELEGRAM_BOT_TOKEN e TELEGRAM_CHAT_ID obrigatórias em produção` no journal: item 11. Texto com `unidade=-` (e, no journal, `CITMAIL_BACKUP_UNIDADE fora da lista` ou nenhum aviso): a linha `Environment=CITMAIL_BACKUP_UNIDADE=` da unidade instalada foi editada ou apagada; repetir o BK3. O alerta sai mesmo assim, só sem o nome da unidade.
+**Se não aparecer.** Texto com `unidade=citmail-homolog-backup.service`: o release em `/srv/citmail/current` é anterior à CIT-411; implantar a tag que a contém. `TELEGRAM_BOT_TOKEN e TELEGRAM_CHAT_ID obrigatórias em produção` no journal: item 11. Texto com `unidade=-` (e, no journal, `CITMAIL_BACKUP_UNIDADE fora da lista` ou nenhum aviso): a linha `Environment=CITMAIL_BACKUP_UNIDADE=` da unidade instalada foi editada ou apagada; repetir o BK3. O alerta sai mesmo assim, só sem o nome da unidade. Unidade termina com `success` e nenhuma mensagem chega (release anterior à 1.2.1 com `ExecStart=` absoluto via `current`; CIT-491): reinstalar a unidade (BK3).
 
 **Volta atrás.** Nada a desfazer.
 

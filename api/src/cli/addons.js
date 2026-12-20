@@ -3,7 +3,7 @@
 // (alertas). Nunca chama a Skymail. Saída 0 ok; 1 uso, entrada inválida, add-on inexistente, fora do estado
 // esperado, domínio divergente, pedido cancelado ou falha. A equipe ativa o add-on no portal da Skymail e só
 // então roda `concluir`. Saída e stderr só com o domínio do pedido (necessário ao roteiro), sem dado pessoal.
-import { pathToFileURL } from 'node:url'
+import { ehModuloPrincipal } from './principal.js'
 import { carregarConfigBanco, carregarConfigFila } from '../config.js'
 import { criarPool } from '../banco.js'
 import { criarLogger } from '../log.js'
@@ -224,6 +224,6 @@ async function main() {
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (ehModuloPrincipal(import.meta.url)) {
   process.exitCode = await main()
 }

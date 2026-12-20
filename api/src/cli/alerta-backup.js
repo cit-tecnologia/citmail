@@ -6,7 +6,7 @@
 // stderr: a falha do backup nunca fica sem aviso por erro de configuração. Ausente ou vazia: `-` em produção
 // (NODE_ENV=production, inclusive na homologação publicada, que define a variável na unidade) e a unidade
 // da homologação fora de produção.
-import { pathToFileURL } from 'node:url'
+import { ehModuloPrincipal } from './principal.js'
 import { UNIDADE_BACKUP_HOMOLOG, UNIDADES_BACKUP, criarEnvioTelegram } from '../alertas/telegram.js'
 import { criarLogger } from '../log.js'
 
@@ -39,6 +39,6 @@ export async function alertarBackup({ env = process.env, fetch = globalThis.fetc
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (ehModuloPrincipal(import.meta.url)) {
   process.exitCode = await alertarBackup()
 }
