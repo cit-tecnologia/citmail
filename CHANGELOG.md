@@ -5,7 +5,7 @@ Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). 
 ## [Não lançado]
 
 ### Alterado
-- Documentação do monitor externo: o painel do SLA é o Uptime Kuma da empresa (monitor "HTTP(s) - Palavra-chave" com `"banco":"ok"` e alerta no Telegram), no lugar do UptimeRobot, em `docs/monitoramento.md`, `docs/go-live.md`, `docs/operacao.md` e no ADR 0011 (CIT-489).
+- Documentação do monitor externo: o painel oficial do SLA passa do UptimeRobot para o Uptime Kuma da empresa (monitor "HTTP(s) - Palavra-chave" com `"banco":"ok"`, alerta no Telegram), em `docs/monitoramento.md`, `docs/go-live.md`, `docs/operacao.md` e no ADR 0011 (CIT-489).
 
 ## [1.2.0] - 2026-12-18
 
