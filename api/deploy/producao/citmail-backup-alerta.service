@@ -5,7 +5,8 @@
 # sair. CITMAIL_BACKUP_UNIDADE põe no texto a unidade de produção (lista fechada na CLI). Espera a rede e tenta
 # de novo (até 5 vezes em 10 min, a cada 30 s) se o Telegram ou a rede falhar.
 # ExecStart= relativo ao WorkingDirectory= (CIT-491): current é link simbólico para a release, e até a 1.2.1
-# a CLI chamada pelo caminho absoluto via current saía com 0 sem enviar o alerta.
+# a CLI chamada pelo caminho absoluto via current saía com 0 sem enviar o alerta (defesa em profundidade:
+# a guarda de src/cli/principal.js também cobre o caminho absoluto).
 [Unit]
 Description=CITMail alerta de falha do backup (produção)
 After=network-online.target

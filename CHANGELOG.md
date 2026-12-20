@@ -9,7 +9,7 @@ Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). 
 Correção do alerta de falha do backup do banco, que não era enviado.
 
 ### Corrigido
-- O alerta de falha do backup do banco nunca era enviado, na produção nem na homologação: as CLIs de `api/src/cli` chamadas pelo caminho absoluto via o link `current` (como no `ExecStart=` das unidades de alerta) saíam com 0 sem executar. A guarda de módulo principal passa a comparar os caminhos reais (`api/src/cli/principal.js`), e as unidades `citmail-backup-alerta.service` e `citmail-homolog-backup-alerta.service` chamam a CLI pelo caminho relativo ao `WorkingDirectory=`; as duas precisam ser reinstaladas e o alerta testado (CIT-491).
+- O alerta de falha do backup do banco nunca era enviado, na produção nem na homologação: as CLIs de `api/src/cli` chamadas pelo caminho absoluto via o link `current` (como no `ExecStart=` das unidades de alerta) saíam com 0 sem executar. A guarda de módulo principal passa a comparar os caminhos reais (`api/src/cli/principal.js`), e as unidades `citmail-backup-alerta.service` e `citmail-homolog-backup-alerta.service` chamam a CLI pelo caminho relativo ao `WorkingDirectory=`. O código novo já corrige a unidade antiga; reinstalar as duas unidades evita depender da guarda. Obrigatório depois da implantação: testar o alerta com `systemctl start <unidade-de-alerta>` e conferir a mensagem no Telegram (CIT-491).
 
 ## [1.2.0] - 2026-12-18
 

@@ -7,7 +7,8 @@
 # CITMAIL_BACKUP_UNIDADE (CIT-411): o app.env tem NODE_ENV=production, e sem a variável o texto sairia com
 # unidade=-; com ela, continua unidade=citmail-homolog-backup.service.
 # ExecStart= relativo ao WorkingDirectory= (CIT-491): current é link simbólico para a release, e até a 1.2.1
-# a CLI chamada pelo caminho absoluto via current saía com 0 sem enviar o alerta.
+# a CLI chamada pelo caminho absoluto via current saía com 0 sem enviar o alerta (defesa em profundidade:
+# a guarda de src/cli/principal.js também cobre o caminho absoluto).
 [Unit]
 Description=CITMail alerta de falha do backup (homologação)
 After=network-online.target

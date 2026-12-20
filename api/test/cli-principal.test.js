@@ -19,14 +19,20 @@ after(() => rmSync(raiz, { recursive: true, force: true }));
 const LINK = join(raiz, 'current');
 symlinkSync(API, LINK, 'dir');
 
-test('CIT-491: alerta-backup chamado por caminho absoluto via link simbólico executa', () => {
-  const r = spawnSync(process.execPath, [join(LINK, 'src', 'cli', 'alerta-backup.js')], {
-    env: { PATH: process.env.PATH, HOME: raiz }, cwd: raiz, encoding: 'utf8', timeout: 30_000,
+// Forma antiga do ExecStart= (caminho absoluto via link) e a nova (relativo ao WorkingDirectory=, que é o link).
+for (const [forma, argumento, cwd] of [
+  ['caminho absoluto via link simbólico', join(LINK, 'src', 'cli', 'alerta-backup.js'), raiz],
+  ['caminho relativo com cwd no link simbólico', 'src/cli/alerta-backup.js', LINK],
+]) {
+  test(`CIT-491: alerta-backup chamado por ${forma} executa`, () => {
+    const r = spawnSync(process.execPath, [argumento], {
+      env: { PATH: process.env.PATH, HOME: raiz }, cwd, encoding: 'utf8', timeout: 30_000,
+    });
+    assert.equal(r.status, 0, `${r.stdout}${r.stderr}`);
+    const linhas = r.stdout.split('\n').filter(Boolean).map((l) => JSON.parse(l));
+    assert.ok(linhas.some((l) => l.msg === 'alerta sem telegram'), `esperava "alerta sem telegram"; saída: ${r.stdout}${r.stderr}`);
   });
-  assert.equal(r.status, 0, `${r.stdout}${r.stderr}`);
-  const linhas = r.stdout.split('\n').filter(Boolean).map((l) => JSON.parse(l));
-  assert.ok(linhas.some((l) => l.msg === 'alerta sem telegram'), `esperava "alerta sem telegram"; saída: ${r.stdout}${r.stderr}`);
-});
+}
 
 // Roda o helper num processo filho com o `argv[1]` pedido e o `importMetaUrl` informado.
 function principal(argv1, importMetaUrl) {
@@ -62,17 +68,28 @@ test('CIT-491: ehModuloPrincipal dá false com argv[1] inexistente', () => {
   assert.equal(principal(join(raiz, 'nao-existe.js'), URL_REAL), 'false');
 });
 
+const ESTE_ARQUIVO = fileURLToPath(import.meta.url);
+
 function arquivosJs(dir) {
   return readdirSync(dir).flatMap((nome) => {
+    if (nome === 'node_modules') return [];
     const caminho = join(dir, nome);
     if (statSync(caminho).isDirectory()) return arquivosJs(caminho);
-    return nome.endsWith('.js') ? [caminho] : [];
+    return /\.(c|m)?js$/.test(nome) && caminho !== ESTE_ARQUIVO && caminho !== HELPER ? [caminho] : [];
   });
 }
 
-test('CIT-491: nenhum arquivo de src usa a guarda antiga pathToFileURL(process.argv[1])', () => {
-  const comGuardaAntiga = arquivosJs(SRC)
-    .filter((arquivo) => /pathToFileURL\(\s*process\.argv\[1\]/.test(readFileSync(arquivo, 'utf8')))
+// Guarda antiga: `pathToFileURL(process.argv[1])`, ou `argv[1]` comparado a `import.meta.url` na mesma linha
+// (ex.: `process.argv[1] === fileURLToPath(import.meta.url)`). Só `ehModuloPrincipal` resolve o link; o próprio
+// helper e este teste ficam fora da varredura.
+function temGuardaAntiga(fonte) {
+  return /pathToFileURL\(\s*process\.argv\[1\]/.test(fonte)
+    || fonte.split('\n').some((linha) => /argv\[1\]/.test(linha) && /import\.meta\.url/.test(linha));
+}
+
+test('CIT-491: nenhum arquivo de api (fora node_modules) compara argv[1] a import.meta.url sem ehModuloPrincipal', () => {
+  const comGuardaAntiga = arquivosJs(API)
+    .filter((arquivo) => temGuardaAntiga(readFileSync(arquivo, 'utf8')))
     .map((arquivo) => arquivo.slice(API.length));
   assert.deepEqual(comGuardaAntiga, []);
 });
