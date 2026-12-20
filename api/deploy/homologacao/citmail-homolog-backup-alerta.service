@@ -1,11 +1,12 @@
 # Alerta de falha do backup (CIT-95; ADR 0011), acionado por OnFailure= da unidade de backup.
-# Roda como citmail-homolog, o único com o token do Telegram (app.env); o usuário do dump não o lê,
-# e este não lê os backups. Trocar <diretorio-de-backup> pelo mesmo valor da unidade de backup.
+# Roda como citmail-homolog e lê só o alerta.env (root:citmail-homolog 640, CIT-490: TELEGRAM_BOT_TOKEN,
+# TELEGRAM_CHAT_ID e NODE_ENV); o app.env, o migracao.env e os backups ficam inacessíveis. O usuário do dump
+# não lê o token. Trocar <diretorio-de-backup> pelo mesmo valor da unidade de backup.
 # O hífen em InaccessiblePaths= é obrigatório: sem ele, volume de backup não montado faz o alerta morrer
 # com 226/NAMESPACE justamente quando mais precisa sair. Espera a rede e tenta de novo (até 5 vezes em
 # 10 min, a cada 30 s) se o Telegram ou a rede falhar.
-# CITMAIL_BACKUP_UNIDADE (CIT-411): o app.env tem NODE_ENV=production, e sem a variável o texto sairia com
-# unidade=-; com ela, continua unidade=citmail-homolog-backup.service.
+# CITMAIL_BACKUP_UNIDADE (CIT-411): o alerta.env tem NODE_ENV=production (copiado do app.env), e sem a
+# variável o texto sairia com unidade=-; com ela, continua unidade=citmail-homolog-backup.service.
 [Unit]
 Description=CITMail alerta de falha do backup (homologação)
 After=network-online.target
@@ -21,12 +22,12 @@ TimeoutStartSec=2min
 User=citmail-homolog
 Group=citmail-homolog
 WorkingDirectory=/srv/citmail-homolog/current
-EnvironmentFile=/etc/citmail-homolog/app.env
+EnvironmentFile=/etc/citmail-homolog/alerta.env
 Environment=CITMAIL_BACKUP_UNIDADE=citmail-homolog-backup.service
 ExecStart=/usr/bin/node /srv/citmail-homolog/current/src/cli/alerta-backup.js
 NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true
 PrivateTmp=true
-InaccessiblePaths=-<diretorio-de-backup> -/etc/citmail-homolog/migracao.env
+InaccessiblePaths=-<diretorio-de-backup> -/etc/citmail-homolog/migracao.env -/etc/citmail-homolog/app.env
 LogNamespace=citmail-homolog

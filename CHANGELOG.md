@@ -4,6 +4,9 @@ Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). 
 
 ## [Não lançado]
 
+### Segurança
+- As unidades de alerta de falha do backup (produção e homologação) passam a ler só um `alerta.env` próprio (`root:citmail 640` na produção, `root:citmail-homolog 640` na homologação), com `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` e `NODE_ENV`, e não enxergam mais o `app.env` (`InaccessiblePaths=`). Nos servidores já instalados, criar o `alerta.env` antes de reinstalar a unidade de alerta; a rotação do token do Telegram passa a mudar os dois arquivos. Roteiros em `docs/producao-api.md` (BK3) e `docs/homologacao-api.md` ("Backup e restauração") (CIT-490).
+
 ## [1.2.0] - 2026-12-18
 
 Teste fechado da produção em `https://staging.citmail.com.br`, backup automático do banco da produção e correções de estorno e de domínio novo. Venda, painel e webhook continuam desligados até o teste fechado.
