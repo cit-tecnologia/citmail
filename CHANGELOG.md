@@ -4,6 +4,13 @@ Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). 
 
 ## [Não lançado]
 
+## [1.2.2] - 2026-12-23
+
+Correção do endereço da API da Skymail na produção.
+
+### Corrigido
+- Em produção, a API e o worker chamavam a Skymail sem o `/v1` no caminho, e toda chamada (login, domínio, caixa, licença, DNS e troca de senha) dava 404: a base passa a ser sempre `https://api.skymail.net.br/v1`, com `CITMAIL_SERVICO_EMAIL_BASE_URL` aceita com ou sem o `/v1` (CIT-493). Sem efeito em clientes: a Skymail segue desligada na produção.
+
 ## [1.2.1] - 2026-12-20
 
 Correção do alerta de falha do backup do banco, que não era enviado.

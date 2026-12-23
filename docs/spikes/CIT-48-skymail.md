@@ -44,7 +44,7 @@ Evidências humanas de 2026-12-09 (transcritas da sessão): caixa criada 16:12:4
 
 ## Chamadas
 
-Base `https://api.skymail.net.br`, corpo `x-www-form-urlencoded`, `Authorization: bearer <JWT>`. Latência de uma amostra (ou faixa, quando houve várias), medida do script.
+Base `https://api.skymail.net.br/v1` (a do script; sem `/v1`, toda rota dá 404, conferido em 2026-12-23 na CIT-493), corpo `x-www-form-urlencoded`, `Authorization: bearer <JWT>`. Latência de uma amostra (ou faixa, quando houve várias), medida do script.
 
 | Método | Rota | HTTP | Latência | Observação |
 |---|---|---|---|---|

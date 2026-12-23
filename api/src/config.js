@@ -336,8 +336,10 @@ export function lerWebmailUrl(env, nodeEnv) {
 }
 
 // Adaptador da Skymail (CIT-67; worker e, desde a CIT-82, a API com o painel ligado). Só com `CITMAIL_SERVICO_EMAIL_HABILITADO` lê e valida as
-// variáveis, todas obrigatórias. Em produção a base é só `https://api.skymail.net.br` (sem `/v1`).
+// variáveis, todas obrigatórias. Em produção a base é sempre `https://api.skymail.net.br/v1`: a API só atende sob `/v1`
+// (sem ele, 404 em toda rota; CIT-493), e a variável aceita a origem com ou sem o `/v1`.
 const HOST_SKYMAIL = 'api.skymail.net.br'
+const CAMINHO_SKYMAIL = '/v1'
 
 function lerSkymail(env, producao) {
   const obrigatoria = (nome) => {
@@ -354,11 +356,11 @@ function lerSkymail(env, producao) {
   }
   if (producao) {
     if (url.protocol !== 'https:' || url.host !== HOST_SKYMAIL || url.username || url.password
-      || (url.pathname !== '/' && url.pathname !== '') || url.search || url.hash) {
-      throw new Error(`CITMAIL_SERVICO_EMAIL_BASE_URL inválida: em produção, use https://${HOST_SKYMAIL}`)
+      || !['', '/', CAMINHO_SKYMAIL, `${CAMINHO_SKYMAIL}/`].includes(url.pathname) || url.search || url.hash) {
+      throw new Error(`CITMAIL_SERVICO_EMAIL_BASE_URL inválida: em produção, use https://${HOST_SKYMAIL}${CAMINHO_SKYMAIL}`)
     }
     // `url.search`/`url.hash` ficam vazios com `?` ou `#` sozinho no fim: a origem descarta os dois.
-    skymailBaseUrl = url.origin
+    skymailBaseUrl = `${url.origin}${CAMINHO_SKYMAIL}`
   } else if (url.protocol !== 'https:' && !(url.protocol === 'http:' && hostLoopback(url.hostname))) {
     // A credencial da revenda nunca sai em claro pela rede, nem fora de produção (CIT-82).
     throw new Error('CITMAIL_SERVICO_EMAIL_BASE_URL inválida: use https:// (http:// só no loopback)')

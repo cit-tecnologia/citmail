@@ -1403,7 +1403,9 @@ const INVALIDOS_EM_PRODUCAO = [
   ['base com outro host', { CITMAIL_SERVICO_EMAIL_BASE_URL: 'https://outro.host' }, /CITMAIL_SERVICO_EMAIL_BASE_URL/],
   ['base com porta', { CITMAIL_SERVICO_EMAIL_BASE_URL: 'https://api.skymail.net.br:8443' }, /CITMAIL_SERVICO_EMAIL_BASE_URL/],
   ['base com credencial na URL', { CITMAIL_SERVICO_EMAIL_BASE_URL: 'https://u:p@api.skymail.net.br' }, /CITMAIL_SERVICO_EMAIL_BASE_URL/],
-  ['base com /v1 no caminho', { CITMAIL_SERVICO_EMAIL_BASE_URL: 'https://api.skymail.net.br/v1' }, /CITMAIL_SERVICO_EMAIL_BASE_URL/],
+  ['base com caminho diferente de /v1', { CITMAIL_SERVICO_EMAIL_BASE_URL: 'https://api.skymail.net.br/v2' }, /CITMAIL_SERVICO_EMAIL_BASE_URL/],
+  ['base com caminho abaixo de /v1', { CITMAIL_SERVICO_EMAIL_BASE_URL: 'https://api.skymail.net.br/v1/client' }, /CITMAIL_SERVICO_EMAIL_BASE_URL/],
+  ['base com query depois de /v1', { CITMAIL_SERVICO_EMAIL_BASE_URL: 'https://api.skymail.net.br/v1?x=1' }, /CITMAIL_SERVICO_EMAIL_BASE_URL/],
   ['chave fora do regex de base64', { CITMAIL_PRIVATE_KEY: '@@@' }, /CITMAIL_PRIVATE_KEY/],
   ['segredo do log de 20 bytes', { CITMAIL_SERVICO_EMAIL_LOG_SEGREDO: Buffer.alloc(20, 7).toString('base64url') }, /CITMAIL_SERVICO_EMAIL_LOG_SEGREDO/],
   ['segredo do log de 31 bytes', { CITMAIL_SERVICO_EMAIL_LOG_SEGREDO: Buffer.alloc(31, 7).toString('base64url') }, /CITMAIL_SERVICO_EMAIL_LOG_SEGREDO/],
@@ -1454,10 +1456,20 @@ test('CA10: carregarConfig da API não lê as variáveis da Skymail com o painel
   assert.equal(carregarConfig({ ...semPainel, ...SKYMAIL_COMPLETO }).skymailHabilitado, false);
 });
 
+// CIT-493: a API da Skymail só atende sob `/v1` (sem ele, 404 em toda rota). Em produção a base vira sempre a origem
+// mais `/v1`, com ou sem o `/v1` na variável.
+const SKYMAIL_BASE_V1 = `${SKYMAIL_BASE_PRODUCAO}/v1`;
 for (const sufixo of ['?', '#']) {
-  test(`CA10: em produção a base com ${JSON.stringify(sufixo)} sozinho no fim vira só a origem`, TAG_67, () => {
+  test(`CA10: em produção a base com ${JSON.stringify(sufixo)} sozinho no fim vira a origem com /v1`, TAG_67, () => {
     const config = carregarConfigWorker({ ...AMBIENTE_WORKER_PRODUCAO, ...SKYMAIL_COMPLETO, CITMAIL_SERVICO_EMAIL_BASE_URL: `${SKYMAIL_BASE_PRODUCAO}${sufixo}` });
-    assert.equal(config.skymailBaseUrl, SKYMAIL_BASE_PRODUCAO);
+    assert.equal(config.skymailBaseUrl, SKYMAIL_BASE_V1);
+  });
+}
+
+for (const base of [SKYMAIL_BASE_PRODUCAO, `${SKYMAIL_BASE_PRODUCAO}/`, SKYMAIL_BASE_V1, `${SKYMAIL_BASE_V1}/`]) {
+  test(`CIT-493: em produção a base ${base} vira ${SKYMAIL_BASE_V1}`, { tag: '@CIT-493' }, () => {
+    const config = carregarConfigWorker({ ...AMBIENTE_WORKER_PRODUCAO, ...SKYMAIL_COMPLETO, CITMAIL_SERVICO_EMAIL_BASE_URL: base });
+    assert.equal(config.skymailBaseUrl, SKYMAIL_BASE_V1);
   });
 }
 
