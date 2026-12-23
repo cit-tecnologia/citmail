@@ -10,6 +10,13 @@ Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). 
 ### Segurança
 - As unidades de alerta de falha do backup (produção e homologação) passam a receber só um `alerta.env` próprio (`600 root:root`, como o `app.env`: o systemd lê como root e o processo recebe só as três variáveis), com `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` e `NODE_ENV`: o alerta deixa de receber os segredos da API no próprio ambiente e não lê o `app.env` (`InaccessiblePaths=`). Ele ainda roda com o mesmo usuário da API e do worker; isolamento por usuário próprio fica como acompanhamento. Nos servidores já instalados, criar o `alerta.env` antes de reinstalar a unidade de alerta; a rotação do token do Telegram passa a mudar os dois arquivos. Roteiros em `docs/producao-api.md` (BK3) e `docs/homologacao-api.md` ("Backup e restauração") (CIT-490).
 
+## [1.2.2] - 2026-12-23
+
+Correção do endereço da API da Skymail na produção.
+
+### Corrigido
+- Em produção, a API e o worker chamavam a Skymail sem o `/v1` no caminho, e toda chamada (login, domínio, caixa, licença, DNS e troca de senha) dava 404: a base passa a ser sempre `https://api.skymail.net.br/v1`, com `CITMAIL_SERVICO_EMAIL_BASE_URL` aceita com ou sem o `/v1` (CIT-493). Sem efeito em clientes: a Skymail segue desligada na produção.
+
 ## [1.2.1] - 2026-12-20
 
 Correção do alerta de falha do backup do banco, que não era enviado.
