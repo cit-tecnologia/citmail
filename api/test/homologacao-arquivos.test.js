@@ -259,3 +259,17 @@ test('CIT-57 CA9: README da API com a seção Homologação', async () => {
   const readme = await ler(`${raizRepo}api/README.md`);
   assert.match(readme, /^#+\s+Homologação/m);
 });
+
+test('CIT-490: o roteiro cria o alerta.env 600 root:root e copia só as três variáveis do app.env', async () => {
+  const doc = await ler(`${raizRepo}docs/homologacao-api.md`);
+  assert.ok(doc.includes('sudo install -m 600 -o root -g root /dev/null /etc/citmail-homolog/alerta.env'), 'sem o install 600 root:root do alerta.env');
+  assert.ok(doc.includes("sudo grep -E '^(TELEGRAM_BOT_TOKEN|TELEGRAM_CHAT_ID|NODE_ENV)=' /etc/citmail-homolog/app.env"), 'sem a cópia das três variáveis');
+});
+
+test('CIT-490: a unidade de alerta da homologação não torna o próprio alerta.env inacessível', async () => {
+  const s = secoes(await lerDeploy('citmail-homolog-backup-alerta.service'));
+  const itens = s.Service.filter((l) => l.startsWith('InaccessiblePaths='))
+    .flatMap((l) => l.slice('InaccessiblePaths='.length).split(/\s+/));
+  assert.ok(itens.length > 0, 'sem InaccessiblePaths=');
+  for (const item of itens) assert.ok(!item.endsWith('/alerta.env'), `InaccessiblePaths com ${item}`);
+});

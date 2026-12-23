@@ -545,3 +545,17 @@ test('CIT-99 CA5: no modelo do dia 18, as flags fora dele ficam desligadas por p
     assert.equal(config[chave], false, chave);
   }
 });
+
+test('CIT-490: o roteiro cria o alerta.env 600 root:root e copia só as três variáveis do app.env', async () => {
+  const doc = await ler(`${raizRepo}docs/producao-api.md`);
+  assert.ok(doc.includes('sudo install -m 600 -o root -g root /dev/null /etc/citmail/alerta.env'), 'sem o install 600 root:root do alerta.env');
+  assert.ok(doc.includes("sudo grep -E '^(TELEGRAM_BOT_TOKEN|TELEGRAM_CHAT_ID|NODE_ENV)=' /etc/citmail/app.env"), 'sem a cópia das três variáveis');
+});
+
+test('CIT-490: a unidade de alerta da produção não torna o próprio alerta.env inacessível', async () => {
+  const s = secoes(await lerDeploy('citmail-backup-alerta.service'));
+  const itens = s.Service.filter((l) => l.startsWith('InaccessiblePaths='))
+    .flatMap((l) => l.slice('InaccessiblePaths='.length).split(/\s+/));
+  assert.ok(itens.length > 0, 'sem InaccessiblePaths=');
+  for (const item of itens) assert.ok(!item.endsWith('/alerta.env'), `InaccessiblePaths com ${item}`);
+});

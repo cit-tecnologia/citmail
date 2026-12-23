@@ -28,7 +28,7 @@ A produção ganhou um servidor novo, só dela, separado da VPS da homologação
 | B4 | Entra só o bloco `api`, sem apex nem `www` |
 | B6 | Repetir os três POST por dentro da VPS: [producao-teste-fechado.md](producao-teste-fechado.md), 1.1. O teste do usuário `citmail-homolog` não se aplica |
 | B7 a B9 | **Suspensos** até a abertura ao público. `citmail.com.br` fica no site antigo e `SITE_PRODUCAO_HABILITADA`, desligada |
-| B10 | Só o monitor da API, pelo UptimeRobot. `MONITOR_PRODUCAO_HABILITADO` fica desligada: ela vigia também o apex |
+| B10 | Só o monitor da API, pelo Uptime Kuma da empresa. `MONITOR_PRODUCAO_HABILITADO` fica desligada: ela vigia também o apex |
 
 **Depois do B6** vem o teste fechado da produção, com a `v1.2.0`, em `staging.citmail.com.br`: [producao-teste-fechado.md](producao-teste-fechado.md). Ele pede exceções a este roteiro (ensaio do painel na homologação, premissas S1 a S7, backup automático e expiração), todas **PENDENTES de aceite do responsável**. Sem o aceite, valem as regras daqui.
 
@@ -111,7 +111,7 @@ Não há virada de DNS, o Caddy não consegue abrir a 443, e B2, B4, B7 e B8 nã
 
 **O que deve aparecer.** A confirmação escrita na #99.
 
-**Se não aparecer.** Em 18/12 executar só B1 a B6, o monitor só da API pelo UptimeRobot (B10) e o B11.
+**Se não aparecer.** Em 18/12 executar só B1 a B6, o monitor só da API pelo Uptime Kuma (B10) e o B11.
 
 **Volta atrás.** Retirar a confirmação a qualquer momento antes do B8.
 
@@ -181,7 +181,7 @@ dig +short api.citmail.com.br
 **O que fazer.** Criar e guardar:
 
 - token do bot e id do chat de produção (roteiro da API, item 10);
-- token do 2º bot, o do monitor, e conta no UptimeRobot (roteiro do monitor, "Configuração");
+- token do 2º bot, o do monitor (roteiro do monitor, "Configuração"), e acesso ao Uptime Kuma da empresa;
 - senhas de `<login-migracao>`, `<login-app>`, do Redis e de `<usuario-de-deploy-producao>`. Nas do banco e do Redis, usar só letras e números: elas entram em URL.
 
 **O que deve aparecer.** Todos os valores guardados, e nenhum igual ao da homologação.
@@ -387,7 +387,7 @@ Depois, o roteiro da API, "Checklist dos itens [roteiro]": os itens CA8 e CA9, "
 
 **Volta atrás.** A do B5.
 
-> **15h.** Sem o B6 verde, parar aqui: pular B7 a B9, ligar no B10 só o monitor da API pelo UptimeRobot e encerrar no B11.
+> **15h.** Sem o B6 verde, parar aqui: pular B7 a B9, ligar no B10 só o monitor da API pelo Uptime Kuma e encerrar no B11.
 
 ### B7. Preparar a pasta do site
 
@@ -485,14 +485,14 @@ Os arquivos do B7 já estão no ar. Este passo prova que a publicação automát
 **O que fazer.**
 
 1. Roteiro do monitor, "Configuração": environment `monitoramento` só com a branch `develop`, e os dois secrets do 2º bot.
-2. UptimeRobot: monitores de `https://api.citmail.com.br/api/health` (palavra-chave `"banco":"ok"`) e de `https://citmail.com.br/`, com alerta no Telegram. Sem B8 e B9, criar só o da API.
+2. Uptime Kuma da empresa: monitores de `https://api.citmail.com.br/api/health` (tipo "HTTP(s) - Palavra-chave", palavra-chave `"banco":"ok"`) e de `https://citmail.com.br/`, com alerta no Telegram. Sem B8 e B9, criar só o da API.
 3. **Só com B6 e B9 verdes**, criar `MONITOR_PRODUCAO_HABILITADO=true` no environment `monitoramento`: essa variable liga API e site juntos.
 4. **Não ligar** `MONITOR_HOMOLOGACAO_HABILITADO`: `novo` está atrás do Cloudflare Access e o monitor abriria uma queda falsa.
 5. Testar: Actions → monitor de disponibilidade → "Run workflow" na `develop`, com `simular_alvo` = `landing-producao`.
 
 **O que deve aparecer.** No Telegram: `Disponibilidade: alvo=landing ambiente=producao estado=fora codigo=http_404 minutos=0 (simulado)`. O run fica vermelho, e isso é o esperado. Na execução agendada seguinte, `estado=normalizado`.
 
-**Se não aparecer.** Roteiro do monitor, "Runbook", item "Alerta não chegou". Sem alerta, vale o UptimeRobot até corrigir.
+**Se não aparecer.** Roteiro do monitor, "Runbook", item "Alerta não chegou". Sem alerta, vale o Uptime Kuma até corrigir.
 
 **Volta atrás.** Pôr a variable em `false` e limpar o incidente: roteiro do monitor, "Runbook", "Fechar um incidente falso ou preso".
 

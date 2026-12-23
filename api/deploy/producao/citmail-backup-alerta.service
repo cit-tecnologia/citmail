@@ -1,9 +1,13 @@
 # Alerta de falha do backup da produção (CIT-411; ADR 0011), acionado por OnFailure= de citmail-backup.service.
-# Roda como citmail, o único com o token do Telegram (app.env); o usuário do dump não o lê, e este não lê os
-# backups. Trocar <diretorio-de-backup> pelo mesmo valor da unidade de backup. O hífen em InaccessiblePaths= é
-# obrigatório: sem ele, diretório ausente faz o alerta morrer com 226/NAMESPACE justamente quando mais precisa
-# sair. CITMAIL_BACKUP_UNIDADE põe no texto a unidade de produção (lista fechada na CLI). Espera a rede e tenta
-# de novo (até 5 vezes em 10 min, a cada 30 s) se o Telegram ou a rede falhar.
+# Roda como citmail e recebe só o alerta.env (CIT-490: TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID e NODE_ENV; root:root
+# 600, como o app.env: o systemd lê como root e o processo recebe só as três variáveis). Deixa de receber os
+# segredos da API no próprio ambiente e não lê o app.env, o migracao.env nem os backups; mas roda com o mesmo
+# usuário da API e do worker (isolamento por usuário próprio fica como acompanhamento). O usuário do dump não
+# lê o token.
+# Trocar <diretorio-de-backup> pelo mesmo valor da unidade de backup. O hífen em InaccessiblePaths= é
+# obrigatório: sem ele, diretório ou arquivo ausente faz o alerta morrer com 226/NAMESPACE justamente quando
+# mais precisa sair. CITMAIL_BACKUP_UNIDADE põe no texto a unidade de produção (lista fechada na CLI). Espera
+# a rede e tenta de novo (até 5 vezes em 10 min, a cada 30 s) se o Telegram ou a rede falhar.
 # ExecStart= relativo ao WorkingDirectory= (CIT-491): current é link simbólico para a release, e até a 1.2.1
 # a CLI chamada pelo caminho absoluto via current saía com 0 sem enviar o alerta (defesa em profundidade:
 # a guarda de src/cli/principal.js também cobre o caminho absoluto).
@@ -22,12 +26,12 @@ TimeoutStartSec=2min
 User=citmail
 Group=citmail
 WorkingDirectory=/srv/citmail/current
-EnvironmentFile=/etc/citmail/app.env
+EnvironmentFile=/etc/citmail/alerta.env
 Environment=CITMAIL_BACKUP_UNIDADE=citmail-backup.service
 ExecStart=/usr/bin/node src/cli/alerta-backup.js
 NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true
 PrivateTmp=true
-InaccessiblePaths=-<diretorio-de-backup> -/etc/citmail/migracao.env
+InaccessiblePaths=-<diretorio-de-backup> -/etc/citmail/migracao.env -/etc/citmail/app.env
 LogNamespace=citmail

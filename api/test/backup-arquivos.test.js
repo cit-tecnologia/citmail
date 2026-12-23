@@ -214,7 +214,7 @@ test('CIT-95 CA6: unidade de alerta roda a CLI como citmail-homolog sem ler back
     'User=citmail-homolog',
     'WorkingDirectory=/srv/citmail-homolog/current',
     'ExecStart=/usr/bin/node src/cli/alerta-backup.js',
-    'EnvironmentFile=/etc/citmail-homolog/app.env',
+    'EnvironmentFile=/etc/citmail-homolog/alerta.env',
     'Restart=on-failure',
     'RestartSec=30',
   ]) {
@@ -229,6 +229,17 @@ test('CIT-95 CA6: unidade de alerta roda a CLI como citmail-homolog sem ler back
   // o hífen é obrigatório: sem ele, volume não montado derruba o alerta com 226/NAMESPACE
   assert.ok(valor.split(/\s+/).includes(`-${DIR}`), `InaccessiblePaths sem -${DIR}`);
   assert.ok(valor.split(/\s+/).includes('-/etc/citmail-homolog/migracao.env'), 'InaccessiblePaths sem migracao.env');
+});
+
+test('CIT-490: o alerta da homologação lê só o alerta.env, com o app.env inacessível', async () => {
+  const s = secoes(await lerDeploy(ALERTA));
+  const arquivos = s.Service.filter((l) => l.startsWith('EnvironmentFile='));
+  assert.deepEqual(arquivos, ['EnvironmentFile=/etc/citmail-homolog/alerta.env']);
+  const valor = s.Service.filter((l) => l.startsWith('InaccessiblePaths='))
+    .map((l) => l.slice('InaccessiblePaths='.length)).join(' ').split(/\s+/);
+  for (const caminho of ['-/etc/citmail-homolog/app.env', '-/etc/citmail-homolog/migracao.env', `-${DIR}`]) {
+    assert.ok(valor.includes(caminho), `InaccessiblePaths sem ${caminho}`);
+  }
 });
 
 test('CIT-95 CA5: o placeholder do diretório de backup coincide nas três unidades', async () => {
@@ -320,7 +331,7 @@ test('CIT-411: alerta da produção roda a CLI como citmail, com a unidade de pr
     'User=citmail',
     'Group=citmail',
     'WorkingDirectory=/srv/citmail/current',
-    'EnvironmentFile=/etc/citmail/app.env',
+    'EnvironmentFile=/etc/citmail/alerta.env',
     'Environment=CITMAIL_BACKUP_UNIDADE=citmail-backup.service',
     'ExecStart=/usr/bin/node src/cli/alerta-backup.js',
     'Restart=on-failure',
@@ -341,6 +352,17 @@ test('CIT-411: alerta da produção roda a CLI como citmail, com a unidade de pr
     .map((l) => l.slice('InaccessiblePaths='.length)).join(' ').split(/\s+/);
   assert.ok(valor.includes(`-${DIR}`), `InaccessiblePaths sem -${DIR}`);
   assert.ok(valor.includes('-/etc/citmail/migracao.env'), 'InaccessiblePaths sem migracao.env');
+});
+
+test('CIT-490: o alerta da produção lê só o alerta.env, com o app.env inacessível', async () => {
+  const s = secoes(await lerProducao(ALERTA_PROD));
+  const arquivos = s.Service.filter((l) => l.startsWith('EnvironmentFile='));
+  assert.deepEqual(arquivos, ['EnvironmentFile=/etc/citmail/alerta.env']);
+  const valor = s.Service.filter((l) => l.startsWith('InaccessiblePaths='))
+    .map((l) => l.slice('InaccessiblePaths='.length)).join(' ').split(/\s+/);
+  for (const caminho of ['-/etc/citmail/app.env', '-/etc/citmail/migracao.env', `-${DIR}`]) {
+    assert.ok(valor.includes(caminho), `InaccessiblePaths sem ${caminho}`);
+  }
 });
 
 test('CIT-411: o placeholder do diretório coincide em Environment=, ReadWritePaths= e InaccessiblePaths= da produção', async () => {
