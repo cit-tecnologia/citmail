@@ -1405,6 +1405,8 @@ const INVALIDOS_EM_PRODUCAO = [
   ['base com credencial na URL', { CITMAIL_SERVICO_EMAIL_BASE_URL: 'https://u:p@api.skymail.net.br' }, /CITMAIL_SERVICO_EMAIL_BASE_URL/],
   ['base com caminho diferente de /v1', { CITMAIL_SERVICO_EMAIL_BASE_URL: 'https://api.skymail.net.br/v2' }, /CITMAIL_SERVICO_EMAIL_BASE_URL/],
   ['base com caminho abaixo de /v1', { CITMAIL_SERVICO_EMAIL_BASE_URL: 'https://api.skymail.net.br/v1/client' }, /CITMAIL_SERVICO_EMAIL_BASE_URL/],
+  ['base com /V1 em maiúsculas', { CITMAIL_SERVICO_EMAIL_BASE_URL: 'https://api.skymail.net.br/V1' }, /CITMAIL_SERVICO_EMAIL_BASE_URL/],
+  ['base com /v1// no fim', { CITMAIL_SERVICO_EMAIL_BASE_URL: 'https://api.skymail.net.br/v1//' }, /CITMAIL_SERVICO_EMAIL_BASE_URL/],
   ['base com query depois de /v1', { CITMAIL_SERVICO_EMAIL_BASE_URL: 'https://api.skymail.net.br/v1?x=1' }, /CITMAIL_SERVICO_EMAIL_BASE_URL/],
   ['chave fora do regex de base64', { CITMAIL_PRIVATE_KEY: '@@@' }, /CITMAIL_PRIVATE_KEY/],
   ['segredo do log de 20 bytes', { CITMAIL_SERVICO_EMAIL_LOG_SEGREDO: Buffer.alloc(20, 7).toString('base64url') }, /CITMAIL_SERVICO_EMAIL_LOG_SEGREDO/],
